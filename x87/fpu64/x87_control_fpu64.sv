@@ -316,8 +316,10 @@ assign quiet      = !f_busy && !cmd_valid && !direct_m32_pending && protocol_idl
 assign sw_now     = f_sw;
 assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
-// 80386 waits for BUSY# to end before it transfers.
-assign busy_n     = !(f_busy && !f_ld_ready && !f_st_valid);
+// 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
+// it is queued, and through its operand (which comes from here, not from the 80386): FWAIT
+// and the next ESC wait for it.
+assign busy_n     = !(direct_m32_pending || (f_busy && (dfeed || (!f_ld_ready && !f_st_valid))));
 // PEREQ releases the 80386 coprocessor-wait microcode as well as requesting operand transfers:
 // asserted throughout an accepted command, and two cycles after each transfer.
 assign pereq      = skip_mask  ? (skip_pulse != 2'b00) :

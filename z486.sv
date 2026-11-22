@@ -3271,8 +3271,21 @@ wire        pace_is_loop = !i.has_0f && (i.opcode[7:2] == 6'b111000) && (i.opcod
 reg         pace_fpu_hold_r;
 reg         pace_x87_wait_r;
 wire        pace_x87_instr = !i.has_0f && ((i.opcode[7:3] == 5'b11011) || (i.opcode == 8'h9B));
-always_ff @(posedge clk)
-    pace_x87_wait_r <= reset_n && uc_active && pace_x87_instr && !x87_busy_n;
+// WAIT or an ESC instruction waits for a busy FPU from the cycle of its issue, and its own
+// clocks come after the wait. pace_x87_wait_r follows the condition a cycle late at both
+// ends: a waiting cycle that the pacer counted is given back in the next one (refund), and a
+// cycle it left out after the wait is counted in the next one (late).
+wire        pace_x87_issue = !i_bus.has_0f && ((i_bus.opcode[7:3] == 5'b11011) || (i_bus.opcode == 8'h9B));
+wire        pace_x87_cond  = !x87_busy_n && ((uc_active && pace_x87_instr) || (i_issue && pace_x87_issue));
+reg         pace_x87_refund_r;
+reg         pace_x87_late_r;
+wire        pace_frozen;
+always_ff @(posedge clk) begin
+    pace_x87_wait_r   <= reset_n && pace_x87_cond;
+    pace_x87_refund_r <= reset_n && pace_x87_cond && !pace_frozen;
+    pace_x87_late_r   <= reset_n && !pace_x87_cond && pace_x87_wait_r &&
+                         !(pace_fpu_hold_r && !pace_hold);
+end
 reg         pace_fault_d;           // any_fault in the previous cycle: its first cycle starts a delivery
 always_ff @(posedge clk) pace_fault_d <= reset_n && any_fault;
 
@@ -3323,6 +3336,10 @@ pace486 pace (
     .ev_pf(page_fault),
     .ev_int_done(pace_int_done),
     .fpu_stall(pace_fpu_hold_r || pace_x87_wait_r),
+    .fpu_wait(pace_x87_wait_r),
+    .fpu_refund(pace_x87_refund_r),
+    .fpu_late(pace_x87_late_r),
+    .frozen(pace_frozen),
     .fpu_absorb(pace_fpu_wait),
     .fpu_take_v(pace_fpu_take_v),
     .fpu_take(pace_fpu_take),

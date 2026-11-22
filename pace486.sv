@@ -79,6 +79,10 @@ module pace486 #(
 
     // the x87 (fpu_core 486 durations)
     input  logic        fpu_stall,       // the FPU holds the CPU
+    input  logic        fpu_wait,        // an x87 instruction or FWAIT waits for the FPU
+    input  logic        fpu_refund,      // the last cycle was counted during such a wait: give it back
+    input  logic        fpu_late,        // the last cycle was left out after the wait: count it
+    output logic        frozen,          // this cycle is not counted
     input  logic        fpu_absorb,      // an x87 instruction waits for the FPU: credit absorbed
     input  logic        fpu_take_v,      // the credit an x87 instruction took
     input  logic [20:0] fpu_take,
@@ -456,15 +460,21 @@ logic signed [29:0] debt;
 logic               block;      // debt > 0
 
 // the x87 times itself: while the FPU holds the CPU the debt is neither paid nor does credit
-// build, unless an integer count is being paid
-wire                freeze    = fpu_stall && !block;
+// build, unless an integer count is being paid. An instruction that waits for the FPU (FWAIT,
+// an ESC behind a busy x87) pays its own clocks after the wait, never during it (fpu_wait).
+// fpu_wait follows the wait a cycle late: a cycle counted at its start is given back
+// (fpu_refund), the cycle left out at its end is counted (fpu_late).
+wire                freeze    = (fpu_stall && !block) || fpu_wait;
+assign              frozen    = freeze;
 wire signed [29:0]  rate_s    = $signed({13'd0, rate});
+wire signed [2:0]   pay_n     = $signed({2'b00, !freeze}) + $signed({2'b00, fpu_late}) - $signed({2'b00, fpu_refund});
+wire signed [29:0]  pay       = (pay_n == -3'sd1) ? -rate_s : (pay_n == 3'sd0) ? 30'sd0 :
+                                (pay_n == 3'sd1)  ? rate_s  : (rate_s <<< 1);
 wire signed [11:0]  chg_c     = $signed({chg_r[10], chg_r}) + $signed({chgb_r[10], chgb_r});
 wire signed [29:0]  take      = fpu_take_v ? $signed({9'd0, fpu_take}) : 30'sd0;
 wire signed [29:0]  over      = fpu_over_v ? $signed({9'd0, fpu_over}) : 30'sd0;
 // stage C: without and with the clock of an issue in this cycle
-wire signed [29:0]  sum_0     = debt - (freeze ? 30'sd0 : rate_s) + $signed({chg_c[11], chg_c, 17'd0}) +
-                                take - over;
+wire signed [29:0]  sum_0     = debt - pay + $signed({chg_c[11], chg_c, 17'd0}) + take - over;
 wire signed [29:0]  sum_1     = sum_0 + ONE_CLOCK;
 function automatic logic signed [29:0] settle(input logic signed [29:0] s, input logic absorb);
     logic signed [29:0] f;
