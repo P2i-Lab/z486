@@ -424,6 +424,25 @@ always_ff @(posedge clk) begin
 end
 // synthesis translate_on
 
+`ifdef Z486_COSIM
+`ifndef Z486_USE_ALTERA_MEMORY
+// The whole-system harness links against the co-simulation hooks of x87_control (state
+// restore and compare with the 86Box reference). With this x87 they are not supported: the
+// restore does nothing, the compare sees the control and the status word only.
+export "DPI-C" task cosim_load_x87;
+task cosim_load_x87(input int cw, input int sw, input int tw, input int row,
+                    input int lo, input int hi, input int se);
+endtask
+
+export "DPI-C" function cosim_x87_word;
+function int cosim_x87_word(input int idx);
+    if (idx == 0) return int'(f_cw);
+    if (idx == 1) return int'(f_sw);
+    return 0;
+endfunction
+`endif
+`endif
+
 wire _unused_ok = &{1'b0, f_st_skip, 1'b0};
 
 endmodule
