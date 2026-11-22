@@ -21,7 +21,7 @@ from enum import IntEnum
 from pathlib import Path
 
 BASE_DEPTH = 2560          # Extracted 80386 CROM words (000-9FF).
-ROM_DEPTH = 2560          # ROM words; grow in 512-word steps (UCODE_ROM_DEPTH too)
+ROM_DEPTH = 3072          # ROM words; grow in 512-word steps (UCODE_ROM_DEPTH too)
                           # when optimizer-owned words go past 9FF.
 UCODE_BITS = 37
 ROM_BITS = 40
@@ -33,6 +33,7 @@ DEST_USTEP_FAULT_DONE = 0x6F # Optimizer-owned: fault delivery completion.
 DEST_USTEP_INVLPG = 0x70   # Optimizer-owned: invalidate one TLB page.
 DEST_USTEP_X87_STORE = 0x71 # Optimizer-owned: x87 store command and result read.
 DEST_USTEP_X87_LOAD2 = 0x72 # P2i Lab: x87 m64 load overlay, wait for the second double word.
+DEST_USTEP_X87_STORE2 = 0x73 # P2i Lab: x87 m64 store overlay, second result read.
 DEST_USTEP_ALU = 0x7E       # Optimizer-owned: commit this word's ALU result to DSTREG.
 DEST_USTEP_BSWAP = 0x7C     # Optimizer-owned: byte-swap SRCREG into itself.
 ALUJMP_JDESCA = 0x20        # Optimizer-owned: jump if descriptor A bit is set.
@@ -91,6 +92,7 @@ class OverlayQualifier(IntEnum):
     X87_REG = 4
     X87_ST_M32 = 5
     X87_M64_FLOAT = 6
+    X87_ST_M64 = 7
 
 
 class RecipeAction(IntEnum):
@@ -275,6 +277,36 @@ PATCHES = [
           copy_from=0x20F),
     Patch(0x9FB, "x87 m64 direct-load overlay: RNI delay slot",
           copy_from=0x20E),
+
+    # P2i Lab: FST/FSTP m64 (540). As the m32 store overlay, twice: both halves of the
+    # destination are checked for writing before the command (FSTP pops), then each double
+    # word is read from the x87 into OPR_R and written. A01 does nothing (fallback delay slot).
+    Patch(0xA00, "x87 m64 store overlay: fallback point, 32-bit operand size",
+          copy_from=0x20E, fields=dict(aluop=0x27)),
+    Patch(0xA01, "x87 m64 store overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA02, "x87 m64 store overlay: check the low double word for writing",
+          copy_from=0x030, fields=dict(bus=0x0A)),
+    Patch(0xA03, "x87 m64 store overlay: IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA04, "x87 m64 store overlay: check the high double word for writing",
+          copy_from=0x030, fields=dict(bus=0x0A)),
+    Patch(0xA05, "x87 m64 store overlay: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA06, "x87 m64 store overlay: command and low double word into OPR_R",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE, sub=0)),
+    Patch(0xA07, "x87 m64 store overlay: write the low double word",
+          copy_from=0x0AE),
+    Patch(0xA08, "x87 m64 store overlay: wait for the write",
+          copy_from=0x047),
+    Patch(0xA09, "x87 m64 store overlay: IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA0A, "x87 m64 store overlay: high double word into OPR_R",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE2, sub=0)),
+    Patch(0xA0B, "x87 m64 store overlay: write the high double word and retire",
+          copy_from=0x0AE, fields=dict(op=0)),
+    Patch(0xA0C, "x87 m64 store overlay: RNI delay slot waits for the write",
+          copy_from=0x047),
 
     # Register-form FP instructions (4C1) post their FOP straight to the
     # integrated x87; hardware records FIP/FCS/FOP (the 4CE/4CF/4D0 moves) when
@@ -629,6 +661,11 @@ OVERLAY_RECIPES = [
                   (0x9D3, 0x9D4, 0x9D5, 0x9D6, 0x9D7, 0x9D8), OverlayQualifier.X87_ST_M32,
                   RecipeAction.X87_OVERLAY, "x87-direct-store",
                   ("ea", "paging", "x87-order"), True),
+    OverlayRecipe("x87-st-m64", 0x540, 0xA00, EarlyKind.SEQ,
+                  (0xA00, 0xA01, 0xA02, 0xA03, 0xA04, 0xA05, 0xA06, 0xA07, 0xA08, 0xA09,
+                   0xA0A, 0xA0B, 0xA0C), OverlayQualifier.X87_ST_M64,
+                  RecipeAction.X87_OVERLAY, "x87-direct-store64",
+                  ("ea", "paging", "x87-order"), True),
     OverlayRecipe("rmw-m-r-fast", 0x04A, 0x9CB, EarlyKind.RMW,
                   (0x9CB, 0x9CC, 0x9CD), OverlayQualifier.RMW_MEMORY,
                   RecipeAction.RMW_FAST, "store/flags",
@@ -769,7 +806,7 @@ def validate_recipes(words: list[int]) -> None:
             raise ValueError(f"overlay {recipe.name}: source and overlay entries match")
         if recipe.action == RecipeAction.NONE:
             raise ValueError(f"overlay {recipe.name}: invalid action {recipe.action}")
-        if not 1 <= len(recipe.targets) <= 6 or recipe.targets[0] != recipe.entry:
+        if not 1 <= len(recipe.targets) <= 13 or recipe.targets[0] != recipe.entry:
             raise ValueError(f"overlay {recipe.name}: target must be 1..6 words from its entry")
         for addr in recipe.targets:
             if not 0 <= addr < ROM_DEPTH or words[addr] == default_word:
@@ -850,6 +887,9 @@ def render_recipe_svh(words: list[int]) -> str:
                    "(((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0))"
         if recipe.qualifier == OverlayQualifier.X87_M64_FLOAT:
             return "(opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0))"
+        if recipe.qualifier == OverlayQualifier.X87_ST_M64:
+            return "(modrm[7:6] != 2'b11) && (opcode == 8'hDD) && " \
+                   "((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))"
         if recipe.qualifier == OverlayQualifier.X87_REG:
             return "modrm[7:6] == 2'b11"
         if recipe.qualifier == OverlayQualifier.X87_ST_M32:

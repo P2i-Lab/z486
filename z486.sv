@@ -3055,7 +3055,8 @@ data_unit data_unit_inst (
     .pend_write_mask(pend_write_mask),
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
-    .x87_store_commit(x87_store_opr_commit),
+    // (the pointers once: not with the second double word of an m64 store)
+    .x87_store_commit(x87_store_opr_commit && (uc_dest != DEST_USTEP_X87_STORE2)),
     .x87_load_commit(uc_exec && i_first && x87_direct_active &&
                      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .ind(IND),
@@ -3145,8 +3146,13 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_allowed(!CR0[3] && !CR0[2] && !x87_off),
     .direct_fop(i.fop),
     .direct_reg(i_bus.modrm[7:6] == 2'b11),
-    .direct_store((i_bus.modrm[7:6] != 2'b11) && ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB)) &&
+    .direct_store((i_bus.modrm[7:6] != 2'b11) &&
+                  ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
                   ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),
+    .direct_store64((i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDD) &&
+                    ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),
+    .store2_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE2)),
+    .store2_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE2) && !stall_mem),
     .direct_data32(i_bus.data32),
     .direct_m64((i_bus.modrm[7:6] != 2'b11) &&
                 ((i_bus.opcode == 8'hDC) || ((i_bus.opcode == 8'hDD) && (i_bus.modrm[5:3] == 3'd0)))),

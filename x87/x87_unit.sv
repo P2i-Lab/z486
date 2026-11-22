@@ -29,6 +29,9 @@ module x87_unit #(
     input  logic        load2_word,         // ...and its second wait word is current.
     input  logic        store_word,         // The store overlay's command/read word is current.
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
+    input  logic        direct_store64,     // P2i Lab: the issuing store form is an m64 one.
+    input  logic        store2_word,        // ...its second read word is current,
+    input  logic        store2_go,          // ...with no memory stall.
     output logic        store_opr_commit,   // The store result arrived: write OPR_R.
     output logic        store_hold,         // Hold the ROM at the store word until then.
     output logic [31:0] store_opr_data,
@@ -90,6 +93,8 @@ st_state_t   st_state;
 logic        direct_st_r;          // The issued instruction took the store path.
 wire         st_cmd = direct_st_r && store_go && !cancel &&
                       (st_state == ST_IDLE || st_state == ST_CMD);
+// P2i Lab: the second double word of an m64 store: a result read with no command.
+wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE);
 wire         st_read_req = (st_state == ST_READ);
 logic        st_read_issued_r;     // The bridge accepted the result read.
 wire         dcmd_sel = dcmd_pending_r || st_cmd || st_read_req;
@@ -114,7 +119,7 @@ assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
-assign store_hold = (direct_st_r && store_word && (st_state != ST_DONE)) ||
+assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE)) ||
                     (direct_m64_hi && load2_word && !direct_release);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
@@ -274,7 +279,8 @@ always_ff @(posedge clk) begin
             dcmd_pending_r <= 1'b0;
 
         case (st_state)
-            ST_IDLE: if (st_cmd) st_state <= br_accepted ? ST_READ : ST_CMD;
+            ST_IDLE: if (st_cmd)        st_state <= br_accepted ? ST_READ : ST_CMD;
+                     else if (st_read2) st_state <= ST_READ;
             ST_CMD:  if (br_accepted) st_state <= ST_READ;
             ST_READ: begin
                 if (own_read && br_accepted) st_read_issued_r <= 1'b1;
@@ -283,7 +289,7 @@ always_ff @(posedge clk) begin
                     st_read_issued_r <= 1'b0;
                 end
             end
-            ST_DONE: if (!store_word) st_state <= ST_IDLE;
+            ST_DONE: if (!store_word && !store2_word) st_state <= ST_IDLE;
         endcase
 
         if (direct_launch) begin
@@ -294,6 +300,7 @@ always_ff @(posedge clk) begin
             direct_lo_valid_r   <= 1'b0;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
+                                 (!direct_store64 || DIRECT_M64_OK) &&
                                  direct_allowed && error_n && direct_st_ok &&
                                  !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
