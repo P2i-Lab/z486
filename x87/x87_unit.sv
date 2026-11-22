@@ -29,6 +29,8 @@ module x87_unit #(
     input  logic        load2_word,         // ...and its second wait word is current.
     input  logic        store_word,         // The store overlay's command/read word is current.
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
+    input  logic        direct_status,      // P2i Lab: the issuing form is FNSTSW AX,
+    input  logic        status_word,        // ...and its status word is current.
     input  logic        direct_store64,     // P2i Lab: the issuing store form is an m64 one.
     input  logic        store2_word,        // ...its second read word is current,
     input  logic        store2_go,          // ...with no memory stall.
@@ -100,7 +102,15 @@ logic        st_read_issued_r;     // The bridge accepted the result read.
 wire         dcmd_sel = dcmd_pending_r || st_cmd || st_read_req;
 wire         own_cmd = dcmd_pending_r || st_cmd;     // a command write (F8)
 wire         own_read = st_read_req && !st_read_issued_r;
-assign direct_taken = direct_active || direct_reg_r || direct_st_r;
+// P2i Lab: FNSTSW AX takes the status word straight from the fpu64 x87, once it is idle
+// (nothing posted, queued, in transfer or in execution: the word of the instruction before).
+logic        direct_sw_r;          // The issued instruction took the status path.
+logic        sw_quiet;             // x87_control: idle, nothing pending.
+logic [15:0] sw_now;               // ...its status word.
+wire         sw_ready = sw_quiet && !posted_pending && !dcmd_pending_r &&
+                        (st_state == ST_IDLE) && !direct_active;
+wire         status_commit = direct_sw_r && status_word && sw_ready;
+assign direct_taken = direct_active || direct_reg_r || direct_st_r || direct_sw_r;
 assign direct_reg_taken = direct_reg_r;
 // P2i Lab: a direct m64 load reads two double words. The first read is the m32 one; its
 // data moves to direct_lo_r and the sequencer goes on (IND += 4) to the second wait word,
@@ -120,7 +130,8 @@ assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
 assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE)) ||
-                    (direct_m64_hi && load2_word && !direct_release);
+                    (direct_m64_hi && load2_word && !direct_release) ||
+                    (direct_sw_r && status_word && !sw_ready);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
 
@@ -153,8 +164,8 @@ if (ENABLE_X87) begin : gen_x87
     assign req_complete = br_complete && !dcmd_sel;
     assign req_read_complete = br_read_complete && !dcmd_sel;
     assign req_rdata = br_rdata;
-    assign store_opr_commit = st_read_req && br_read_complete;
-    assign store_opr_data = br_rdata;
+    assign store_opr_commit = (st_read_req && br_read_complete) || status_commit;
+    assign store_opr_data = status_commit ? {16'h0, sw_now} : br_rdata;
     x87_bridge bridge (
         .clk(clk), .reset(!reset_n),
         .req_valid(own_cmd || own_read || (!dcmd_sel && req_valid)),
@@ -187,6 +198,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m32_valid(direct_valid_x), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
         .direct_m64(direct_m64_r), .direct_m64_hi(direct_data_r),
+        .quiet(sw_quiet), .sw_now(sw_now),
 `else
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_data_r), .direct_m32_ready(direct_ready),
@@ -201,6 +213,8 @@ if (ENABLE_X87) begin : gen_x87
         .queue_safe(queue_safe), .debug_state(debug_state)
     );
 `ifndef X87_FPU64
+    assign sw_quiet = 1'b0;
+    assign sw_now = 16'h0;
     assign t_take = 21'd0;
     assign t_take_v = 1'b0;
     assign t_over = 21'd0;
@@ -209,6 +223,8 @@ if (ENABLE_X87) begin : gen_x87
     assign t_wait = 1'b0;
 `endif
 end else begin : gen_no_x87
+    assign sw_quiet = 1'b0;
+    assign sw_now = 16'h0;
     assign t_take = 21'd0;
     assign t_take_v = 1'b0;
     assign t_over = 21'd0;
@@ -266,6 +282,7 @@ always_ff @(posedge clk) begin
         direct_m64_r        <= 1'b0;
         direct_lo_valid_r   <= 1'b0;
         direct_lo_r         <= 32'h0;
+        direct_sw_r         <= 1'b0;
     end else begin
         if (direct_release) begin
             direct_active       <= 1'b0;
@@ -294,10 +311,12 @@ always_ff @(posedge clk) begin
 
         if (direct_launch) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
-                                 !direct_store && direct_allowed && queue_safe &&
+                                 !direct_store && !direct_status && direct_allowed && queue_safe &&
                                  (!direct_m64 || DIRECT_M64_OK);
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
+            direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
+                                 direct_allowed && DIRECT_M64_OK;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
@@ -347,6 +366,7 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_sw_r         <= 1'b0;
         end
     end
 end

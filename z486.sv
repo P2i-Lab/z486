@@ -3056,7 +3056,7 @@ data_unit data_unit_inst (
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     // (the pointers once: not with the second double word of an m64 store)
-    .x87_store_commit(x87_store_opr_commit && (uc_dest != DEST_USTEP_X87_STORE2)),
+    .x87_store_commit(x87_store_opr_commit && (uc_dest == DEST_USTEP_X87_STORE)),
     .x87_load_commit(uc_exec && i_first && x87_direct_active &&
                      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .ind(IND),
@@ -3129,6 +3129,9 @@ wire use_shifter_result = (uc_aluop == ALUJMP_SHIFT2) ||
 // Unit 10: x87 Coprocessor
 //=============================================================================
 
+// P2i Lab: FNSTSW AX (DF E0) has its own direct path (the status word, no command).
+wire x87_fnstsw_ax = !i_bus.has_0f && (i_bus.opcode == 8'hDF) && (i_bus.modrm == 8'hE0);
+
 x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .clk(clk),
     .reset_n(reset_n),
@@ -3145,7 +3148,9 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_candidate(x87_direct_candidate),
     .direct_allowed(!CR0[3] && !CR0[2] && !x87_off),
     .direct_fop(i.fop),
-    .direct_reg(i_bus.modrm[7:6] == 2'b11),
+    .direct_reg((i_bus.modrm[7:6] == 2'b11) && !x87_fnstsw_ax),
+    .direct_status(x87_fnstsw_ax),
+    .status_word(uc_active && (uc_dest == DEST_USTEP_X87_STATUS)),
     .direct_store((i_bus.modrm[7:6] != 2'b11) &&
                   ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
                   ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),

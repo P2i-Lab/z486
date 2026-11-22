@@ -882,6 +882,7 @@ localparam DEST_USTEP_INVLPG = 7'h70;    // 486 single-page TLB invalidation
 localparam DEST_USTEP_X87_STORE = 7'h71; // x87 store overlay: command + result read into OPR_R
 localparam DEST_USTEP_X87_LOAD2 = 7'h72; // P2i Lab: x87 m64 load overlay: wait for the second double word
 localparam DEST_USTEP_X87_STORE2 = 7'h73; // P2i Lab: x87 m64 store overlay: second result read into OPR_R
+localparam DEST_USTEP_X87_STATUS = 7'h74; // P2i Lab: FNSTSW AX overlay: status word into OPR_R
 localparam DEST_LATTTF = 7'h78;  // Faulting linear address (page fault)
 localparam DEST_PFERRC = 7'h7A;  // Page fault error code
 localparam DEST_PDBR = 7'h7B;    // Page directory base register (CR3) for LPCR reads

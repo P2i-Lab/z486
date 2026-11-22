@@ -182,6 +182,10 @@ end
 wire [2:0] npfx_sat = (x_npfx > 4'd3) ? 3'd3 : x_npfx[2:0];
 assign fpu_extra   = npfx_sat + {2'd0, mem && use_idx};
 
+// FNSTSW AX: z486 reads the status word of the x87 directly (no command: the FPU does not
+// time it); its 3 clocks of table 10.3 are counted here
+wire       is_fnstsw_ax = !x_0f && x_opcode == 8'hDF && x_modrm == 8'hE0;
+
 // FIX: real and virtual-8086 mode / protected mode
 wire [6:0] c_fix   = (protected_mode && eb != 7'd0) ? eb : ea;
 
@@ -227,6 +231,7 @@ wire [6:0] c_static =
     (rule == R_ENTER)                   ? c_enter :
     (rule == R_BSF || rule == R_BSR)    ? 7'd6 + ea :
     (rule == R_RCX)                     ? ea      :
+    is_fnstsw_ax                        ? 7'd3    :     // read from the x87 without a command
                                           7'd0;         // ESC (the FPU), invalid opcode
 
 // interrupt or exception (Interrupt Clock Counts Table): real mode 26, virtual-8086 mode 82,

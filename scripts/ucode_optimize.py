@@ -34,6 +34,7 @@ DEST_USTEP_INVLPG = 0x70   # Optimizer-owned: invalidate one TLB page.
 DEST_USTEP_X87_STORE = 0x71 # Optimizer-owned: x87 store command and result read.
 DEST_USTEP_X87_LOAD2 = 0x72 # P2i Lab: x87 m64 load overlay, wait for the second double word.
 DEST_USTEP_X87_STORE2 = 0x73 # P2i Lab: x87 m64 store overlay, second result read.
+DEST_USTEP_X87_STATUS = 0x74 # P2i Lab: FNSTSW AX overlay, status word into OPR_R.
 DEST_USTEP_ALU = 0x7E       # Optimizer-owned: commit this word's ALU result to DSTREG.
 DEST_USTEP_BSWAP = 0x7C     # Optimizer-owned: byte-swap SRCREG into itself.
 ALUJMP_JDESCA = 0x20        # Optimizer-owned: jump if descriptor A bit is set.
@@ -93,6 +94,7 @@ class OverlayQualifier(IntEnum):
     X87_ST_M32 = 5
     X87_M64_FLOAT = 6
     X87_ST_M64 = 7
+    X87_FNSTSW_AX = 8
 
 
 class RecipeAction(IntEnum):
@@ -307,6 +309,19 @@ PATCHES = [
           copy_from=0x0AE, fields=dict(op=0)),
     Patch(0xA0C, "x87 m64 store overlay: RNI delay slot waits for the write",
           copy_from=0x047),
+
+    # P2i Lab: FNSTSW AX (3DA). Hardware waits for the x87 to be idle and puts its status
+    # word into OPR_R; the routine's own last words (3E6, 3E7) retire and move it to AX.
+    Patch(0xA10, "FNSTSW AX overlay: fallback point",
+          copy_from=0x20E),
+    Patch(0xA11, "FNSTSW AX overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA12, "FNSTSW AX overlay: status word into OPR_R once the x87 is idle",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STATUS, sub=0)),
+    Patch(0xA13, "FNSTSW AX overlay: retire",
+          copy_from=0x3E6),
+    Patch(0xA14, "FNSTSW AX overlay: OPR_R to AX in the RNI delay slot",
+          copy_from=0x3E7),
 
     # Register-form FP instructions (4C1) post their FOP straight to the
     # integrated x87; hardware records FIP/FCS/FOP (the 4CE/4CF/4D0 moves) when
@@ -666,6 +681,10 @@ OVERLAY_RECIPES = [
                    0xA0A, 0xA0B, 0xA0C), OverlayQualifier.X87_ST_M64,
                   RecipeAction.X87_OVERLAY, "x87-direct-store64",
                   ("ea", "paging", "x87-order"), True),
+    OverlayRecipe("x87-fnstsw-ax", 0x3DA, 0xA10, EarlyKind.NONE,
+                  (0xA10, 0xA11, 0xA12, 0xA13, 0xA14), OverlayQualifier.X87_FNSTSW_AX,
+                  RecipeAction.X87_OVERLAY, "x87-direct-status",
+                  ("x87-order",), True),
     OverlayRecipe("rmw-m-r-fast", 0x04A, 0x9CB, EarlyKind.RMW,
                   (0x9CB, 0x9CC, 0x9CD), OverlayQualifier.RMW_MEMORY,
                   RecipeAction.RMW_FAST, "store/flags",
@@ -890,6 +909,8 @@ def render_recipe_svh(words: list[int]) -> str:
         if recipe.qualifier == OverlayQualifier.X87_ST_M64:
             return "(modrm[7:6] != 2'b11) && (opcode == 8'hDD) && " \
                    "((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))"
+        if recipe.qualifier == OverlayQualifier.X87_FNSTSW_AX:
+            return "(opcode == 8'hDF) && (modrm[7:3] == 5'b11100)"
         if recipe.qualifier == OverlayQualifier.X87_REG:
             return "modrm[7:6] == 2'b11"
         if recipe.qualifier == OverlayQualifier.X87_ST_M32:
@@ -1255,7 +1276,8 @@ def render_recipe_svh(words: list[int]) -> str:
     ]
     for recipe in OVERLAY_RECIPES:
         if recipe.action == RecipeAction.X87_OVERLAY:
-            uses_ea = "1'b0" if recipe.qualifier == OverlayQualifier.X87_REG else "1'b1"
+            uses_ea = "1'b0" if recipe.qualifier in (OverlayQualifier.X87_REG,
+                                                    OverlayQualifier.X87_FNSTSW_AX) else "1'b1"
             lines += [
                 f"            12'h{recipe.entry:03X}: begin",
                 "                // Direct x87 transport; normal sequencer retirement.",

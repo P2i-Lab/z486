@@ -67,6 +67,8 @@ module x87_control (
     input  logic [10:0] direct_m32_fop,         // Memory-form FOP for direct_m32_data.
     input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
+    output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
+    output logic [15:0] sw_now,                 // The status word (valid when quiet).
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
     input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
 
@@ -309,6 +311,9 @@ assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip;
 //----------------------------------------------------------------------------- pins
 
 assign error_n    = !f_es;
+assign quiet      = !f_busy && !cmd_valid && !direct_m32_pending && protocol_idle &&
+                    !status_read_pending;
+assign sw_now     = f_sw;
 assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers.
