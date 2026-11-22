@@ -1586,7 +1586,8 @@ wire        issue_eff_mask = (i_bus.stack_op && pe)
                            ? desc_cache[SEG_SS].D_B : i_bus.addr32;
 
 // Access width for the limit check (source width for MOVZX/MOVSX).
-wire [1:0] gp_access_adj = uc_probe_byte ? 2'd0 : uc_is_word_op ? 2'd1 :
+// P2i Lab: a direct x87 load reads 4 bytes whatever the operand size of the code.
+wire [1:0] gp_access_adj = x87_direct_mem_req ? 2'd3 : uc_probe_byte ? 2'd0 : uc_is_word_op ? 2'd1 :
                            (srcreg_size == 2'd0) ? 2'd0 : (srcreg_size == 2'd2) ? 2'd3 : 2'd1;
 
 wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
@@ -3055,6 +3056,8 @@ data_unit data_unit_inst (
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .x87_store_commit(x87_store_opr_commit),
+    .x87_load_commit(uc_exec && i_first && x87_direct_active &&
+                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .ind(IND),
     .ea(ea_reg),
     // Segmentation and protection: selectors, descriptor and protection sources

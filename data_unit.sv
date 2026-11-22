@@ -98,6 +98,7 @@ module data_unit
     output logic [7:0]  pend_write_mask,          // GPRs a late producer writes on this edge
     input  logic        x87_reg_commit,           // a direct register-form x87 op records FIP/FCS/FOP
     input  logic        x87_store_commit,         // a direct m32 store records FIP/FCS:FOP/operand
+    input  logic        x87_load_commit,          // P2i Lab: a direct m32 load does the same
     input  logic [31:0] ind,
     input  logic [31:0] ea,
 
@@ -854,7 +855,8 @@ always_ff @(posedge clk) begin
         end
         // The store routine's moves: CSOPCD = FOP << 16 | CS (53D/555/557),
         // OPROFF = the operand offset (53E/575), FSVeIP (56E), TMPF (56A).
-        if (x87_store_commit) begin
+        // P2i Lab: and the load routine's (531-534) for a direct m32 load.
+        if (x87_store_commit || x87_load_commit) begin
             fsveip <= tmpeip;
             csopcd <= {5'd0, instr.fop, cs};
             oproff <= ind;

@@ -253,7 +253,8 @@ always_ff @(posedge clk) begin
         if (direct_launch) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
                                  !direct_store && direct_allowed && queue_safe;
-            direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store && direct_data32 &&
+            // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
+            direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  direct_allowed && error_n && direct_st_ok &&
                                  !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&

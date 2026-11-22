@@ -272,8 +272,11 @@ PATCHES = [
     # command), then hardware posts the FOP and reads the result into OPR_R,
     # and the word after writes it back. The first two words write nothing,
     # so the fallback to 53C (whose protection test raises #NM first) is clean.
-    Patch(0x9D3, "x87 m32 store overlay: fallback point",
-          copy_from=0x20E),
+    # P2i Lab: BITS32 here (as 53E of the original routine) makes the check at 9D5 and the
+    # write at 9D7 four bytes wide in 16-bit code too; harmless on the fallback, whose
+    # routine sets it itself.
+    Patch(0x9D3, "x87 m32 store overlay: fallback point, 32-bit operand size",
+          copy_from=0x20E, fields=dict(aluop=0x27)),
     Patch(0x9D4, "x87 m32 store overlay: fallback delay slot",
           copy_from=0x20E),
     Patch(0x9D5, "x87 m32 store overlay: check the destination for writing",
@@ -820,7 +823,9 @@ def render_recipe_svh(words: list[int]) -> str:
 
     def overlay_qualifier_expr(recipe: OverlayRecipe) -> str:
         if recipe.qualifier == OverlayQualifier.X87_M32_FLOAT:
-            return "(opcode == 8'hD8) || ((opcode == 8'hD9) && (modrm[5:3] == 3'd0))"
+            # P2i Lab: the integer m32 forms enter 4D7 too (DA /0-7, DB /0 FILD m32)
+            return "(opcode == 8'hD8) || (opcode == 8'hDA) || " \
+                   "(((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0))"
         if recipe.qualifier == OverlayQualifier.X87_REG:
             return "modrm[7:6] == 2'b11"
         if recipe.qualifier == OverlayQualifier.X87_ST_M32:

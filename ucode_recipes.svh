@@ -22,7 +22,7 @@ function automatic logic [11:0] recipe_effective_entry(
     recipe_effective_entry = entry;
     unique case (entry)
         12'h4D7: begin
-            if ((opcode == 8'hD8) || ((opcode == 8'hD9) && (modrm[5:3] == 3'd0)))
+            if ((opcode == 8'hD8) || (opcode == 8'hDA) || (((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0)))
                 recipe_effective_entry = 12'h9C5;
         end
         12'h4C1: begin
