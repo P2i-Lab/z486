@@ -3248,6 +3248,14 @@ wire        pace_boundary_ext = pace_boundary &&
                                  (seq_boundary_redirect.target == UADDR_NMI));
 
 wire        pace_is_loop = !i.has_0f && (i.opcode[7:2] == 6'b111000) && (i.opcode[1:0] != 2'b11);
+// The pacer neither pays its debt down into credit nor counts time while the x87 times the
+// CPU: the FPU's hold, and the CPU waiting for a busy FPU in WAIT or in an ESC instruction
+// (a 486 waits there too: that time is no delay to catch up).
+reg         pace_fpu_hold_r;
+reg         pace_x87_wait_r;
+wire        pace_x87_instr = !i.has_0f && ((i.opcode[7:3] == 5'b11011) || (i.opcode == 8'h9B));
+always_ff @(posedge clk)
+    pace_x87_wait_r <= reset_n && uc_active && pace_x87_instr && !x87_busy_n;
 reg         pace_fault_d;           // any_fault in the previous cycle: its first cycle starts a delivery
 always_ff @(posedge clk) pace_fault_d <= reset_n && any_fault;
 
@@ -3297,7 +3305,7 @@ pace486 pace (
     .ev_fault(any_fault && !pace_fault_d),
     .ev_pf(page_fault),
     .ev_int_done(pace_int_done),
-    .fpu_stall(pace_fpu_hold),
+    .fpu_stall(pace_fpu_hold_r || pace_x87_wait_r),
     .fpu_absorb(pace_fpu_wait),
     .fpu_take_v(pace_fpu_take_v),
     .fpu_take(pace_fpu_take),
@@ -3338,11 +3346,19 @@ end
 generate
 if (ENABLE_X87) begin : pace_fpu_stats
     logic fpu_busy_d;
+    int   fpu_busy_n;
+    logic fpu_dbg;
+    initial fpu_dbg = $test$plusargs("pace_fpu_dbg");
     always_ff @(posedge clk) begin
         fpu_busy_d <= x87.gen_x87.control.core.busy;
+        fpu_busy_n <= x87.gen_x87.control.core.busy ? fpu_busy_n + 1 : 0;
         if (reset_n && fpu_busy_d && !x87.gen_x87.control.core.busy &&
             x87.gen_x87.control.core.t_on)
             pace.st_fpu_add(int'(x87.gen_x87.control.core.t_dur));
+        // +pace_fpu_dbg: opcode, busy cycles, 486 duration (half clocks) of each x87 instruction
+        if (reset_n && fpu_dbg && fpu_busy_d && !x87.gen_x87.control.core.busy)
+            $display("fpu_dbg fop=%03x busy=%0d dur=%0d", x87.gen_x87.control.core.i_fop,
+                     fpu_busy_n, x87.gen_x87.control.core.t_dur);
     end
 end
 endgenerate
@@ -3366,7 +3382,6 @@ cpu_throttle #(.CLOCK_RATE_MHZ(CLOCK_RATE_MHZ)) throttle (
 // The x87 holds the next instruction for the part of its 486 duration that a 486 does not
 // run concurrently with integer instructions (fpu_core hold), through a register: the hook
 // takes no combinational path. The cycle it adds at the end comes back as pacer credit.
-reg         pace_fpu_hold_r;
 always_ff @(posedge clk) pace_fpu_hold_r <= reset_n && pace_fpu_hold;
 assign throttle_hold          = pace_on ? ((pace_hold || pace_fpu_hold_r) && !pace_observe) : thr_hold;
 assign throttle_release_ready = pace_on ? (pace_release_ready && !pace_observe) : thr_release_ready;
