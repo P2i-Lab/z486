@@ -16,3 +16,12 @@ temporary folder; adapt the paths before reuse.
 
 First whole-system result (22 November 2026, commit 172ac8e + the co-simulation hooks): BIOS,
 FreeDOS boot menu, JemmEx loaded, FreeCom started.
+
+Later the same day: the FreeDOS boot reaches the `C:\>` prompt (800M of simulation time).
+
+- `p2i_x87_boot.asm`, `z486_x87boot.sh`: an x87 check that the BIOS boots from a 32 MB disk
+  image (boot sector + 8 sectors, real mode, BIOS services only). 17 checks: the equipment word
+  of INT 11h, FNINIT, add, divide, square root, FPATAN, FLDPI, FSIN, FBSTP / FBLD, FNSAVE /
+  FRSTOR, the masked and the unmasked divide by zero (IRQ13 -> INT 75h, port F0h), FYL2X,
+  64-bit integers. Assemble with `nasm -f bin -o boot.bin p2i_x87_boot.asm` next to the
+  script. Result with fpu64: `P2I X87 002E ................. FAILS=00 END` (one minute).
