@@ -67,6 +67,8 @@ module x87_control (
     input  logic [10:0] direct_m32_fop,         // Memory-form FOP for direct_m32_data.
     input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
+    input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
+    input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
 
     input  logic        word_in_valid,          // Operand-transfer word is valid.
     input  logic  [3:0] word_in_be,             // Valid bytes in word_in_data.
@@ -166,6 +168,9 @@ assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready;
 logic        direct_m32_pending;
 logic [10:0] direct_m32_fop_r;
 logic [31:0] direct_m32_data_r;
+logic        direct_m64_r;              // The queued direct operand has two double words.
+logic [31:0] direct_hi_r;
+logic        dfeed_hi;                  // The high double word is the one going to the FPU.
 assign       core_cmd_direct = direct_m32_pending;
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 
@@ -272,7 +277,7 @@ wire       rx_pass       = rx_active && !dfeed && !rx_store_half;
 wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
 
 assign f_ld_valid    = dfeed || (rx_pass && word_in_valid);
-assign f_ld_data     = dfeed   ? direct_m32_data_r :
+assign f_ld_data     = dfeed   ? (dfeed_hi ? direct_hi_r : direct_m32_data_r) :
                        rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
 assign word_in_ready = rx_active && !dfeed && (rx_store_half || f_ld_ready);
 wire   word_in_fire  = word_in_valid && word_in_ready;
@@ -327,6 +332,9 @@ always_ff @(posedge clk) begin
         direct_m32_pending <= 1'b0;
         direct_m32_fop_r <= 11'h000;
         direct_m32_data_r <= 32'h0;
+        direct_m64_r <= 1'b0;
+        direct_hi_r <= 32'h0;
+        dfeed_hi <= 1'b0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
         rx_left <= 7'd0;
@@ -374,6 +382,8 @@ always_ff @(posedge clk) begin
             direct_m32_pending <= 1'b1;
             direct_m32_fop_r <= direct_m32_fop;
             direct_m32_data_r <= direct_m32_data;
+            direct_m64_r <= direct_m64;
+            direct_hi_r <= direct_m64_hi;
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -428,9 +438,15 @@ always_ff @(posedge clk) begin
         end else if (f_cmd_ready)
             rx_cancelling <= 1'b0;
 
-        // The operand of the direct command, as one double word.
-        if (dfeed && f_ld_ready)
-            dfeed <= 1'b0;
+        // The operand of the direct command, as one double word, or two for an m64 one.
+        if (dfeed && f_ld_ready) begin
+            if (direct_m64_r && !dfeed_hi)
+                dfeed_hi <= 1'b1;
+            else begin
+                dfeed <= 1'b0;
+                dfeed_hi <= 1'b0;
+            end
+        end
 
         // An operand word from the CPU.
         if (word_in_fire) begin

@@ -32,6 +32,7 @@ DEST_USTEP_TASK_CS = 0x6E  # Optimizer-owned: task load establishes CS RPL.
 DEST_USTEP_FAULT_DONE = 0x6F # Optimizer-owned: fault delivery completion.
 DEST_USTEP_INVLPG = 0x70   # Optimizer-owned: invalidate one TLB page.
 DEST_USTEP_X87_STORE = 0x71 # Optimizer-owned: x87 store command and result read.
+DEST_USTEP_X87_LOAD2 = 0x72 # P2i Lab: x87 m64 load overlay, wait for the second double word.
 DEST_USTEP_ALU = 0x7E       # Optimizer-owned: commit this word's ALU result to DSTREG.
 DEST_USTEP_BSWAP = 0x7C     # Optimizer-owned: byte-swap SRCREG into itself.
 ALUJMP_JDESCA = 0x20        # Optimizer-owned: jump if descriptor A bit is set.
@@ -89,6 +90,7 @@ class OverlayQualifier(IntEnum):
     RMW_UNARY = 3
     X87_REG = 4
     X87_ST_M32 = 5
+    X87_M64_FLOAT = 6
 
 
 class RecipeAction(IntEnum):
@@ -257,6 +259,22 @@ PATCHES = [
           copy_from=0x20E),
     Patch(0x9C6, "x87 m32 direct-load overlay: retire after x87 queue accepts operand",
           copy_from=0x20F),
+
+    # P2i Lab: DC m64 arithmetic and DD /0 FLD m64 read their two double words through
+    # the same demand read, one after the other, then post the command with the 64 bits.
+    # 9F7 does nothing: it is the delay slot of a fallback to 4DB, which needs IND = EA.
+    Patch(0x9F6, "x87 m64 direct-load overlay: wait for the low double word",
+          copy_from=0x20E),
+    Patch(0x9F7, "x87 m64 direct-load overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0x9F8, "x87 m64 direct-load overlay: IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0x9F9, "x87 m64 direct-load overlay: wait for the high double word, post both",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LOAD2, sub=0)),
+    Patch(0x9FA, "x87 m64 direct-load overlay: retire",
+          copy_from=0x20F),
+    Patch(0x9FB, "x87 m64 direct-load overlay: RNI delay slot",
+          copy_from=0x20E),
 
     # Register-form FP instructions (4C1) post their FOP straight to the
     # integrated x87; hardware records FIP/FCS/FOP (the 4CE/4CF/4D0 moves) when
@@ -599,6 +617,10 @@ OVERLAY_RECIPES = [
                   (0x9C5, 0x9C6), OverlayQualifier.X87_M32_FLOAT,
                   RecipeAction.X87_OVERLAY, "x87-direct-m32",
                   ("ea", "paging", "x87-order")),
+    OverlayRecipe("x87-m64-load", 0x4DB, 0x9F6, EarlyKind.LOAD,
+                  (0x9F6, 0x9F7, 0x9F8, 0x9F9, 0x9FA), OverlayQualifier.X87_M64_FLOAT,
+                  RecipeAction.X87_OVERLAY, "x87-direct-m64",
+                  ("ea", "paging", "x87-order")),
     OverlayRecipe("x87-reg", 0x4C1, 0x9D1, EarlyKind.NONE,
                   (0x9D1, 0x9D2), OverlayQualifier.X87_REG,
                   RecipeAction.X87_OVERLAY, "x87-direct-reg",
@@ -826,6 +848,8 @@ def render_recipe_svh(words: list[int]) -> str:
             # P2i Lab: the integer m32 forms enter 4D7 too (DA /0-7, DB /0 FILD m32)
             return "(opcode == 8'hD8) || (opcode == 8'hDA) || " \
                    "(((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0))"
+        if recipe.qualifier == OverlayQualifier.X87_M64_FLOAT:
+            return "(opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0))"
         if recipe.qualifier == OverlayQualifier.X87_REG:
             return "modrm[7:6] == 2'b11"
         if recipe.qualifier == OverlayQualifier.X87_ST_M32:

@@ -40,7 +40,7 @@ function automatic recipe_rom_t recipe_id_decode(
             r.meta.uses_ea = 1'd1;
             r.action = 2'd1;
         end
-        6'd9: begin  // 9C5
+        6'd9: begin  // 9C5 9F6
             r.meta.commit_sel = 3'd6;
             r.meta.uses_ea = 1'd1;
             r.early = 3'd3;

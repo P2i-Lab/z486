@@ -25,6 +25,8 @@ module x87_unit #(
     input  logic        direct_reg,         // The issuing x87 form is a register form.
     input  logic        direct_store,       // ...an m32 store (FST/FSTP/FIST/FISTP m32).
     input  logic        direct_data32,      // ...in 32-bit operand size.
+    input  logic        direct_m64,         // P2i Lab: the issuing x87 form is a direct m64 load.
+    input  logic        load2_word,         // ...and its second wait word is current.
     input  logic        store_word,         // The store overlay's command/read word is current.
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
     output logic        store_opr_commit,   // The store result arrived: write OPR_R.
@@ -95,11 +97,27 @@ wire         own_cmd = dcmd_pending_r || st_cmd;     // a command write (F8)
 wire         own_read = st_read_req && !st_read_issued_r;
 assign direct_taken = direct_active || direct_reg_r || direct_st_r;
 assign direct_reg_taken = direct_reg_r;
-wire         direct_release = direct_valid && direct_ready;
+// P2i Lab: a direct m64 load reads two double words. The first read is the m32 one; its
+// data moves to direct_lo_r and the sequencer goes on (IND += 4) to the second wait word,
+// where the second read runs and both halves go to x87_control together.
+logic        direct_m64_r;         // The direct load in progress is an m64 one.
+logic        direct_lo_valid_r;    // ...and its low double word is read.
+logic [31:0] direct_lo_r;
+wire         direct_m64_lo  = direct_active && direct_m64_r && !direct_lo_valid_r;  // first read
+wire         direct_m64_hi  = direct_active && direct_m64_r && direct_lo_valid_r;   // second read
+wire         direct_lo_take = direct_m64_lo && direct_data_valid_r;
+wire         direct_valid_x = direct_valid && (!direct_m64_r || (direct_lo_valid_r && load2_word));
+wire         direct_release = direct_valid_x && direct_ready;
 
-assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r;
-assign store_hold = direct_st_r && store_word && (st_state != ST_DONE);
-assign direct_stall = (direct_active && !direct_release) || store_hold;
+assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
+                        (!direct_m64_hi || load2_word);
+// store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
+// the middle of a routine needs it, the stall alone only stops the execution. The second
+// wait word of an m64 load uses it as the store word does.
+assign store_hold = (direct_st_r && store_word && (st_state != ST_DONE)) ||
+                    (direct_m64_hi && load2_word && !direct_release);
+assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
+                      (direct_m64_lo && !direct_lo_take) || store_hold;
 
 generate
 if (ENABLE_X87) begin : gen_x87
@@ -160,8 +178,14 @@ if (ENABLE_X87) begin : gen_x87
         .t_hold(t_hold), .t_wait(t_wait),
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
+`ifdef X87_FPU64
+        .direct_m32_valid(direct_valid_x), .direct_m32_fop(direct_fop),
+        .direct_m32_data(direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
+        .direct_m64(direct_m64_r), .direct_m64_hi(direct_data_r),
+`else
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_data_r), .direct_m32_ready(direct_ready),
+`endif
         .word_in_valid(word_in_valid), .word_in_be(word_in_be),
         .word_in_data(word_in_data), .word_in_ready(word_in_ready),
         .read_req_valid(read_req_valid),
@@ -206,6 +230,13 @@ end else begin : gen_no_x87
 end
 endgenerate
 
+// P2i Lab: the direct m64 load needs the 64-bit direct command of the fpu64 x87.
+`ifdef X87_FPU64
+localparam DIRECT_M64_OK = 1'b1;
+`else
+localparam DIRECT_M64_OK = 1'b0;
+`endif
+
 // P2i Lab: with the fpu64 x87 the direct m32 store is taken only with every exception masked
 // (queue_safe): it reads the data port without PEREQ and cannot be stopped by an unmasked
 // exception.
@@ -227,11 +258,16 @@ always_ff @(posedge clk) begin
         direct_crossing_r   <= 1'b0;
         direct_data_valid_r <= 1'b0;
         direct_data_r       <= 32'h0;
+        direct_m64_r        <= 1'b0;
+        direct_lo_valid_r   <= 1'b0;
+        direct_lo_r         <= 32'h0;
     end else begin
         if (direct_release) begin
             direct_active       <= 1'b0;
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
+            direct_m64_r        <= 1'b0;
+            direct_lo_valid_r   <= 1'b0;
         end
 
         if (dcmd_pending_r && br_accepted)
@@ -252,7 +288,10 @@ always_ff @(posedge clk) begin
 
         if (direct_launch) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
-                                 !direct_store && direct_allowed && queue_safe;
+                                 !direct_store && direct_allowed && queue_safe &&
+                                 (!direct_m64 || DIRECT_M64_OK);
+            direct_m64_r        <= direct_m64;
+            direct_lo_valid_r   <= 1'b0;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  direct_allowed && error_n && direct_st_ok &&
@@ -281,6 +320,15 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b1;
         end
 
+        // The low double word of an m64 load is read: keep it, free the read engine. After
+        // the capture above: a crossing read sets direct_data_valid_r as long as it is issued.
+        if (direct_lo_take) begin
+            direct_lo_r         <= direct_data_r;
+            direct_lo_valid_r   <= 1'b1;
+            direct_issued_r     <= 1'b0;
+            direct_data_valid_r <= 1'b0;
+        end
+
         if (cancel) begin
             direct_st_r         <= 1'b0;
             st_state            <= ST_IDLE;
@@ -290,6 +338,8 @@ always_ff @(posedge clk) begin
             direct_active       <= 1'b0;
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
+            direct_m64_r        <= 1'b0;
+            direct_lo_valid_r   <= 1'b0;
         end
     end
 end

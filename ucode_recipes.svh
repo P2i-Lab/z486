@@ -25,6 +25,10 @@ function automatic logic [11:0] recipe_effective_entry(
             if ((opcode == 8'hD8) || (opcode == 8'hDA) || (((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0)))
                 recipe_effective_entry = 12'h9C5;
         end
+        12'h4DB: begin
+            if ((opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0)))
+                recipe_effective_entry = 12'h9F6;
+        end
         12'h4C1: begin
             if (modrm[7:6] == 2'b11)
                 recipe_effective_entry = 12'h9D1;
@@ -52,6 +56,7 @@ endfunction
 function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
     unique case (entry)
         12'h9C5: recipe_fallback_entry = 12'h4D7;
+        12'h9F6: recipe_fallback_entry = 12'h4DB;
         12'h9D1: recipe_fallback_entry = 12'h4C1;
         12'h9D3: recipe_fallback_entry = 12'h53C;
         12'h9CB: recipe_fallback_entry = 12'h04A;
@@ -63,6 +68,7 @@ endfunction
 function automatic logic [1:0] recipe_action(input logic [11:0] entry);
     unique case (entry)
         12'h9C5: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+        12'h9F6: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'h9D1: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'h9D3: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'h9CB: recipe_action = RECIPE_ACTION_RMW_FAST;
@@ -76,7 +82,7 @@ function automatic logic [2:0] recipe_early_kind(input logic [11:0] entry);
     unique case (entry)
         12'h003, 12'h005, 12'h01D, 12'h01F, 12'h021, 12'h023, 12'h025, 12'h0F9, 12'h0FC, 12'h0FF, 12'h102, 12'h105, 12'h1E8, 12'h1F0, 12'h9C9, 12'h9D1: recipe_early_kind = RECIPE_EARLY_NONE;
         12'h0B9: recipe_early_kind = RECIPE_EARLY_EA;
-        12'h019, 12'h027, 12'h02C, 12'h031, 12'h035, 12'h1EB, 12'h1F3, 12'h9C5: recipe_early_kind = RECIPE_EARLY_LOAD;
+        12'h019, 12'h027, 12'h02C, 12'h031, 12'h035, 12'h1EB, 12'h1F3, 12'h9C5, 12'h9F6: recipe_early_kind = RECIPE_EARLY_LOAD;
         12'h013, 12'h015: recipe_early_kind = RECIPE_EARLY_STORE;
         12'h039, 12'h04A, 12'h9CB, 12'h9CE: recipe_early_kind = RECIPE_EARLY_RMW;
         12'h065, 12'h06A: recipe_early_kind = RECIPE_EARLY_BRANCH;
@@ -341,6 +347,10 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
                 end
             end
             12'h9C5: begin
+                // Direct x87 transport; normal sequencer retirement.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+            12'h9F6: begin
                 // Direct x87 transport; normal sequencer retirement.
                 r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
             end
