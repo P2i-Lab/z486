@@ -46,6 +46,17 @@ module x87_unit #(
     input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
                                             // execution is abandoned (used by the fpu64 x87).
 
+    // P2i Lab: 486 durations of the fpu64 x87, with the pacer (pace486)
+    input  logic [16:0] t_rate,
+    input  logic [20:0] t_credit,
+    input  logic [2:0]  t_extra,
+    output logic [20:0] t_take,
+    output logic        t_take_v,
+    output logic [20:0] t_over,
+    output logic        t_over_v,
+    output logic        t_hold,
+    output logic        t_wait,
+
     output logic        busy_n,
     output logic        pereq,
     output logic        error_n,
@@ -144,6 +155,9 @@ if (ENABLE_X87) begin : gen_x87
         .clk(clk), .reset(!reset_n),
 `ifdef X87_FPU64
         .cpu_abort(abort),
+        .t_rate(t_rate), .t_credit(t_credit), .t_extra(t_extra),
+        .t_take(t_take), .t_take_v(t_take_v), .t_over(t_over), .t_over_v(t_over_v),
+        .t_hold(t_hold), .t_wait(t_wait),
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
@@ -157,7 +171,21 @@ if (ENABLE_X87) begin : gen_x87
         .busy_n(ctl_busy_n), .pereq(ctl_pereq), .error_n(error_n),
         .queue_safe(queue_safe), .debug_state(debug_state)
     );
+`ifndef X87_FPU64
+    assign t_take = 21'd0;
+    assign t_take_v = 1'b0;
+    assign t_over = 21'd0;
+    assign t_over_v = 1'b0;
+    assign t_hold = 1'b0;
+    assign t_wait = 1'b0;
+`endif
 end else begin : gen_no_x87
+    assign t_take = 21'd0;
+    assign t_take_v = 1'b0;
+    assign t_over = 21'd0;
+    assign t_over_v = 1'b0;
+    assign t_hold = 1'b0;
+    assign t_wait = 1'b0;
     assign req_accepted = 1'b0;
     assign req_complete = 1'b0;
     assign store_opr_commit = 1'b0;
@@ -177,6 +205,15 @@ end else begin : gen_no_x87
     assign debug_state = 32'h8000_0000;
 end
 endgenerate
+
+// P2i Lab: with the fpu64 x87 the direct m32 store is taken only with every exception masked
+// (queue_safe): it reads the data port without PEREQ and cannot be stopped by an unmasked
+// exception.
+`ifdef X87_FPU64
+wire direct_st_ok = queue_safe;
+`else
+wire direct_st_ok = busy_n || queue_safe;
+`endif
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -217,7 +254,7 @@ always_ff @(posedge clk) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
                                  !direct_store && direct_allowed && queue_safe;
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store && direct_data32 &&
-                                 direct_allowed && error_n && (busy_n || queue_safe) &&
+                                 direct_allowed && error_n && direct_st_ok &&
                                  !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe) &&

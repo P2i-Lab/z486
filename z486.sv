@@ -55,6 +55,9 @@ module z486
 
     // Architectural execution rate: 0=full, 1=15, 2=30, 3=56 MHz.
     input       [2:0]  cpu_speed_sel,
+    // Intel486 instruction durations (pace486): 0=off, 1=486DX-33, 2=486DX2-66.
+    // When on, the fixed-rate throttle is off.
+    input       [1:0]  pace_sel,
     // Dev menu: run every instruction through the 386 microcode.
     input              fast_off_req,
     // Dev menu: L1 caches off (every access goes to memory).
@@ -697,8 +700,18 @@ wire       stall_wio = uc_active && uc_is_wio &&
                        !interrupt_pending && !single_step;
 wire       stall_x87_direct;
 wire       stall_invlpg;
+wire       stall_pace;              // A REP string iteration waits for the 486 pacer
+wire [16:0] pace_rate;              // 486 pacer rate (0: off); the x87 durations use it too
+wire [20:0] pace_fpu_credit;
+wire [2:0]  pace_fpu_extra;
+wire [20:0] pace_fpu_take;
+wire        pace_fpu_take_v;
+wire [20:0] pace_fpu_over;
+wire        pace_fpu_over_v;
+wire        pace_fpu_hold;
+wire        pace_fpu_wait;
 assign stall = stall_mem || stall_wio || stall_x87_direct ||
-               stall_invlpg || stall_fast_store || stall_rmw_probe;
+               stall_invlpg || stall_fast_store || stall_rmw_probe || stall_pace;
 
 // Repeat
 wire       prot_result_now;
@@ -710,7 +723,7 @@ wire       repeat_active = uc_is_rpt && (COUNTR[4:0] != 0 || prot_test_inflight)
 wire       uc_slot_live = core_live && !(mem_servicing ? mem_block_busy : mem_block_idle) &&
                  !stall_ucrd &&
                  !stall_wio && !stall_x87_direct && !stall_invlpg &&
-                 !stall_fast_store && !stall_rmw_probe &&
+                 !stall_fast_store && !stall_rmw_probe && !stall_pace &&
                  !throttle_parked_r && !recipe_slot_stale && !rmw_fallback_delay_r;
 // A direct POP's first ROM word executes for its ESP write while the data
 // pipeline completes the load (the word's read is suppressed).
@@ -769,7 +782,7 @@ wire        rom_q_hold = interrupt_at_boundary || any_fault || any_fault_issue;
 // A replayed RMW preread, or an RMW store in its delay slot, holds the entry word.
 wire        microcode_rom_base_ce = !stall_mem && !stall_wio && !repeat_active &&
                                     !stall_rmw_probe && !x87_store_hold &&
-                                    !stall_fast_store;
+                                    !stall_fast_store && !stall_pace;
 `Z486_NO_PRUNE reg [2:0] early_kind_probe_r;
 wire [5:0]  uc_source_shift;
 wire [3:0]  uc_shift_source_class;
@@ -1242,8 +1255,11 @@ always_ff @(posedge clk) begin
         else if (i_issue)
             d2_ea_split_done_r <= 1'b0;
 
+        // P2i Lab: boundary_take / interrupt_entry (pb_kill): a debug trap is taken at an idle
+        // point after the delay slot, where interrupt_at_boundary no longer covers it; the
+        // successor it kills must not stay parked.
         if (!d2_resident || i_issue || q_flush || any_fault ||
-            interrupt_at_boundary || throttle_full)
+            interrupt_at_boundary || throttle_full || boundary_take || interrupt_entry)
             throttle_parked_r <= 1'b0;
         else if (d2_resident && i_rni_delay && throttle_hold &&
                  (uc_exec || recipe_slot_stale))
@@ -1837,7 +1853,7 @@ wire iack_busop = uc_p_iack;        // IACK bus operation (interrupt acknowledge
 
 // A stale slot word (a dead slot that issued nothing) starts no bus cycle.
 assign mem_op_eligible = core_live && !mem_servicing && !recipe_slot_stale && !stall_ucrd &&
-                         !throttle_parked_r && !vipt_load_exec_block &&
+                         !throttle_parked_r && !stall_pace && !vipt_load_exec_block &&
                          !(i_rni_delay && d2_vipt_candidate);
 // A failed protection test blocks bus operations in its delay slots.
 wire uc_data_busreq = !prot_redirect_prev &&
@@ -3147,6 +3163,15 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
+    .t_rate(x87_off ? 17'd0 : pace_rate),
+    .t_credit(pace_fpu_credit),
+    .t_extra(pace_fpu_extra),
+    .t_take(pace_fpu_take),
+    .t_take_v(pace_fpu_take_v),
+    .t_over(pace_fpu_over),
+    .t_over_v(pace_fpu_over_v),
+    .t_hold(pace_fpu_hold),
+    .t_wait(pace_fpu_wait),
     .busy_n(x87_busy_n),
     .pereq(x87_pereq),
     .error_n(x87_error_n),
@@ -3184,15 +3209,168 @@ wire throttle_active_cycle = (i_issue && !throttle_parked_r) ||
                              (uc_active && !stall &&
                               !throttle_parked_r);
 
+//=============================================================================
+// Intel486 instruction durations (P2i Lab): pace486 on the throttle's hook
+//=============================================================================
+
+// Half 486 clocks per cycle x 65536: 2 x 33.33 (or 66.67) MHz / CLOCK_RATE_MHZ, rounded.
+localparam [31:0] PACE_DIV       = {25'd0, CLOCK_RATE_MHZ} * 32'd3;
+localparam [31:0] PACE_RATE_DX33 = (32'd13107200 + PACE_DIV / 32'd2) / PACE_DIV;
+localparam [31:0] PACE_RATE_DX2  = (32'd26214400 + PACE_DIV / 32'd2) / PACE_DIV;
+
+// Simulation: +pace_rate=N sets any rate, +pace_observe counts without holding the CPU.
+logic [16:0] pace_rate_sim = 17'd0;
+logic        pace_observe  = 1'b0;
+// synthesis translate_off
+initial begin
+    int unsigned pace_rate_arg;
+    if ($value$plusargs("pace_rate=%d", pace_rate_arg)) pace_rate_sim = pace_rate_arg[16:0];
+    pace_observe = $test$plusargs("pace_observe");
+end
+// synthesis translate_on
+
+assign      pace_rate = (pace_rate_sim != 17'd0) ? pace_rate_sim :
+                        (pace_sel == 2'd1)       ? PACE_RATE_DX33[16:0] :
+                        (pace_sel == 2'd2)       ? PACE_RATE_DX2[16:0]  : 17'd0;
+
+wire        pace_on;
+wire        pace_hold;
+wire        pace_release_ready;
+wire        pace_str_rep;
+wire        pace_rep_hold;
+
+// The delivery of an interrupt or exception ends (event_control's fault_delivery_done).
+wire        pace_int_done = uc_exec && ((uc_aluop == ALUJMP_USTEP_FAULT_DONE) ||
+                                        (uc_dest == DEST_USTEP_FAULT_DONE));
+wire        pace_boundary = boundary_point && seq_boundary_redirect.valid;
+wire        pace_boundary_ext = pace_boundary &&
+                                ((seq_boundary_redirect.target == UADDR_HARDWARE_IRQ) ||
+                                 (seq_boundary_redirect.target == UADDR_NMI));
+
+wire        pace_is_loop = !i.has_0f && (i.opcode[7:2] == 6'b111000) && (i.opcode[1:0] != 2'b11);
+reg         pace_fault_d;           // any_fault in the previous cycle: its first cycle starts a delivery
+always_ff @(posedge clk) pace_fault_d <= reset_n && any_fault;
+
+pace486 pace (
+    .clk(clk),
+    .reset_n(reset_n),
+    .rate(pace_rate),
+    .issue(i_issue),
+    .opcode(i_bus.opcode),
+    .modrm(i_bus.modrm),
+    .sib(i_bus.sib),
+    .has_0f(i_bus.has_0f),
+    .addr32(i_bus.addr32),
+    .data32(i_bus.data32),
+    .has_rep(i_bus.has_rep),
+    .prefix_count(i_bus.prefix_count),
+    .immediate(i_bus.immediate),
+    .literal2(i_bus.displacement[7:0]),
+    .pe(pe),
+    .vm(vm),
+    .cpl(cpl),
+    .iopl(EFLAGS[13:12]),
+    .cond_true(branch_condition_true),
+    // A jump taken redirects the fetch (a mode change or a debug re-decode is not a jump).
+    // LOOP, LOOPE and LOOPNE also flush when they fall through, in another word of their
+    // routine: taken is the flush of the word that decrements the count.
+    .ev_taken(q_flush && !pe_mode_toggle_now && !dbg_mode_flush &&
+              (!pace_is_loop || (uc_aluop == ALUJMP_DECNTR))),
+    // CMPXCHG: the JNcond word after the compare (r,r and m,r routines).
+    .ev_cmpx(uc_exec && ((uc_addr == UADDR_CMPXCHG_R + 12'd1) ||
+                         (uc_addr == UADDR_CMPXCHG_M + 12'd3))),
+    // MUL / IMUL: the multiplier goes to MDTMP (r/m, or the immediate of the 3-operand form).
+    .ev_mul(uc_exec && (uc_dest == DEST_MDTMP)),
+    .ev_mul_v(dest_value),
+    .mul_size(op_size_du),
+    .mul_signed(i.mul_signed),
+    // BSF / BSR: the source goes to TMPB.
+    .ev_tmpb(uc_exec && (uc_dest == DEST_TMPB)),
+    .ev_tmpb_v(dest_value),
+    // Shifts and rotates take their count with the first shift word.
+    .ev_shift(uc_exec && (uc_aluop == ALUJMP_SHIFT1)),
+    .ev_shift_cnt(alu_src[4:0]),
+    // REP string instructions decrement COUNTR once per element.
+    .ev_decntr(uc_exec && (uc_aluop == ALUJMP_DECNTR)),
+    .ev_boundary(pace_boundary),
+    .ev_boundary_ext(pace_boundary_ext),
+    .ev_fault(any_fault && !pace_fault_d),
+    .ev_pf(page_fault),
+    .ev_int_done(pace_int_done),
+    .fpu_stall(pace_fpu_hold),
+    .fpu_absorb(pace_fpu_wait),
+    .fpu_take_v(pace_fpu_take_v),
+    .fpu_take(pace_fpu_take),
+    .fpu_over_v(pace_fpu_over_v),
+    .fpu_over(pace_fpu_over),
+    .fpu_credit(pace_fpu_credit),
+    .fpu_extra(pace_fpu_extra),
+    .on(pace_on),
+    .hold(pace_hold),
+    .release_ready(pace_release_ready),
+    .str_rep(pace_str_rep),
+    .rep_hold(pace_rep_hold)
+);
+
+// A REP string instruction waits before each element while the pacer's debt is positive, as
+// a WIO word waits for an interrupt: the word that decrements COUNTR is held from its first
+// cycle in the ROM output register, before it executes or starts its bus cycle. A pending
+// interrupt ends the wait: the loop's own interrupt test then takes it.
+reg         uc_word_fresh;          // the ROM output register loaded on the last edge
+reg         pace_wait_r;
+wire        pace_iter_word = uc_active && (uc_aluop == ALUJMP_DECNTR) && pace_str_rep;
+assign      stall_pace = pace_on && !pace_observe && pace_iter_word && pace_rep_hold &&
+                         !interrupt_pending && !single_step &&
+                         (uc_word_fresh || pace_wait_r);
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        uc_word_fresh <= 1'b0;
+        pace_wait_r   <= 1'b0;
+    end else begin
+        uc_word_fresh <= microcode_rom_base_ce && !rom_q_hold;
+        pace_wait_r   <= stall_pace;
+    end
+end
+
+// synthesis translate_off
+// Pacer statistics: the 486 duration of each x87 instruction, as fpu_core ends it.
+`ifdef X87_FPU64
+generate
+if (ENABLE_X87) begin : pace_fpu_stats
+    logic fpu_busy_d;
+    always_ff @(posedge clk) begin
+        fpu_busy_d <= x87.gen_x87.control.core.busy;
+        if (reset_n && fpu_busy_d && !x87.gen_x87.control.core.busy &&
+            x87.gen_x87.control.core.t_on)
+            pace.st_fpu_add(int'(x87.gen_x87.control.core.t_dur));
+    end
+end
+endgenerate
+`endif
+// synthesis translate_on
+
+wire        thr_hold;
+wire        thr_release_ready;
+wire        thr_full;
+
 cpu_throttle #(.CLOCK_RATE_MHZ(CLOCK_RATE_MHZ)) throttle (
     .clk(clk),
     .reset_n(reset_n),
-    .speed_sel(cpu_speed_sel),
+    .speed_sel(pace_on ? 3'd0 : cpu_speed_sel),
     .active_cycle(throttle_active_cycle),
-    .hold(throttle_hold),
-    .release_cycle(throttle_release_ready),
-    .full_speed(throttle_full)
+    .hold(thr_hold),
+    .release_cycle(thr_release_ready),
+    .full_speed(thr_full)
 );
+
+// The x87 holds the next instruction for the part of its 486 duration that a 486 does not
+// run concurrently with integer instructions (fpu_core hold), through a register: the hook
+// takes no combinational path. The cycle it adds at the end comes back as pacer credit.
+reg         pace_fpu_hold_r;
+always_ff @(posedge clk) pace_fpu_hold_r <= reset_n && pace_fpu_hold;
+assign throttle_hold          = pace_on ? ((pace_hold || pace_fpu_hold_r) && !pace_observe) : thr_hold;
+assign throttle_release_ready = pace_on ? (pace_release_ready && !pace_observe) : thr_release_ready;
+assign throttle_full          = pace_on ? pace_observe : thr_full;
 
 // synthesis translate_off
 // Memory write watch: +watch_lo=<hex> +watch_hi=<hex> logs every external

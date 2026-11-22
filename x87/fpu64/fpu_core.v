@@ -148,7 +148,7 @@ module fpu_core (
     output            busy,
 
     // 486 durations
-    input      [15:0] t_rate,         // half 486 clocks per cycle x 65536 (65536 x 2 / K for K
+    input      [16:0] t_rate,         // half 486 clocks per cycle x 65536 (65536 x 2 / K for K
                                       // cycles per 486 clock); 0: no 486 durations
     input      [20:0] t_credit,       // time the CPU is behind the 486 schedule (the pacer's credit,
                                       // 1/65536 half clocks, at most 16 half clocks)
@@ -710,7 +710,7 @@ reg         t_on;                    // 486 durations for this instruction
 reg         es_hold;                 // es when the instruction started
 reg         aborted_r;
 reg  [20:0] t_idle;                  // 486 time since the FPU became idle (saturates at 16 half clocks)
-wire [21:0] t_idle_sum = { 1'b0, t_idle } + { 6'd0, t_rate };
+wire [21:0] t_idle_sum = { 1'b0, t_idle } + { 5'd0, t_rate };
 // A command starts the instruction's 486 duration earlier by the pacer's credit (the CPU
 // behind the 486 schedule: ao486 lost the time between two instructions) for the part of it
 // that fell while the FPU was idle (time the FPU waited, not the CPU), at most the duration:
@@ -718,8 +718,8 @@ wire [21:0] t_idle_sum = { 1'b0, t_idle } + { 6'd0, t_rate };
 // credit. Without the pacer (credit 0) or the 486 durations (t_rate 0): nothing.
 wire [20:0] c_dur21    = (c_dur[9:5] != 5'd0) ? 21'h1FFFFF : { c_dur[4:0], 16'd0 };
 wire [20:0] t_avail    = (t_credit < t_idle) ? t_credit : t_idle;
-wire [20:0] c_take     = (t_rate == 16'd0) ? 21'd0 : (t_avail < c_dur21) ? t_avail : c_dur21;
-wire [25:0] t_start    = { 5'd0, c_take } + { 10'd0, t_rate };
+wire [20:0] c_take     = (t_rate == 17'd0) ? 21'd0 : (t_avail < c_dur21) ? t_avail : c_dur21;
+wire [25:0] t_start    = { 5'd0, c_take } + { 9'd0, t_rate };
 // 486 time after this cycle, beyond the duration (the FPU idle next) and beyond its part
 // that holds the CPU (the CPU released this cycle), carried only when the duration ends in
 // this very cycle: the fraction of a cycle by which whole cycles overshoot it. Time that the
@@ -732,8 +732,10 @@ wire        t_rel_now  = (state != S_IDLE) && t_on && !t_rel && (m_off >= m_byte
 reg         t_rel;                   // the CPU released (hold fell) for this instruction
 reg         t_free_d, t_done_d;      // t_free, t_done in the previous cycle of the instruction
 reg  [3:0]  t_extra;                 // cmd_extra in half clocks
-wire [16:0] t_sum    = { 1'b0, t_acc } + { 1'b0, t_rate };
-wire [9:0]  t_half_n = (t_sum[16] && (t_half != 10'h3FF)) ? t_half + 10'd1 : t_half;   // after this cycle
+// a cycle is up to two half clocks (t_rate has 17 bits: a 66 MHz 486 core on an 85 MHz clock)
+wire [17:0] t_sum    = { 2'b00, t_acc } + { 1'b0, t_rate };
+wire [10:0] t_half_a = { 1'b0, t_half } + { 9'd0, t_sum[17:16] };
+wire [9:0]  t_half_n = t_half_a[10] ? 10'h3FF : t_half_a[9:0];                         // after this cycle
 wire        t_done   = !t_on || (t_half_n >= t_dur);
 wire        t_free   = ({ 1'b0, t_half_n } + { 3'd0, t_conc }) >= { 1'b0, t_dur };
 // a state that ends the instruction: wait for its 486 duration, else idle at once
@@ -854,7 +856,7 @@ always @(posedge clk) begin
             abort      <= 1'b0;
             st_skip_r  <= 1'b0;
             // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
-            t_on       <= (t_rate != 16'd0);
+            t_on       <= (t_rate != 17'd0);
             t_acc      <= t_start[15:0];
             t_half     <= t_start[25:16];
             t_take     <= c_take;

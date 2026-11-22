@@ -91,6 +91,7 @@ module tb_dhrystone;
         .snoop_valid(1'b0),
         .a20_enable(1'b1),
         .cpu_speed_sel(cpu_speed_sel),
+        .pace_sel(2'd0),
         .fast_off_req(1'b0),
         .cache_off_req(1'b0),
         .x87_off_req(1'b0),

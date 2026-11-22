@@ -30,8 +30,17 @@
 //   - BUSY# while fpu_core works (not while it waits for an operand or holds a result),
 //     PEREQ from the acceptance of a command to its end and two cycles after each transfer
 //     (the coprocessor-wait microcode leaves on PEREQ), ERROR# = fpu_core's ES.
-// Not done yet: a store stopped by an unmasked exception (fpu_core st_skip) still hands its
-// words to the CPU, which writes them; the 486 durations (t_rate) are off.
+//   - 486 durations (t_rate, from the pacer pace486): fpu_core lasts each instruction its
+//     Intel486 clock count; t_hold tells the CPU to wait (the part of the instruction that a
+//     486 does not overlap with integer instructions), t_wait that a command waits for the
+//     FPU busy with an older instruction.
+//   - a store stopped by an unmasked exception (fpu_core st_skip) writes nothing: a data
+//     store raises PEREQ only when its result is there (the 80386 store routine waits for
+//     PEREQ at 568, then skips the transfer if PEREQ is low again at 56A); a stopped store
+//     answers with a PEREQ of two cycles and hands nothing to the CPU. The direct m32 store
+//     of x87_unit reads the data port without PEREQ: it is taken only with every exception
+//     masked (queue_safe), which also falls while an instruction that loads the control word
+//     is in flight.
 //
 module x87_control (
     input  logic        clk,                    // Core/system clock.
@@ -39,6 +48,16 @@ module x87_control (
 
     input  logic        cpu_abort,              // The CPU abandons the instruction in execution
                                                 // (fault or interrupt taken).
+
+    input  logic [16:0] t_rate,                 // 486 durations: half 486 clocks per cycle x 65536
+    input  logic [20:0] t_credit,               // The pacer's credit.
+    input  logic [2:0]  t_extra,                // Prefix and index clocks of the instruction.
+    output logic [20:0] t_take,                 // Credit taken by the command (with t_take_v).
+    output logic        t_take_v,
+    output logic [20:0] t_over,                 // Overshoot of the release (with t_over_v).
+    output logic        t_over_v,
+    output logic        t_hold,                 // The CPU waits for the instruction.
+    output logic        t_wait,                 // A command waits for the FPU.
 
     input  logic        cmd_valid,              // CPU presents an x87 command.
     input  logic [10:0] cmd_fop,                // Encoded ESC opcode and ModR/M.
@@ -123,6 +142,8 @@ logic [31:0] f_st_data;
 logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
 logic        f_ld_cancel;
+logic        f_hold;
+logic        core_cmd_direct;
 
 fpu_core core (
     .clk(clk), .rst_n(!reset),
@@ -130,19 +151,22 @@ fpu_core core (
     // this module converts; the instruction and operand pointers live in the 80386
     .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
-    .cmd_extra(3'd0),
+    .cmd_extra(t_extra),
     .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
-    .t_rate(16'd0), .t_credit(21'd0), .t_take(), .t_take_v(), .t_over(), .t_over_v(),
-    .hold(), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
+    .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
+    .t_over(t_over), .t_over_v(t_over_v),
+    .hold(f_hold), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
 );
+assign t_hold = f_hold && (t_rate != 17'd0);
+assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready;
 
 // The command offered to the FPU: the queued direct command first.
 logic        direct_m32_pending;
 logic [10:0] direct_m32_fop_r;
 logic [31:0] direct_m32_data_r;
-wire         core_cmd_direct = direct_m32_pending;
+assign       core_cmd_direct = direct_m32_pending;
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 
 logic [3:0]  d_cls, d_sub;
@@ -198,6 +222,11 @@ logic [4:0]  tx_idx;                    // Entry index within an image.
 logic [2:0]  tx_off;                    // Bytes of the current entry already read.
 logic        drain;                     // Drop the word of FNSTCW / FNSTSW m16.
 
+logic        tx_seen;                   // The result of the data store has shown up.
+logic        skip_mask;                 // A stopped store: PEREQ low after its pulse.
+logic [1:0]  skip_pulse;
+logic        cw_busy;                   // FLDCW / FLDENV / FRSTOR in flight.
+
 logic        status_read_pending;       // The CPU has yet to read f8 for FNSTSW / FNSTCW.
 logic        command_complete_pulse;
 logic [1:0]  pereq_release_hold;
@@ -227,7 +256,11 @@ wire   core_take   = f_cmd_valid && f_cmd_ready;
 assign cmd_ready   = !core_cmd_direct && ((protocol_idle && f_cmd_ready) || replay);
 // Direct memory commands remain ordered ahead of later bridge commands. Only masked-exception
 // mode permits capture while a predecessor is still active.
-assign direct_m32_ready = !direct_m32_pending && !cmd_valid && queue_safe;
+// P2i Lab: also when the FPU is idle with no error pending, whatever the masks: a direct
+// operand read under an all-masked control word is never left waiting (the CPU stalls on it)
+// because an older instruction unmasked an exception meanwhile.
+assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
+                          (queue_safe || (protocol_idle && f_cmd_ready && error_n));
 
 //----------------------------------------------------------------------------- operands in
 
@@ -246,7 +279,12 @@ wire   word_in_fire  = word_in_valid && word_in_ready;
 
 //----------------------------------------------------------------------------- results out
 
-wire       tx_entry_valid = tx_active && f_st_valid;
+// A data store stopped by an unmasked exception: its units are dropped, one per cycle.
+wire       tx_data        = tx_active && !tx_img;
+wire       tx_skip        = tx_data && f_st_valid && f_st_skip;
+// ...and one whose result is not there yet: no PEREQ, the store routine waits.
+wire       store_wait     = tx_data && !tx_seen && !(f_st_valid && !f_st_skip);
+wire       tx_entry_valid = tx_active && f_st_valid && !tx_skip;
 wire [2:0] tx_entry_bytes = tx_img ? ((tx_idx < 5'd7) ? 3'd2 : 3'd4)
                                    : ((tx_left >= 7'd4) ? 3'd4 : 3'd2);
 // The seven entries of an environment: control, status and tag word in the low word, then
@@ -261,18 +299,20 @@ wire       tx_last = tx_img ? (tx_left == 7'd1) : (tx_left <= {4'd0, tx_entry_by
 assign read_req_ready = !read_resp_valid && (!read_req_data_port || tx_entry_valid);
 wire   read_fire      = read_req_valid && read_req_ready;
 wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
-assign f_st_ack       = (drain && f_st_valid) || tx_consume;
+assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip;
 
 //----------------------------------------------------------------------------- pins
 
 assign error_n    = !f_es;
-assign queue_safe = (&f_cw[5:0]) && error_n;
+assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers.
 assign busy_n     = !(f_busy && !f_ld_ready && !f_st_valid);
 // PEREQ releases the 80386 coprocessor-wait microcode as well as requesting operand transfers:
 // asserted throughout an accepted command, and two cycles after each transfer.
-assign pereq      = rx_active || tx_active || dfeed || drain || direct_m32_pending || f_busy ||
+assign pereq      = skip_mask  ? (skip_pulse != 2'b00) :
+                    store_wait ? 1'b0 :
+                    rx_active || tx_active || dfeed || drain || direct_m32_pending || f_busy ||
                     status_read_pending || command_complete_pulse ||
                     (pereq_release_hold != 2'b00);
 assign debug_state = 32'h0;
@@ -306,10 +346,29 @@ always_ff @(posedge clk) begin
         pereq_release_hold <= 2'b00;
         read_resp_valid <= 1'b0;
         read_resp_data <= 32'h0;
+        tx_seen <= 1'b0;
+        skip_mask <= 1'b0;
+        skip_pulse <= 2'b00;
+        cw_busy <= 1'b0;
     end else begin
         read_resp_valid <= 1'b0;
         command_complete_pulse <= 1'b0;
         pereq_release_hold <= {1'b0, pereq_release_hold[1]};
+        skip_pulse <= {1'b0, skip_pulse[1]};
+        if (f_cmd_ready)
+            cw_busy <= 1'b0;
+        if (tx_data && f_st_valid && !f_st_skip)
+            tx_seen <= 1'b1;
+        // A stopped store: the PEREQ pulse starts, its units are dropped.
+        if (tx_skip) begin
+            if (!skip_mask) begin
+                skip_mask <= 1'b1;
+                skip_pulse <= 2'b11;
+            end
+            tx_left <= tx_left - {4'd0, tx_entry_bytes};
+            if (tx_last)
+                tx_active <= 1'b0;
+        end
 
         if (direct_m32_valid && direct_m32_ready) begin
             direct_m32_pending <= 1'b1;
@@ -320,6 +379,10 @@ always_ff @(posedge clk) begin
         // A command goes to the FPU: what the CPU will transfer for it.
         if (core_take) begin
             last_fop <= f_cmd_fop;
+            tx_seen <= 1'b0;
+            skip_mask <= 1'b0;
+            skip_pulse <= 2'b00;
+            cw_busy <= d_ld_cw || d_ld_env || d_ld_state;
             command_complete_pulse <= 1'b1;
             pereq_release_hold <= 2'b11;
             status_read_pending <= d_status;
