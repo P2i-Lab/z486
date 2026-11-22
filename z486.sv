@@ -466,6 +466,8 @@ wire        uc_bus_or_dly;
 wire        uc_is_mem_busop;
 wire        uc_is_write;
 wire        uc_is_check_write;
+wire        uc_probe_byte;             // one-byte operand probe (bus 08 or 0C)
+wire        uc_check_read;             // ...for reading (0C)
 wire        uc_is_word_op;
 wire        uc_is_dword_op;
 wire        uc_jpereq_fwd;
@@ -1564,7 +1566,7 @@ wire        issue_eff_mask = (i_bus.stack_op && pe)
                            ? desc_cache[SEG_SS].D_B : i_bus.addr32;
 
 // Access width for the limit check (source width for MOVZX/MOVSX).
-wire [1:0] gp_access_adj = uc_is_word_op ? 2'd1 :
+wire [1:0] gp_access_adj = uc_probe_byte ? 2'd0 : uc_is_word_op ? 2'd1 :
                            (srcreg_size == 2'd0) ? 2'd0 : (srcreg_size == 2'd2) ? 2'd3 : 2'd1;
 
 wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
@@ -1752,7 +1754,7 @@ end
 
 // Access width: |IND_DELTA| for RD W/WR W, else the source width.
 wire ind_delta_dword = (IND_DELTA == 32'd4) || (IND_DELTA == -32'd4);
-wire [1:0] mem_eff_size = uc_is_word_op
+wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           ? ((ind_delta_dword && !uc_force_word) ? 2'd2 : 2'd1) :
                           uc_is_dword_op ? 2'd2 : srcreg_size;
 
@@ -1877,7 +1879,7 @@ wire        paging_live_valid  = paging_owned_submit ? 1'b1 : ind_linear_valid;
 wire        paging_mem_rd_ind = !x87_direct_mem_req && !paging_owned_submit &&
                                 (uc_buscode == BUSOP_RD_IND);
 wire        paging_is_write_access = !x87_direct_mem_req && !paging_owned_submit &&
-                                      (uc_is_write || uc_is_check_write);
+                                      (uc_is_write || (uc_is_check_write && !uc_check_read));
 
 // Breakpoint comparison (486 PRM 11.2). DRn with LENn covers 1, 2 or 4
 // aligned bytes (LEN 10, undefined, as 4); R/Wn 00 is instruction execution,
@@ -2435,6 +2437,10 @@ assign uc_bus_or_dly     = uc[38];
 assign uc_is_mem_busop   = uc_mem_ctrl[0];
 assign uc_is_write       = uc_mem_ctrl[1];
 assign uc_is_check_write = uc_mem_ctrl[2];
+// The one-byte operand probes of the 387 routines (BUSOP_CWB 08, BUSOP_CRB 0C) share the
+// check-only control of CW (0A); the bus code tells them apart.
+assign uc_probe_byte     = uc_is_check_write && !uc_buscode[1];
+assign uc_check_read     = uc_is_check_write && uc_buscode[2];
 assign uc_is_word_op     = uc_mem_ctrl[3];
 assign uc_is_dword_op    = uc_mem_ctrl[4];
 assign uc_jpereq_fwd     = uc_mem_ctrl[5];
@@ -2506,7 +2512,7 @@ assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req ||
                          rd_fast_valid_r ||
                          (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D));
 assign gp_fault_wr_op = rd_fast_valid_r || uc_is_write ||
-                        uc_is_check_write;
+                        (uc_is_check_write && !uc_check_read);
 
 // The sequencer consumes the execution, fault, and instruction-boundary
 // commands above and owns the microcode ROM pipeline and address arbitration.

@@ -1028,6 +1028,12 @@ localparam BUSOP_WR_OPR = 6'h1A;      // wr - Write-back using OPR_R (string ops
 
 // Check write (probe)
 localparam BUSOP_CW = 6'h0A;          // CW - Check write permission without actual write (ENTER)
+// P2i Lab: the operand probes of the 387 routines (400/402, 562/564: stores; 474/476,
+// 4FC/4FE: loads). Before it posts the command, the 386 checks the last and the first
+// byte of the memory operand, so a fault leaves the 387 untouched and the instruction
+// restarts.
+localparam BUSOP_CWB = 6'h08;         // check write, one byte at IND, no bus cycle
+localparam BUSOP_CRB = 6'h0C;         // check read, one byte at IND, no bus cycle
 
 // IND register operations
 localparam BUSOP_IND_PLUS = 6'h1F;    // IN+= - IND = IND + alu_src

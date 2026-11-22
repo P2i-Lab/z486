@@ -196,7 +196,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                 (buscode == BUSOP_RD_IND) || (buscode == BUSOP_WR) ||
                 (buscode == BUSOP_WR_OPR) || (buscode == BUSOP_WR_OPR_WORD) ||
                 (buscode == BUSOP_WR_WORD) ||
-                (buscode == BUSOP_WR_D) || (buscode == BUSOP_CW);
+                (buscode == BUSOP_WR_D) || (buscode == BUSOP_CW) ||
+                (buscode == BUSOP_CWB) || (buscode == BUSOP_CRB);
     // bit37: ALU group op (arithmetic flags path)
     ucode_predecode[0] = (aluop == ALUJMP_ALU) || (aluop == ALUJMP_INCDEC) ||
                          (aluop == ALUJMP_CMPTST) || (aluop == ALUJMP_ADC) ||
@@ -211,7 +212,9 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                          (buscode == BUSOP_WR_OPR_WORD) ||
                          (buscode == BUSOP_WR_WORD) || (buscode == BUSOP_WR_D);
     // bit41: check write (CW)
-    ucode_predecode[4] = (buscode == BUSOP_CW);
+    //        and the one-byte operand probes: check only, no bus cycle
+    ucode_predecode[4] = (buscode == BUSOP_CW) || (buscode == BUSOP_CWB) ||
+                         (buscode == BUSOP_CRB);
     // bit42: word-sized access
     ucode_predecode[5] = (buscode == BUSOP_RD_OPR_WORD) ||
                          (buscode == BUSOP_RD_WORD) ||
