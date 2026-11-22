@@ -489,6 +489,9 @@ seq_condition_t seq_conditions;
 // Instruction lifecycle: D2 start -> issue into EX -> first EX -> RNI -> delay slot.
 wire       i_issue;                 // D2 transfers one instruction into EX
 reg        i_first;                 // First ucode execution cycle after issue
+reg        i_code_limit_r;          // The issued instruction ends beyond the CS limit
+wire       issue_code_limit;        // ...as seen in D2, at its issue
+wire [31:0] issue_start;            // Offset of the first byte of the instruction in D2
 wire       i_rni_raw;               // Raw RNI decode from the resident ROM word
 wire       i_rni = i_rni_raw && !rmw_fallback_delay_r;
 wire       i_rni_delay;             // RNI delay slot - RNI has been executed. this is last instruction cycle
@@ -1250,6 +1253,7 @@ always_ff @(posedge clk) begin
 
         if (i_issue) begin
             i_first <= 1'b1;
+            i_code_limit_r <= issue_code_limit;
             stack_init_pending <= i_bus.stack_op;
         end
 
@@ -1782,8 +1786,19 @@ wire invlpg_ack;
 assign stall_invlpg = invlpg_active && !invlpg_priv_fault && !invlpg_ack;
 // RD_FAST uses the authoritative segment checker only as a qualifier. A
 // rejection re-enters the original routine, which owns precise fault delivery.
+// P2i Lab: the code-segment limit on the sequential flow. The branch routines check their
+// target; an instruction reached by falling through must also lie within the limit, or it
+// raises #GP(0) with nothing executed (in real mode: an instruction that crosses offset
+// FFFFh, or that follows one ending there: the sequential EIP is not truncated to 16 bits).
+// The instruction in D2 starts at EIP, or at the target when its issue lands on a control
+// transfer's final word.
+wire [31:0] cs_limit_eff = desc_cache[SEG_CS].G ? {desc_cache[SEG_CS].limit, 12'hFFF}
+                                                : {12'h000, desc_cache[SEG_CS].limit};
+wire [32:0] issue_last_byte = {1'b0, issue_start} + {28'd0, i_bus.length} - 33'd1;
+assign      issue_code_limit = issue_last_byte > {1'b0, cs_limit_eff};
+wire        code_limit_fault = uc_active && i_first && i_code_limit_r;
 assign gp_fault_trigger = (seg_gp_fault && !rd_fast_valid_r) ||
-                          invlpg_priv_fault;
+                          invlpg_priv_fault || code_limit_fault;
 
 // Deferred GPR commits cancel on any_fault_issue only: a divide overflow fires
 // deep inside DIV's microcode, never while a load or hardwired recipe commits.
@@ -2641,6 +2656,10 @@ always @(posedge clk)
                uc_addr, uc_source, eip_source_value, alu_result);
 // synthesis translate_on
 
+assign issue_start = (uc_exec && recipe_rni && (uc_dest == DEST_eIP))
+                   ? (is_dword ? eip_source_value : {16'h0, eip_source_value[15:0]})
+                   : EIP;
+
 // EIP (Instruction Pointer)
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -2650,19 +2669,10 @@ always_ff @(posedge clk) begin
     end else if (ret_redirect) begin
         EIP <= vipt_load_wb_target_r;
     end else if (i_issue && !halted /*&& (~uc_active || i_rni_delay)*/) begin
-        // An issue can land on a control transfer's final word.
-        if (uc_exec && recipe_rni && (uc_dest == DEST_eIP)) begin
-            automatic logic [31:0] tgt = is_dword
-                                       ? eip_source_value
-                                       : {16'h0, eip_source_value[15:0]};
-            if (D)
-                EIP <= tgt + {27'b0, i_bus.length};
-            else
-                EIP <= {16'h0, tgt[15:0] + {11'b0, i_bus.length}};
-        end else if (D)
-            EIP <= EIP + {27'b0, i_bus.length};
-        else
-            EIP <= {16'h0, EIP[15:0] + {11'b0, i_bus.length}};
+        // An issue can land on a control transfer's final word (issue_start is the target).
+        // P2i Lab: the sequential EIP keeps its carry out of bit 15 in a 16-bit code segment;
+        // the instruction that starts beyond the limit raises #GP at its issue.
+        EIP <= issue_start + {27'b0, i_bus.length};
     end else if (uc_exec && (uc_dest == DEST_EIP || uc_dest == DEST_eIP ||
                             uc_dest == DEST_IP || uc_dest == DEST_USTEP_RPTI_EIP)) begin
         // Microcode destination write to EIP.

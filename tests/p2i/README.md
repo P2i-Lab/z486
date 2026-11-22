@@ -10,3 +10,8 @@
 
 Both run from `tests/` on the x87 build of the protected-mode bench
 (`make obj_dir_x87/Vtb_protected_mode`, with `X87_IMPL=fpu64` for the fpu64 x87).
+
+- `p2i_code_limit.asm`, `.json`: the code-segment limit on the sequential flow, in real mode
+  (an instruction that crosses offset FFFFh, and one that follows an instruction ending
+  there). Copy both files into `programs/` and run
+  `./test_protected_mode.py p2i_code_limit` on the plain bench.
