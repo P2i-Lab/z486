@@ -1,0 +1,1795 @@
+// fpu_core: control unit of the x87 FPU (P2i Lab, option C).
+//
+// Register stack, control, status and tag words, instruction and operand pointers,
+// and the sequencing of the x87 instructions on fpu_arith. The CPU (the CMD_fpu loop
+// of ao486) sends each x87 instruction with cmd_valid, then the memory operand in
+// units of 2 or 4 bytes (4 with a 32-bit operand size while 4 or more bytes remain,
+// else 2): load units on ld_*, store units on st_*. The CPU sends a waiting
+// instruction only when no unmasked exception is pending (es = 0; else #MF or FERR#),
+// and transfers the whole operand once it has started (it probes the operand first).
+//
+// Behaviour follows the Intel 486 manual and, where the manual says reserved or
+// undefined, a real x87 (Intel Core i5-13400F: programs x87probe*.c, and x87seq.c with
+// tb_fpu_core.cpp, which compares every implemented instruction step by step):
+//   - the 486 keeps only empty / non-empty per register; FSTENV and FSAVE compute
+//     the tags from the contents (zero 01; denormal, pseudo-denormal, unnormal,
+//     NaN, infinity 10; normal 00);
+//   - CW reads back as (value & 1F3Fh) | 0040h; FINIT: CW 037Fh, SW 0, TW FFFFh,
+//     pointers 0 (the 486, unlike the 387, clears them);
+//   - C0, C2, C3 keep their values unless the instruction defines them (arithmetic
+//     and FCLEX keep them); FFREE, FFREEP clear C1 (a real x87; the manual: undefined);
+//   - stack overflow (push onto a full register): IE, SF, C1 = 1; masked, the
+//     indefinite FFFF C000000000000000 is pushed; unmasked, nothing changes;
+//   - stack underflow (empty source): IE, SF, C1 = 0; masked, the destination gets
+//     the indefinite (a store stores the indefinite of its format) and the pops are
+//     done; unmasked, nothing is written or popped. FLD ST(i) checks its source
+//     before the push (an empty ST(i) with a full ST(7): underflow, C1 = 0);
+//   - IE, ZE or DE unmasked: the instruction stops before its result (nothing
+//     written or popped), that flag alone, C1 = 0; OE / UE unmasked: fpu_arith
+//     returns the exponent-wrapped result for a register, a store stores nothing and
+//     does not pop;
+//   - compares (FCOM, FUCOM, FTST, FICOM and their pops): C3 C2 C0 are set even when
+//     the exception is unmasked: unordered (111) for a stack fault, a NaN or an
+//     invalid operand (486 manual 26-83, 26-144, and a real x87), C1 = 0; IE or DE
+//     unmasked: no pop;
+//   - a memory operand of an arithmetic instruction is converted without quieting
+//     a signaling NaN (the x87 NaN rules then apply to it); a denormal m32 / m64
+//     operand gives DE by the rules of fpu_arith (none with a NaN, an invalid
+//     operand or a division by zero, as a real x87);
+//   - FLD m32 / m64 of a denormal with DE unmasked: nothing is pushed (DE is a
+//     "before" exception, 486 manual 16.2.4 and 19); an x87 of today pushes the value;
+//   - D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check, an
+//     empty ST(0) is only popped (a real x87); the other aliases behave as named;
+//   - FLD ST(i), FST ST(i), FXCH, FCHS, FABS copy NaNs as they are (no IE);
+//   - FXAM of an empty register: C3 C2 C0 = 1 0 1, C1 = sign of the old contents;
+//   - constants rounded with RC, without PE or C1;
+//   - FNSTENV stores the CW, then masks all exceptions; FRSTOR and FLDENV recompute
+//     ES and B from the flags and the masks; the reserved halves of the 32-bit
+//     formats are stored as FFFFh; pointer fields that a format does not hold load
+//     as 0;
+//   - FPREM, FPREM1: a partial remainder (exponent difference D >= 64) takes
+//     N = 32 + (D mod 32) quotient bits (the manual: between 32 and 63) and sets C2 = 1,
+//     C0 = C1 = C3 = 0; complete: C2 = 0, C0 C3 C1 = Q2 Q1 Q0; a NaN, an invalid
+//     operand or a stack fault: C1 = C2 = 0, C0 and C3 kept (a real x87);
+//   - FSCALE: the factor is chopped; a factor 0 still normalizes a pseudo-denormal and,
+//     UE unmasked, wraps a denormal; an unmasked overflow or underflow that the 24576
+//     wrap cannot bring into range gives infinity (OE, PE, C1 = 1) or zero (UE, PE),
+//     whatever RC (a real x87);
+//   - FBLD takes the invalid digits A-F as 10-15 (sum of digit x 10^k, as a real x87);
+//     FBSTP rounds with RC (as FISTP m64), then stores 18 digits or, for 10^18 and
+//     more, the indefinite with IE;
+//   - the transcendental instructions (FSIN, FCOS, FSINCOS, FPTAN, FPATAN, F2XM1, FYL2X,
+//     FYL2XP1) run a microcode (fpu_micro.py: fpu_ucode.vh, fpu_const.vh) of fpu_arith
+//     operations: reduction by the 486's 66-bit pi/2 (TRED), tables and short polynomials,
+//     a relative error below 2^-62 as the 486 manual guarantees (about 2.6 ulp at most;
+//     within 3 ulp of a real x87, which rounds them almost exactly); the final rounding
+//     follows RC, PC never applies. As a real x87: |x| >= 2^63 sets C2 and changes
+//     nothing; F2XM1 outside [-1, 1] and FYL2XP1 for x <= -1 return the operand with PE;
+//     FYL2XP1 computes beyond its documented range; PE is set for every computed result
+//     (also 2^1 - 1, log2 of a power of 2), except y log2(1) and 0 x log2(1 + x); UE for a
+//     tiny result.
+//
+// Durations (486 manual, table 10.3 "Floating Point Clock Count Summary", cache hit): each
+// instruction lasts its 486 clock count, counted in half 486 clocks from the command at the
+// rate t_rate (65536 x 2 / K for K CPU cycles per 486 clock; ao486 runs integer code at about
+// 3 cycles per 486 clock: sim/p2i_verilator/kbench.py). The FPU computes at its own speed,
+// then waits for the end of the 486 duration (an instruction it cannot finish in time just
+// takes longer). The CPU may go on before the end: hold falls once the memory operand is
+// transferred and only the "Concurrent Execution" part of the instruction remains (the 486
+// overlaps it with integer instructions; the next FPU instruction waits for cmd_ready). ES
+// (FERR#) shows a new unmasked exception at the end of the instruction. The counts:
+//   - the "Avg" column where the table gives a range without a rule, to half a clock;
+//   - FST / FSTP m32 of a zero: 27, m64: 26 (notes 1, 2);
+//   - FDIV, FDIVR, FIDIV, FIDIVR: 36 clocks less with PC = 24 bits, 11 with PC = 53 (note 3),
+//     taken from the concurrent part;
+//   - FNINIT, FNCLEX, FNSTENV, FNSAVE: 17 more, FNSTSW, FNSTCW: 16 more, when an unmasked
+//     exception is pending (notes 4, 5);
+//   - FLDENV, FNSTENV, FRSTOR, FNSAVE: the protected-mode or the real / V86 count (cmd_pm);
+//   - FSIN, FCOS, FSINCOS, FPTAN with |x| > pi/4: n clocks more (note 7), n = the number of
+//     quotient bits of |x| / (pi/4) (at most 64 below 2^63). The note's "n = operand / (pi/4)"
+//     cannot be read as a count of pi/4 steps (FSIN of 10^18 would last years); the 486
+//     reduces by remainder steps of about one quotient bit per clock (FPREM: 70 to 138
+//     clocks for up to 64 bits; the 387 manual: "up to 76 additional clocks");
+//   - FPREM: 70 + 17q/16 clocks, FPREM1: 72 + 95q/64, for the q quotient bits of the step
+//     (q = D + 1 for an exponent difference D < 64, 32 + D mod 32 for a partial remainder,
+//     0 for D < 0 or special operands): the table's range (70-138, 72-167) spread linearly
+//     over q;
+//   - the undocumented aliases as the instruction they alias, FNENI / FNDISI / FNSETPM and
+//     the reserved encodings as FNOP; the "Penalty if Cache Miss" column belongs to the CPU's
+//     memory timing.
+// With the integer pacer (execute_pace, P2i Lab): the instruction's prefix bytes and the index
+// register of its address (assumption 5) add their clocks to its duration (cmd_extra), and the
+// duration starts earlier than the command by the part of the pacer's credit (the time ao486
+// lost behind the 486 schedule, t_credit) that fell while the FPU was idle (t_idle), so that
+// back-to-back instructions follow each other as on a 486 although the pipeline needs a few
+// cycles between them; the pacer takes the same amount off its credit (t_take). The fraction of
+// a cycle by which the release of the CPU and the end of the duration overshoot (cycles are
+// whole) goes back to the pacer (t_over) and to t_idle; time that the FPU or the operand
+// transfer takes beyond the duration is never given back. An instruction is thus never shorter
+// than its 486 count from the end of the previous one.
+// The transcendental instructions are abandoned for an interrupt (note 6: "The INT pin is
+// polled several times while this instruction is executing"; 486 manual 25.1: "can be
+// aborted at certain checkpoints during execution if an INTR is pending"): with abort_req,
+// at the next micro-instruction, with nothing changed but the instruction pointers (the CPU
+// runs the instruction again after the interrupt). Their results are written about a clock
+// before the end of the 486 duration, so that they can be abandoned until then.
+
+module fpu_core (
+    input             clk,
+    input             rst_n,
+
+    // instruction
+    input             cmd_valid,      // one cycle, when cmd_ready
+    output            cmd_ready,      // idle
+    input      [10:0] cmd_fop,        // { ESC opcode bits 2:0, ModR/M }
+    input             cmd_o32,        // 32-bit operand size (memory units, FSTENV/FSAVE format)
+    input             cmd_pm,         // protected mode: protected FSTENV/FSAVE format (else real/V86)
+    input      [15:0] cmd_cs,         // instruction pointer (FIP): selector, offset of the
+    input      [31:0] cmd_ip,         //   instruction's first byte (prefixes included)
+    input      [15:0] cmd_ds,         // operand pointer (FDP): selector, offset
+    input      [31:0] cmd_dp,
+    input      [2:0]  cmd_extra,      // 486 clocks before the instruction: its prefix bytes and the
+                                     // index register of its address (assumption 5), from the pacer
+
+    // memory operand
+    input             ld_valid,       // a load unit (the low 2 or 4 bytes of ld_data)
+    input      [31:0] ld_data,
+    output            ld_ready,       // the FPU takes load units
+    output            st_valid,       // a store unit is ready on st_data
+    output     [31:0] st_data,
+    output            st_skip,        // with st_valid: do not write this unit (stopped store)
+    input             st_ack,         // the CPU took the store unit
+
+    // status
+    output     [15:0] sw,             // status word
+    output     [15:0] cw_out,         // control word (what FNSTCW stores)
+    output            es,             // unmasked exception pending (FERR#, #MF); while busy, its
+                                      // value when the instruction started
+    output            busy,
+
+    // 486 durations
+    input      [15:0] t_rate,         // half 486 clocks per cycle x 65536 (65536 x 2 / K for K
+                                      // cycles per 486 clock); 0: no 486 durations
+    input      [20:0] t_credit,       // time the CPU is behind the 486 schedule (the pacer's credit,
+                                      // 1/65536 half clocks, at most 16 half clocks)
+    output reg [20:0] t_take,         // the part of it the instruction took (with t_take_v, the
+    output reg        t_take_v,       // cycle after its command)
+    output reg [20:0] t_over,         // the time by which the CPU's release overshot the 486
+    output reg        t_over_v,       // duration (cycles are whole), for the pacer's credit
+    output            hold,           // the CPU waits for this instruction (low: idle, or only the
+                                      // concurrent part is left)
+    input             xfer_cancel,    // abandon the memory operand in transfer (the CPU took a fault
+                                      // or an interrupt): a load whose units are expected, or a store
+                                      // whose units are not all taken, ends with no result and no pop
+    input             abort_req,      // abandon a transcendental instruction (interrupt)
+    output            aborted         // the last instruction was abandoned (until the next command)
+);
+
+// fpu_decode classes and memory formats
+localparam [3:0] CLS_NOP = 4'd0, CLS_ARITH = 4'd1, CLS_CMP = 4'd2, CLS_LOAD = 4'd3, CLS_CONST = 4'd4,
+                 CLS_STORE = 4'd5, CLS_XCH = 4'd6, CLS_FREE = 4'd7, CLS_UNARY = 4'd8,
+                 CLS_BINARY = 4'd9, CLS_STACK = 4'd10, CLS_CTRL = 4'd11;
+localparam [2:0] MF_NONE = 3'd0, MF_F32 = 3'd1, MF_F64 = 3'd2, MF_F80 = 3'd3, MF_I16 = 3'd4,
+                 MF_I32 = 3'd5, MF_I64 = 3'd6, MF_BCD = 3'd7;
+// fpu_arith operations
+localparam [4:0] A_ADD = 5'd0, A_SUB = 5'd1, A_MUL = 5'd2, A_DIV = 5'd3, A_SQRT = 5'd4, A_RNDINT = 5'd5,
+                 A_TOI16 = 5'd6, A_TOI32 = 5'd7, A_TOI64 = 5'd8, A_FROMI = 5'd9, A_FROMF32 = 5'd10,
+                 A_FROMF64 = 5'd11, A_TOF32 = 5'd12, A_TOF64 = 5'd13, A_CMP = 5'd14, A_UCMP = 5'd15,
+                 A_SCALE = 5'd16, A_PREM = 5'd17, A_PREM1 = 5'd18, A_XTRACT = 5'd19;
+
+localparam [79:0] INDEF = { 16'hFFFF, 64'hC000000000000000 };   // QNaN floating-point indefinite
+
+localparam [4:0] S_IDLE   = 5'd0;
+localparam [4:0] S_DEC    = 5'd1;   // dispatch
+localparam [4:0] S_LDIN   = 5'd2;   // receive the memory operand (up to 10 bytes)
+localparam [4:0] S_CVT    = 5'd3;   // convert it (fpu_arith)
+localparam [4:0] S_CVTW   = 5'd4;
+localparam [4:0] S_RD0    = 5'd5;   // read ST(0)
+localparam [4:0] S_RD0W   = 5'd6;   // ST(0) ready; read ST(i)
+localparam [4:0] S_RDIW   = 5'd7;   // ST(i) ready
+localparam [4:0] S_EXEC   = 5'd8;   // run the instruction
+localparam [4:0] S_OPW    = 5'd9;   // wait for fpu_arith
+localparam [4:0] S_WB     = 5'd10;  // results, flags, pops
+localparam [4:0] S_STOUT  = 5'd11;  // send the store units
+localparam [4:0] S_XCH2   = 5'd12;  // FXCH: second register write
+localparam [4:0] S_TAGS   = 5'd13;  // FSTENV / FSAVE: read the registers for the tag word
+localparam [4:0] S_EOUT   = 5'd14;  // FSTENV / FSAVE: produce the image, a byte per cycle
+localparam [4:0] S_EIN    = 5'd15;  // FLDENV / FRSTOR: consume the image, a byte per cycle
+localparam [4:0] S_FIN    = 5'd16;  // end of the instruction
+localparam [4:0] S_BCDLD  = 5'd17;  // FBLD: the digits into a binary integer (x 10 + digit)
+localparam [4:0] S_BCDST  = 5'd18;  // FBSTP: magnitude, range, binary to 18 digits
+localparam [4:0] S_XT2    = 5'd19;  // FXTRACT: the exponent part (FILD of the exponent)
+localparam [4:0] S_XT3    = 5'd20;  // FXTRACT: push the significand part
+// microcode of the transcendental instructions (fpu_micro.py: fpu_ucode.vh, fpu_const.vh)
+localparam [4:0] S_MCF    = 5'd21;  // fetch the micro-instruction at upc
+localparam [4:0] S_MCD    = 5'd22;  // decode; control micro-instructions run here; read A
+localparam [4:0] S_MCA    = 5'd23;  // A ready; read B
+localparam [4:0] S_MCB    = 5'd24;  // B ready
+localparam [4:0] S_MCX    = 5'd25;  // run: start fpu_arith, move, test
+localparam [4:0] S_MCW    = 5'd26;  // fpu_arith done: write the temporary
+localparam [4:0] S_MCE    = 5'd27;  // END: read T7
+localparam [4:0] S_MCE2   = 5'd28;  // T7 ready: write it; read T6
+localparam [4:0] S_MCE3   = 5'd29;  // T6 ready: push it
+localparam [4:0] S_FCVT   = 5'd30;  // m32 / m64 / m80 operand without fpu_arith; ST(0) ready
+
+//------------------------------------------------------------------------------ architectural state
+
+// 0-7: the registers, 8-15: microcode temporaries, 16-255: microcode constants (read only)
+reg [79:0] regs [0:255];
+`include "fpu_const.vh"                  // the constants (initial block)
+reg [7:0]  empty;                    // 1 = empty
+reg [2:0]  top;
+reg [15:0] cw;
+reg [5:0]  flags;                    // PE UE OE ZE DE IE (bits 5..0)
+reg        sf;
+reg [3:0]  cc;                       // C3 C2 C1 C0
+reg [15:0] fcs, fds;
+reg [31:0] fip, fdp;
+reg [10:0] fop;
+
+wire es_live = |(flags & ~cw[5:0]);
+assign sw = { es_live, cc[3], top, cc[2], cc[1], cc[0], es_live, sf, flags };
+assign cw_out = cw;
+
+wire im = cw[0], dm = cw[1], zm = cw[2], om = cw[3], um = cw[4];
+wire [1:0] pcf = cw[9:8], rcf = cw[11:10];
+
+//------------------------------------------------------------------------------ instruction registers
+
+// the command is decoded when it arrives; the instruction then runs on registered fields
+wire [3:0] c_cls, c_sub;
+wire [2:0] c_mfmt;
+wire       c_dest_sti, c_rev, c_nowait, c_ctrl;
+wire [1:0] c_pops;
+fpu_decode u_dec (
+    .fop(cmd_fop), .cls(c_cls), .sub(c_sub), .mfmt(c_mfmt), .dest_sti(c_dest_sti), .rev(c_rev),
+    .pops(c_pops), .nowait(c_nowait), .ctrl(c_ctrl)
+);
+wire       c_mem = (cmd_fop[7:6] != 2'b11);
+
+// memory operand size in bytes
+reg [6:0] c_bytes;
+always @(*) begin
+    case (c_mfmt)
+    MF_F32, MF_I32: c_bytes = 7'd4;
+    MF_F64, MF_I64: c_bytes = 7'd8;
+    MF_F80, MF_BCD: c_bytes = 7'd10;
+    MF_I16:         c_bytes = 7'd2;
+    default:        c_bytes = 7'd0;
+    endcase
+    if (c_cls == CLS_CTRL)
+        case (c_sub)
+        4'd2, 4'd3, 4'd4: c_bytes = 7'd2;                        // FLDCW, FNSTCW, FNSTSW m16
+        4'd6, 4'd7:       c_bytes = cmd_o32 ? 7'd28 : 7'd14;     // FLDENV, FNSTENV
+        4'd8, 4'd9:       c_bytes = cmd_o32 ? 7'd108 : 7'd94;    // FRSTOR, FNSAVE
+        default:          c_bytes = 7'd0;
+        endcase
+end
+
+reg [4:0]  state;
+reg [10:0] i_fop;
+reg        i_o32, i_pm;
+reg [3:0]  d_cls, d_sub;
+reg [2:0]  d_mfmt;
+reg        d_dest_sti, d_rev;
+reg [1:0]  d_pops;
+reg [6:0]  m_bytes;
+wire       i_mem = (i_fop[7:6] != 2'b11);
+wire [2:0] i_sti = i_fop[2:0];
+wire [2:0] p_sti = top + i_sti;      // physical register of ST(i)
+wire [2:0] p_st1 = top + 3'd1;
+wire [2:0] p_m1  = top - 3'd1;       // ST(7): the register a push writes
+// D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check; an empty
+// ST(0) is only popped (a real x87)
+wire       i_fstp1 = (i_fop[10:3] == 8'b001_11_011);
+wire       i_ftst  = (d_cls == CLS_CMP) && (d_sub == 4'd2);
+
+reg [6:0] m_off;                     // bytes transferred so far
+wire [6:0] m_left = m_bytes - m_off;
+wire       unit4 = i_o32 && (m_left >= 7'd4);
+wire [2:0] unit_bytes = unit4 ? 3'd4 : 3'd2;
+
+//------------------------------------------------------------------------------ working registers
+
+// obuf: the memory operand. A load shifts the units in from the top (the operand ends
+// top-aligned: an operand of n bytes in obuf[79:80-8n]); a store loads the value at
+// the bottom and shifts the units out from the bottom.
+reg [79:0] obuf;
+reg [79:0] st0;                      // ST(0)
+reg [79:0] opb;                      // second operand: ST(i), the converted memory operand,
+                                     // 0 for FTST; the register sent or received by FSAVE / FRSTOR
+reg        e0, ei;                   // ST(0), ST(i) empty
+reg [5:0]  cvt_fl;                   // flags of the operand conversion (DE, IE)
+reg        fault;                    // stack fault of the current instruction
+reg        abort;                    // the instruction stops without result
+reg        st_skip_r;
+reg [15:0] tw;                       // tag word computed for FSTENV / FSAVE
+reg [3:0]  tcount;
+// image streaming
+reg [6:0]  e_k;                      // byte index in the image
+reg [31:0] e_buf;                    // bytes waiting (store) or received (load)
+reg [2:0]  e_n;                      // number of bytes in e_buf
+reg [2:0]  e_r;                      // register ST(e_r) of the image
+reg [3:0]  e_j;                      // its byte
+reg        e_have, e_fetch;          // FSAVE: opb holds ST(e_r); its read is under way
+// FBLD, FBSTP, FXTRACT
+reg [5:0]  bcd_k;                    // FBLD: digit (17 down to 0); FBSTP: bits left to convert
+reg        bcd_ph;                   // FBLD: x 10, then + digit; FBSTP: magnitude done
+reg        bcd_neg;                  // sign of the decimal integer
+reg        ovf_f;                    // FXTRACT: the stack fault is an overflow
+
+//------------------------------------------------------------------------------ register file (inferred RAM)
+
+reg  [7:0]  ram_ra;
+reg  [79:0] ram_rd;
+reg         ram_we;
+reg  [7:0]  ram_wa;
+reg  [79:0] ram_wd;
+wire [2:0]  p_er = top + e_r;        // FSAVE / FRSTOR: ST(e_r)
+always @(posedge clk) begin
+    if (ram_we) regs[ram_wa] <= ram_wd;
+    ram_rd <= regs[ram_ra];
+end
+
+//------------------------------------------------------------------------------ arithmetic unit
+
+reg         a_start;
+reg  [4:0]  a_op;
+reg         a_cvt;                   // a = the memory operand (conversion), b = 0
+reg         a_zx;                    // with a_cvt: a = the FXTRACT exponent
+reg         a_rev;                   // a = opb, b = ST(0) (else a = ST(0), b = opb)
+reg  [1:0]  a_pc;
+reg         a_keep;
+reg         a_dein;
+wire        a_busy, a_done;
+wire [79:0] a_z;                     // held until the next start
+wire        a_ie, a_ze, a_oe, a_ue, a_pe, a_de, a_c1;
+wire [4:0]  a_q;                     // FPREM: { quotient valid, C2, Q2, Q1, Q0 }
+wire [15:0] a_zexp;                  // FXTRACT: the exponent
+
+// microcode (see fpu_micro.py for the micro-instruction format)
+reg  [9:0]  upc;                     // micro-program counter
+reg  [39:0] uw;                      // the micro-instruction at upc (registered ROM)
+reg  [15:0] mj;                      // J: table index, exponent
+reg  [2:0]  mq;                      // Q: quotient bits of TRED
+reg  [3:0]  mcmp;                    // last compare: { unordered, greater, equal, less }
+reg  [2:0]  mexc;                    // ZE DE IE raised by the program
+reg  [2:0]  mrf;                     // PE UE OE of the final roundings
+reg         mc1;                     // C1 of the last final rounding
+reg         mnegf;                   // the result will be negated: RC mirrored
+reg         mc2s;                    // C2 = 1 at the end
+reg         m_rc1, m_fin;            // the running operation: RC, final (CW masks for OE, UE)
+reg         a_jx;                    // with a_cvt: a = J (FROMJ)
+`include "fpu_ucode.vh"
+wire [4:0]  u_op  = uw[39:35];
+wire [7:0]  u_a   = uw[34:27] + (uw[14] ? mj[7:0] : 8'd0);
+wire [7:0]  u_b   = uw[26:19] + (uw[13] ? mj[7:0] : 8'd0);
+wire [3:0]  u_d   = uw[18:15];
+wire [9:0]  u_imm = uw[9:0];
+// RAM addresses: 0-7 are ST(0)..ST(7)
+wire [2:0]  u_sa  = top + u_a[2:0];
+wire [2:0]  u_sb  = top + u_b[2:0];
+wire [7:0]  u_pa  = (u_a < 8'd8) ? { 5'd0, u_sa } : u_a;
+wire [7:0]  u_pb  = (u_b < 8'd8) ? { 5'd0, u_sb } : u_b;
+localparam [4:0] U_TRED = 5'd20, U_MOV = 5'd21, U_JMP = 5'd22, U_BCL = 5'd23, U_BCMP = 5'd24,
+                 U_BQ = 5'd25, U_SETJ = 5'd26, U_SETX = 5'd27, U_END = 5'd28, U_FROMJ = 5'd29;
+wire        u_ctl  = (u_op == U_JMP) || (u_op == U_BCMP) || (u_op == U_BQ) || (u_op == U_SETJ) ||
+                     (u_op == U_SETX);
+wire        u_oneop = (u_op == U_BCL) || ((u_op == U_MOV) && (u_imm[2:0] != 3'd4));
+// the rounding of a final operation: RC, with up and down exchanged when the result will be negated
+wire [1:0]  m_rcx = (mnegf && (rcf == 2'd1)) ? 2'd2 : (mnegf && (rcf == 2'd2)) ? 2'd1 : rcf;
+wire        mc_on = (state == S_MCX) || (state == S_MCW);
+wire [1:0]  a_rc = mc_on ? (m_rc1 ? m_rcx : 2'd0) : rcf;
+wire        a_om = (mc_on && !m_fin) ? 1'b1 : om;   // internal operations: OE, UE masked
+wire        a_um = (mc_on && !m_fin) ? 1'b1 : um;
+
+// BCL classes of a value: { negative, unsupported, SNaN, QNaN, infinity, normal, denormal, zero }
+function [7:0] mclass; input [79:0] v;
+    reg [14:0] e; reg [63:0] m;
+    begin
+        e = v[78:64]; m = v[63:0];
+        mclass = 8'd0;
+        mclass[7] = v[79];
+        if (e == 15'h7FFF) begin
+            if (!m[63])                 mclass[6] = 1'b1;
+            else if (m[62:0] == 63'd0)  mclass[3] = 1'b1;
+            else if (m[62])             mclass[4] = 1'b1;
+            else                        mclass[5] = 1'b1;
+        end else if ((e != 15'd0) && !m[63]) mclass[6] = 1'b1;
+        else if (m == 64'd0)             mclass[0] = 1'b1;
+        else if (e == 15'd0)             mclass[1] = 1'b1;
+        else                             mclass[2] = 1'b1;
+    end
+endfunction
+
+// memory operand for a conversion (top-aligned in obuf), integers sign-extended to 64 bits;
+// FBLD: the binary integer in opb; FXTRACT: its exponent; FROMJ: J
+wire [63:0] cvt_in = a_jx ? { {48{mj[15]}}, mj } :
+                     a_zx ? { {48{a_zexp[15]}}, a_zexp } :
+                     (d_mfmt == MF_BCD) ? opb[63:0] :
+                     (d_mfmt == MF_F32) ? { 32'd0, obuf[79:48] } :
+                     (d_mfmt == MF_I16) ? { {48{obuf[79]}}, obuf[79:64] } :
+                     (d_mfmt == MF_I32) ? { {32{obuf[79]}}, obuf[79:48] } : obuf[79:16];
+wire [79:0] a_in = a_cvt ? { 16'd0, cvt_in } : a_rev ? opb : st0;
+wire [79:0] b_in = a_cvt ? 80'd0 : a_rev ? st0 : opb;
+
+fpu_arith u_arith (
+    .clk(clk), .rst_n(rst_n), .start(a_start), .op(a_op), .a(a_in), .b(b_in), .rc(a_rc), .pc(a_pc),
+    .om(a_om), .um(a_um), .keep_snan(a_keep), .de_in(a_dein),
+    .busy(a_busy), .done(a_done), .z(a_z),
+    .f_ie(a_ie), .f_ze(a_ze), .f_oe(a_oe), .f_ue(a_ue), .f_pe(a_pe), .f_de(a_de), .f_c1(a_c1),
+    .f_q(a_q), .zexp(a_zexp)
+);
+wire [5:0] a_flags = { a_pe, a_ue, a_oe, a_ze, a_de, a_ie };
+
+// FBLD / FBSTP: one 64-bit adder. FBLD: opb x 10 = (opb << 3) + (opb << 1), then +- digit;
+// FBSTP: 0 - opb (magnitude of a negative integer)
+wire [3:0]  bcd_d = obuf[bcd_k[4:0] * 4 +: 4];          // digit k of the loaded operand
+wire [63:0] bcd_x = (state == S_BCDST) ? 64'd0 : bcd_ph ? opb[63:0] : { opb[60:0], 3'd0 };
+wire [63:0] bcd_y = (state == S_BCDST) ? ~opb[63:0] : bcd_ph ? (bcd_neg ? ~{ 60'd0, bcd_d } : { 60'd0, bcd_d })
+                                                             : { opb[62:0], 1'b0 };
+wire        bcd_c = (state == S_BCDST) || (bcd_ph && bcd_neg);
+wire [63:0] bcd_sum = bcd_x + bcd_y + { 63'd0, bcd_c };
+// FBSTP: double dabble step, 3 added to every digit of 5 or more
+function [71:0] dabble; input [71:0] v;
+    integer i;
+    begin
+        for (i = 0; i < 18; i = i + 1)
+            dabble[i * 4 +: 4] = (v[i * 4 +: 4] >= 4'd5) ? v[i * 4 +: 4] + 4'd3 : v[i * 4 +: 4];
+    end
+endfunction
+wire [71:0] bcd_adj = dabble(obuf[71:0]);
+
+//------------------------------------------------------------------------------ helpers
+
+// classes of an 80-bit value
+function is_zero;    input [79:0] v; is_zero = (v[78:64] == 15'd0) && (v[63:0] == 64'd0); endfunction
+function is_special; input [79:0] v;   // tag 10: denormal, pseudo-denormal, unnormal, NaN, infinity
+    is_special = (v[78:64] == 15'h7FFF) || ((v[78:64] == 15'd0) && (v[63:0] != 64'd0)) || !v[63];
+endfunction
+function [1:0] tag_of; input [79:0] v; input e;
+    tag_of = e ? 2'b11 : is_zero(v) ? 2'b01 : is_special(v) ? 2'b10 : 2'b00;
+endfunction
+// FXAM: { C3, C2, C0 }
+function [2:0] fxam; input [79:0] v; input e;
+    reg [14:0] x; reg [63:0] m;
+    begin
+        x = v[78:64]; m = v[63:0];
+        if (e)                                fxam = 3'b101;           // empty
+        else if (x == 15'd0 && m == 64'd0)    fxam = 3'b100;           // zero
+        else if (x == 15'd0)                  fxam = 3'b110;           // denormal
+        else if (!m[63])                      fxam = 3'b000;           // unsupported
+        else if (x == 15'h7FFF)               fxam = (m[62:0] == 63'd0) ? 3'b011 : 3'b001;   // infinity / NaN
+        else                                  fxam = 3'b010;           // normal
+    end
+endfunction
+// constants, rounded with RC: rounded up in magnitude in RN for all but 1 and log2(10),
+// in RU for all but 1
+function [79:0] konst; input [2:0] k; input [1:0] rc;
+    reg up;
+    begin
+        up = ((k >= 3'd2) && (k <= 3'd5) && (rc == 2'd0)) || ((k >= 3'd1) && (k <= 3'd5) && (rc == 2'd2));
+        case (k)
+        3'd0: konst = { 16'h3FFF, 64'h8000000000000000 };                              // 1
+        3'd1: konst = { 16'h4000, up ? 64'hD49A784BCD1B8AFF : 64'hD49A784BCD1B8AFE };   // log2(10)
+        3'd2: konst = { 16'h3FFF, up ? 64'hB8AA3B295C17F0BC : 64'hB8AA3B295C17F0BB };   // log2(e)
+        3'd3: konst = { 16'h4000, up ? 64'hC90FDAA22168C235 : 64'hC90FDAA22168C234 };   // pi
+        3'd4: konst = { 16'h3FFD, up ? 64'h9A209A84FBCFF799 : 64'h9A209A84FBCFF798 };   // log10(2)
+        3'd5: konst = { 16'h3FFE, up ? 64'hB17217F7D1CF79AC : 64'hB17217F7D1CF79AB };   // ln(2)
+        default: konst = 80'd0;                                                         // 0
+        endcase
+    end
+endfunction
+// indefinite of a store format (bottom-aligned)
+function [79:0] indef_of; input [2:0] f;
+    case (f)
+    MF_F32:  indef_of = { 48'd0, 32'hFFC00000 };
+    MF_F64:  indef_of = { 16'd0, 64'hFFF8000000000000 };
+    MF_I16:  indef_of = { 64'd0, 16'h8000 };
+    MF_I32:  indef_of = { 48'd0, 32'h80000000 };
+    MF_I64:  indef_of = { 16'd0, 64'h8000000000000000 };
+    default: indef_of = INDEF;                              // m80 and BCD: the 80-bit indefinite
+    endcase
+endfunction
+
+// byte k of the FSTENV / FSAVE environment (14 bytes in 16-bit format, 28 in 32-bit format)
+function [7:0] env_byte; input [6:0] k; input o32; input pm;
+    reg [31:0] lip, ldp;
+    reg [7:0]  b;
+    begin
+        lip = { 16'd0, fcs } * 32'd16 + fip;              // real and V86 formats: linear addresses
+        ldp = { 16'd0, fds } * 32'd16 + fdp;
+        b = 8'hFF;
+        if (!o32) begin
+            case (k)
+            7'd0: b = cw[7:0];   7'd1: b = cw[15:8];
+            7'd2: b = sw[7:0];   7'd3: b = sw[15:8];
+            7'd4: b = tw[7:0];   7'd5: b = tw[15:8];
+            7'd6: b = pm ? fip[7:0]  : lip[7:0];
+            7'd7: b = pm ? fip[15:8] : lip[15:8];
+            7'd8: b = pm ? fcs[7:0]  : fop[7:0];
+            7'd9: b = pm ? fcs[15:8] : { lip[19:16], 1'b0, fop[10:8] };
+            7'd10: b = pm ? fdp[7:0]  : ldp[7:0];
+            7'd11: b = pm ? fdp[15:8] : ldp[15:8];
+            7'd12: b = pm ? fds[7:0]  : 8'h00;
+            7'd13: b = pm ? fds[15:8] : { ldp[19:16], 4'd0 };
+            default: b = 8'hFF;
+            endcase
+        end else begin
+            case (k)
+            7'd0: b = cw[7:0];   7'd1: b = cw[15:8];
+            7'd4: b = sw[7:0];   7'd5: b = sw[15:8];
+            7'd8: b = tw[7:0];   7'd9: b = tw[15:8];
+            7'd12: b = pm ? fip[7:0]   : lip[7:0];
+            7'd13: b = pm ? fip[15:8]  : lip[15:8];
+            7'd14: b = pm ? fip[23:16] : 8'hFF;
+            7'd15: b = pm ? fip[31:24] : 8'hFF;
+            7'd16: b = pm ? fcs[7:0]   : fop[7:0];
+            7'd17: b = pm ? fcs[15:8]  : { lip[19:16], 1'b0, fop[10:8] };
+            7'd18: b = pm ? fop[7:0]   : lip[27:20];
+            7'd19: b = pm ? { 5'd0, fop[10:8] } : { 4'd0, lip[31:28] };
+            7'd20: b = pm ? fdp[7:0]   : ldp[7:0];
+            7'd21: b = pm ? fdp[15:8]  : ldp[15:8];
+            7'd22: b = pm ? fdp[23:16] : 8'hFF;
+            7'd23: b = pm ? fdp[31:24] : 8'hFF;
+            7'd24: b = pm ? fds[7:0]   : 8'h00;
+            7'd25: b = pm ? fds[15:8]  : { ldp[19:16], 4'd0 };
+            7'd26: b = pm ? 8'hFF      : ldp[27:20];
+            7'd27: b = pm ? 8'hFF      : { 4'd0, ldp[31:28] };
+            default: b = 8'hFF;      // reserved halves of the CW, SW, TW double words
+            endcase
+        end
+        env_byte = b;
+    end
+endfunction
+
+wire [6:0] env_size = i_o32 ? 7'd28 : 7'd14;
+wire [2:0] fxam_c = fxam(st0, e0);   // FXAM { C3, C2, C0 } of ST(0)
+
+// FLD m32 / m64, and the m32 / m64 operand of an arithmetic or compare instruction, without
+// fpu_arith: zero, normal, infinity, NaN (FLD quiets a signaling NaN, with IE; an arithmetic
+// operand keeps it, the operation raises IE). A denormal goes through fpu_arith
+// (normalization, DE). Result: { denormal, IE, value }.
+function [81:0] fcvt; input [79:0] ob; input f64; input quiet;
+    reg        zero, den, nan_inf, snan;
+    reg [14:0] x;
+    reg [63:0] mx;
+    begin
+        if (f64) begin
+            zero    = (ob[78:16] == 63'd0);
+            den     = (ob[78:68] == 11'd0) && !zero;
+            nan_inf = (ob[78:68] == 11'h7FF);
+            x       = nan_inf ? 15'h7FFF : zero ? 15'd0 : { 4'd0, ob[78:68] } + 15'd15360;   // + 16383 - 1023
+            mx      = zero ? 64'd0 : { 1'b1, ob[67:16], 11'd0 };
+        end else begin
+            zero    = (ob[78:48] == 31'd0);
+            den     = (ob[78:71] == 8'd0) && !zero;
+            nan_inf = (ob[78:71] == 8'hFF);
+            x       = nan_inf ? 15'h7FFF : zero ? 15'd0 : { 7'd0, ob[78:71] } + 15'd16256;   // + 16383 - 127
+            mx      = zero ? 64'd0 : { 1'b1, ob[70:48], 40'd0 };
+        end
+        snan = nan_inf && (mx[61:0] != 62'd0) && !mx[62];
+        if (snan && quiet) mx[62] = 1'b1;
+        fcvt = { den, snan && quiet, ob[79], x, mx };
+    end
+endfunction
+wire [81:0] f_cv = fcvt(obuf, d_mfmt == MF_F64, d_cls == CLS_LOAD);
+
+//------------------------------------------------------------------------------ 486 durations
+
+// duration and concurrent part of an instruction, in half 486 clocks (header): { conc, dur }
+function [17:0] dur_of;
+    input [3:0] cls; input [3:0] sub; input [2:0] mf; input [1:0] pops; input pm; input esp;
+    input [1:0] pc;
+    reg [9:0] d;
+    reg [7:0] c;
+    begin
+        d = 10'd6;                                   // 3: FNOP, FFREE, FINCSTP, FDECSTP, FNENI...
+        c = 8'd0;
+        case (cls)
+        CLS_ARITH:
+            if (sub[2:1] == 2'b11) begin             // FDIV 73, FIDIV m16 87, m32 85.5; 70
+                d = (mf == MF_I16) ? 10'd174 : (mf == MF_I32) ? 10'd171 : 10'd146;
+                c = 8'd140;
+                if (pc == 2'd0)      begin d = d - 10'd72; c = c - 8'd72; end   // 24 bits: -36
+                else if (pc == 2'd2) begin d = d - 10'd22; c = c - 8'd22; end   // 53 bits: -11
+            end else if (sub == 4'd1) begin          // FMUL
+                case (mf)
+                MF_F32:  begin d = 10'd22; c = 8'd16; end      // 11, 8
+                MF_F64:  begin d = 10'd28; c = 8'd22; end      // 14, 11
+                MF_I16:  begin d = 10'd50; c = 8'd16; end      // FIMUL m16 25, 8
+                MF_I32:  begin d = 10'd47; c = 8'd16; end      // FIMUL m32 23.5, 8
+                default: begin d = 10'd32; c = 8'd26; end      // ST(i) 16, 13
+                endcase
+            end else begin                           // FADD, FSUB, FSUBR 10, 7; FIADD m16 24, m32 22.5
+                d = (mf == MF_I16) ? 10'd48 : (mf == MF_I32) ? 10'd45 : 10'd20;
+                c = 8'd14;
+            end
+        CLS_CMP: begin                               // FCOM, FUCOM, FTST 4, FCOMPP 5; FICOM 18, 16.5; 1
+            d = (mf == MF_I16) ? 10'd36 : (mf == MF_I32) ? 10'd33 : (pops == 2'd2) ? 10'd10 : 10'd8;
+            c = 8'd2;
+        end
+        CLS_LOAD:
+            case (mf)
+            MF_F32, MF_F64: d = 10'd6;               // 3
+            MF_F80:  d = 10'd12;                     // 6
+            MF_I16:  begin d = 10'd29;  c = 8'd8;  end   // FILD 14.5, 4
+            MF_I32:  begin d = 10'd23;  c = 8'd8;  end   // 11.5, 4
+            MF_I64:  begin d = 10'd34;  c = 8'd16; end   // 16.8, 7.8
+            MF_BCD:  begin d = 10'd150; c = 8'd15; end   // FBLD 75, 7.7
+            default: d = 10'd8;                      // FLD ST(i) 4
+            endcase
+        CLS_CONST:
+            if (sub == 4'd0 || sub == 4'd6) d = 10'd8;   // FLD1, FLDZ 4
+            else begin d = 10'd16; c = 8'd4; end         // 8, 2
+        CLS_STORE:
+            case (mf)
+            MF_F32:  d = 10'd14;                     // 7 (zero: 27)
+            MF_F64:  d = 10'd16;                     // 8 (zero: 26)
+            MF_F80:  d = 10'd12;                     // 6
+            MF_I32:  d = (pops == 2'd0) ? 10'd65 : 10'd67;  // FIST 32.4, FISTP 33.4
+            MF_I16, MF_I64: d = 10'd67;              // 33.4
+            MF_BCD:  d = 10'd350;                    // FBSTP 175
+            default: d = 10'd6;                      // FST ST(i) 3
+            endcase
+        CLS_XCH: d = 10'd8;                          // 4
+        CLS_UNARY:
+            case (sub)
+            4'd0: d = 10'd12;                            // FCHS 6
+            4'd1: d = 10'd6;                             // FABS 3
+            4'd2: d = 10'd16;                            // FXAM 8
+            4'd3: begin d = 10'd171; c = 8'd140; end     // FSQRT 85.5, 70
+            4'd4: begin d = 10'd58;  c = 8'd15;  end     // FRNDINT 29.1, 7.4
+            4'd5: begin d = 10'd484; c = 8'd4;   end     // F2XM1 242, 2
+            4'd6, 4'd7: begin d = 10'd482; c = 8'd4; end // FSIN, FCOS 241, 2
+            4'd8: begin d = 10'd582; c = 8'd4;   end     // FSINCOS 291, 2
+            4'd9: begin d = 10'd488; c = 8'd140; end     // FPTAN 244, 70
+            default: begin d = 10'd38; c = 8'd8; end     // FXTRACT 19, 4
+            endcase
+        CLS_BINARY:
+            case (sub)
+            4'd0: begin d = 10'd140; c = 8'd4;  end      // FPREM 70 + 17q/16, 2
+            4'd1: begin d = 10'd144; c = 8'd11; end      // FPREM1 72 + 95q/64, 5.5
+            4'd2: begin d = 10'd62;  c = 8'd4;  end      // FSCALE 31, 2
+            4'd3: begin d = 10'd622; c = 8'd26; end      // FYL2X 311, 13
+            4'd4: begin d = 10'd626; c = 8'd26; end      // FYL2XP1 313, 13
+            default: begin d = 10'd578; c = 8'd10; end   // FPATAN 289, 5
+            endcase
+        CLS_CTRL:
+            case (sub)
+            4'd0: d = esp ? 10'd68 : 10'd34;             // FNINIT 17 (+17)
+            4'd1: d = esp ? 10'd48 : 10'd14;             // FNCLEX 7 (+17)
+            4'd2: d = 10'd8;                             // FLDCW 4
+            4'd6: d = pm ? 10'd68 : 10'd88;              // FLDENV 34 / 44
+            4'd7: d = (pm ? 10'd112 : 10'd134) + (esp ? 10'd34 : 10'd0);   // FNSTENV 56 / 67 (+17)
+            4'd8: d = pm ? 10'd240 : 10'd262;            // FRSTOR 120 / 131
+            4'd9: d = (pm ? 10'd286 : 10'd308) + (esp ? 10'd34 : 10'd0);   // FNSAVE 143 / 154 (+17)
+            default: d = esp ? 10'd38 : 10'd6;           // FNSTCW, FNSTSW 3 (+16)
+            endcase
+        default: ;
+        endcase
+        dur_of = { c, d };
+    end
+endfunction
+wire [17:0] c_dur = dur_of(c_cls, c_sub, c_mfmt, c_pops, cmd_pm, es_live, pcf);
+
+// note 7: FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4: n more clocks, n = the quotient bits of
+// |x| / (pi/4) (0 for |x| <= pi/4, |x| >= 2^63, zero, denormal, NaN, infinity, unsupported)
+function [6:0] pi4_bits; input [79:0] v;
+    reg [14:0] e;
+    reg        ge;
+    begin
+        e  = v[78:64];
+        ge = (v[63:0] > 64'hC90FDAA22168C234);       // significand above that of pi/4
+        if (!v[63] || (e < 15'h3FFE) || (e >= 15'h403E)) pi4_bits = 7'd0;
+        else if (e == 15'h3FFE) pi4_bits = { 6'd0, ge };
+        else pi4_bits = e[6:0] - 7'h7E + { 6'd0, ge };   // (e - 3FFEh) + ge, e - 3FFEh <= 63
+    end
+endfunction
+
+// FPREM, FPREM1: extra half clocks for the quotient bits q of the step (header)
+function [8:0] prem_half; input [79:0] x; input [79:0] y; input p1;
+    reg [15:0] d;
+    reg [6:0]  q;
+    reg [12:0] t;
+    begin
+        d = { 1'b0, x[78:64] } - { 1'b0, y[78:64] };
+        if ((x[78:64] == 15'h7FFF) || (y[78:64] == 15'h7FFF) || !x[63] || !y[63] || d[15]) q = 7'd0;
+        else if (d < 16'd64) q = d[6:0] + 7'd1;
+        else q = 7'd32 + { 2'd0, d[4:0] };
+        t = p1 ? ({ 6'd0, q } * 13'd95) >> 5 : ({ 6'd0, q } * 13'd17) >> 3;
+        prem_half = t[8:0];
+    end
+endfunction
+
+reg  [15:0] t_acc;                   // fraction of a half clock
+reg  [9:0]  t_half;                  // half 486 clocks since the command (saturates)
+reg  [9:0]  t_dur /*verilator public_flat_rd*/;    // duration of the instruction
+reg  [7:0]  t_conc /*verilator public_flat_rd*/;   // its concurrent part
+reg         t_on;                    // 486 durations for this instruction
+reg         es_hold;                 // es when the instruction started
+reg         aborted_r;
+reg  [20:0] t_idle;                  // 486 time since the FPU became idle (saturates at 16 half clocks)
+wire [21:0] t_idle_sum = { 1'b0, t_idle } + { 6'd0, t_rate };
+// A command starts the instruction's 486 duration earlier by the pacer's credit (the CPU
+// behind the 486 schedule: ao486 lost the time between two instructions) for the part of it
+// that fell while the FPU was idle (time the FPU waited, not the CPU), at most the duration:
+// a 486 would have started the instruction then. The pacer takes the same amount off its
+// credit. Without the pacer (credit 0) or the 486 durations (t_rate 0): nothing.
+wire [20:0] c_dur21    = (c_dur[9:5] != 5'd0) ? 21'h1FFFFF : { c_dur[4:0], 16'd0 };
+wire [20:0] t_avail    = (t_credit < t_idle) ? t_credit : t_idle;
+wire [20:0] c_take     = (t_rate == 16'd0) ? 21'd0 : (t_avail < c_dur21) ? t_avail : c_dur21;
+wire [25:0] t_start    = { 5'd0, c_take } + { 10'd0, t_rate };
+// 486 time after this cycle, beyond the duration (the FPU idle next) and beyond its part
+// that holds the CPU (the CPU released this cycle), carried only when the duration ends in
+// this very cycle: the fraction of a cycle by which whole cycles overshoot it. Time that the
+// FPU or the operand transfer takes beyond the 486 duration is not carried (the next window
+// never starts before the FPU is really done).
+wire [25:0] t_el       = { t_half_n, t_sum[15:0] };
+wire [25:0] t_ov_fpu   = t_el - { t_dur, 16'd0 };
+wire [25:0] t_ov_cpu   = t_el - { t_dur - { 2'd0, t_conc }, 16'd0 };
+wire        t_rel_now  = (state != S_IDLE) && t_on && !t_rel && (m_off >= m_bytes) && t_free;
+reg         t_rel;                   // the CPU released (hold fell) for this instruction
+reg         t_free_d, t_done_d;      // t_free, t_done in the previous cycle of the instruction
+reg  [3:0]  t_extra;                 // cmd_extra in half clocks
+wire [16:0] t_sum    = { 1'b0, t_acc } + { 1'b0, t_rate };
+wire [9:0]  t_half_n = (t_sum[16] && (t_half != 10'h3FF)) ? t_half + 10'd1 : t_half;   // after this cycle
+wire        t_done   = !t_on || (t_half_n >= t_dur);
+wire        t_free   = ({ 1'b0, t_half_n } + { 3'd0, t_conc }) >= { 1'b0, t_dur };
+// a state that ends the instruction: wait for its 486 duration, else idle at once
+wire [4:0]  s_fin    = t_done ? S_IDLE : S_FIN;
+
+//------------------------------------------------------------------------------ memory interface
+
+assign cmd_ready = (state == S_IDLE);
+assign busy      = (state != S_IDLE);
+assign es        = (state == S_IDLE) ? es_live : es_hold;
+// the CPU may go on once the operand is transferred and only the concurrent part is left
+assign hold      = busy && !(t_on && (m_off >= m_bytes) && t_free);
+assign aborted   = aborted_r;
+assign ld_ready  = (state == S_LDIN) || ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
+wire   ld_take   = ld_valid && ld_ready;
+assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
+                   ((state == S_EOUT) && (e_n >= unit_bytes));
+assign st_data   = (state == S_EOUT) ? e_buf : obuf[31:0];
+assign st_skip   = st_skip_r;
+wire   st_take   = (state == S_STOUT) && st_ack && (m_off < m_bytes);
+
+//------------------------------------------------------------------------------ control
+
+// fpu_arith operation of an arithmetic instruction (reg field)
+wire [4:0] arith_op = (d_sub[2:1] == 2'b00) ? (d_sub[0] ? A_MUL : A_ADD) :
+                      (d_sub[2:1] == 2'b10) ? A_SUB : A_DIV;
+// memory operand to extended: conversion op
+wire [4:0] cvt_op = (d_mfmt == MF_F32) ? A_FROMF32 : (d_mfmt == MF_F64) ? A_FROMF64 : A_FROMI;
+// store conversion op
+wire [4:0] st_op = (d_mfmt == MF_F32) ? A_TOF32 : (d_mfmt == MF_F64) ? A_TOF64 :
+                   (d_mfmt == MF_I16) ? A_TOI16 : (d_mfmt == MF_I32) ? A_TOI32 : A_TOI64;
+
+// register file read address, by state
+always @(*) begin
+    case (state)
+    S_RD0W:  ram_ra = i_ftst ? top : (d_cls == CLS_BINARY) ? p_st1 : p_sti;
+    S_TAGS:  ram_ra = tcount[2:0];
+    S_EOUT:  ram_ra = { 5'd0, p_er };
+    S_MCD:   ram_ra = u_pa;
+    S_MCA:   ram_ra = u_pb;
+    S_MCE:   ram_ra = 8'd15;                // T7
+    S_MCE2:  ram_ra = 8'd14;                // T6
+    default: ram_ra = top;
+    endcase
+end
+
+always @(posedge clk) begin
+    if (!rst_n) begin
+        state   <= S_IDLE;
+        empty   <= 8'hFF;
+        top     <= 3'd0;
+        cw      <= 16'h037F;
+        flags   <= 6'd0;
+        sf      <= 1'b0;
+        cc      <= 4'd0;
+        fcs     <= 16'd0; fds <= 16'd0; fip <= 32'd0; fdp <= 32'd0; fop <= 11'd0;
+        a_start <= 1'b0;
+        ram_we  <= 1'b0;
+        st_skip_r <= 1'b0;
+        t_on    <= 1'b0;
+        t_acc   <= 16'd0;
+        t_half  <= 10'd0;
+        t_dur   <= 10'd0;
+        t_conc  <= 8'd0;
+        es_hold <= 1'b0;
+        aborted_r <= 1'b0;
+        t_idle  <= 21'd0;
+        t_take  <= 21'd0;
+        t_take_v <= 1'b0;
+        t_over  <= 21'd0;
+        t_over_v <= 1'b0;
+        t_rel   <= 1'b0;
+        t_extra <= 4'd0;
+        t_free_d <= 1'b0;
+        t_done_d <= 1'b0;
+    end else begin
+        a_start <= 1'b0;
+        ram_we  <= 1'b0;
+        t_take_v <= 1'b0;
+        t_over_v <= 1'b0;
+        if (t_rel_now) begin
+            t_rel    <= 1'b1;
+            t_over   <= (t_free_d || t_ov_cpu[25:20] != 6'd0) ? 21'd0 : t_ov_cpu[20:0];
+            t_over_v <= 1'b1;
+        end
+        t_free_d <= (state != S_IDLE) && t_free;
+        t_done_d <= (state != S_IDLE) && t_done;
+        // time the FPU is idle (486 durations), for the credit of the next command
+        if (state != S_IDLE)
+            t_idle <= (!t_done || t_done_d || t_ov_fpu[25:20] != 6'd0) ? 21'd0 : t_ov_fpu[20:0];
+        else if (!cmd_valid)
+            t_idle <= (t_idle_sum >= 22'h100000) ? 21'h100000 : t_idle_sum[20:0];
+        else
+            t_idle <= 21'd0;
+        // 486 duration: half clocks since the command (the command cycle counts)
+        if (state != S_IDLE) begin
+            t_acc  <= t_sum[15:0];
+            t_half <= t_half_n;
+        end
+        // the memory operand moves by one unit for each unit taken or sent
+        if (ld_take && (state == S_LDIN) || st_take)
+            obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
+        case (state)
+        S_IDLE: if (cmd_valid) begin
+            i_fop      <= cmd_fop;
+            i_o32      <= cmd_o32;
+            i_pm       <= cmd_pm;
+            d_cls      <= c_cls;
+            d_sub      <= c_sub;
+            d_mfmt     <= c_mfmt;
+            d_dest_sti <= c_dest_sti;
+            d_rev      <= c_rev;
+            d_pops     <= c_pops;
+            m_bytes    <= c_bytes;
+            m_off      <= 7'd0;
+            cvt_fl     <= 6'd0;
+            fault      <= 1'b0;
+            abort      <= 1'b0;
+            st_skip_r  <= 1'b0;
+            // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
+            t_on       <= (t_rate != 16'd0);
+            t_acc      <= t_start[15:0];
+            t_half     <= t_start[25:16];
+            t_take     <= c_take;
+            t_take_v   <= (c_take != 21'd0);
+            t_rel      <= 1'b0;
+            t_dur      <= c_dur[9:0] + { 6'd0, cmd_extra, 1'b0 };
+            t_extra    <= { cmd_extra, 1'b0 };
+            t_conc     <= c_dur[17:10];
+            es_hold    <= es_live;
+            aborted_r  <= 1'b0;
+            // pointers of the last non-control instruction (and of its memory operand)
+            if (!c_ctrl) begin
+                fip <= cmd_ip;
+                fcs <= cmd_cs;
+                fop <= cmd_fop;
+                if (c_mem) begin
+                    fdp <= cmd_dp;
+                    fds <= cmd_ds;
+                end
+            end
+            state <= S_DEC;
+        end
+
+        S_DEC: begin
+            // ram_ra = top: ST(0) is ready in the next state
+            case (d_cls)
+            CLS_NOP: state <= s_fin;                  // FNOP
+            // FPREM, FPREM1, FSCALE; FYL2X, FYL2XP1, FPATAN (microcode)
+            CLS_BINARY: state <= S_RD0W;
+            CLS_ARITH, CLS_CMP, CLS_LOAD: state <= i_mem ? S_LDIN : S_RD0W;
+            CLS_CONST: state <= S_WB;                 // no register to read
+            CLS_STORE, CLS_XCH, CLS_UNARY: state <= S_RD0W;
+            CLS_FREE: begin
+                empty[p_sti] <= 1'b1;
+                cc[1] <= 1'b0;                          // as a real x87 (the manual: undefined)
+                if (d_pops != 2'd0) begin
+                    empty[top] <= 1'b1;
+                    top <= top + 3'd1;
+                end
+                state <= s_fin;
+            end
+            CLS_STACK: begin
+                top   <= (d_sub == 4'd0) ? top + 3'd1 : top - 3'd1;
+                cc[1] <= 1'b0;
+                state <= s_fin;
+            end
+            default: begin // CLS_CTRL
+                case (d_sub)
+                4'd0: begin                             // FNINIT
+                    cw <= 16'h037F; flags <= 6'd0; sf <= 1'b0; cc <= 4'd0; top <= 3'd0; empty <= 8'hFF;
+                    fcs <= 16'd0; fds <= 16'd0; fip <= 32'd0; fdp <= 32'd0; fop <= 11'd0;
+                    state <= s_fin;
+                end
+                4'd1: begin                             // FNCLEX
+                    flags <= 6'd0; sf <= 1'b0;
+                    state <= s_fin;
+                end
+                4'd2: state <= S_LDIN;                  // FLDCW
+                4'd6, 4'd8: begin                       // FLDENV, FRSTOR
+                    e_k <= 7'd0; e_n <= 3'd0; e_r <= 3'd0; e_j <= 4'd0;
+                    // pointer fields that the image format does not hold load as 0
+                    fip <= 32'd0; fcs <= 16'd0; fdp <= 32'd0; fds <= 16'd0; fop <= 11'd0;
+                    state <= S_EIN;
+                end
+                4'd3: begin                             // FNSTCW
+                    obuf  <= { 64'd0, cw };
+                    state <= S_STOUT;
+                end
+                4'd4: begin                             // FNSTSW m16
+                    obuf  <= { 64'd0, sw };
+                    state <= S_STOUT;
+                end
+                4'd7, 4'd9: begin                       // FNSTENV, FNSAVE: tags first
+                    tcount <= 4'd0;
+                    tw     <= 16'hFFFF;
+                    state  <= S_TAGS;
+                end
+                default: state <= s_fin;                // FNSTSW AX: the CPU reads sw
+                endcase
+            end
+            endcase
+        end
+
+        S_LDIN: if (xfer_cancel) state <= S_IDLE;
+        else if (ld_take) begin
+            // the unit was shifted into obuf above
+            m_off <= m_off + { 4'd0, unit_bytes };
+            if (m_off + { 4'd0, unit_bytes } >= m_bytes)
+                state <= (d_cls == CLS_CTRL) ? S_FIN :              // FLDCW: in S_FIN
+                         (d_mfmt == MF_F32 || d_mfmt == MF_F64 || d_mfmt == MF_F80) ? S_FCVT : S_CVT;
+        end
+
+        S_FCVT: begin
+            // FLD m32 / m64 / m80, or the m32 / m64 operand of an arithmetic or compare
+            // instruction, without fpu_arith (a denormal goes there); ST(0) is ready
+            st0 <= ram_rd;
+            e0  <= empty[top];
+            if (d_mfmt == MF_F80) begin
+                opb   <= obuf;                                      // FLD m80: as it is
+                state <= S_WB;
+            end else if (f_cv[81]) state <= S_CVT;                  // denormal
+            else begin
+                opb    <= f_cv[79:0];
+                cvt_fl <= { 5'd0, f_cv[80] };                       // IE: FLD of a signaling NaN
+                state  <= (d_cls == CLS_LOAD) ? S_WB : S_EXEC;
+            end
+        end
+
+        S_CVT: begin
+            // memory operand to extended; arithmetic operands keep a signaling NaN
+            a_zx <= 1'b0;
+            if (d_mfmt == MF_BCD) begin
+                // FBLD: 18 digits, from the most significant, into opb (the invalid digits
+                // A-F count as 10-15, as a real x87)
+                opb     <= 80'd0;
+                bcd_k   <= 6'd17;
+                bcd_ph  <= 1'b0;
+                bcd_neg <= obuf[79];
+                state   <= S_BCDLD;
+            end else begin
+                a_op    <= cvt_op;
+                a_cvt   <= 1'b1;
+                a_rev   <= 1'b0;
+                a_pc    <= 2'd3;
+                a_keep  <= (d_cls != CLS_LOAD);
+                a_dein  <= 1'b0;
+                a_start <= 1'b1;
+                state   <= S_CVTW;
+            end
+        end
+
+        S_BCDLD: begin
+            // opb x 10, then + or - the digit (a negative number is built negative)
+            opb[63:0] <= bcd_sum;
+            bcd_ph    <= !bcd_ph;
+            if (bcd_ph) begin
+                if (bcd_k == 6'd0) begin
+                    // the integer to extended (FILD)
+                    a_op    <= A_FROMI;
+                    a_cvt   <= 1'b1;
+                    a_rev   <= 1'b0;
+                    a_pc    <= 2'd3;
+                    a_keep  <= 1'b0;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_CVTW;
+                end else bcd_k <= bcd_k - 6'd1;
+            end
+        end
+
+        S_CVTW: if (a_done) begin
+            // FBLD of a negative zero: -0
+            opb    <= ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0)) ? { 1'b1, 79'd0 } : a_z;
+            cvt_fl <= a_flags;
+            state  <= S_RD0W;                                       // ram_ra = top meanwhile
+        end
+
+        S_RD0: state <= S_RD0W;                                     // (unused) ram_ra = top
+
+        S_RD0W: begin
+            st0 <= ram_rd;
+            e0  <= empty[top];
+            if (i_ftst) opb <= 80'd0;                               // FTST compares with 0
+            // 486 durations that depend on ST(0): FST / FSTP m32, m64 of a zero (notes 1, 2);
+            // FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4 (note 7)
+            if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_rd) &&
+                (d_mfmt == MF_F32 || d_mfmt == MF_F64))
+                t_dur <= ((d_mfmt == MF_F32) ? 10'd54 : 10'd52) + { 6'd0, t_extra };
+            if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top])
+                t_dur <= t_dur + { 2'd0, pi4_bits(ram_rd), 1'b0 };
+            // ram_ra = ST(i)
+            state <= (i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst ||
+                      (d_cls == CLS_STORE)) ? S_EXEC : S_RDIW;
+        end
+
+        S_RDIW: begin
+            opb <= ram_rd;
+            ei  <= empty[(d_cls == CLS_BINARY) ? p_st1 : p_sti];
+            // FPREM, FPREM1: the quotient bits of the step
+            if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1])
+                t_dur <= t_dur + { 1'b0, prem_half(st0, ram_rd, d_sub[0]) };
+            // FLD ST(i), FXCH: nothing to run
+            state <= (d_cls == CLS_LOAD || d_cls == CLS_XCH) ? S_WB : S_EXEC;
+        end
+
+        S_EXEC: begin
+            a_cvt  <= 1'b0;
+            a_zx   <= 1'b0;
+            a_jx   <= 1'b0;
+            a_keep <= 1'b0;
+            // microcode registers for the transcendental instructions
+            mj <= 16'd0; mq <= 3'd0; mcmp <= 4'd0; mexc <= 3'd0; mrf <= 3'd0; mc1 <= 1'b0;
+            mnegf <= 1'b0; mc2s <= 1'b0;
+            case (d_cls)
+            CLS_BINARY: begin
+                // FPREM, FPREM1, FSCALE: ST(0) with ST(1); FYL2X, FYL2XP1, FPATAN: microcode
+                if (e0 || ei) begin
+                    fault <= 1'b1;
+                    state <= S_WB;
+                end else if (d_sub >= 4'd3) begin
+                    upc   <= (d_sub == 4'd3) ? UC_FYL2X : (d_sub == 4'd4) ? UC_FYL2XP1 : UC_FPATAN;
+                    state <= S_MCF;
+                end else begin
+                    a_op    <= (d_sub == 4'd0) ? A_PREM : (d_sub == 4'd1) ? A_PREM1 : A_SCALE;
+                    a_rev   <= 1'b0;
+                    a_pc    <= 2'd3;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
+                end
+            end
+            CLS_ARITH, CLS_CMP: begin
+                if (e0 || (!i_mem && !i_ftst && ei)) begin
+                    // stack underflow
+                    fault <= 1'b1;
+                    state <= S_WB;
+                end else begin
+                    // a memory operand that was a denormal (m32 / m64): DE by the rules of
+                    // fpu_arith (none with a NaN, an invalid operand or a division by zero)
+                    a_op    <= (d_cls == CLS_CMP) ? ((d_sub == 4'd1) ? A_UCMP : A_CMP) : arith_op;
+                    a_rev   <= d_rev;
+                    a_pc    <= pcf;
+                    a_dein  <= i_mem && cvt_fl[1];
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
+                end
+            end
+            CLS_LOAD, CLS_CONST: state <= S_WB;
+            CLS_STORE: begin
+                if (e0 && !i_fstp1) begin
+                    fault <= 1'b1;
+                    state <= S_WB;
+                end else if (!i_mem || d_mfmt == MF_F80) begin
+                    state <= S_WB;
+                end else begin
+                    // FST m32/m64, FIST; FBSTP rounds to a 64-bit integer first
+                    a_op    <= st_op;
+                    a_rev   <= 1'b0;
+                    a_pc    <= 2'd3;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
+                end
+            end
+            CLS_XCH: state <= S_WB;
+            default: begin // CLS_UNARY
+                ovf_f <= 1'b0;
+                if (e0 && d_sub != 4'd2) begin
+                    fault <= 1'b1;
+                    state <= S_WB;
+                end else if (d_sub == 4'd10) begin
+                    // FXTRACT pushes: ST(7) must be empty
+                    if (!empty[top - 3'd1]) begin
+                        fault <= 1'b1;
+                        ovf_f <= 1'b1;
+                        state <= S_WB;
+                    end else begin
+                        a_op    <= A_XTRACT;
+                        a_rev   <= 1'b0;
+                        a_pc    <= 2'd3;
+                        a_dein  <= 1'b0;
+                        a_start <= 1'b1;
+                        state   <= S_OPW;
+                    end
+                end else if (d_sub == 4'd3 || d_sub == 4'd4) begin
+                    a_op    <= (d_sub == 4'd3) ? A_SQRT : A_RNDINT;
+                    a_rev   <= 1'b0;
+                    a_pc    <= pcf;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
+                end else if (d_sub >= 4'd5) begin
+                    // F2XM1, FSIN, FCOS, FSINCOS, FPTAN: microcode; FSINCOS and FPTAN push
+                    // (the stack checks first, then the operand range: a real x87)
+                    if ((d_sub == 4'd8 || d_sub == 4'd9) && !empty[p_m1]) begin
+                        fault <= 1'b1;
+                        ovf_f <= 1'b1;
+                        state <= S_WB;
+                    end else begin
+                        upc   <= (d_sub == 4'd5) ? UC_F2XM1 : (d_sub == 4'd6) ? UC_FSIN :
+                                 (d_sub == 4'd7) ? UC_FCOS : (d_sub == 4'd8) ? UC_FSINCOS : UC_FPTAN;
+                        state <= S_MCF;
+                    end
+                end else state <= S_WB;
+            end
+            endcase
+        end
+
+        //------------------------------------------------------------------ microcode
+        // uw <= ROM[upc]. A checkpoint: an interrupt abandons the instruction here (nothing
+        // but the temporaries written; the CPU runs it again)
+        S_MCF: if (abort_req) begin
+            aborted_r <= 1'b1;
+            state     <= S_IDLE;
+        end else state <= S_MCD;
+
+        S_MCD: begin
+            // control micro-instructions; the others read A (ram_ra = u_pa). upc moves only
+            // when a micro-instruction ends: uw is read from the ROM at upc every cycle
+            case (u_op)
+            U_JMP:  begin upc <= u_imm; state <= S_MCF; end
+            U_BCMP: begin upc <= ((mcmp & uw[22:19]) != 4'd0) ? u_imm : upc + 10'd1; state <= S_MCF; end
+            U_BQ:   begin upc <= ((mq & uw[21:19]) == uw[25:23]) ? u_imm : upc + 10'd1; state <= S_MCF; end
+            U_SETJ: begin
+                mj    <= u_imm[9] ? (mj + { {7{u_imm[8]}}, u_imm[8:0] }) : { {7{u_imm[8]}}, u_imm[8:0] };
+                upc   <= upc + 10'd1;
+                state <= S_MCF;
+            end
+            U_SETX: begin
+                mexc  <= mexc | u_imm[2:0];
+                mrf   <= mrf | { u_imm[5], u_imm[4], 1'b0 };
+                if (u_imm[6]) mc2s <= 1'b1;
+                if (u_imm[8]) mnegf <= !u_imm[9];
+                upc   <= upc + 10'd1;
+                state <= S_MCF;
+            end
+            U_END:  state <= S_MCE;
+            default: state <= S_MCA;
+            endcase
+        end
+
+        S_MCA: begin
+            // A ready (st0); B read (ram_ra = u_pb) when the micro-instruction uses it
+            st0   <= ram_rd;
+            state <= u_oneop ? S_MCX : S_MCB;
+        end
+
+        S_MCB: begin
+            opb   <= ram_rd;
+            state <= S_MCX;
+        end
+
+        S_MCX: begin
+            // st0 = A, opb = B
+            case (u_op)
+            U_MOV: begin : mc_mov
+                reg [79:0] v;
+                v = st0;
+                if (!u_imm[3] || mnegf)
+                    case (u_imm[2:0])
+                    3'd1:    v[79] = !st0[79];
+                    3'd2:    v[79] = 1'b0;
+                    3'd4:    v[79] = opb[79] ^ u_imm[4];
+                    default: ;
+                    endcase
+                ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; ram_wd <= v;
+                upc    <= upc + 10'd1;
+                state  <= S_MCF;
+            end
+            U_BCL: begin
+                upc   <= ((mclass(st0) & uw[26:19]) != 8'd0) ? u_imm : upc + 10'd1;
+                state <= S_MCF;
+            end
+            default: begin
+                // an fpu_arith operation (FROMJ: FILD of J)
+                a_op    <= (u_op == U_FROMJ) ? A_FROMI : u_op;
+                a_cvt   <= (u_op == U_FROMJ);
+                a_jx    <= (u_op == U_FROMJ);
+                a_zx    <= 1'b0;
+                a_rev   <= 1'b0;
+                a_pc    <= 2'd3;
+                a_keep  <= 1'b0;
+                a_dein  <= 1'b0;
+                m_rc1   <= uw[10];
+                m_fin   <= uw[12];
+                a_start <= 1'b1;
+                state   <= S_MCW;
+            end
+            endcase
+        end
+
+        S_MCW: if (a_done) begin
+            case (u_op)
+            A_CMP:  mcmp <= { a_z[2], !a_z[2] && !a_z[1] && !a_z[0], a_z[1], a_z[0] };
+            A_TOI16: mj  <= a_z[15:0];
+            default: begin
+                if (u_op == A_XTRACT) mj <= a_zexp;
+                // TRED: the quotient bits of |x|, negated for a negative x
+                if (u_op == U_TRED) mq <= st0[79] ? (3'd0 - a_q[2:0]) : a_q[2:0];
+                if (u_d[3] == 1'b0) begin
+                    ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; ram_wd <= a_z;
+                end
+            end
+            endcase
+            if (uw[11]) mexc <= mexc | { a_ze, a_de, a_ie };
+            if (uw[12]) begin
+                mrf <= mrf | { a_pe, a_ue, a_oe };
+                mc1 <= a_c1;
+            end
+            upc   <= upc + 10'd1;
+            state <= S_MCF;
+        end
+
+        // END: ram_ra = T7. The results wait for the end of the 486 duration (about a clock
+        // before it); until then an interrupt can still abandon the instruction
+        S_MCE: if (abort_req) begin
+            aborted_r <= 1'b1;
+            state     <= S_IDLE;
+        end else if (!t_on || ({ 1'b0, t_half_n } + 11'd2 >= { 1'b0, t_dur })) state <= S_MCE2;
+
+        S_MCE2: begin : mc_end
+            // END: IE, ZE or DE unmasked stops the instruction (that flag alone, C1 = 0);
+            // else the flags, C1, C2 and the results (T7, then T6 pushed)
+            reg stop;
+            stop = (mexc[0] && !im) || (mexc[2] && !zm) || (mexc[1] && !dm);
+            if (uw[3]) cc[2] <= 1'b0;
+            if (mc2s)  cc[2] <= 1'b1;
+            state <= s_fin;
+            if (stop) begin
+                if (mexc[0] && !im)      flags[0] <= 1'b1;
+                else if (mexc[2] && !zm) flags[2] <= 1'b1;
+                else                     flags[1] <= 1'b1;
+                cc[1] <= 1'b0;
+            end else begin
+                flags <= flags | { mrf[2], mrf[1], mrf[0], mexc[2], mexc[1], mexc[0] };
+                cc[1] <= mc1;
+                case (uw[2:0])
+                3'd0: begin                             // ST(0) = T7
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_rd;
+                end
+                3'd1: begin                             // ST(1) = T7, pop
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= ram_rd;
+                    empty[top] <= 1'b1; top <= top + 3'd1;
+                end
+                3'd2, 3'd3: begin                       // ST(0) = T7, push T6
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_rd;
+                    state  <= S_MCE3;
+                end
+                default: ;                              // nothing written (C2 = 1, F2XM1 out of range)
+                endcase
+            end
+        end
+
+        S_MCE3: begin
+            top    <= p_m1;
+            ram_we <= 1'b1; ram_wa <= { 5'd0, p_m1 }; ram_wd <= ram_rd; empty[p_m1] <= 1'b0;
+            state  <= s_fin;
+        end
+
+        S_OPW: if (a_done) state <= S_WB;
+
+        S_WB: begin
+            case (d_cls)
+            CLS_ARITH: begin : wb_arith
+                reg [2:0] dst;
+                reg       stop;
+                dst = d_dest_sti ? p_sti : top;
+                if (fault) begin
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    if (im) begin
+                        ram_we <= 1'b1; ram_wa <= dst; ram_wd <= INDEF; empty[dst] <= 1'b0;
+                        if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
+                    end
+                end else begin
+                    // IE, ZE or DE unmasked: that flag alone, C1 = 0, nothing written or popped
+                    stop = (a_ie && !im) || (a_ze && !zm) || (a_de && !dm);
+                    if (a_ie && !im)      flags[0] <= 1'b1;
+                    else if (a_ze && !zm) flags[2] <= 1'b1;
+                    else if (a_de && !dm) flags[1] <= 1'b1;
+                    else                  flags <= flags | a_flags;
+                    if (stop) cc[1] <= 1'b0;
+                    else begin
+                        ram_we <= 1'b1; ram_wa <= dst; ram_wd <= a_z; empty[dst] <= 1'b0;
+                        cc[1]  <= a_c1;
+                        if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
+                    end
+                end
+                state <= s_fin;
+            end
+            CLS_CMP: begin : wb_cmp
+                reg stop;
+                // the condition codes are set, masked or not: unordered (C3 C2 C0 = 111) for a
+                // stack fault, a NaN or an invalid operand (486 manual, as a real x87); C1 = 0.
+                // IE or DE unmasked: no pop
+                cc[1] <= 1'b0;
+                if (fault) begin
+                    flags[0] <= 1'b1; sf <= 1'b1;
+                    cc[3] <= 1'b1; cc[2] <= 1'b1; cc[0] <= 1'b1;
+                    if (im) begin
+                        if (d_pops == 2'd1) begin empty[top] <= 1'b1; top <= top + 3'd1; end
+                        if (d_pops == 2'd2) begin empty[top] <= 1'b1; empty[p_st1] <= 1'b1; top <= top + 3'd2; end
+                    end
+                end else begin
+                    stop = (a_ie && !im) || (a_de && !dm);
+                    if (a_ie && !im)      flags[0] <= 1'b1;
+                    else if (a_de && !dm) flags[1] <= 1'b1;
+                    else                  flags <= flags | a_flags;
+                    cc[3] <= a_z[1] || a_z[2];          // equal or unordered
+                    cc[2] <= a_z[2];                    // unordered
+                    cc[0] <= a_z[0] || a_z[2];          // less or unordered
+                    if (!stop) begin
+                        if (d_pops == 2'd1) begin empty[top] <= 1'b1; top <= top + 3'd1; end
+                        if (d_pops == 2'd2) begin empty[top] <= 1'b1; empty[p_st1] <= 1'b1; top <= top + 3'd2; end
+                    end
+                end
+                state <= s_fin;
+            end
+            CLS_LOAD, CLS_CONST: begin : wb_load
+                reg [2:0] nt;
+                reg       srcuf;
+                nt    = top - 3'd1;
+                srcuf = !i_mem && (d_cls == CLS_LOAD) && empty[p_sti];
+                if (srcuf) begin
+                    // FLD ST(i) of an empty register: stack underflow, checked first (a real
+                    // x87: C1 = 0 even when the push also overflows)
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    if (im) begin
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                    end
+                end else if (!empty[nt]) begin
+                    // stack overflow
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b1;
+                    if (im) begin
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                    end
+                end else if ((cvt_fl[0] && !im) || (cvt_fl[1] && !dm)) begin
+                    // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0.
+                    // DE is a "before" exception on the 486 (manual 16.2.4, 19): nothing is
+                    // pushed; an x87 of today pushes the value
+                    if (cvt_fl[0] && !im) flags[0] <= 1'b1; else flags[1] <= 1'b1;
+                    cc[1] <= 1'b0;
+                end else begin
+                    flags <= flags | cvt_fl;
+                    cc[1] <= 1'b0;
+                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; empty[nt] <= 1'b0;
+                    ram_wd <= (d_cls == CLS_CONST) ? konst(d_sub[2:0], rcf) : opb;
+                end
+                state <= s_fin;
+            end
+            CLS_STORE: begin
+                if (!i_mem) begin
+                    // FST(P) ST(i)
+                    if (fault) begin
+                        flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                        if (im) begin
+                            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= INDEF; empty[p_sti] <= 1'b0;
+                            if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
+                        end
+                    end else begin
+                        cc[1] <= 1'b0;
+                        if (!e0) begin                  // FSTP1 of an empty ST(0): the pop only
+                            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= st0; empty[p_sti] <= 1'b0;
+                        end
+                        if (d_pops != 2'd0) begin
+                            // FSTP (FSTP ST(0) empties ST(0) after writing it)
+                            empty[top] <= 1'b1;
+                            top <= top + 3'd1;
+                        end
+                    end
+                    state <= s_fin;
+                end else begin : wb_store
+                    reg stop;
+                    m_off <= 7'd0;
+                    state <= S_STOUT;
+                    if (fault) begin
+                        flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                        obuf      <= indef_of(d_mfmt);
+                        st_skip_r <= !im;
+                        abort     <= !im;
+                    end else if (d_mfmt == MF_F80) begin
+                        obuf  <= st0;
+                        cc[1] <= 1'b0;
+                    end else if (d_mfmt == MF_BCD) begin
+                        // FBSTP: the integer rounded with RC (fpu_arith, as FISTP m64); IE for a
+                        // NaN, an infinity or 2^63 and more, then |x| < 10^18 in S_BCDST
+                        cc[1] <= a_c1;
+                        if (a_ie) begin
+                            flags[0]  <= 1'b1;
+                            obuf      <= INDEF;                         // packed decimal indefinite
+                            st_skip_r <= !im;
+                            abort     <= !im;
+                        end else begin
+                            cvt_fl  <= a_flags;                         // PE, once the range is checked
+                            opb     <= a_z;
+                            bcd_neg <= st0[79];
+                            bcd_ph  <= 1'b0;
+                            state   <= S_BCDST;
+                        end
+                    end else begin
+                        stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
+                               (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
+                        flags <= flags | a_flags;
+                        cc[1] <= a_c1;
+                        obuf      <= a_z;
+                        st_skip_r <= stop;
+                        abort     <= stop;
+                    end
+                end
+            end
+            CLS_BINARY: begin : wb_bin
+                reg stop;
+                if (fault) begin
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    if (d_sub <= 4'd1) cc[2] <= 1'b0;
+                    if (im) begin
+                        if (d_sub >= 4'd3) begin
+                            // FYL2X, FYL2XP1, FPATAN: ST(1) = the indefinite, pop
+                            ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= INDEF; empty[p_st1] <= 1'b0;
+                            empty[top] <= 1'b1; top <= top + 3'd1;
+                        end else begin
+                            ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
+                        end
+                    end
+                end else begin
+                    // IE or DE unmasked: that flag alone, C1 = 0 (FPREM: C2 = 0), ST(0) unchanged
+                    stop = (a_ie && !im) || (a_de && !dm);
+                    if (a_ie && !im)      flags[0] <= 1'b1;
+                    else if (a_de && !dm) flags[1] <= 1'b1;
+                    else                  flags <= flags | a_flags;
+                    if (stop) begin
+                        cc[1] <= 1'b0;
+                        if (d_sub != 4'd2) cc[2] <= 1'b0;
+                    end else begin
+                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+                        if (d_sub == 4'd2) cc[1] <= a_c1;           // FSCALE
+                        else if (!a_q[4]) begin
+                            // FPREM, FPREM1 of a NaN or an invalid operand: C1 = C2 = 0, C0 and
+                            // C3 kept (a real x87)
+                            cc[1] <= 1'b0;
+                            cc[2] <= 1'b0;
+                        end else if (a_q[3]) begin
+                            // partial remainder: C2 = 1, C0 = C1 = C3 = 0 (a real x87; the
+                            // manual: undefined)
+                            cc[2] <= 1'b1;
+                            cc[0] <= 1'b0;
+                            cc[3] <= 1'b0;
+                            cc[1] <= 1'b0;
+                        end else begin
+                            // complete: C2 = 0; C0 C3 C1 = Q2 Q1 Q0
+                            cc[2] <= 1'b0;
+                            cc[0] <= a_q[2];
+                            cc[3] <= a_q[1];
+                            cc[1] <= a_q[0];
+                        end
+                    end
+                end
+                state <= s_fin;
+            end
+            CLS_XCH: begin
+                // ST(0) gets ST(i) here, ST(i) gets ST(0) in S_XCH2
+                if (e0 || ei) begin
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    if (im) begin
+                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= ei ? INDEF : opb;
+                        empty[top] <= 1'b0; empty[p_sti] <= 1'b0;
+                        state <= S_XCH2;
+                    end else state <= s_fin;
+                end else begin
+                    cc[1] <= 1'b0;
+                    ram_we <= 1'b1; ram_wa <= top; ram_wd <= opb;
+                    state <= S_XCH2;
+                end
+            end
+            default: begin // CLS_UNARY
+                state <= s_fin;
+                if (d_sub == 4'd2) begin
+                    // FXAM
+                    cc[3] <= fxam_c[2];
+                    cc[2] <= fxam_c[1];
+                    cc[0] <= fxam_c[0];
+                    cc[1] <= st0[79];
+                end else if (fault && (d_sub == 4'd8 || d_sub == 4'd9)) begin
+                    // FSINCOS, FPTAN: stack underflow or overflow; masked, both results are
+                    // the indefinite (the second one pushed)
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f; cc[2] <= 1'b0;
+                    if (im) begin
+                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
+                        opb    <= INDEF;
+                        state  <= S_XT3;
+                    end
+                end else if (d_sub == 4'd10) begin : wb_xtract
+                    // FXTRACT: ST(1) = the exponent (in place of ST(0)), push the significand
+                    reg stop;
+                    if (fault) begin
+                        flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f;
+                        if (im) begin
+                            // both parts are the indefinite
+                            ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
+                            opb    <= INDEF;
+                            state  <= S_XT3;
+                        end
+                    end else begin
+                        stop = (a_ie && !im) || (a_ze && !zm) || (a_de && !dm);
+                        if (a_ie && !im)      flags[0] <= 1'b1;
+                        else if (a_ze && !zm) flags[2] <= 1'b1;
+                        else if (a_de && !dm) flags[1] <= 1'b1;
+                        else                  flags <= flags | a_flags;
+                        cc[1] <= 1'b0;
+                        if (!stop) begin
+                            opb <= a_z;                                 // the significand part
+                            if (fxam_c[1] && !fxam_c[0]) begin
+                                // a finite non-zero operand: the exponent as an integer (FILD)
+                                a_op    <= A_FROMI;
+                                a_cvt   <= 1'b1;
+                                a_zx    <= 1'b1;
+                                a_pc    <= 2'd3;
+                                a_start <= 1'b1;
+                                state   <= S_XT2;
+                            end else begin
+                                // zero: -inf; infinity: +inf; NaN, unsupported: as the significand part
+                                ram_we <= 1'b1; ram_wa <= top;
+                                ram_wd <= (fxam_c == 3'b100) ? { 16'hFFFF, 64'h8000000000000000 } :
+                                          (fxam_c == 3'b011) ? { 16'h7FFF, 64'h8000000000000000 } : a_z;
+                                state  <= S_XT3;
+                            end
+                        end
+                    end
+                end else if (fault) begin
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    if (d_sub == 4'd6 || d_sub == 4'd7) cc[2] <= 1'b0;     // FSIN, FCOS
+                    if (im) begin ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0; end
+                end else if (d_sub == 4'd0 || d_sub == 4'd1) begin
+                    // FCHS, FABS
+                    cc[1] <= 1'b0;
+                    ram_we <= 1'b1; ram_wa <= top;
+                    ram_wd <= { (d_sub == 4'd0) ? !st0[79] : 1'b0, st0[78:0] };
+                end else if (d_sub == 4'd3 || d_sub == 4'd4) begin : wb_unary
+                    reg stop;
+                    stop = (a_ie && !im) || (a_de && !dm);
+                    if (a_ie && !im)      flags[0] <= 1'b1;
+                    else if (a_de && !dm) flags[1] <= 1'b1;
+                    else                  flags <= flags | a_flags;
+                    if (stop) cc[1] <= 1'b0;
+                    else begin
+                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+                        cc[1] <= a_c1;
+                    end
+                end
+                // F2XM1, FSIN, FCOS, FSINCOS, FPTAN: not yet done
+            end
+            endcase
+        end
+
+        S_XCH2: begin
+            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= e0 ? INDEF : st0;
+            state  <= s_fin;
+        end
+
+        S_XT2: if (a_done) begin
+            // FXTRACT: the exponent part in place of ST(0)
+            ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+            state  <= S_XT3;
+        end
+
+        S_XT3: begin
+            // FXTRACT: push the significand part
+            top    <= p_m1;
+            ram_we <= 1'b1; ram_wa <= p_m1; ram_wd <= opb; empty[p_m1] <= 1'b0;
+            state  <= s_fin;
+        end
+
+        S_BCDST: begin
+            // FBSTP: magnitude of the integer (bcd_ph = 0), then the range check (bcd_k = 61),
+            // then 60 double-dabble steps into obuf[71:0]
+            if (!bcd_ph) begin
+                if (opb[63]) opb[63:0] <= bcd_sum;                    // 0 - opb
+                bcd_ph <= 1'b1;
+                bcd_k  <= 6'd61;
+            end else if (bcd_k == 6'd61) begin
+                if (opb[63:0] >= 64'd1000000000000000000) begin
+                    // 10^18 and more: invalid, the packed decimal indefinite (masked)
+                    flags[0]  <= 1'b1;
+                    cc[1]     <= 1'b0;
+                    obuf      <= INDEF;
+                    st_skip_r <= !im;
+                    abort     <= !im;
+                    m_off     <= 7'd0;
+                    state     <= S_STOUT;
+                end else begin
+                    flags <= flags | cvt_fl;
+                    obuf  <= 80'd0;
+                    bcd_k <= 6'd60;
+                end
+            end else begin
+                obuf[71:0] <= { bcd_adj[70:0], opb[59] };
+                opb[59:0]  <= { opb[58:0], 1'b0 };
+                bcd_k      <= bcd_k - 6'd1;
+                if (bcd_k == 6'd1) begin
+                    obuf[79:72] <= { bcd_neg, 7'd0 };
+                    m_off       <= 7'd0;
+                    state       <= S_STOUT;
+                end
+            end
+        end
+
+        S_STOUT: begin
+            // send obuf in units (shifted above); then pop (FSTP, FISTP, FBSTP) unless the
+            // store stopped
+            if (xfer_cancel && (m_off < m_bytes)) begin
+                st_skip_r <= 1'b0;
+                state <= S_IDLE;
+            end else if (m_off >= m_bytes) begin
+                if (!abort && (d_cls == CLS_STORE) && (d_pops != 2'd0)) begin
+                    empty[top] <= 1'b1;
+                    top <= top + 3'd1;
+                end
+                st_skip_r <= 1'b0;
+                state <= s_fin;
+            end else if (st_ack) begin
+                m_off <= m_off + { 4'd0, unit_bytes };
+            end
+        end
+
+        S_TAGS: begin
+            // read register tcount (ram_ra), its tag one cycle later
+            if (tcount != 4'd0) tw[(tcount - 4'd1) * 2 +: 2] <= tag_of(ram_rd, empty[tcount - 4'd1]);
+            tcount <= tcount + 4'd1;
+            if (tcount == 4'd8) begin
+                e_k <= 7'd0;
+                e_n <= 3'd0;
+                e_r <= 3'd0;
+                e_j <= 4'd0;
+                e_have  <= 1'b0;
+                e_fetch <= 1'b0;
+                m_off   <= 7'd0;
+                state <= S_EOUT;
+            end
+        end
+
+        S_EOUT: begin : eout
+            // one image byte per cycle into e_buf; units leave through st_* (unit_bytes).
+            // A register is read in two cycles (ram_ra = top + e_r, then ram_rd into opb).
+            if (st_ack && st_valid) begin
+                e_buf <= e_buf >> { unit_bytes, 3'b000 };
+                e_n   <= e_n - unit_bytes;
+                m_off <= m_off + { 4'd0, unit_bytes };
+            end else if ((e_n < 3'd4) && (e_k < m_bytes)) begin
+                if (e_k < env_size) begin
+                    e_buf[e_n * 8 +: 8] <= env_byte(e_k, i_o32, i_pm);
+                    e_n <= e_n + 3'd1;
+                    e_k <= e_k + 7'd1;
+                end else if (!e_have) begin
+                    if (e_fetch) begin
+                        opb     <= ram_rd;
+                        e_have  <= 1'b1;
+                        e_fetch <= 1'b0;
+                    end else e_fetch <= 1'b1;
+                end else begin
+                    e_buf[e_n * 8 +: 8] <= opb[e_j * 8 +: 8];
+                    e_n <= e_n + 3'd1;
+                    e_k <= e_k + 7'd1;
+                    if (e_j == 4'd9) begin
+                        e_j    <= 4'd0;
+                        e_r    <= e_r + 3'd1;
+                        e_have <= 1'b0;
+                    end else e_j <= e_j + 4'd1;
+                end
+            end
+            if ((m_off >= m_bytes) && (e_n == 3'd0)) begin
+                if (d_sub == 4'd7) cw <= cw | 16'h003F;          // FNSTENV: mask all exceptions
+                else begin                                       // FNSAVE: FNINIT
+                    cw <= 16'h037F; flags <= 6'd0; sf <= 1'b0; cc <= 4'd0; top <= 3'd0; empty <= 8'hFF;
+                    fcs <= 16'd0; fds <= 16'd0; fip <= 32'd0; fdp <= 32'd0; fop <= 11'd0;
+                end
+                state <= s_fin;
+            end
+        end
+
+        S_EIN: begin : ein
+            // units into e_buf; one byte per cycle into the architectural registers (the CPU
+            // transfers the whole image), the register contents through opb
+            reg [7:0] b;
+            if (ld_take) begin
+                e_buf <= ld_data;
+                e_n   <= unit_bytes;
+                m_off <= m_off + { 4'd0, unit_bytes };
+            end else if (e_n != 3'd0) begin
+                b = e_buf[7:0];
+                e_buf <= e_buf >> 8;
+                e_n   <= e_n - 3'd1;
+                e_k   <= e_k + 7'd1;
+                if (e_k < env_size) begin
+                    // control, status and tag words: the same bytes in every format but
+                    // their offsets
+                    if (e_k == 7'd0)                          cw[7:0]  <= (b & 8'h3F) | 8'h40;
+                    if (e_k == 7'd1)                          cw[15:8] <= b & 8'h1F;
+                    if (e_k == (i_o32 ? 7'd4 : 7'd2))         begin flags <= b[5:0]; sf <= b[6]; end
+                    if (e_k == (i_o32 ? 7'd5 : 7'd3))         begin cc[2:0] <= b[2:0]; top <= b[5:3]; cc[3] <= b[6]; end
+                    if (e_k == (i_o32 ? 7'd8 : 7'd4))
+                        empty[3:0] <= { b[7:6] == 2'b11, b[5:4] == 2'b11, b[3:2] == 2'b11, b[1:0] == 2'b11 };
+                    if (e_k == (i_o32 ? 7'd9 : 7'd5))
+                        empty[7:4] <= { b[7:6] == 2'b11, b[5:4] == 2'b11, b[3:2] == 2'b11, b[1:0] == 2'b11 };
+                    if (!i_o32) begin
+                        case (e_k)
+                        7'd6: fip[7:0] <= b;  7'd7: fip[15:8] <= b;
+                        7'd8: begin if (i_pm) fcs[7:0] <= b; else fop[7:0] <= b; end
+                        7'd9: begin if (i_pm) fcs[15:8] <= b; else begin fop[10:8] <= b[2:0]; fip[19:16] <= b[7:4]; end end
+                        7'd10: fdp[7:0] <= b; 7'd11: fdp[15:8] <= b;
+                        7'd12: begin if (i_pm) fds[7:0] <= b; end
+                        7'd13: begin if (i_pm) fds[15:8] <= b; else fdp[19:16] <= b[7:4]; end
+                        default: ;
+                        endcase
+                    end else begin
+                        case (e_k)
+                        7'd12: fip[7:0] <= b;  7'd13: fip[15:8] <= b;
+                        7'd14: begin if (i_pm) fip[23:16] <= b; end
+                        7'd15: begin if (i_pm) fip[31:24] <= b; end
+                        7'd16: begin if (i_pm) fcs[7:0] <= b; else fop[7:0] <= b; end
+                        7'd17: begin if (i_pm) fcs[15:8] <= b; else begin fop[10:8] <= b[2:0]; fip[19:16] <= b[7:4]; end end
+                        7'd18: begin if (i_pm) fop[7:0] <= b; else fip[27:20] <= b; end
+                        7'd19: begin if (i_pm) fop[10:8] <= b[2:0]; else fip[31:28] <= b[3:0]; end
+                        7'd20: fdp[7:0] <= b;  7'd21: fdp[15:8] <= b;
+                        7'd22: begin if (i_pm) fdp[23:16] <= b; end
+                        7'd23: begin if (i_pm) fdp[31:24] <= b; end
+                        7'd24: begin if (i_pm) fds[7:0] <= b; end
+                        7'd25: begin if (i_pm) fds[15:8] <= b; else fdp[19:16] <= b[7:4]; end
+                        7'd26: begin if (!i_pm) fdp[27:20] <= b; end
+                        7'd27: begin if (!i_pm) fdp[31:28] <= b[3:0]; end
+                        default: ;
+                        endcase
+                    end
+                end else begin
+                    // FRSTOR: registers ST(0)..ST(7) of the image (TOP from its status word)
+                    opb[e_j * 8 +: 8] <= b;
+                    if (e_j == 4'd9) begin
+                        ram_we <= 1'b1;
+                        ram_wa <= { 5'd0, p_er };
+                        ram_wd <= { b, opb[71:0] };
+                        e_j    <= 4'd0;
+                        e_r    <= e_r + 3'd1;
+                    end else e_j <= e_j + 4'd1;
+                end
+            end
+            if (e_k >= m_bytes) state <= s_fin;
+        end
+
+        S_FIN: begin
+            // the end of the 486 duration
+            if ((d_cls == CLS_CTRL) && (d_sub == 4'd2)) cw <= (obuf[79:64] & 16'h1F3F) | 16'h0040;   // FLDCW
+            if (t_done) state <= S_IDLE;
+        end
+
+        default: state <= S_IDLE;
+        endcase
+    end
+end
+
+endmodule

@@ -3136,6 +3136,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .mem_rdata((ucrd_hit && ucrd_x87_r) ? dcache_vipt_resolve_data : dcache_rdata),
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
+    .abort(gp_fault_trigger || page_fault || interrupt_entry),
     .busy_n(x87_busy_n),
     .pereq(x87_pereq),
     .error_n(x87_error_n),

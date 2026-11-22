@@ -421,6 +421,8 @@ module tb_protected_mode #(
         end
     end
 
+    // P2i Lab: these diagnostics and the snapshot preload look inside z486's own x87_control
+`ifndef X87_FPU64
     generate
     if (ENABLE_X87) begin : gen_snapshot_x87_counters
         logic x87_event_window_active = 1'b0;
@@ -573,6 +575,7 @@ module tb_protected_mode #(
         end
     end
     endgenerate
+`endif
 
     // The 386-gate path clears the gate-width flag before common stack setup.
     reg cmisc2_executed = 1'b0;

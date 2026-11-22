@@ -1,0 +1,429 @@
+//
+// x87 Control (fpu64)
+// The P2i Lab x87 FPU (fpu_core) behind the stream interface of x87_control
+//
+// A drop-in replacement of x87/x87_control.sv: same module name, same ports, same protocol
+// towards x87_bridge and x87_unit. The numeric core is fpu_core (fpu_core.v, fpu_arith.v,
+// fpu_decode.v): the complete 486 x87 instruction set with the 64-bit significand of a real
+// x87, checked instruction by instruction against a real x87 and with Berkeley TestFloat.
+//
+// What this module does:
+//   - commands: an ESC opcode (FOP) goes to fpu_core when it is idle; a direct m32 command
+//     (FOP and operand together) waits in a one-entry queue, ahead of later bridge commands;
+//     the same image command sent again before its first operand word (the 80386 replays an
+//     ESC instruction after an interrupt) is accepted and ignored; a command that arrives
+//     while a data operand is still expected (the 80386 took a fault or an interrupt while it
+//     read the operand, and runs the instruction again or another one) makes fpu_core drop
+//     that operand with nothing changed, then is taken;
+//   - operands in: the CPU sends whole words or double words in the low byte lanes (double
+//     words, or words from 16-bit code and the tail of an m80); fpu_core takes double words
+//     (a word for m16 and for the tail of an m80), so two words are paired when needed;
+//   - results out: fpu_core produces double words (a word for m16 and the tail of an m80);
+//     the CPU reads each entry in one or two requests, by its byte enables;
+//   - images: FLDENV / FNSTENV are seven entries (control, status and tag word, then four
+//     pointer slots: the 80386 keeps the instruction and operand pointers and supplies or
+//     discards them), FRSTOR / FNSAVE add the eight registers as twenty double words;
+//     fpu_core runs them in its 32-bit format, one double word per entry;
+//   - FNSTSW (AX and m16) and FNSTCW are read by the CPU from the command port (f8): the
+//     status or the control word of fpu_core, read when the CPU asks; the word that fpu_core
+//     would hand over for the m16 forms is dropped;
+//   - BUSY# while fpu_core works (not while it waits for an operand or holds a result),
+//     PEREQ from the acceptance of a command to its end and two cycles after each transfer
+//     (the coprocessor-wait microcode leaves on PEREQ), ERROR# = fpu_core's ES.
+// Not done yet: a store stopped by an unmasked exception (fpu_core st_skip) still hands its
+// words to the CPU, which writes them; the 486 durations (t_rate) are off.
+//
+module x87_control (
+    input  logic        clk,                    // Core/system clock.
+    input  logic        reset,                  // Synchronous active-high reset.
+
+    input  logic        cpu_abort,              // The CPU abandons the instruction in execution
+                                                // (fault or interrupt taken).
+
+    input  logic        cmd_valid,              // CPU presents an x87 command.
+    input  logic [10:0] cmd_fop,                // Encoded ESC opcode and ModR/M.
+    output logic        cmd_ready,              // Core can accept cmd_fop now.
+
+    input  logic        direct_m32_valid,       // Direct path posts a fault-checked m32 operand.
+    input  logic [10:0] direct_m32_fop,         // Memory-form FOP for direct_m32_data.
+    input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
+    output logic        direct_m32_ready,       // One-entry direct command queue is available.
+
+    input  logic        word_in_valid,          // Operand-transfer word is valid.
+    input  logic  [3:0] word_in_be,             // Valid bytes in word_in_data.
+    input  logic [31:0] word_in_data,           // CPU-to-x87 transfer data.
+    output logic        word_in_ready,          // Core can accept a transfer word.
+
+    input  logic        read_req_valid,         // CPU requests status or result data.
+    input  logic        read_req_data_port,     // 1=result data; 0=status word.
+    input  logic  [3:0] read_req_be,            // Requested result-data byte lanes.
+    output logic        read_req_ready,         // Core can accept the read request.
+    output logic        read_resp_valid,        // read_resp_data is valid.
+    output logic [31:0] read_resp_data,         // x87-to-CPU status/result data.
+
+    output logic        busy_n,                 // Active-low arithmetic busy status.
+    output logic        pereq,                  // CPU operand-transfer/completion request.
+    output logic        error_n,                // Active-low unmasked-error status.
+    output logic        queue_safe,             // Masked exceptions permit one queued command.
+
+    output logic [31:0] debug_state             // Not used by this implementation.
+);
+
+// fpu_decode classes, sub-operations and memory formats (fpu_decode.v)
+localparam logic [3:0] CLS_ARITH = 4'd1, CLS_CMP = 4'd2, CLS_LOAD = 4'd3, CLS_STORE = 4'd5,
+                       CLS_CTRL = 4'd11;
+localparam logic [3:0] CTRL_FLDCW = 4'd2, CTRL_FNSTCW = 4'd3, CTRL_FNSTSW_M = 4'd4,
+                       CTRL_FNSTSW_AX = 4'd5, CTRL_FLDENV = 4'd6, CTRL_FNSTENV = 4'd7,
+                       CTRL_FRSTOR = 4'd8, CTRL_FNSAVE = 4'd9;
+localparam logic [2:0] MF_F32 = 3'd1, MF_F64 = 3'd2, MF_F80 = 3'd3, MF_I16 = 3'd4,
+                       MF_I32 = 3'd5, MF_I64 = 3'd6, MF_BCD = 3'd7;
+
+function automatic logic [2:0] transfer_byte_count(input logic [3:0] be);
+    return {2'b00, be[0]} + {2'b00, be[1]} + {2'b00, be[2]} + {2'b00, be[3]};
+endfunction
+
+// The bytes of an entry from byte_offset on, packed into the requested lanes.
+function automatic logic [31:0] select_transfer_bytes(
+    input logic [31:0] data,
+    input logic [2:0]  byte_offset,
+    input logic [3:0]  be
+);
+    logic [31:0] selected;
+    integer lane;
+    integer source;
+    begin
+        selected = 32'h0;
+        source = byte_offset;
+        for (lane = 0; lane < 4; lane = lane + 1) begin
+            if (be[lane] && (source < 4)) begin
+                selected[lane*8 +: 8] = data[source*8 +: 8];
+                source = source + 1;
+            end
+        end
+        return selected;
+    end
+endfunction
+
+// FNSTSW (AX, m16) reads the status word at f8; the other f8 reads return the control word.
+function automatic logic fop_reads_status(input logic [10:0] fop);
+    return (fop == 11'h7e0) ||
+           ((fop[10:8] == 3'd5) && (fop[7:6] != 2'b11) && (fop[5:3] == 3'b111));
+endfunction
+
+//=============================================================================
+// The FPU
+//=============================================================================
+
+logic        f_cmd_valid, f_cmd_ready;
+logic [10:0] f_cmd_fop;
+logic        f_ld_valid, f_ld_ready;
+logic [31:0] f_ld_data;
+logic        f_st_valid, f_st_skip, f_st_ack;
+logic [31:0] f_st_data;
+logic [15:0] f_sw, f_cw;
+logic        f_es, f_busy;
+logic        f_ld_cancel;
+
+fpu_core core (
+    .clk(clk), .rst_n(!reset),
+    // double-word units and the 32-bit protected-mode image, whatever the CPU's operand size:
+    // this module converts; the instruction and operand pointers live in the 80386
+    .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
+    .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
+    .cmd_extra(3'd0),
+    .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
+    .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
+    .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
+    .t_rate(16'd0), .t_credit(21'd0), .t_take(), .t_take_v(), .t_over(), .t_over_v(),
+    .hold(), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
+);
+
+// The command offered to the FPU: the queued direct command first.
+logic        direct_m32_pending;
+logic [10:0] direct_m32_fop_r;
+logic [31:0] direct_m32_data_r;
+wire         core_cmd_direct = direct_m32_pending;
+assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
+
+logic [3:0]  d_cls, d_sub;
+logic [2:0]  d_mfmt;
+fpu_decode command_decode (
+    .fop(f_cmd_fop), .cls(d_cls), .sub(d_sub), .mfmt(d_mfmt), .dest_sti(), .rev(), .pops(),
+    .nowait(), .ctrl()
+);
+
+wire        d_mem = (f_cmd_fop[7:6] != 2'b11);
+logic [6:0] d_bytes;                    // Bytes of a data operand.
+always_comb begin
+    case (d_mfmt)
+        MF_F32, MF_I32: d_bytes = 7'd4;
+        MF_F64, MF_I64: d_bytes = 7'd8;
+        MF_F80, MF_BCD: d_bytes = 7'd10;
+        MF_I16:         d_bytes = 7'd2;
+        default:        d_bytes = 7'd0;
+    endcase
+end
+wire d_ctrl     = (d_cls == CLS_CTRL);
+wire d_ld_data  = d_mem && ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP) || (d_cls == CLS_LOAD)) &&
+                  (d_bytes != 7'd0);
+wire d_ld_cw    = d_ctrl && (d_sub == CTRL_FLDCW);
+wire d_ld_env   = d_ctrl && (d_sub == CTRL_FLDENV);
+wire d_ld_state = d_ctrl && (d_sub == CTRL_FRSTOR);
+wire d_st_data  = d_mem && (d_cls == CLS_STORE) && (d_bytes != 7'd0);
+wire d_st_env   = d_ctrl && (d_sub == CTRL_FNSTENV);
+wire d_st_state = d_ctrl && (d_sub == CTRL_FNSAVE);
+wire d_status   = d_ctrl && ((d_sub == CTRL_FNSTCW) || (d_sub == CTRL_FNSTSW_M) ||
+                             (d_sub == CTRL_FNSTSW_AX));
+wire d_drain    = d_ctrl && ((d_sub == CTRL_FNSTCW) || (d_sub == CTRL_FNSTSW_M));
+
+//=============================================================================
+// Protocol state
+//=============================================================================
+
+logic [10:0] last_fop;                  // Most recently accepted FOP.
+
+logic        rx_active;                 // Operand words are expected from the CPU.
+logic        rx_img;                    // ...as the entries of an image.
+logic [6:0]  rx_left;                   // Bytes (entries of an image) still to come.
+logic        rx_started;                // The CPU sent at least one word.
+logic        rx_half_v;                 // The low word of a double-word unit is kept.
+logic [15:0] rx_half;
+logic        dfeed;                     // The operand of the direct command goes to the FPU.
+logic        rx_cancelling;             // The FPU drops the operand it still expects.
+
+logic        tx_active;                 // Result entries go to the CPU.
+logic        tx_img;                    // ...as the entries of an image.
+logic [6:0]  tx_left;                   // Bytes (entries of an image) still to go.
+logic [4:0]  tx_idx;                    // Entry index within an image.
+logic [2:0]  tx_off;                    // Bytes of the current entry already read.
+logic        drain;                     // Drop the word of FNSTCW / FNSTSW m16.
+
+logic        status_read_pending;       // The CPU has yet to read f8 for FNSTSW / FNSTCW.
+logic        command_complete_pulse;
+logic [1:0]  pereq_release_hold;
+
+// One command at a time: nothing of the previous one is left on the CPU side.
+wire protocol_idle = !rx_active && !tx_active && !drain && !dfeed && !read_resp_valid &&
+                     !rx_cancelling;
+
+// The 80386 replays a memory instruction when an interrupt arrives between its command and
+// its first operand word: accept the same command again, the FPU still waits for the operand.
+wire replay = !core_cmd_direct && cmd_valid && rx_active && rx_img && !rx_started &&
+              !dfeed && (cmd_fop == last_fop);
+// A command while a data operand is still expected: the 80386 took a fault or an interrupt
+// while it read the operand (the short loads post the command first) and runs the instruction
+// again, or another one. The FPU drops the operand, nothing changed, then takes the command.
+// The same when the CPU abandons the instruction (a 486 instruction that faults has changed
+// nothing): the operand request ends, so an instruction that waits for PEREQ to fall goes on.
+wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx_img && !dfeed;
+// A data store whose words the CPU has not all read, when the CPU abandons the instruction:
+// the FPU drops it before the pop (the 80386 probed the destination before the command, so
+// this is an interrupt taken while it waited for the result).
+wire tx_cancel = cpu_abort && tx_active && !tx_img;
+assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
+
+assign f_cmd_valid = (core_cmd_direct || cmd_valid) && protocol_idle;
+wire   core_take   = f_cmd_valid && f_cmd_ready;
+assign cmd_ready   = !core_cmd_direct && ((protocol_idle && f_cmd_ready) || replay);
+// Direct memory commands remain ordered ahead of later bridge commands. Only masked-exception
+// mode permits capture while a predecessor is still active.
+assign direct_m32_ready = !direct_m32_pending && !cmd_valid && queue_safe;
+
+//----------------------------------------------------------------------------- operands in
+
+wire [2:0] in_bytes      = transfer_byte_count(word_in_be);
+wire       rx_unit4      = rx_img || (rx_left >= 7'd4);       // The FPU expects a double word.
+wire       rx_pair       = !rx_img && rx_unit4 && (in_bytes <= 3'd2);
+wire       rx_store_half = rx_active && rx_pair && !rx_half_v;
+wire       rx_pass       = rx_active && !dfeed && !rx_store_half;
+wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
+
+assign f_ld_valid    = dfeed || (rx_pass && word_in_valid);
+assign f_ld_data     = dfeed   ? direct_m32_data_r :
+                       rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
+assign word_in_ready = rx_active && !dfeed && (rx_store_half || f_ld_ready);
+wire   word_in_fire  = word_in_valid && word_in_ready;
+
+//----------------------------------------------------------------------------- results out
+
+wire       tx_entry_valid = tx_active && f_st_valid;
+wire [2:0] tx_entry_bytes = tx_img ? ((tx_idx < 5'd7) ? 3'd2 : 3'd4)
+                                   : ((tx_left >= 7'd4) ? 3'd4 : 3'd2);
+// The seven entries of an environment: control, status and tag word in the low word, then
+// the four pointer slots, which the 80386 fills itself.
+wire [31:0] tx_entry_data = !tx_img           ? f_st_data :
+                            (tx_idx < 5'd3)   ? {16'h0, f_st_data[15:0]} :
+                            (tx_idx < 5'd7)   ? 32'h0 : f_st_data;
+wire [2:0] tx_request_bytes = transfer_byte_count(read_req_be);
+wire       tx_entry_consumed = ({1'b0, tx_off} + {1'b0, tx_request_bytes}) >= {1'b0, tx_entry_bytes};
+wire       tx_last = tx_img ? (tx_left == 7'd1) : (tx_left <= {4'd0, tx_entry_bytes});
+
+assign read_req_ready = !read_resp_valid && (!read_req_data_port || tx_entry_valid);
+wire   read_fire      = read_req_valid && read_req_ready;
+wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
+assign f_st_ack       = (drain && f_st_valid) || tx_consume;
+
+//----------------------------------------------------------------------------- pins
+
+assign error_n    = !f_es;
+assign queue_safe = (&f_cw[5:0]) && error_n;
+// BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
+// 80386 waits for BUSY# to end before it transfers.
+assign busy_n     = !(f_busy && !f_ld_ready && !f_st_valid);
+// PEREQ releases the 80386 coprocessor-wait microcode as well as requesting operand transfers:
+// asserted throughout an accepted command, and two cycles after each transfer.
+assign pereq      = rx_active || tx_active || dfeed || drain || direct_m32_pending || f_busy ||
+                    status_read_pending || command_complete_pulse ||
+                    (pereq_release_hold != 2'b00);
+assign debug_state = 32'h0;
+
+//=============================================================================
+// Sequencing
+//=============================================================================
+
+always_ff @(posedge clk) begin
+    if (reset) begin
+        last_fop <= 11'h000;
+        direct_m32_pending <= 1'b0;
+        direct_m32_fop_r <= 11'h000;
+        direct_m32_data_r <= 32'h0;
+        rx_active <= 1'b0;
+        rx_img <= 1'b0;
+        rx_left <= 7'd0;
+        rx_started <= 1'b0;
+        rx_half_v <= 1'b0;
+        rx_half <= 16'h0;
+        dfeed <= 1'b0;
+        rx_cancelling <= 1'b0;
+        tx_active <= 1'b0;
+        tx_img <= 1'b0;
+        tx_left <= 7'd0;
+        tx_idx <= 5'd0;
+        tx_off <= 3'd0;
+        drain <= 1'b0;
+        status_read_pending <= 1'b0;
+        command_complete_pulse <= 1'b0;
+        pereq_release_hold <= 2'b00;
+        read_resp_valid <= 1'b0;
+        read_resp_data <= 32'h0;
+    end else begin
+        read_resp_valid <= 1'b0;
+        command_complete_pulse <= 1'b0;
+        pereq_release_hold <= {1'b0, pereq_release_hold[1]};
+
+        if (direct_m32_valid && direct_m32_ready) begin
+            direct_m32_pending <= 1'b1;
+            direct_m32_fop_r <= direct_m32_fop;
+            direct_m32_data_r <= direct_m32_data;
+        end
+
+        // A command goes to the FPU: what the CPU will transfer for it.
+        if (core_take) begin
+            last_fop <= f_cmd_fop;
+            command_complete_pulse <= 1'b1;
+            pereq_release_hold <= 2'b11;
+            status_read_pending <= d_status;
+            drain <= d_drain;
+            rx_started <= 1'b0;
+            rx_half_v <= 1'b0;
+            tx_off <= 3'd0;
+            tx_idx <= 5'd0;
+            if (core_cmd_direct) begin
+                // the operand came with the command
+                direct_m32_pending <= 1'b0;
+                dfeed <= d_ld_data;
+            end else begin
+                if (d_ld_data || d_ld_cw) begin
+                    rx_active <= 1'b1;
+                    rx_img <= 1'b0;
+                    rx_left <= d_ld_cw ? 7'd2 : d_bytes;
+                end else if (d_ld_env || d_ld_state) begin
+                    rx_active <= 1'b1;
+                    rx_img <= 1'b1;
+                    rx_left <= d_ld_env ? 7'd7 : 7'd27;
+                end
+                if (d_st_data) begin
+                    tx_active <= 1'b1;
+                    tx_img <= 1'b0;
+                    tx_left <= d_bytes;
+                end else if (d_st_env || d_st_state) begin
+                    tx_active <= 1'b1;
+                    tx_img <= 1'b1;
+                    tx_left <= d_st_env ? 7'd7 : 7'd27;
+                end
+            end
+        end
+
+        // The operand in transfer is dropped: until the FPU is idle again.
+        if (rx_cancel || tx_cancel) begin
+            rx_active <= 1'b0;
+            rx_started <= 1'b0;
+            rx_half_v <= 1'b0;
+            tx_active <= 1'b0;
+            tx_off <= 3'd0;
+            rx_cancelling <= 1'b1;
+        end else if (f_cmd_ready)
+            rx_cancelling <= 1'b0;
+
+        // The operand of the direct command, as one double word.
+        if (dfeed && f_ld_ready)
+            dfeed <= 1'b0;
+
+        // An operand word from the CPU.
+        if (word_in_fire) begin
+            // Keep PEREQ visible through the CPU microcode branch that observes completion.
+            pereq_release_hold <= 2'b11;
+            rx_started <= 1'b1;
+            if (rx_store_half) begin
+                rx_half <= word_in_data[15:0];
+                rx_half_v <= 1'b1;
+            end else begin
+                rx_half_v <= 1'b0;
+                rx_left <= rx_img ? rx_left - 7'd1 : rx_left - (rx_unit4 ? 7'd4 : 7'd2);
+                if (rx_last)
+                    rx_active <= 1'b0;
+            end
+        end
+
+        // The word of FNSTCW / FNSTSW m16: the CPU reads f8 instead.
+        if (drain && f_st_valid)
+            drain <= 1'b0;
+
+        // A read from the CPU.
+        if (read_fire) begin
+            pereq_release_hold <= 2'b11;
+            read_resp_valid <= 1'b1;
+            if (!read_req_data_port) begin
+                read_resp_data <= fop_reads_status(last_fop) ? {16'h0, f_sw} : {16'h0, f_cw};
+                status_read_pending <= 1'b0;
+            end else begin
+                read_resp_data <= select_transfer_bytes(tx_entry_data, tx_off, read_req_be);
+                if (tx_entry_consumed) begin
+                    tx_off <= 3'd0;
+                    tx_idx <= tx_idx + 5'd1;
+                    tx_left <= tx_img ? tx_left - 7'd1 : tx_left - {4'd0, tx_entry_bytes};
+                    if (tx_last)
+                        tx_active <= 1'b0;
+                end else begin
+                    tx_off <= tx_off + tx_request_bytes;
+                end
+            end
+        end
+    end
+end
+
+// synthesis translate_off
+always_ff @(posedge clk) begin
+    if (!reset && word_in_fire && !rx_img &&
+        !((word_in_be == 4'hf) || (word_in_be == 4'h3)))
+        $error("x87 operand fragment be=%h is not a low-lane dword/word", word_in_be);
+    if (!reset && word_in_fire && !rx_img && rx_half_v && (in_bytes > 3'd2))
+        $error("x87 operand: a double word after a single word");
+    if (!reset && word_in_fire && !rx_img && !rx_unit4 && (in_bytes > 3'd2))
+        $error("x87 operand: a double word where a word ends the operand");
+end
+// synthesis translate_on
+
+wire _unused_ok = &{1'b0, f_st_skip, 1'b0};
+
+endmodule

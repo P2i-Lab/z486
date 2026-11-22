@@ -34,6 +34,22 @@ X87_RTL := $(X87_DIR)/x87_pkg.sv \
 			$(X87_DIR)/x87_control.sv \
 			$(X87_DIR)/x87_unit.sv
 
+# P2i Lab: X87_IMPL=fpu64 builds the x87 with fpu_core (x87/fpu64: 64-bit significand)
+# behind the interface of x87_control; the default is z486's own x87.
+X87_IMPL ?= z486
+X87_IMPL_FLAGS :=
+ifeq ($(X87_IMPL),fpu64)
+X87_RTL := $(X87_DIR)/x87_pkg.sv \
+			$(X87_DIR)/x87_ucode_pkg.sv \
+			$(X87_DIR)/x87_bridge.sv \
+			$(X87_DIR)/fpu64/fpu_decode.v \
+			$(X87_DIR)/fpu64/fpu_arith.v \
+			$(X87_DIR)/fpu64/fpu_core.v \
+			$(X87_DIR)/fpu64/x87_control_fpu64.sv \
+			$(X87_DIR)/x87_unit.sv
+X87_IMPL_FLAGS := -I$(X87_DIR)/fpu64 +define+X87_FPU64
+endif
+
 RTL_SRCS := $(Z486_DIR)/z486_pkg.sv $(X87_DIR)/x87_pkg.sv \
 			$(X87_DIR)/x87_ucode_pkg.sv $(Z486_DIR)/z486.sv \
 			$(Z486_DIR)/cpu_throttle.sv $(Z486_DIR)/interrupt_controller.sv \
@@ -64,6 +80,7 @@ VFLAGS_BASE += -I$(Z486_DIR)
 VFLAGS_BASE += -I$(X87_DIR)
 VFLAGS_BASE += -I$(X87_REF_DIR)
 VFLAGS_BASE += -CFLAGS "-std=c++14 -O3"
+VFLAGS_BASE += $(X87_IMPL_FLAGS)
 
 # With VCD trace support (singlestep tests — short runs, need waveforms)
 VFLAGS := $(VFLAGS_BASE) --trace --trace-structs

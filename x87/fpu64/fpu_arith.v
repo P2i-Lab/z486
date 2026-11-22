@@ -1,0 +1,1166 @@
+// fpu_arith: arithmetic core of the x87 FPU (P2i Lab, option C), narrow datapath.
+//
+// 80-bit extended operands (sign, 15-bit exponent, 64-bit significand with an
+// explicit integer bit). One operation at a time, computed in steps on a few
+// shared units, each used at most once per cycle:
+//   - one 68-bit adder (add, subtract, compare, rounding increment, negation,
+//     division and square-root steps);
+//   - one right shifter of 0 to 15 positions per cycle, with sticky bit
+//     (alignment, subnormal results, integer conversion), and one left shifter
+//     of 0 to 15 positions per cycle (normalization: 15 positions while the top
+//     15 bits are zero, then a counted shift);
+//   - one 64 x 16 multiplier (three 27 x 16 DSP products, pipelined) with an
+//     80-bit accumulator;
+//   - an 18-bit exponent unit.
+// Working significands use a 68-bit frame: bit 67 carry, bits 66:3 the 64-bit
+// significand, bits 2:0 guard bits (bit 2 the first bit below the significand,
+// bits 1:0 sticky). The start cycle registers the operands and their classes;
+// S_SETUP decides. Every floating-point result leaves through one packing stage
+// (S_OUT) from the sign, exponent and significand registers.
+//
+// Operations (op):
+//   add, sub       alignment, 68-bit add, normalization
+//   mul            64 x 64 bits in 4 passes of 64 x 16 bits
+//   div, sqrt      one quotient / root bit per cycle (65 cycles), exact remainder
+//   round to int   FRNDINT: integer rounding, then normalization (second pass)
+//   to integer     FIST m16/m32/m64: rounded with RC, range checked
+//   from integer   FILD: 64-bit two's complement integer, exact
+//   from f32, f64  FLD m32/m64: exact
+//   to f32, f64    FST m32/m64: rounded with RC to the single or double format
+//   compare        FCOM (signaling) and FUCOM (quiet): less, equal, unordered
+// Results are rounded exactly as Berkeley SoftFloat 3e does (roundPackToExtF80,
+// roundPackToF32/F64, roundToI64, extF80_roundToInt): x87 precision control
+// (24, 53 or 64 bits with the full exponent range), the 4 x87 rounding modes,
+// tininess after rounding. Flags: IE (invalid), ZE (divide by zero), OE
+// (overflow), UE (underflow), PE (inexact), DE (denormal operand, the x87's
+// own flag), and C1 (the x87 status bit: the result was rounded up in
+// magnitude).
+//
+// Special values follow SoftFloat's 8086 (x87) specialization: default NaN
+// FFFF C000000000000000, NaN propagation of softfloat_propagateNaNExtF80UI,
+// integer indefinite 8000h / 8000 0000h / 8000 0000 0000 0000h. Encodings with
+// a clear integer bit and a non-zero exponent (unnormals, pseudo-infinities,
+// pseudo-NaNs) are invalid operands, as on the 387 and the 486: IE and the
+// default result. Pseudo-denormals (exponent 0, integer bit set) are denormals.
+//
+// Masked and unmasked overflow and underflow (om, um = the OM and UM bits of
+// the control word): masked, the IEEE default results above, with UE only for
+// a tiny and inexact result. Unmasked, UE is set for any tiny result, and an
+// extended result of add, sub, mul, div or sqrt (a register destination) is
+// rounded with an unbounded exponent, then stored with the exponent moved by
+// 24576 (6000h) back into range, as on the 387 and the 486. For FST m32/m64 an
+// unmasked OE or UE sets that flag alone (no PE, no C1): the instruction layer
+// stores nothing.
+//
+// DE follows the real x87 (checked against an Intel Core i5-13400F with x87ref):
+// a denormal operand sets DE, except when the operation is invalid (IE) or a
+// division by zero (ZE).
+//
+// The inputs are read on the start cycle only. The flags are valid with done.
+
+module fpu_arith (
+    input             clk,
+    input             rst_n,
+
+    input             start,
+    input      [4:0]  op,          // OP_* below
+    input      [79:0] a,           // first operand (FILD: a[63:0], FLD m32: a[31:0], FLD m64: a[63:0])
+    input      [79:0] b,           // second operand
+    input      [1:0]  rc,          // x87 RC: 0 nearest even, 1 down, 2 up, 3 toward zero
+    input      [1:0]  pc,          // x87 PC: 0 single (24 bits), 2 double (53), 3 extended (64), 1 reserved
+    input             om,          // overflow masked (control word OM)
+    input             um,          // underflow masked (control word UM)
+    input             keep_snan,   // FLD m32/m64 conversion of an arithmetic operand: a signaling
+                                   // NaN stays signaling and raises nothing here (the arithmetic does)
+    input             de_in,       // an operand was a denormal in its memory format (m32 / m64):
+                                   // DE as for a denormal register operand
+
+    output reg        busy,
+    output reg        done,        // one-cycle pulse: z and the flags are valid
+    output reg [79:0] z,           // result (FIST m16/m32/m64: z[63:0] sign-extended; FST m32: z[31:0];
+                                   // FST m64: z[63:0]; compare: z[2:0] = { unordered, equal, less })
+    output reg        f_ie,
+    output reg        f_ze,
+    output reg        f_oe,
+    output reg        f_ue,
+    output reg        f_pe,
+    output reg        f_de,
+    output reg        f_c1,
+    output reg [4:0]  f_q,         // FPREM, FPREM1: { quotient valid (not a NaN, invalid, unsupported
+                                   // operand), C2 (partial remainder), Q2, Q1, Q0 }
+    output reg [15:0] zexp         // FXTRACT: the true exponent of the operand (signed)
+);
+
+localparam [4:0] OP_ADD    = 5'd0;
+localparam [4:0] OP_SUB    = 5'd1;
+localparam [4:0] OP_MUL    = 5'd2;
+localparam [4:0] OP_DIV    = 5'd3;
+localparam [4:0] OP_SQRT   = 5'd4;
+localparam [4:0] OP_RNDINT = 5'd5;
+localparam [4:0] OP_TOI16  = 5'd6;
+localparam [4:0] OP_TOI32  = 5'd7;
+localparam [4:0] OP_TOI64  = 5'd8;
+localparam [4:0] OP_FROMI  = 5'd9;
+localparam [4:0] OP_FROMF32 = 5'd10;
+localparam [4:0] OP_FROMF64 = 5'd11;
+localparam [4:0] OP_TOF32  = 5'd12;
+localparam [4:0] OP_TOF64  = 5'd13;
+localparam [4:0] OP_CMP    = 5'd14;
+localparam [4:0] OP_UCMP   = 5'd15;
+localparam [4:0] OP_SCALE  = 5'd16;   // FSCALE: a x 2^trunc(b), rounded to 64 bits
+localparam [4:0] OP_PREM   = 5'd17;   // FPREM: a - b x chop(a / b), partial for D >= 64
+localparam [4:0] OP_PREM1  = 5'd18;   // FPREM1: a - b x nearest(a / b), partial for D >= 64
+localparam [4:0] OP_XTRACT = 5'd19;   // FXTRACT: the significand of a (exponent 3FFFh), zexp
+localparam [4:0] OP_TRED   = 5'd20;   // a reduced by the 486's 66-bit pi/2: FPREM1 by 4 x 0.C90FDAA2 2168C234 C / 2
+
+localparam [63:0] SIG_ONE  = 64'h8000000000000000;    // integer bit: infinity, powers of two
+localparam [63:0] SIG_QNAN = 64'hC000000000000000;    // default NaN; quiet bit of a NaN
+
+// format of the result
+localparam [1:0] FMT_EXT = 2'd0;
+localparam [1:0] FMT_F32 = 2'd1;
+localparam [1:0] FMT_F64 = 2'd2;
+
+localparam [4:0] S_IDLE     = 5'd0;
+localparam [4:0] S_ALIGN    = 5'd1;    // add/sub: shift the operand with the smaller exponent (Y) right
+localparam [4:0] S_ADD      = 5'd2;
+localparam [4:0] S_NORM     = 5'd3;    // normalize X (carry, zero, left shifts), then round or pack
+localparam [4:0] S_NORMA    = 5'd4;    // mul/div/sqrt: normalize the first operand (X)
+localparam [4:0] S_NORMB    = 5'd5;    // mul/div: normalize the second operand (Y)
+localparam [4:0] S_MUL      = 5'd6;
+localparam [4:0] S_MUL_END  = 5'd7;
+localparam [4:0] S_DIVSET   = 5'd8;
+localparam [4:0] S_DIV      = 5'd9;
+localparam [4:0] S_DIV_END  = 5'd10;
+localparam [4:0] S_SQRTSET  = 5'd11;
+localparam [4:0] S_SQRT     = 5'd12;
+localparam [4:0] S_SQRT_END = 5'd13;
+localparam [4:0] S_DEN      = 5'd14;   // shift X right by r_dist (subnormal result, integer conversion)
+localparam [4:0] S_RND1     = 5'd15;   // rounding increment
+localparam [4:0] S_RND2     = 5'd16;   // rounding decisions
+localparam [4:0] S_NEG      = 5'd17;   // FILD: magnitude of a negative integer
+localparam [4:0] S_TOINT    = 5'd18;   // FIST: range check and sign
+localparam [4:0] S_TOINT2   = 5'd19;   // FIST: result
+localparam [4:0] S_ADDNEG   = 5'd20;   // add/sub: magnitude of a negative difference
+localparam [4:0] S_CMP      = 5'd21;   // FCOM/FUCOM: result
+localparam [4:0] S_NAN      = 5'd22;   // two NaNs of the same kind: the larger significand
+localparam [4:0] S_OUT      = 5'd23;   // pack sign, exponent and significand into z
+localparam [4:0] S_SETUP    = 5'd24;   // decisions on the registered operands
+localparam [4:0] S_PREMSET  = 5'd25;   // FPREM, FPREM1: quotient bits to compute
+localparam [4:0] S_PREM_END = 5'd26;   // the remainder of the chopped quotient
+localparam [4:0] S_PREM1RND = 5'd27;   // FPREM1: 2 x remainder against the modulus
+localparam [4:0] S_PREM1SUB = 5'd28;   // FPREM1: quotient rounded up, modulus - remainder
+
+//------------------------------------------------------------------------------ helpers
+
+// leading zeros of a 15-bit value (15 when zero)
+function [3:0] lzc15;
+    input [14:0] v;
+    integer i;
+    reg found;
+    begin
+        lzc15 = 4'd15;
+        found = 1'b0;
+        for (i = 14; i >= 0; i = i - 1)
+            if (!found && v[i]) begin
+                lzc15 = 4'd14 - i[3:0];
+                found = 1'b1;
+            end
+    end
+endfunction
+
+// shift distance limited to 68 (68 or more: every bit goes into the sticky bit)
+function [17:0] clamp68;
+    input signed [17:0] d;
+    begin
+        clamp68 = (d >= 18'sd68) ? 18'd68 : d[17:0];
+    end
+endfunction
+
+// first step of a right shift: at most 15 positions
+function [3:0] min15;
+    input [17:0] d;
+    begin
+        min15 = (d >= 18'd15) ? 4'd15 : d[3:0];
+    end
+endfunction
+
+// integer indefinite of FIST
+function [63:0] int_indef;
+    input [4:0] o;
+    begin
+        int_indef = (o == OP_TOI16) ? 64'h0000000000008000 :
+                    (o == OP_TOI32) ? 64'h0000000080000000 : 64'h8000000000000000;
+    end
+endfunction
+
+// a value in its format
+function [79:0] pack;
+    input [1:0]  fmt;
+    input        s;
+    input [14:0] e;
+    input [63:0] m;
+    begin
+        pack = (fmt == FMT_F32) ? { 48'd0, s, e[7:0], m[62:40] } :
+               (fmt == FMT_F64) ? { 16'd0, s, e[10:0], m[62:11] } : { s, e, m };
+    end
+endfunction
+
+//------------------------------------------------------------------------------ state
+
+reg [4:0]  state;
+reg [6:0]  count;
+reg [4:0]  r_op;
+reg [5:0]  r_steps;               // FPREM: quotient bits - 1
+reg signed [17:0] r_eb2;          // FPREM: exponent of the normalized modulus
+reg        r_c2;                  // FPREM: partial remainder
+reg        r_qv;                  // FPREM: the quotient bits are meaningful
+reg [1:0]  r_rc;
+reg [1:0]  r_pc;
+reg [1:0]  r_fmt;
+reg        r_om, r_um;
+reg        r_keep;                // keep_snan
+reg        r_dein;                // de_in
+reg        r_sign;                // sign of the result (first operand's sign before a compare)
+reg        r_sb;                  // second operand's sign
+reg        r_sub;                 // add/sub: magnitude subtraction
+reg [14:0] r_ea, r_eb;            // exponent fields of the operands
+reg signed [17:0] r_exp;          // exponent of the value in X (bias 3FFFh, or rebased for f32/f64)
+reg [17:0] r_dist;                // remaining right shift (S_ALIGN, S_DEN)
+reg [3:0]  amt_r;                 // right shift of the current step: min(r_dist, 15)
+reg [67:0] X;                     // working significand (68-bit frame)
+reg [67:0] Y;                     // second significand: smaller operand, multiplier, divisor
+reg [67:0] R;                     // div/sqrt remainder; rounded value after S_RND1
+reg [64:0] Q;                     // quotient / root bits
+reg [79:0] acc;                   // multiplication accumulator (product bits 127:48 at the end)
+reg [63:0] mul_a;                 // multiplicand, loaded on entering S_MUL (DSP input registers)
+reg [15:0] chunk_r;               // 16 multiplier bits for the DSP products
+reg [42:0] p0_r, p1_r;            // significand bits 26:0 and 53:27 x chunk_r
+reg [25:0] p2_r;                  // significand bits 63:54 x chunk_r
+reg [79:0] pp_r;                  // 64 x 16 partial product
+reg        mul_stk;               // OR of the product bits shifted out of the accumulator
+reg        norm_y;                // the left shifter works on Y (S_NORMB)
+reg [3:0]  lz_r;                  // counted left shift (leading zeros of bits 66:52)
+reg        lz_ok;                 // lz_r is valid for the current X or Y
+reg        r_ie, r_ze, r_de;
+reg        r_pe1, r_c1;           // inexact and rounded up of a first rounding (FRNDINT, FIST)
+reg        r_pass2;               // FRNDINT: second pass (normalization of the integer)
+reg        r_tiny;                // the rounding found a tiny result
+reg        r_den;                 // second rounding of a tiny result, after its denormalization
+reg        r_rnz, r_tie, r_c1r;   // last rounding increment: inexact, tie, rounded up
+reg        r_ovf;                 // FIST: invalid (integer indefinite)
+reg        r_cun, r_bz, r_egt, r_eeq, r_cie, r_cde;   // compare: unordered, both zero, exponents, IE, DE
+reg        r_cge, r_caz;          // significand compare in S_SETUP: first >= second, equal
+// classes of the operands, registered on the start cycle
+reg        ca_nan, ca_inf, ca_snan, ca_zero, ca_den, ca_unsup;
+reg        cb_nan, cb_inf, cb_snan, cb_zero, cb_den, cb_unsup;
+reg        cf_emax, cf_ezero, cf_fzero, cf_fsnan;     // FLD m32/m64 operand
+
+//------------------------------------------------------------------------------ operands (start cycle)
+
+wire        sa = a[79];
+wire [14:0] ea = a[78:64];
+wire [63:0] ma = a[63:0];
+wire        sb = b[79];
+wire [14:0] eb = b[78:64];
+wire [63:0] mb = b[63:0];
+
+wire two_ops_in = (op == OP_ADD) || (op == OP_SUB) || (op == OP_MUL) || (op == OP_DIV) ||
+                  (op == OP_CMP) || (op == OP_UCMP) || (op == OP_SCALE) || (op == OP_PREM) || (op == OP_PREM1);
+
+//------------------------------------------------------------------------------ decisions (S_SETUP)
+
+wire two_ops = (r_op == OP_ADD) || (r_op == OP_SUB) || (r_op == OP_MUL) || (r_op == OP_DIV) ||
+               (r_op == OP_CMP) || (r_op == OP_UCMP) || (r_op == OP_SCALE) || (r_op == OP_PREM) ||
+               (r_op == OP_PREM1);
+wire op_prem = (r_op == OP_PREM) || (r_op == OP_PREM1) || (r_op == OP_TRED);
+wire prem1   = (r_op == OP_PREM1) || (r_op == OP_TRED);     // the quotient rounded to nearest
+wire op_toi  = (r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
+wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
+wire unsup   = ca_unsup || (two_ops && cb_unsup);
+
+// NaN propagation of SoftFloat's 8086 specialization (B = 0 for one operand):
+// a signaling NaN gives IE; with one NaN, or one signaling and one quiet NaN, the
+// result is known at once; two NaNs of the same kind need their significands compared
+wire nb_nan   = two_ops && cb_nan;
+wire nb_snan  = two_ops && cb_snan;
+wire nan_case = ca_nan || nb_nan;
+wire nan_inv  = ca_snan || nb_snan;
+wire nan_cmp  = ca_nan && nb_nan && (ca_snan == nb_snan);
+wire nan_b    = (ca_snan && !nb_snan) ? nb_nan : (nb_snan && !ca_snan) ? !ca_nan : !ca_nan;
+
+// effective signs
+wire sb_eff   = r_sb ^ (r_op == OP_SUB);
+wire sign_xor = r_sign ^ r_sb;
+
+// the registered operands: significands in X and Y, FLD m32 / m64 fields in X
+wire [63:0] sig_a = X[66:3];
+wire [63:0] sig_b = Y[66:3];
+wire        f32_s = X[34];
+wire [7:0]  f32_e = X[33:26];
+wire [22:0] f32_f = X[25:3];
+wire        f64_s = X[66];
+wire [10:0] f64_e = X[65:55];
+wire [51:0] f64_f = X[54:3];
+
+// effective exponent of a finite operand: exponent field 0 means 1 (no hidden bit)
+wire signed [17:0] ea_eff = (r_ea == 15'd0) ? 18'sd1 : $signed({ 3'd0, r_ea });
+wire signed [17:0] eb_eff = (r_eb == 15'd0) ? 18'sd1 : $signed({ 3'd0, r_eb });
+wire               e_ge   = (ea_eff >= eb_eff);
+wire signed [17:0] e_ad   = e_ge ? (ea_eff - eb_eff) : (eb_eff - ea_eff);
+wire signed [17:0] e_int  = 18'sh403E - ea_eff;        // FIST / FRNDINT right shift
+
+// FSCALE: the factor trunc(b), its magnitude saturated at 65536 (a larger factor gives the
+// same results: every finite result has overflowed or underflowed by then)
+wire [14:0] sc_d   = 15'h400E - r_eb;
+wire [16:0] sc_mag = (r_eb >= 15'h400F) ? 17'h10000 : (r_eb < 15'h3FFF) ? 17'd0 :
+                     { 1'b0, sig_b[63:48] >> sc_d[3:0] };
+wire signed [17:0] sc_n = r_sb ? -$signed({ 1'b0, sc_mag }) : $signed({ 1'b0, sc_mag });
+
+wire is_toi = op_toi;
+
+//------------------------------------------------------------------------------ rounding
+
+wire        rn   = (r_rc == 2'd0);
+// directed mode that rounds this sign away from zero (down for negative, up for positive)
+wire        rdir = r_sign ? (r_rc == 2'd1) : (r_rc == 2'd2);
+wire        p80  = (r_pc == 2'd3) || (r_pc == 2'd1);
+wire        p32  = (r_pc == 2'd0);
+// rounding bits in the 68-bit frame: below bit 3 (64 bits), 14 (53 bits) or 43 (24 bits)
+wire [67:0] rnd_mask = p80 ? 68'h7 : p32 ? 68'h7FFFFFFFFFF : 68'h3FFF;
+wire [67:0] rnd_half = p80 ? 68'h4 : p32 ? 68'h40000000000 : 68'h2000;
+wire [67:0] rnd_lsb  = p80 ? 68'h8 : p32 ? 68'h80000000000 : 68'h4000;
+wire [67:0] rnd_inc  = rn ? rnd_half : (rdir ? rnd_mask : 68'd0);
+wire        x_half   = |(X & rnd_half);
+wire        x_below  = |(X & (rnd_mask >> 1));
+wire        x_lsb    = |(X & rnd_lsb);
+wire        x_rnz    = |(X & rnd_mask);
+wire        x_tie    = rn && x_half && !x_below;
+wire        x_c1     = rn ? (x_half && (x_below || x_lsb)) : (rdir && x_rnz);
+
+// after the increment (R = X + inc)
+wire        rnd_carry = R[67];
+wire signed [17:0] e_after = r_exp + (rnd_carry ? 18'sd1 : 18'sd0);
+wire [63:0] sig_mask = p80 ? 64'd0 : p32 ? 64'h000000FFFFFFFFFF : 64'h00000000000007FF;
+wire [63:0] sig_lsb  = p80 ? 64'd1 : p32 ? 64'h0000010000000000 : 64'h0000000000000800;
+wire [63:0] r_sigf   = rnd_carry ? SIG_ONE :
+                       (R[66:3] & ~sig_mask & ~(r_tie ? sig_lsb : 64'd0));
+wire        now_tiny = (r_exp < 18'sd0) || !rnd_carry;      // meaningful when r_exp <= 0
+// largest biased exponent of the result format (r_exp is rebased for f32 and f64)
+wire signed [17:0] r_emax = (r_fmt == FMT_F32) ? 18'sh000FE :
+                            (r_fmt == FMT_F64) ? 18'sh007FE : 18'sh07FFE;
+// unmasked overflow or underflow to a register: exponent moved by 24576
+wire        wrap_ok = (r_fmt == FMT_EXT) && ((r_op <= OP_SQRT) || (r_op == OP_SCALE) || op_prem);
+wire [17:0] den_dist = clamp68(18'sd1 - r_exp);
+
+//------------------------------------------------------------------------------ shared units
+
+// main adder: p + q or p - q (68 bits); for a subtraction add_r[68] = 1 means p >= q
+reg [67:0] add_p, add_q;
+reg        add_sub;
+always @(*) begin
+    add_p   = X;
+    add_q   = Y;
+    add_sub = r_sub;
+    case (state)
+    S_SETUP, S_DIVSET: begin add_p = X; add_q = Y; add_sub = 1'b1; end
+    S_DIV:    begin add_p = R; add_q = Y; add_sub = 1'b1; end
+    S_SQRT:   begin add_p = { R[65:0], X[66:65] }; add_q = { 1'b0, Q[64:0], 2'b01 }; add_sub = 1'b1; end
+    S_RND1:   begin add_p = X; add_q = rnd_inc; add_sub = 1'b0; end
+    S_PREM1RND: begin add_p = { R[66:0], 1'b0 }; add_q = Y; add_sub = 1'b1; end
+    S_PREM1SUB: begin add_p = Y; add_q = R; add_sub = 1'b1; end
+    S_NEG, S_TOINT, S_ADDNEG: begin add_p = 68'd0; add_q = X; add_sub = 1'b1; end
+    default: ;                       // S_ADD: X +- Y
+    endcase
+end
+wire [68:0] add_r  = { 1'b0, add_p } + { 1'b0, add_sub ? ~add_q : add_q } + { 68'd0, add_sub };
+wire        add_z  = (add_r[67:0] == 68'd0);
+
+// right shifter, amt_r (0 to 15) positions per cycle, sticky into bit 0
+wire [67:0] rsh_in  = (state == S_ALIGN) ? Y : X;
+wire [67:0] rsh_val = rsh_in >> amt_r;
+wire [14:0] rsh_low = 15'h7FFF >> (4'd15 - amt_r);
+wire        rsh_stk = |(rsh_in[14:0] & rsh_low);
+wire [67:0] rsh_out = { rsh_val[67:1], rsh_val[0] | rsh_stk };
+wire [17:0] rsh_left = r_dist - { 14'd0, amt_r };
+
+// left shifter toward bit 66: 15 positions while bits 66:52 are zero, else the counted lz_r
+wire [67:0] lsh_in   = norm_y ? Y : X;
+wire        lsh_top0 = (lsh_in[66:52] == 15'd0);
+wire [3:0]  lsh_amt  = lsh_top0 ? 4'd15 : lz_r;
+wire [67:0] lsh_out  = lsh_in << lsh_amt;
+wire [3:0]  lsh_cnt  = lzc15(lsh_in[66:52]);
+
+// multiplier: significand x 16 bits of the multiplier, as three DSP products
+wire [15:0] mul_chunk = (count[1:0] == 2'd0) ? Y[18:3] :
+                        (count[1:0] == 2'd1) ? Y[34:19] :
+                        (count[1:0] == 2'd2) ? Y[50:35] : Y[66:51];
+wire [42:0] mul_p0 = mul_a[26:0]  * chunk_r;
+wire [42:0] mul_p1 = mul_a[53:27] * chunk_r;
+wire [25:0] mul_p2 = mul_a[63:54] * chunk_r;
+wire [79:0] mul_pp = { 37'd0, p0_r } + { 10'd0, p1_r, 27'd0 } + { p2_r, 54'd0 };
+
+// FIST range: positive up to 2^(n-1) - 1, negative up to 2^(n-1)
+wire [63:0] toi_m = X[66:3];
+wire toi_ovf =
+    (r_op == OP_TOI16) ? ((toi_m[63:15] != 49'd0) && !(r_sign && (toi_m == 64'h0000000000008000))) :
+    (r_op == OP_TOI32) ? ((toi_m[63:31] != 33'd0) && !(r_sign && (toi_m == 64'h0000000080000000))) :
+                         (toi_m[63] && !(r_sign && (toi_m == 64'h8000000000000000)));
+
+// compare, from the significand compare registered in S_SETUP and the exponent order
+wire c_age = r_egt || (r_eeq && r_cge);             // |a| >= |b|
+wire c_meq = r_eeq && r_caz;                        // |a| = |b|
+wire c_eq  = !r_cun && (r_bz || ((r_sign == r_sb) && c_meq));
+wire c_lt  = !r_cun && !c_eq && ((r_sign != r_sb) ? r_sign : (r_sign ? c_age : !c_age));
+// two NaNs of the same kind: the larger significand, then the sign rule of SoftFloat
+wire nan_pick_b = !r_cge || (r_caz && (r_sign || !r_sb));
+
+// a normalization ends: add/sub, FSCALE and FPREM go on to the rounding (FPREM: exact, but
+// a tiny remainder is denormalized there), the exact conversions are packed
+wire norm_round = (r_op == OP_ADD) || (r_op == OP_SUB) || (r_op == OP_SCALE) || op_prem;
+
+//------------------------------------------------------------------------------ control
+
+always @(posedge clk) begin
+    if (!rst_n) begin
+        state <= S_IDLE;
+        busy  <= 1'b0;
+        done  <= 1'b0;
+        z     <= 80'd0;
+        { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= 7'd0;
+        f_q   <= 5'd0;
+        zexp  <= 16'd0;
+    end else begin
+        done <= 1'b0;
+        case (state)
+        S_IDLE: if (start) begin
+            // register the operands and their classes
+            busy     <= 1'b1;
+            r_op     <= op;
+            r_rc     <= rc;
+            r_pc     <= pc;
+            r_om     <= om;
+            r_um     <= um;
+            r_keep   <= keep_snan;
+            r_sign   <= sa;
+            r_sb     <= sb;
+            r_ea     <= ea;
+            r_eb     <= eb;
+            X        <= { 1'b0, ma, 3'b000 };
+            Y        <= { 1'b0, mb, 3'b000 };
+            ca_nan   <= (ea == 15'h7FFF) && (ma[62:0] != 63'd0);
+            ca_inf   <= (ea == 15'h7FFF) && (ma[62:0] == 63'd0);
+            ca_snan  <= (ea == 15'h7FFF) && (ma[62:0] != 63'd0) && !ma[62];
+            ca_zero  <= (ma == 64'd0) && (ea != 15'h7FFF);
+            ca_den   <= (ea == 15'd0) && (ma != 64'd0);
+            ca_unsup <= (ea != 15'd0) && !ma[63];      // unnormal, pseudo-infinity, pseudo-NaN
+            cb_nan   <= (eb == 15'h7FFF) && (mb[62:0] != 63'd0);
+            cb_inf   <= (eb == 15'h7FFF) && (mb[62:0] == 63'd0);
+            cb_snan  <= (eb == 15'h7FFF) && (mb[62:0] != 63'd0) && !mb[62];
+            cb_zero  <= (mb == 64'd0) && (eb != 15'h7FFF);
+            cb_den   <= (eb == 15'd0) && (mb != 64'd0);
+            cb_unsup <= (eb != 15'd0) && !mb[63];
+            // FLD m32 / m64 operand
+            cf_emax  <= (op == OP_FROMF32) ? (a[30:23] == 8'hFF) : (a[62:52] == 11'h7FF);
+            cf_ezero <= (op == OP_FROMF32) ? (a[30:23] == 8'd0)  : (a[62:52] == 11'd0);
+            cf_fzero <= (op == OP_FROMF32) ? (a[22:0] == 23'd0)  : (a[51:0] == 52'd0);
+            cf_fsnan <= (op == OP_FROMF32) ? ((a[22:0] != 23'd0) && !a[22]) : ((a[51:0] != 52'd0) && !a[51]);
+            r_de     <= ((ea == 15'd0) && (ma != 64'd0)) || (two_ops_in && (eb == 15'd0) && (mb != 64'd0)) || de_in;
+            r_dein   <= de_in;
+            if (op == OP_TRED) begin
+                // the modulus: the 486's pi/2 on 66 bits, in the 68-bit frame (bits 66:1)
+                r_sb     <= 1'b0;
+                r_eb     <= 15'h3FFF;
+                Y        <= 68'h6487ED5110B4611A6;
+                { cb_nan, cb_inf, cb_snan, cb_zero, cb_den, cb_unsup } <= 6'd0;
+            end
+            state    <= S_SETUP;
+        end
+
+        S_SETUP: begin
+            r_fmt   <= FMT_EXT;
+            r_ie    <= 1'b0;
+            r_ze    <= 1'b0;
+            r_pe1   <= 1'b0;
+            r_c1    <= 1'b0;
+            r_pass2 <= 1'b0;
+            r_tiny  <= 1'b0;
+            r_den   <= 1'b0;
+            r_sub   <= 1'b0;
+            r_ovf   <= 1'b0;
+            r_c2    <= 1'b0;
+            r_qv    <= 1'b0;
+            Q       <= 65'd0;
+            norm_y  <= 1'b0;
+            lz_ok   <= 1'b0;
+            // the adder compares the significands (compare, two NaNs)
+            r_cge   <= add_r[68];
+            r_caz   <= add_z;
+            // flags of the results decided here (S_OUT sends them with done)
+            { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= 7'd0;
+            if (r_op == OP_FROMI) begin
+                // FILD: exact
+                r_sign <= X[66];
+                r_exp  <= 18'sh403E;
+                r_de   <= 1'b0;
+                state  <= X[66] ? S_NEG : S_NORM;
+            end else if ((r_op == OP_FROMF32) || (r_op == OP_FROMF64)) begin
+                // FLD m32 / m64: exact; DE for a denormal, IE for a signaling NaN
+                r_de   <= 1'b0;
+                r_sign <= (r_op == OP_FROMF32) ? f32_s : f64_s;
+                X      <= (r_op == OP_FROMF32) ? { 1'b0, !cf_ezero, f32_f, 40'd0, 3'b000 }
+                                               : { 1'b0, !cf_ezero, f64_f, 11'd0, 3'b000 };
+                if (cf_emax) begin
+                    // infinity, or a NaN: quieted with IE (FLD), or kept as is (arithmetic operand)
+                    r_exp <= 18'sh07FFF;
+                    X     <= { 1'b0, cf_fzero ? SIG_ONE :
+                               (r_op == OP_FROMF32) ? ((r_keep ? SIG_ONE : SIG_QNAN) | { 1'b0, f32_f, 40'd0 })
+                                                    : ((r_keep ? SIG_ONE : SIG_QNAN) | { 1'b0, f64_f, 11'd0 }), 3'b000 };
+                    f_ie  <= cf_fsnan && !r_keep;
+                    state <= S_OUT;
+                end else if (cf_ezero) begin
+                    if (cf_fzero) begin
+                        r_exp <= 18'sd0;
+                        state <= S_OUT;
+                    end else begin
+                        r_de  <= 1'b1;
+                        r_exp <= (r_op == OP_FROMF32) ? 18'sh3F81 : 18'sh3C01;
+                        state <= S_NORM;
+                    end
+                end else begin
+                    r_exp <= (r_op == OP_FROMF32) ? ({ 10'd0, f32_e } + 18'sh3F80) : ({ 7'd0, f64_e } + 18'sh3C00);
+                    state <= S_OUT;
+                end
+            end else if (unsup) begin
+                // operand of unsupported format: invalid, default result
+                f_ie <= 1'b1;
+                if (op_toi) begin
+                    r_ovf <= 1'b1;
+                    state <= S_TOINT2;
+                end else if (op_cmp) begin
+                    r_cun <= 1'b1;
+                    r_cie <= 1'b1;
+                    r_cde <= 1'b0;
+                    state <= S_CMP;
+                end else begin
+                    r_fmt  <= (r_op == OP_TOF32) ? FMT_F32 : (r_op == OP_TOF64) ? FMT_F64 : FMT_EXT;
+                    r_sign <= 1'b1;
+                    r_exp  <= (r_op == OP_TOF32) ? 18'sh000FF : (r_op == OP_TOF64) ? 18'sh007FF : 18'sh07FFF;
+                    X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                    state  <= S_OUT;
+                end
+            end else if (op_cmp) begin
+                r_cun <= ca_nan || cb_nan;
+                r_bz  <= ca_zero && cb_zero;
+                r_egt <= (ea_eff > eb_eff);
+                r_eeq <= (ea_eff == eb_eff);
+                r_cie <= (r_op == OP_CMP) ? (ca_nan || cb_nan) : (ca_snan || cb_snan);
+                r_cde <= (ca_den || cb_den || r_dein) && !(ca_nan || cb_nan);
+                state <= S_CMP;
+            end else if (op_toi) begin
+                // FIST: NaN, infinity and |a| >= 2^64 are invalid; no DE
+                r_de <= 1'b0;
+                if (ca_nan || ca_inf || (ea_eff > 18'sh403E)) begin
+                    f_ie  <= 1'b1;
+                    r_ovf <= 1'b1;
+                    state <= S_TOINT2;
+                end else begin
+                    // integer rounding: shift right by 403Eh - exponent, then round at bit 3
+                    r_pc   <= 2'd3;
+                    r_dist <= clamp68(e_int);
+                    amt_r  <= min15(clamp68(e_int));
+                    state  <= (ea_eff == 18'sh403E) ? S_RND1 : S_DEN;
+                end
+            end else if ((r_op == OP_TOF32) || (r_op == OP_TOF64)) begin
+                // FST m32 / m64: no DE
+                r_de  <= 1'b0;
+                r_fmt <= (r_op == OP_TOF32) ? FMT_F32 : FMT_F64;
+                if (ca_nan) begin
+                    // quiet NaN with the payload of the top significand bits
+                    r_exp <= (r_op == OP_TOF32) ? 18'sh000FF : 18'sh007FF;
+                    X     <= { 1'b0, sig_a | SIG_QNAN, 3'b000 };
+                    f_ie  <= ca_snan;
+                    state <= S_OUT;
+                end else if (ca_inf || ca_zero) begin
+                    r_exp <= !ca_inf ? 18'sd0 : (r_op == OP_TOF32) ? 18'sh000FF : 18'sh007FF;
+                    state <= S_OUT;                     // X: infinity 8000..., zero 0
+                end else begin
+                    r_pc  <= (r_op == OP_TOF32) ? 2'd0 : 2'd2;
+                    r_exp <= ea_eff - ((r_op == OP_TOF32) ? 18'sh3F80 : 18'sh3C00);
+                    state <= S_RND1;
+                end
+            end else if (nan_case) begin
+                f_ie  <= nan_inv;
+                r_exp <= 18'sh07FFF;
+                if (nan_cmp) state <= S_NAN;
+                else begin
+                    r_sign <= nan_b ? r_sb : r_sign;
+                    X      <= { 1'b0, (nan_b ? sig_b : sig_a) | SIG_QNAN, 3'b000 };
+                    state  <= S_OUT;
+                end
+            end else begin
+                case (r_op)
+                OP_ADD, OP_SUB: begin
+                    if (ca_inf || cb_inf) begin
+                        // inf + inf of opposite signs is invalid; otherwise the infinity
+                        r_exp <= 18'sh07FFF;
+                        if (ca_inf && cb_inf && (r_sign != sb_eff)) begin
+                            r_sign <= 1'b1;
+                            X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                            f_ie   <= 1'b1;
+                        end else begin
+                            r_sign <= ca_inf ? r_sign : sb_eff;
+                            X      <= { 1'b0, SIG_ONE, 3'b000 };
+                            f_de   <= r_de;
+                        end
+                        state <= S_OUT;
+                    end else begin
+                        // ordered by exponent; a negative difference is negated in S_ADDNEG
+                        r_sub  <= (r_sign != sb_eff);
+                        r_sign <= e_ge ? r_sign : sb_eff;
+                        r_exp  <= e_ge ? ea_eff : eb_eff;
+                        X      <= e_ge ? X : Y;
+                        Y      <= e_ge ? Y : X;
+                        r_dist <= clamp68(e_ad);
+                        amt_r  <= min15(clamp68(e_ad));
+                        state  <= (ea_eff == eb_eff) ? S_ADD : S_ALIGN;
+                    end
+                end
+                OP_MUL: begin
+                    r_sign <= sign_xor;
+                    if ((ca_inf && cb_zero) || (cb_inf && ca_zero)) begin
+                        r_sign <= 1'b1;
+                        r_exp  <= 18'sh07FFF;
+                        X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                        f_ie   <= 1'b1;
+                        state  <= S_OUT;
+                    end else if (ca_inf || cb_inf || ca_zero || cb_zero) begin
+                        r_exp <= (ca_inf || cb_inf) ? 18'sh07FFF : 18'sd0;
+                        X     <= { 1'b0, (ca_inf || cb_inf) ? SIG_ONE : 64'd0, 3'b000 };
+                        f_de  <= r_de;
+                        state <= S_OUT;
+                    end else begin
+                        r_exp <= ea_eff + eb_eff - 18'sh3FFE;
+                        state <= S_NORMA;
+                    end
+                end
+                OP_DIV: begin
+                    r_sign <= sign_xor;
+                    f_de   <= r_de;
+                    if ((ca_inf && cb_inf) || (ca_zero && cb_zero)) begin
+                        r_sign <= 1'b1;
+                        r_exp  <= 18'sh07FFF;
+                        X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                        f_ie   <= 1'b1;
+                        state  <= S_OUT;
+                    end else if (ca_inf || cb_zero) begin
+                        // x / 0: ZE alone, even for a denormal x (as the real x87)
+                        r_exp <= 18'sh07FFF;
+                        X     <= { 1'b0, SIG_ONE, 3'b000 };
+                        f_ze  <= cb_zero && !ca_inf;
+                        if (cb_zero && !ca_inf) f_de <= 1'b0;
+                        state <= S_OUT;
+                    end else if (ca_zero || cb_inf) begin
+                        r_exp <= 18'sd0;
+                        X     <= 68'd0;
+                        state <= S_OUT;
+                    end else begin
+                        r_exp <= ea_eff - eb_eff + 18'sh3FFF;
+                        state <= S_NORMA;
+                    end
+                end
+                OP_SQRT: begin
+                    if (ca_zero || (ca_inf && !r_sign)) begin
+                        // sqrt(+-0) = +-0, sqrt(+inf) = +inf
+                        r_exp <= ca_zero ? 18'sd0 : 18'sh07FFF;
+                        state <= S_OUT;                 // X = the operand
+                    end else if (r_sign) begin
+                        // negative operand: IE alone, even for a denormal (as the real x87)
+                        r_exp <= 18'sh07FFF;
+                        X     <= { 1'b0, SIG_QNAN, 3'b000 };
+                        f_ie  <= 1'b1;
+                        state <= S_OUT;
+                    end else begin
+                        r_exp <= ea_eff;
+                        state <= S_NORMA;
+                    end
+                end
+                OP_SCALE: begin
+                    // a x 2^trunc(b), one rounding to 64 bits (PC does not apply)
+                    if ((ca_zero && cb_inf && !r_sb) || (ca_inf && cb_inf && r_sb)) begin
+                        // 0 x 2^+inf, inf x 2^-inf: invalid
+                        r_sign <= 1'b1;
+                        r_exp  <= 18'sh07FFF;
+                        X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                        f_ie   <= 1'b1;
+                        state  <= S_OUT;
+                    end else if (ca_zero || ca_inf) begin
+                        r_exp <= ca_inf ? 18'sh07FFF : 18'sd0;      // X = the operand
+                        f_de  <= r_de;
+                        state <= S_OUT;
+                    end else if (cb_inf) begin
+                        // finite x 2^+inf, x 2^-inf: infinity, zero, of the sign of a
+                        r_exp <= r_sb ? 18'sd0 : 18'sh07FFF;
+                        X     <= { 1'b0, r_sb ? 64'd0 : SIG_ONE, 3'b000 };
+                        f_de  <= r_de;
+                        state <= S_OUT;
+                    end else begin
+                        // also for a factor 0 (a real x87): a pseudo-denormal is normalized, a
+                        // denormal with UE unmasked is wrapped
+                        r_pc  <= 2'd3;
+                        r_exp <= ea_eff + sc_n;
+                        state <= S_NORM;
+                    end
+                end
+                OP_PREM, OP_PREM1, OP_TRED: begin
+                    if (ca_inf || cb_zero) begin
+                        // inf rem b, a rem 0: invalid
+                        r_sign <= 1'b1;
+                        r_exp  <= 18'sh07FFF;
+                        X      <= { 1'b0, SIG_QNAN, 3'b000 };
+                        f_ie   <= 1'b1;
+                        state  <= S_OUT;
+                    end else if (ca_zero || cb_inf) begin
+                        // 0 rem b, a rem inf: a unchanged, quotient 0
+                        r_exp <= { 3'd0, r_ea };
+                        f_de  <= r_de;
+                        r_qv  <= 1'b1;
+                        state <= S_OUT;
+                    end else begin
+                        // exponent difference D in r_exp, the modulus's exponent in r_eb2,
+                        // after the normalization of both
+                        r_pc  <= 2'd3;
+                        r_exp <= ea_eff - eb_eff;
+                        r_eb2 <= eb_eff;
+                        r_qv  <= 1'b1;
+                        state <= S_NORMA;
+                    end
+                end
+                OP_XTRACT: begin
+                    if (ca_zero) begin
+                        // the zero (the exponent part is -inf): divide by zero
+                        r_exp <= 18'sd0;
+                        f_ze  <= 1'b1;
+                        state <= S_OUT;
+                    end else if (ca_inf) begin
+                        r_exp <= 18'sh07FFF;
+                        state <= S_OUT;
+                    end else begin
+                        // the normalized significand with exponent 3FFFh (S_NORM)
+                        r_exp <= ea_eff;
+                        state <= S_NORM;
+                    end
+                end
+                default: begin // OP_RNDINT
+                    if (ca_inf || ca_zero || (ea_eff >= 18'sh403E)) begin
+                        // already an integer
+                        r_exp <= { 3'd0, r_ea };
+                        state <= S_OUT;                 // X = the operand
+                    end else begin
+                        // integer rounding as FIST, then normalization (second pass)
+                        r_pc   <= 2'd3;
+                        r_dist <= clamp68(e_int);
+                        amt_r  <= min15(clamp68(e_int));
+                        state  <= S_DEN;
+                    end
+                end
+                endcase
+            end
+        end
+
+        S_ALIGN: begin
+            // shift the operand with the smaller exponent right, sticky into bit 0
+            Y      <= rsh_out;
+            r_dist <= rsh_left;
+            amt_r  <= min15(rsh_left);
+            if (r_dist <= 18'd15) state <= S_ADD;
+        end
+
+        S_ADD: begin
+            X <= add_r[67:0];
+            // same exponents, second magnitude larger: negative difference
+            state <= (r_sub && !add_r[68]) ? S_ADDNEG : S_NORM;
+        end
+
+        S_ADDNEG: begin
+            X      <= add_r[67:0];
+            r_sign <= !r_sign;
+            state  <= S_NORM;
+        end
+
+        S_NORM: begin
+            if (X[67]) begin
+                // carry out: shift right by one, sticky into bit 0
+                X     <= { 1'b0, X[67:2], X[1] | X[0] };
+                r_exp <= r_exp + 18'sd1;
+                state <= S_RND1;
+            end else if (X == 68'd0) begin
+                // zero: same signs keep the sign (-0 + -0 = -0); an exact
+                // cancellation gives +0, or -0 when rounding down
+                r_sign <= r_sub ? (r_rc == 2'd1) : r_sign;
+                r_exp  <= 18'sd0;
+                { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
+                state  <= S_OUT;
+            end else if (X[66]) begin
+                if (norm_round) state <= S_RND1;
+                else begin
+                    // exact conversion: pack at once (FXTRACT: exponent 3FFFh, the true one in zexp)
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
+                    if (r_op == OP_XTRACT) begin
+                        zexp  <= r_exp[15:0] - 16'h3FFF;
+                        r_exp <= 18'sh03FFF;
+                    end
+                    state <= S_OUT;
+                end
+            end else if (lsh_top0 || lz_ok) begin
+                X     <= lsh_out;
+                r_exp <= r_exp - $signed({ 14'd0, lsh_amt });
+                lz_ok <= 1'b0;
+            end else begin
+                lz_r  <= lsh_cnt;
+                lz_ok <= 1'b1;
+            end
+        end
+
+        S_NORMA: begin
+            if (X[66]) begin
+                lz_ok <= 1'b0;
+                if (r_op == OP_SQRT) state <= S_SQRTSET;
+                else if (!Y[66]) begin
+                    norm_y <= 1'b1;
+                    state  <= S_NORMB;
+                end else if (r_op == OP_MUL) begin
+                    mul_a   <= X[66:3];
+                    acc     <= 80'd0;
+                    mul_stk <= 1'b0;
+                    count   <= 7'd0;
+                    state   <= S_MUL;
+                end else if (op_prem) state <= S_PREMSET;
+                else state <= S_DIVSET;
+            end else if (lsh_top0 || lz_ok) begin
+                X     <= lsh_out;
+                r_exp <= r_exp - $signed({ 14'd0, lsh_amt });
+                lz_ok <= 1'b0;
+            end else begin
+                lz_r  <= lsh_cnt;
+                lz_ok <= 1'b1;
+            end
+        end
+
+        S_NORMB: begin
+            if (Y[66]) begin
+                norm_y <= 1'b0;
+                if (r_op == OP_MUL) begin
+                    mul_a   <= X[66:3];
+                    acc     <= 80'd0;
+                    mul_stk <= 1'b0;
+                    count   <= 7'd0;
+                    state   <= S_MUL;
+                end else if (op_prem) state <= S_PREMSET;
+                else state <= S_DIVSET;
+            end else if (lsh_top0 || lz_ok) begin
+                Y     <= lsh_out;
+                // the divisor's exponent is subtracted (FPREM: D grows, the modulus's exponent drops)
+                r_exp <= ((r_op == OP_DIV) || op_prem) ? (r_exp + $signed({ 14'd0, lsh_amt }))
+                                                       : (r_exp - $signed({ 14'd0, lsh_amt }));
+                r_eb2 <= r_eb2 - $signed({ 14'd0, lsh_amt });
+                lz_ok <= 1'b0;
+            end else begin
+                lz_r  <= lsh_cnt;
+                lz_ok <= 1'b1;
+            end
+        end
+
+        S_MUL: begin
+            // pipeline: count c loads multiplier bits 16c+15:16c (c <= 3), the DSP products of
+            // the previous chunk, their sum, and accumulates the sum before (c >= 3)
+            chunk_r <= mul_chunk;
+            p0_r    <= mul_p0;
+            p1_r    <= mul_p1;
+            p2_r    <= mul_p2;
+            pp_r    <= mul_pp;
+            if (count >= 7'd3) begin
+                acc     <= { 16'd0, acc[79:16] } + pp_r;
+                mul_stk <= mul_stk | (acc[15:0] != 16'd0);
+            end
+            count <= count + 7'd1;
+            if (count == 7'd6) state <= S_MUL_END;
+        end
+
+        S_MUL_END: begin
+            // acc = product bits 127:48
+            if (acc[79]) begin
+                X <= { 1'b0, acc[79:16], acc[15], (acc[14:0] != 15'd0) || mul_stk, 1'b0 };
+            end else begin
+                X     <= { 1'b0, acc[78:15], acc[14], (acc[13:0] != 14'd0) || mul_stk, 1'b0 };
+                r_exp <= r_exp - 18'sd1;
+            end
+            state <= S_RND1;
+        end
+
+        S_DIVSET: begin
+            // quotient in [1, 2): divide 2 x dividend when the dividend is the smaller
+            if (add_r[68]) R <= X;
+            else begin
+                R     <= { X[66:0], 1'b0 };
+                r_exp <= r_exp - 18'sd1;
+            end
+            Q     <= 65'd0;
+            count <= 7'd0;
+            state <= S_DIV;
+        end
+
+        S_DIV: begin
+            // one quotient bit: remainder >= divisor ?
+            if (add_r[68]) begin
+                R <= { add_r[66:0], 1'b0 };
+                Q <= { Q[63:0], 1'b1 };
+            end else begin
+                R <= { R[66:0], 1'b0 };
+                Q <= { Q[63:0], 1'b0 };
+            end
+            count <= count + 7'd1;
+            if (op_prem) begin
+                if (count == { 1'b0, r_steps }) state <= S_PREM_END;
+            end else if (count == 7'd64) state <= S_DIV_END;
+        end
+
+        S_PREMSET: begin
+            // D = r_exp (exponent difference of the normalized operands), r_eb2 = the
+            // modulus's exponent; X = |a|, Y = |b|
+            count <= 7'd0;
+            if (r_exp < 18'sd0) begin
+                if (prem1 && (r_exp == -18'sd1)) begin
+                    // |a| in [|b|/2, |b|): the nearest quotient may be 1; a in the frame of b
+                    R     <= { 1'b0, X[67:1] };
+                    r_exp <= r_eb2;
+                    state <= S_PREM1RND;
+                end else begin
+                    // quotient 0: the remainder is a (exact)
+                    r_exp <= r_eb2 + r_exp;
+                    state <= S_NORM;
+                end
+            end else begin
+                R <= X;
+                if (r_exp < 18'sd64) begin
+                    // D + 1 quotient bits; the remainder has the modulus's exponent
+                    r_steps <= r_exp[5:0];
+                    r_exp   <= r_eb2;
+                end else begin
+                    // partial remainder (C2 = 1): N = 32 + (D mod 32) quotient bits (as a real
+                    // x87; the manual: between 32 and 63), the exponent drops by at least N
+                    r_steps <= { 1'b1, r_exp[4:0] };
+                    r_exp   <= r_eb2 + r_exp - $signed({ 12'd0, 1'b1, r_exp[4:0] });
+                    r_c2    <= 1'b1;
+                end
+                state <= S_DIV;
+            end
+        end
+
+        S_PREM_END: begin
+            // undo the shift of the last step: the remainder of the chopped quotient
+            if (prem1 && !r_c2) begin
+                R     <= { 1'b0, R[67:1] };
+                state <= S_PREM1RND;
+            end else begin
+                X     <= { 1'b0, R[67:1] };
+                state <= S_NORM;
+            end
+        end
+
+        S_PREM1RND: begin
+            // FPREM1: the quotient rounds up when 2r > |b|, or 2r = |b| and Q is odd
+            if (add_r[68] && !(add_z && !Q[0])) state <= S_PREM1SUB;
+            else begin
+                X     <= R;
+                state <= S_NORM;
+            end
+        end
+
+        S_PREM1SUB: begin
+            // r - |b|: magnitude |b| - r, the other sign; Q + 1
+            X      <= add_r[67:0];
+            r_sign <= !r_sign;
+            Q      <= Q + 65'd1;
+            state  <= S_NORM;
+        end
+
+        S_DIV_END, S_SQRT_END: begin
+            // 65 quotient / root bits: 64 significand bits and the half bit
+            X     <= { 1'b0, Q[64:1], Q[0], (R != 68'd0), 1'b0 };
+            state <= S_RND1;
+        end
+
+        S_SQRTSET: begin : sqrt_setup
+            reg signed [17:0] e;
+            e = r_exp - 18'sh3FFF;
+            // root = floor(sqrt(X x 2^65)), X = sig or 2 x sig: 65 bits; the radicand is read
+            // 2 bits per step from X[66:65]
+            if (e[0]) r_exp <= ((e - 18'sd1) >>> 1) + 18'sh3FFF;   // odd: 2 x sig
+            else begin
+                r_exp <= (e >>> 1) + 18'sh3FFF;                      // even: sig
+                X     <= { 1'b0, X[67:1] };
+            end
+            R     <= 68'd0;
+            Q     <= 65'd0;
+            count <= 7'd0;
+            state <= S_SQRT;
+        end
+
+        S_SQRT: begin
+            if (add_r[68]) begin
+                R <= add_r[67:0];
+                Q <= { Q[63:0], 1'b1 };
+            end else begin
+                R <= { R[65:0], X[66:65] };
+                Q <= { Q[63:0], 1'b0 };
+            end
+            X     <= { X[65:0], 2'b00 };
+            count <= count + 7'd1;
+            if (count == 7'd64) state <= S_SQRT_END;
+        end
+
+        S_DEN: begin
+            // shift right with sticky: a tiny result before its second rounding, or the
+            // integer part of FIST / FRNDINT
+            X      <= rsh_out;
+            r_dist <= rsh_left;
+            amt_r  <= min15(rsh_left);
+            if (r_dist <= 18'd15) state <= S_RND1;
+        end
+
+        S_RND1: begin
+            // rounding increment at the precision; X keeps the unrounded value
+            R     <= add_r[67:0];
+            r_rnz <= x_rnz;
+            r_tie <= x_tie;
+            r_c1r <= x_c1;
+            state <= S_RND2;
+        end
+
+        S_RND2: begin
+            if (is_toi || ((r_op == OP_RNDINT) && !r_pass2)) begin
+                // integer magnitude (no carry: at most 2^63 after a shift, exact otherwise)
+                X     <= { 1'b0, r_sigf, 3'b000 };
+                r_pe1 <= r_rnz;
+                r_c1  <= r_c1r;
+                if (is_toi) state <= S_TOINT;
+                else begin
+                    // FRNDINT: normalize the rounded integer (exact)
+                    r_exp   <= 18'sh403E;
+                    r_pass2 <= 1'b1;
+                    lz_ok   <= 1'b0;
+                    state   <= S_NORM;
+                end
+            end else if (r_den) begin
+                // second rounding of a tiny result: exponent 1 if it rounded up to a normal
+                r_exp <= { 17'd0, R[66] };
+                X     <= { 1'b0, r_sigf, 3'b000 };
+                { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <=
+                    { r_ie, r_ze, 1'b0, r_um ? (r_tiny && r_rnz) : r_tiny, r_rnz, r_de, r_c1r };
+                state <= S_OUT;
+            end else if ((r_exp <= 18'sd0) && now_tiny) begin
+                if (wrap_ok && !r_um && (e_after + 18'sh06000 <= 18'sd0)) begin
+                    // unmasked underflow that the wrap cannot bring into range (FSCALE): zero,
+                    // whatever the rounding (a real x87)
+                    r_exp <= 18'sd0;
+                    X     <= 68'd0;
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b0, 1'b1, 1'b1, r_de, 1'b0 };
+                    state <= S_OUT;
+                end else if (wrap_ok && !r_um) begin
+                    // unmasked underflow to a register: unbounded rounding, exponent + 24576
+                    r_exp <= e_after + 18'sh06000;
+                    X     <= { 1'b0, r_sigf, 3'b000 };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b0, 1'b1, r_rnz, r_de, r_c1r };
+                    state <= S_OUT;
+                end else if ((r_fmt != FMT_EXT) && !r_um) begin
+                    // unmasked underflow of FST m32/m64: nothing is stored, UE alone (as the real x87)
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b0, 1'b1, 1'b0, r_de, 1'b0 };
+                    state <= S_OUT;
+                end else begin
+                    // tiny: denormalize the unrounded value, round again
+                    r_tiny <= 1'b1;
+                    r_den  <= 1'b1;
+                    r_dist <= den_dist;
+                    amt_r  <= min15(den_dist);
+                    state  <= S_DEN;
+                end
+            end else if (e_after > r_emax) begin
+                if (wrap_ok && !r_om && (e_after - 18'sh06000 > 18'sh07FFE)) begin
+                    // unmasked overflow that the wrap cannot bring into range (FSCALE): infinity,
+                    // whatever the rounding, PE and C1 (a real x87)
+                    r_exp <= 18'sh07FFF;
+                    X     <= { 1'b0, SIG_ONE, 3'b000 };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b1, 1'b0, 1'b1, r_de, 1'b1 };
+                end else if (wrap_ok && !r_om) begin
+                    // unmasked overflow to a register: exponent - 24576
+                    r_exp <= e_after - 18'sh06000;
+                    X     <= { 1'b0, r_sigf, 3'b000 };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b1, 1'b0, r_rnz, r_de, r_c1r };
+                end else if ((r_fmt != FMT_EXT) && !r_om) begin
+                    // unmasked overflow of FST m32/m64: nothing is stored, OE alone (as the real x87)
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b1, 1'b0, 1'b0, r_de, 1'b0 };
+                end else begin
+                    // infinity, or the largest finite value
+                    r_exp <= (rn || rdir) ? (r_emax + 18'sd1) : r_emax;
+                    X     <= { 1'b0, (rn || rdir) ? SIG_ONE : ~sig_mask, 3'b000 };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_ie, r_ze, 1'b1, 1'b0, 1'b1, r_de, rn || rdir };
+                end
+                state <= S_OUT;
+            end else begin
+                r_exp <= e_after;
+                X     <= { 1'b0, r_sigf, 3'b000 };
+                { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <=
+                    { r_ie, r_ze, 1'b0, 1'b0, r_rnz | r_pe1, r_de, r_c1r | r_c1 };
+                state <= S_OUT;
+            end
+        end
+
+        S_NEG: begin
+            // FILD of a negative integer: its magnitude (-a mod 2^64)
+            X     <= { 1'b0, add_r[66:3], 3'b000 };
+            state <= S_NORM;
+        end
+
+        S_TOINT: begin
+            r_ovf <= toi_ovf;
+            if (r_sign) X <= { 1'b0, add_r[66:3], 3'b000 };      // two's complement
+            state <= S_TOINT2;
+        end
+
+        S_TOINT2: begin
+            z <= { 16'd0, r_ovf ? int_indef(r_op) : X[66:3] };
+            { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= r_ovf ? 7'b1000000 : { 4'd0, r_pe1, 1'b0, r_c1 };
+            busy  <= 1'b0;
+            done  <= 1'b1;
+            state <= S_IDLE;
+        end
+
+        S_CMP: begin
+            z <= { 77'd0, r_cun, c_eq, c_lt };
+            { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_cie, 4'd0, r_cde, 1'b0 };
+            busy  <= 1'b0;
+            done  <= 1'b1;
+            state <= S_IDLE;
+        end
+
+        S_NAN: begin
+            r_sign <= nan_pick_b ? r_sb : r_sign;
+            X      <= { 1'b0, (nan_pick_b ? sig_b : sig_a) | SIG_QNAN, 3'b000 };
+            state  <= S_OUT;
+        end
+
+        S_OUT: begin
+            z     <= pack(r_fmt, r_sign, r_exp[14:0], X[66:3]);
+            f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
+            busy  <= 1'b0;
+            done  <= 1'b1;
+            state <= S_IDLE;
+        end
+
+        default: state <= S_IDLE;
+        endcase
+    end
+end
+
+endmodule

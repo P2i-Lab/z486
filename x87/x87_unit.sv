@@ -43,6 +43,8 @@ module x87_unit #(
     input  logic [31:0] mem_rdata,
     input  logic [31:0] split_rdata,
     input  logic        cancel,             // Fault, interrupt, or frontend squash.
+    input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
+                                            // execution is abandoned (used by the fpu64 x87).
 
     output logic        busy_n,
     output logic        pereq,
@@ -140,6 +142,9 @@ if (ENABLE_X87) begin : gen_x87
 
     x87_control control (
         .clk(clk), .reset(!reset_n),
+`ifdef X87_FPU64
+        .cpu_abort(abort),
+`endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_data_r), .direct_m32_ready(direct_ready),

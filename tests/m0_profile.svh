@@ -59,7 +59,11 @@ longint m0_esc_total, m0_esc_xbusy;
 logic   m0_x87_busy;
 generate
     if (ENABLE_X87) begin : gen_m0_x87
+`ifdef X87_FPU64
+        assign m0_x87_busy = dut.x87.gen_x87.control.f_busy;
+`else
         assign m0_x87_busy = dut.x87.gen_x87.control.executor.busy;
+`endif
     end else begin : gen_m0_nox87
         assign m0_x87_busy = 1'b0;
     end
