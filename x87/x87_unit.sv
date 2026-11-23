@@ -192,6 +192,18 @@ if (ENABLE_X87) begin : gen_x87
     wire        cmd_valid;
     wire [10:0] cmd_fop;
     wire        cmd_ready;
+    // P2i Lab, fpu64: a memory-form command still posted in the bridge when the CPU takes a
+    // fault or an interrupt belongs to an instruction that is not over (its operand or result
+    // goes through port cycles behind the command): the CPU abandoned it in its wait for the
+    // x87 and runs it again later, so the command is dropped. Left there, the FPU would take
+    // it after the instruction before it, wait for an operand that never comes and, with the
+    // 486 durations, hold the CPU for ever (the handler could not start). A register form has
+    // no transfer: its instruction is over once the command is posted, and the command stays.
+`ifdef X87_FPU64
+    wire        cmd_drop = abort && cmd_valid && (cmd_fop[7:6] != 2'b11);
+`else
+    wire        cmd_drop = 1'b0;
+`endif
     wire        word_in_valid;
     wire  [3:0] word_in_be;
     wire [31:0] word_in_data;
@@ -230,6 +242,7 @@ if (ENABLE_X87) begin : gen_x87
         .req_read_complete(br_read_complete), .req_rdata(br_rdata),
         .posted_pending(posted_pending),
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
+        .cmd_drop(cmd_drop),
         .word_in_valid(word_in_valid), .word_in_be(word_in_be),
         .word_in_data(word_in_data), .word_in_ready(word_in_ready),
         .read_req_valid(read_req_valid),
@@ -241,7 +254,7 @@ if (ENABLE_X87) begin : gen_x87
     x87_control control (
         .clk(clk), .reset(!reset_n),
 `ifdef X87_FPU64
-        .cpu_abort(abort),
+        .cpu_abort(abort), .cmd_drop(cmd_drop),
         .t_rate(t_rate), .t_credit(t_credit), .t_extra(t_extra),
         .t_take(t_take), .t_take_v(t_take_v), .t_over(t_over), .t_over_v(t_over_v),
         .t_hold(t_hold), .t_wait(t_wait), .t_late(t_late),

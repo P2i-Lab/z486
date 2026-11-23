@@ -53,6 +53,8 @@ module x87_control (
 
     input  logic        cpu_abort,              // The CPU abandons the instruction in execution
                                                 // (fault or interrupt taken).
+    input  logic        cmd_drop,               // ...and its command still posted in the bridge is
+                                                // dropped there: not taken in this cycle.
 
     input  logic [16:0] t_rate,                 // 486 durations: half 486 clocks per cycle x 65536
     input  logic [20:0] t_credit,               // The pacer's credit.
@@ -189,7 +191,9 @@ fpu_core core (
 );
 // Once the CPU is released, an instruction still running beyond its 486 duration delays it:
 // the credit is not absorbed (t_late: the pacer counts that time, the next instructions catch up).
-assign t_hold = f_hold && (t_rate != 17'd0);
+// Not for an image load that the CPU abandoned before its first word (rx_left_alone): the FPU
+// keeps waiting for the image, the CPU must be free to run the handler and the instruction again.
+assign t_hold = f_hold && (t_rate != 17'd0) && !rx_left_alone;
 assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready && !f_late;
 assign t_late = f_late;
 
@@ -246,6 +250,7 @@ logic        rx_active;                 // Operand words are expected from the C
 logic        rx_img;                    // ...as the entries of an image.
 logic [6:0]  rx_left;                   // Bytes (entries of an image) still to come.
 logic        rx_started;                // The CPU sent at least one word.
+logic        rx_left_alone;             // The CPU abandoned an image load before its first word.
 logic        rx_half_v;                 // The low word of a double-word unit is kept.
 logic [15:0] rx_half;
 logic        dfeed;                     // The operand of the direct command goes to the FPU.
@@ -287,9 +292,9 @@ wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx
 wire tx_cancel = (cpu_abort || (spec_drop && core_spec_r)) && tx_active && !tx_img;
 assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
 
-assign f_cmd_valid = (core_cmd_direct || cmd_valid) && protocol_idle;
+assign f_cmd_valid = (core_cmd_direct || (cmd_valid && !cmd_drop)) && protocol_idle;
 wire   core_take   = f_cmd_valid && f_cmd_ready;
-assign cmd_ready   = !core_cmd_direct && ((protocol_idle && f_cmd_ready) || replay);
+assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_ready) || replay);
 // Direct memory commands remain ordered ahead of later bridge commands. Only masked-exception
 // mode permits capture while a predecessor is still active.
 // P2i Lab: also when the FPU is idle with no error pending, whatever the masks: a direct
@@ -394,6 +399,7 @@ always_ff @(posedge clk) begin
         rx_half <= 16'h0;
         dfeed <= 1'b0;
         rx_cancelling <= 1'b0;
+        rx_left_alone <= 1'b0;
         tx_active <= 1'b0;
         tx_img <= 1'b0;
         tx_left <= 7'd0;
@@ -487,6 +493,12 @@ always_ff @(posedge clk) begin
                 end
             end
         end
+
+        // An image load abandoned before its first word, until the instruction comes again.
+        if (!rx_active || !rx_img || rx_started || (cmd_valid && cmd_ready))
+            rx_left_alone <= 1'b0;
+        else if (cpu_abort)
+            rx_left_alone <= 1'b1;
 
         // The operand in transfer is dropped: until the FPU is idle again.
         if (rx_cancel || tx_cancel) begin

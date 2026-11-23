@@ -20,6 +20,8 @@ module x87_bridge (
     output logic        cmd_valid,          // Registered command-stream request.
     output logic [10:0] cmd_fop,            // ESC opcode plus complete ModR/M FOP.
     input  logic        cmd_ready,
+    input  logic        cmd_drop,           // P2i Lab: the posted command is abandoned (its
+                                            // instruction took a fault or an interrupt).
 
     output logic        word_in_valid,      // CPU supplies one operand/state fragment.
     output logic  [3:0] word_in_be,
@@ -102,7 +104,10 @@ always_ff @(posedge clk) begin
             end
 
             BR_DISPATCH: begin
-                if (dispatch_ready) begin
+                if (cmd_drop && cmd_dispatch_r) begin
+                    cmd_dispatch_r <= 1'b0;
+                    state <= BR_IDLE;
+                end else if (dispatch_ready) begin
                     cmd_dispatch_r <= 1'b0;
                     state <= write_r ? BR_IDLE : BR_READ_WAIT;
                 end
