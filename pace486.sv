@@ -20,7 +20,13 @@
 // instruction is charged per iteration and waits before each iteration (rep_hold). The
 // instructions that z486 runs faster than a 486 are so slowed to the 486's duration; those
 // it runs slower are not slowed further, and the debt may go down to -PACE_CREDIT clocks so
-// that the next ones catch up a little.
+// that the next ones catch up. The CPU is so never ahead of the 486's schedule; after a stretch
+// that z486 runs slower it may run unheld for at most PACE_CREDIT clocks (3.8 us of a 486DX-33).
+// 128 and not 8: Windows 3.11 came out 5 to 10 % slow at the 486DX-33 rate (2.68 to 2.80
+// cycles per clock for 2.550) with 8, most of all on the exceptions raised by the microcode
+// (invalid opcode: ARPL in virtual-8086 mode, the breakpoint of the Windows VMM), which are
+// charged when their delivery ends, 50 clocks of z486 time after it began. The what-if
+// statistics below give 2.57 for the same session with 128 (2.59 with 64, 2.56 with 256).
 //
 // Every instruction also counts +1 per prefix byte (0F is part of the opcode; the REP
 // prefix of a string instruction is part of its row), +1 if its address has an index
@@ -30,7 +36,7 @@
 // times them (table 10.3, fpu_core), see the fpu_* ports.
 //
 module pace486 #(
-    parameter int PACE_CREDIT = 8        // 486 clocks of catch-up
+    parameter int PACE_CREDIT = 128      // 486 clocks of catch-up
 ) (
     input  logic        clk,
     input  logic        reset_n,
@@ -503,8 +509,12 @@ always_ff @(posedge clk) begin
     end
 end
 
+// The credit offered to the FPU: 8 clocks at most (16 half clocks, what fpu_core takes),
+// whatever PACE_CREDIT is.
+localparam logic signed [29:0] FPU_CREDIT_MAX = 30'sd1048576;
 wire signed [29:0] debt_neg = -debt;
-assign fpu_credit = debt[29] ? debt_neg[20:0] : 21'd0;
+assign fpu_credit = !debt[29]                   ? 21'd0 :
+                    (debt_neg > FPU_CREDIT_MAX) ? FPU_CREDIT_MAX[20:0] : debt_neg[20:0];
 assign hold       = block;
 assign rep_hold   = block;
 

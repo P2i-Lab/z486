@@ -21,7 +21,7 @@ STATUS_FAIL equ 0xFF
 SEL_CODE0   equ 0x08
 SEL_DATA0   equ 0x10
 INTR_VECTOR equ 0x20
-REP_COUNT   equ 64
+REP_COUNT   equ 1024              ; long enough to outlast the catch-up credit of the pacer
 
 start:
     cli
