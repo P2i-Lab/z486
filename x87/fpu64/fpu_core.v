@@ -130,6 +130,9 @@ module fpu_core (
     input      [31:0] cmd_dp,
     input      [2:0]  cmd_extra,      // 486 clocks before the instruction: its prefix bytes and the
                                      // index register of its address (assumption 5), from the pacer
+    input             cmd_spec,       // z486: a memory store started ahead of the CPU's check of its
+                                      // destination: no flag, no result, no pop before spec_go
+    input             spec_go,        // ...the destination is checked (held to the end of the store)
 
     // memory operand
     input             ld_valid,       // a load unit (the low 2 or 4 bytes of ld_data)
@@ -270,6 +273,7 @@ end
 reg [4:0]  state;
 reg [10:0] i_fop;
 reg        i_o32, i_pm;
+reg        i_spec;                  // the store waits for spec_go before its write-back
 reg [3:0]  d_cls, d_sub;
 reg [2:0]  d_mfmt;
 reg        d_dest_sti, d_rev;
@@ -798,6 +802,7 @@ always @(posedge clk) begin
         a_start <= 1'b0;
         ram_we  <= 1'b0;
         st_skip_r <= 1'b0;
+        i_spec  <= 1'b0;
         t_on    <= 1'b0;
         t_acc   <= 16'd0;
         t_half  <= 10'd0;
@@ -851,6 +856,7 @@ always @(posedge clk) begin
             i_fop      <= cmd_fop;
             i_o32      <= cmd_o32;
             i_pm       <= cmd_pm;
+            i_spec     <= cmd_spec;
             d_cls      <= c_cls;
             d_sub      <= c_sub;
             d_mfmt     <= c_mfmt;
@@ -1306,7 +1312,11 @@ always @(posedge clk) begin
 
         S_OPW: if (a_done) state <= S_WB;
 
-        S_WB: begin
+        // a memory store started ahead of its destination check (i_spec) changes nothing before
+        // the CPU's go: it waits here with its result, or is dropped
+        S_WB: if (i_spec && !spec_go) begin
+            if (xfer_cancel) state <= S_IDLE;
+        end else begin
             case (d_cls)
             CLS_ARITH: begin : wb_arith
                 reg [2:0] dst;

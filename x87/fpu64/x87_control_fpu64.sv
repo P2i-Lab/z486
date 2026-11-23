@@ -41,6 +41,11 @@
 //     of x87_unit reads the data port without PEREQ: it is taken only with every exception
 //     masked (queue_safe), which also falls while an instruction that loads the control word
 //     is in flight.
+//   - the direct stores of x87_unit (P2i Lab): the command comes through the direct queue at
+//     the issue of the instruction, before the CPU has checked the destination (direct_spec);
+//     fpu_core converts but holds its write-back until spec_go; spec_drop (the check faulted)
+//     takes the command out of the queue, or out of the FPU with nothing changed. The result
+//     double words are taken with st_take, with no port cycle.
 //
 module x87_control (
     input  logic        clk,                    // Core/system clock.
@@ -72,6 +77,13 @@ module x87_control (
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
     input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
+    input  logic        direct_spec,            // P2i Lab: the direct command is a memory store
+                                                //   started ahead of its destination check;
+    input  logic        spec_go,                //   the destination is checked (held);
+    input  logic        spec_drop,              //   the CPU gave that instruction up.
+    output logic        st_unit_valid,          // P2i Lab: a double word of a data store is ready;
+    output logic [31:0] st_unit_data,
+    input  logic        st_take,                //   x87_unit takes it (no port cycle).
 
     input  logic        word_in_valid,          // Operand-transfer word is valid.
     input  logic  [3:0] word_in_be,             // Valid bytes in word_in_data.
@@ -150,6 +162,9 @@ logic        f_ld_cancel;
 logic        f_hold;
 logic        f_late;
 logic        core_cmd_direct;
+logic        direct_spec_r;             // The queued direct command is a store ahead of its check.
+logic        core_spec_r;               // ...the store in the FPU is one.
+logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 fpu_core core (
     .clk(clk), .rst_n(!reset),
@@ -158,6 +173,7 @@ fpu_core core (
     .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
+    .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
     .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
@@ -225,7 +241,6 @@ logic        rx_started;                // The CPU sent at least one word.
 logic        rx_half_v;                 // The low word of a double-word unit is kept.
 logic [15:0] rx_half;
 logic        dfeed;                     // The operand of the direct command goes to the FPU.
-logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 logic        tx_active;                 // Result entries go to the CPU.
 logic        tx_img;                    // ...as the entries of an image.
@@ -260,7 +275,8 @@ wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx
 // A data store whose words the CPU has not all read, when the CPU abandons the instruction:
 // the FPU drops it before the pop (the 80386 probed the destination before the command, so
 // this is an interrupt taken while it waited for the result).
-wire tx_cancel = cpu_abort && tx_active && !tx_img;
+// The same for a store started ahead of its check, when x87_unit drops it.
+wire tx_cancel = (cpu_abort || (spec_drop && core_spec_r)) && tx_active && !tx_img;
 assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
 
 assign f_cmd_valid = (core_cmd_direct || cmd_valid) && protocol_idle;
@@ -311,7 +327,11 @@ wire       tx_last = tx_img ? (tx_left == 7'd1) : (tx_left <= {4'd0, tx_entry_by
 assign read_req_ready = !read_resp_valid && (!read_req_data_port || tx_entry_valid);
 wire   read_fire      = read_req_valid && read_req_ready;
 wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
-assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip;
+// P2i Lab: a whole double word of a data store, taken by x87_unit with no port cycle.
+assign st_unit_valid  = tx_entry_valid && !tx_img && (tx_off == 3'd0) && (tx_entry_bytes == 3'd4);
+assign st_unit_data   = f_st_data;
+wire   st_fire        = st_take && st_unit_valid;
+assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip || st_fire;
 
 //----------------------------------------------------------------------------- pins
 
@@ -346,6 +366,8 @@ always_ff @(posedge clk) begin
         direct_m32_data_r <= 32'h0;
         direct_m64_r <= 1'b0;
         direct_hi_r <= 32'h0;
+        direct_spec_r <= 1'b0;
+        core_spec_r <= 1'b0;
         dfeed_hi <= 1'b0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
@@ -396,6 +418,7 @@ always_ff @(posedge clk) begin
             direct_m32_data_r <= direct_m32_data;
             direct_m64_r <= direct_m64;
             direct_hi_r <= direct_m64_hi;
+            direct_spec_r <= direct_spec;
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -413,10 +436,16 @@ always_ff @(posedge clk) begin
             rx_half_v <= 1'b0;
             tx_off <= 3'd0;
             tx_idx <= 5'd0;
+            core_spec_r <= core_cmd_direct && direct_spec_r;
             if (core_cmd_direct) begin
-                // the operand came with the command
+                // the operand came with the command; a store ahead of its check has none
                 direct_m32_pending <= 1'b0;
                 dfeed <= d_ld_data;
+                if (d_st_data) begin
+                    tx_active <= 1'b1;
+                    tx_img <= 1'b0;
+                    tx_left <= d_bytes;
+                end
             end else begin
                 if (d_ld_data || d_ld_cw) begin
                     rx_active <= 1'b1;
@@ -449,6 +478,25 @@ always_ff @(posedge clk) begin
             rx_cancelling <= 1'b1;
         end else if (f_cmd_ready)
             rx_cancelling <= 1'b0;
+
+        // A store ahead of its check that x87_unit drops while it is still queued: out of the
+        // queue; if the FPU takes it in this very cycle, it is dropped there (taken earlier,
+        // tx_cancel above does it).
+        if (spec_drop && direct_m32_pending && direct_spec_r) begin
+            direct_m32_pending <= 1'b0;
+            if (core_take) begin
+                tx_active <= 1'b0;
+                rx_cancelling <= 1'b1;
+            end
+        end
+
+        // A store double word taken by x87_unit.
+        if (st_fire) begin
+            pereq_release_hold <= 2'b11;
+            tx_left <= tx_left - 7'd4;
+            if (tx_last)
+                tx_active <= 1'b0;
+        end
 
         // The operand of the direct command, as one double word, or two for an m64 one.
         if (dfeed && f_ld_ready) begin
