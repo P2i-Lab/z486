@@ -578,6 +578,46 @@ always_ff @(posedge clk) begin
         end
     end
 end
+// What-if model (observe mode: +pace_observe +pace_stats): the cycles the same run would
+// take with other catch-up limits. The CPU is not held in observe mode, so each shadow debt
+// takes the charges and the payments of the real one; what is left to pay when the next
+// instruction issues is the hold that instruction would have had (whole cycles, counted in
+// sh_hold), and its floor is its own credit. The run would last cycles + sh_hold.
+// st_l: the catch-up lost at the floor of the first shadow (the built PACE_CREDIT when it is
+// 8), per ROM word of the instruction in execution.
+localparam int SH_N = 8;
+longint sh_credit [0:SH_N-1];
+longint sh_debt [0:SH_N-1], sh_hold [0:SH_N-1];
+longint st_l [0:8191];
+initial begin
+    sh_credit[0] = 8;    sh_credit[1] = 16;   sh_credit[2] = 32;   sh_credit[3] = 64;
+    sh_credit[4] = 128;  sh_credit[5] = 256;  sh_credit[6] = 1024; sh_credit[7] = 64'd1 <<< 40;
+    for (int k = 0; k < SH_N; k++) begin sh_debt[k] = 0; sh_hold[k] = 0; end
+    for (int k = 0; k < 8192; k++) st_l[k] = 0;
+end
+always_ff @(posedge clk) begin
+    if (reset_n && st_on && on) begin
+        for (int k = 0; k < SH_N; k++) begin
+            longint s, n, fl;
+            s  = sh_debt[k];
+            fl = -(sh_credit[k] <<< 17);
+            if (issue && s > 0) begin
+                n = (s + longint'(rate) - 1) / longint'(rate);
+                sh_hold[k] <= sh_hold[k] + n;
+                s = s - n * longint'(rate);
+            end
+            s = s - longint'(pay) + (longint'(chg_c) <<< 17) + longint'(take) - longint'(over) +
+                (issue ? 64'sd131072 : 64'sd0);
+            if (s < fl) begin
+                if (k == 0 && st_have) st_l[st_idx] <= st_l[st_idx] + (fl - s);
+                s = fl;
+            end
+            if (fpu_absorb && s < 0) s = 0;
+            sh_debt[k] <= s;
+        end
+    end
+end
+
 // The benches end with $finish and run no final block: the file is rewritten when an OUT to
 // port E0h (the status port of the test programs) issues, and every 2^24 cycles.
 logic st_dump;
@@ -595,9 +635,20 @@ always_ff @(posedge clk) begin
         $fdisplay(fd, "# cycles %0d clocks %0d instructions %0d interrupts %0d iterations %0d fpu_half %0d fpu_instr %0d mismatch %0d rate %0d",
                   st_cycles, st_units, st_instr, st_ints, st_iters, st_fpu_half, st_fpu_n,
                   st_mismatch, rate);
+        $fdisplay(fd, "# whatif_8 %0d whatif_16 %0d whatif_32 %0d whatif_64 %0d whatif_128 %0d whatif_256 %0d whatif_1024 %0d whatif_any %0d",
+                  sh_hold[0], sh_hold[1], sh_hold[2], sh_hold[3], sh_hold[4], sh_hold[5],
+                  sh_hold[6], sh_hold[7]);
         for (int k = 0; k < 8192; k++)
             if (st_n[k] != 0) $fdisplay(fd, "%04x %0d %0d %0d", k, st_n[k], st_c[k], st_u[k]);
         $fclose(fd);
+        // the catch-up lost per ROM word at the floor of the first shadow (1/65536 half clock)
+        fd = $fopen({st_fn, ".lost"}, "w");
+        for (int k = 0; k < 8192; k++)
+            if (st_l[k] != 0) $fdisplay(fd, "%04x %0d", k, st_l[k]);
+        $fclose(fd);
+        $display("pace486 what-if: holds %0d %0d %0d %0d %0d %0d %0d %0d cycles (credit 8 16 32 64 128 256 1024 any)",
+                 sh_hold[0], sh_hold[1], sh_hold[2], sh_hold[3], sh_hold[4], sh_hold[5],
+                 sh_hold[6], sh_hold[7]);
         $display("pace486: %0d cycles, %0d clocks of 486 (%0d instructions): %0.3f cycles per clock",
                  st_cycles, st_units, st_instr,
                  real'(st_cycles) / real'(st_units == 0 ? 1 : st_units));
