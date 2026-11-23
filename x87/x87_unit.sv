@@ -63,6 +63,7 @@ module x87_unit #(
     output logic        t_over_v,
     output logic        t_hold,
     output logic        t_wait,
+    output logic        t_late,
 
     output logic        busy_n,
     output logic        pereq,
@@ -191,7 +192,7 @@ if (ENABLE_X87) begin : gen_x87
         .cpu_abort(abort),
         .t_rate(t_rate), .t_credit(t_credit), .t_extra(t_extra),
         .t_take(t_take), .t_take_v(t_take_v), .t_over(t_over), .t_over_v(t_over_v),
-        .t_hold(t_hold), .t_wait(t_wait),
+        .t_hold(t_hold), .t_wait(t_wait), .t_late(t_late),
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
@@ -221,6 +222,7 @@ if (ENABLE_X87) begin : gen_x87
     assign t_over_v = 1'b0;
     assign t_hold = 1'b0;
     assign t_wait = 1'b0;
+    assign t_late = 1'b0;
 `endif
 end else begin : gen_no_x87
     assign sw_quiet = 1'b0;
@@ -231,6 +233,7 @@ end else begin : gen_no_x87
     assign t_over_v = 1'b0;
     assign t_hold = 1'b0;
     assign t_wait = 1'b0;
+    assign t_late = 1'b0;
     assign req_accepted = 1'b0;
     assign req_complete = 1'b0;
     assign store_opr_commit = 1'b0;

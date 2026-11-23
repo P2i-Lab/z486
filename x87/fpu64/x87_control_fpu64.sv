@@ -58,6 +58,7 @@ module x87_control (
     output logic        t_over_v,
     output logic        t_hold,                 // The CPU waits for the instruction.
     output logic        t_wait,                 // A command waits for the FPU.
+    output logic        t_late,                 // The instruction runs beyond its 486 duration.
 
     input  logic        cmd_valid,              // CPU presents an x87 command.
     input  logic [10:0] cmd_fop,                // Encoded ESC opcode and ModR/M.
@@ -147,6 +148,7 @@ logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
 logic        f_ld_cancel;
 logic        f_hold;
+logic        f_late;
 logic        core_cmd_direct;
 
 fpu_core core (
@@ -161,10 +163,13 @@ fpu_core core (
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v),
-    .hold(f_hold), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
+    .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
 );
+// Once the CPU is released, an instruction still running beyond its 486 duration delays it:
+// the credit is not absorbed (t_late: the pacer counts that time, the next instructions catch up).
 assign t_hold = f_hold && (t_rate != 17'd0);
-assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready;
+assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready && !f_late;
+assign t_late = f_late;
 
 // The command offered to the FPU: the queued direct command first.
 logic        direct_m32_pending;

@@ -710,6 +710,7 @@ wire [20:0] pace_fpu_over;
 wire        pace_fpu_over_v;
 wire        pace_fpu_hold;
 wire        pace_fpu_wait;
+wire        pace_fpu_late;          // the x87 instruction runs beyond its 486 duration
 assign stall = stall_mem || stall_wio || stall_x87_direct ||
                stall_invlpg || stall_fast_store || stall_rmw_probe || stall_pace;
 
@@ -3189,6 +3190,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .t_over_v(pace_fpu_over_v),
     .t_hold(pace_fpu_hold),
     .t_wait(pace_fpu_wait),
+    .t_late(pace_fpu_late),
     .busy_n(x87_busy_n),
     .pereq(x87_pereq),
     .error_n(x87_error_n),
@@ -3276,7 +3278,7 @@ wire        pace_x87_instr = !i.has_0f && ((i.opcode[7:3] == 5'b11011) || (i.opc
 // ends: a waiting cycle that the pacer counted is given back in the next one (refund), and a
 // cycle it left out after the wait is counted in the next one (late).
 wire        pace_x87_issue = !i_bus.has_0f && ((i_bus.opcode[7:3] == 5'b11011) || (i_bus.opcode == 8'h9B));
-wire        pace_x87_cond  = !x87_busy_n && ((uc_active && pace_x87_instr) || (i_issue && pace_x87_issue));
+wire        pace_x87_cond  = !x87_busy_n && !pace_fpu_late && ((uc_active && pace_x87_instr) || (i_issue && pace_x87_issue));
 reg         pace_x87_refund_r;
 reg         pace_x87_late_r;
 wire        pace_frozen;

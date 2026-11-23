@@ -156,6 +156,7 @@ module fpu_core (
     output reg        t_take_v,       // cycle after its command)
     output reg [20:0] t_over,         // the time by which the CPU's release overshot the 486
     output reg        t_over_v,       // duration (cycles are whole), for the pacer's credit
+    output            late,           // busy beyond the 486 duration of the instruction
     output            hold,           // the CPU waits for this instruction (low: idle, or only the
                                       // concurrent part is left)
     input             xfer_cancel,    // abandon the memory operand in transfer (the CPU took a fault
@@ -748,6 +749,8 @@ assign busy      = (state != S_IDLE);
 assign es        = (state == S_IDLE) ? es_live : es_hold;
 // the CPU may go on once the operand is transferred and only the concurrent part is left
 assign hold      = busy && !(t_on && (m_off >= m_bytes) && t_free);
+// (after the release of the CPU: until then the overshoot is in t_over)
+assign late      = busy && t_on && t_rel && (t_half >= t_dur);
 assign aborted   = aborted_r;
 assign ld_ready  = (state == S_LDIN) || ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
 wire   ld_take   = ld_valid && ld_ready;
@@ -823,9 +826,14 @@ always @(posedge clk) begin
         end
         t_free_d <= (state != S_IDLE) && t_free;
         t_done_d <= (state != S_IDLE) && t_done;
-        // time the FPU is idle (486 durations), for the credit of the next command
+        // time the FPU is idle (486 durations), for the credit of the next command. An
+        // instruction that this FPU has not finished at the end of its 486 duration counts as
+        // finished on the 486 schedule: the time it runs beyond is idle time too (z486, P2i Lab:
+        // with `late` the pacer counts it as a delay of the CPU, which the next instructions
+        // catch up, within the pacer's credit).
         if (state != S_IDLE)
-            t_idle <= (!t_done || t_done_d || t_ov_fpu[25:20] != 6'd0) ? 21'd0 : t_ov_fpu[20:0];
+            t_idle <= (!t_on || !t_done)          ? 21'd0 :
+                      (t_ov_fpu[25:20] != 6'd0)   ? 21'h100000 : t_ov_fpu[20:0];
         else if (!cmd_valid)
             t_idle <= (t_idle_sum >= 22'h100000) ? 21'h100000 : t_idle_sum[20:0];
         else
