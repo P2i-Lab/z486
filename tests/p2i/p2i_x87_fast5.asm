@@ -12,6 +12,10 @@
 ;   8  FLD m64 then FSTP m64 back to back (a direct load queued when the store issues)
 ;   9  FSTP m64 of an empty register at FFFAh (#GP): no IE; then valid: IE and SF, the
 ;      indefinite, TOP moved by the pop
+;   10 FLD m64 right behind FSQRT (the load waits in the direct queue), then two FSTP m64:
+;      the store queued at its issue must not take the place of the load's operand
+;   11 the same with m32 operands
+;   12 FLD m64 right behind FSQRT, then FLDCW, FISTP m16, FLDCW, FSTP m64
 ; Status port E0: 01 pass, FF fail with the case number in the data port E4.
 
 BITS 16
@@ -187,6 +191,56 @@ start:
     cmp word [buf], 0
     jne fail
 
+    ; 10: a direct load queued behind a busy x87, then two stores (m64)
+    mov bx, 10
+    fninit
+    fld qword [four]
+    fsqrt
+    fld qword [nine]
+    fstp qword [buf]
+    fstp qword [buf + 8]
+    FLAGS_TOP 0x0000, 0
+    mov si, nine
+    mov di, buf
+    mov cx, 4
+    repe cmpsw
+    jne fail
+    cmp word [buf + 14], 0x4000
+    jne fail
+    cmp word [buf + 12], 0
+    jne fail
+
+    ; 11: the same with m32 operands
+    mov bx, 11
+    fld qword [four]
+    fsqrt
+    fld dword [f15]
+    fstp dword [buf]
+    fstp dword [buf + 4]
+    FLAGS_TOP 0x0000, 0
+    cmp word [buf + 2], 0x3FC0
+    jne fail
+    cmp word [buf], 0
+    jne fail
+    cmp word [buf + 6], 0x4000
+    jne fail
+    cmp word [buf + 4], 0
+    jne fail
+
+    ; 12: a direct load queued behind a busy x87, then FLDCW and FISTP m16
+    mov bx, 12
+    fld qword [four]
+    fsqrt
+    fld qword [v1234h]
+    fldcw [cwup]
+    fistp word [buf]
+    fldcw [cwdef]
+    fstp qword [buf + 8]
+    cmp word [buf], 1235
+    jne fail
+    cmp word [buf + 14], 0x4000
+    jne fail
+
     mov al, 0x01
     out STATUS_PORT, al
     hlt
@@ -213,6 +267,9 @@ align 8
 v1234h  dq 1234.5
 four    dq 4.0
 nine    dq 9.0
+f15     dd 1.5
+cwup    dw 0x0B7F
+cwdef   dw 0x037F
 gp_seen db 0
 align 8
 buf     times 24 db 0

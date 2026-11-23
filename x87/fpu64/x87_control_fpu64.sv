@@ -80,11 +80,13 @@ module x87_control (
                                                 //   operand the low word of direct_m32_data.
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
     input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
+    input  logic        direct_m80,             // P2i Lab: ...an m80 one (with direct_m64): the
+    input  logic [15:0] direct_m80_tail,        //   two double words, then this last word.
     input  logic        direct_spec,            // P2i Lab: the direct command is a memory store
                                                 //   started ahead of its destination check;
     input  logic        spec_go,                //   the destination is checked (held);
     input  logic        spec_drop,              //   the CPU gave that instruction up.
-    output logic        st_unit_valid,          // P2i Lab: a double word of a data store is ready;
+    output logic        st_unit_valid,          // P2i Lab: a unit of a data store is ready;
     output logic [31:0] st_unit_data,
     input  logic        st_take,                //   x87_unit takes it (no port cycle).
 
@@ -197,7 +199,9 @@ logic [10:0] direct_m32_fop_r;
 logic [31:0] direct_m32_data_r;
 logic        direct_m64_r;              // The queued direct operand has two double words.
 logic [31:0] direct_hi_r;
-logic        dfeed_hi;                  // The high double word is the one going to the FPU.
+logic        direct_x80_r;              // ...three units (m80).
+logic [15:0] direct_tail_r;
+logic [1:0]  dfeed_ph;                  // The unit going to the FPU: low, high, last word.
 assign       core_cmd_direct = direct_m32_pending;
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 
@@ -291,7 +295,9 @@ assign cmd_ready   = !core_cmd_direct && ((protocol_idle && f_cmd_ready) || repl
 // P2i Lab: also when the FPU is idle with no error pending, whatever the masks: a direct
 // operand read under an all-masked control word is never left waiting (the CPU stalls on it)
 // because an older instruction unmasked an exception meanwhile.
-assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
+// Not while the operand of the command before is still going to the FPU (dfeed): the queue
+// registers hold it. A store queued at its issue (direct_spec) can come that early.
+assign direct_m32_ready = !direct_m32_pending && !dfeed && !cmd_valid &&
                           (queue_safe || (protocol_idle && f_cmd_ready && error_n));
 
 //----------------------------------------------------------------------------- operands in
@@ -304,7 +310,8 @@ wire       rx_pass       = rx_active && !dfeed && !rx_store_half;
 wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
 
 assign f_ld_valid    = dfeed || (rx_pass && word_in_valid);
-assign f_ld_data     = dfeed   ? (dfeed_hi ? direct_hi_r : direct_m32_data_r) :
+assign f_ld_data     = dfeed   ? ((dfeed_ph == 2'd2) ? {16'h0, direct_tail_r} :
+                                  (dfeed_ph == 2'd1) ? direct_hi_r : direct_m32_data_r) :
                        rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
 assign word_in_ready = rx_active && !dfeed && (rx_store_half || f_ld_ready);
 wire   word_in_fire  = word_in_valid && word_in_ready;
@@ -331,8 +338,9 @@ wire       tx_last = tx_img ? (tx_left == 7'd1) : (tx_left <= {4'd0, tx_entry_by
 assign read_req_ready = !read_resp_valid && (!read_req_data_port || tx_entry_valid);
 wire   read_fire      = read_req_valid && read_req_ready;
 wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
-// P2i Lab: a whole double word of a data store, taken by x87_unit with no port cycle.
-assign st_unit_valid  = tx_entry_valid && !tx_img && (tx_off == 3'd0) && (tx_entry_bytes == 3'd4);
+// P2i Lab: a whole unit of a data store (a double word; the last word of an m80), taken by
+// x87_unit with no port cycle.
+assign st_unit_valid  = tx_entry_valid && !tx_img && (tx_off == 3'd0);
 assign st_unit_data   = f_st_data;
 wire   st_fire        = st_take && st_unit_valid;
 assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip || st_fire;
@@ -375,7 +383,9 @@ always_ff @(posedge clk) begin
         direct_spec_r <= 1'b0;
         direct_cw_r <= 1'b0;
         core_spec_r <= 1'b0;
-        dfeed_hi <= 1'b0;
+        direct_x80_r <= 1'b0;
+        direct_tail_r <= 16'h0;
+        dfeed_ph <= 2'd0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
         rx_left <= 7'd0;
@@ -427,6 +437,8 @@ always_ff @(posedge clk) begin
             direct_hi_r <= direct_m64_hi;
             direct_spec_r <= direct_spec;
             direct_cw_r <= direct_cw;
+            direct_x80_r <= direct_m80;
+            direct_tail_r <= direct_m80_tail;
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -501,18 +513,20 @@ always_ff @(posedge clk) begin
         // A store double word taken by x87_unit.
         if (st_fire) begin
             pereq_release_hold <= 2'b11;
-            tx_left <= tx_left - 7'd4;
+            tx_left <= tx_left - {4'd0, tx_entry_bytes};
             if (tx_last)
                 tx_active <= 1'b0;
         end
 
         // The operand of the direct command, as one double word, or two for an m64 one.
         if (dfeed && f_ld_ready) begin
-            if (direct_m64_r && !dfeed_hi)
-                dfeed_hi <= 1'b1;
+            if (direct_m64_r && (dfeed_ph == 2'd0))
+                dfeed_ph <= 2'd1;
+            else if (direct_x80_r && (dfeed_ph == 2'd1))
+                dfeed_ph <= 2'd2;
             else begin
                 dfeed <= 1'b0;
-                dfeed_hi <= 1'b0;
+                dfeed_ph <= 2'd0;
             end
         end
 

@@ -57,8 +57,10 @@ The generated 40-bit ROM image stores the D2 early kind in bits 39:37.
 | `x87-st-m64` | `540` | `A00` | `X87_OVERLAY` | `A00 A01 A02 A03 A04 A05 A06 A07 A08 A09 A0A A0B A0C` | ea, paging, x87-order |
 | `x87-fnstsw-ax` | `3DA` | `A10` | `X87_OVERLAY` | `A10 A11 A12 A13 A14` | x87-order |
 | `x87-fnst-m16` | `3D9` | `A18` | `X87_OVERLAY` | `A18 A19 A1A A1B A1C` | ea, paging, x87-order |
+| `x87-st-m80` | `538` | `A30` | `X87_OVERLAY` | `A30 A31 A32 A33 A34 A35 A36 A37 A38 A39 A3A A3B A3C A3D A3E A3F A40` | ea, paging, x87-order |
+| `x87-m80-load` | `4D3` | `A48` | `X87_OVERLAY` | `A48 A49 A4A A4B A4C A4D A4E` | ea, paging, x87-order |
 | `x87-fldcw` | `4DF` | `A20` | `X87_OVERLAY` | `A20 A21 A22 A23 A24` | ea, paging, x87-order |
 | `rmw-m-r-fast` | `04A` | `9CB` | `RMW_FAST` | `9CB 9CC 9CD` | ea, paging, store-order |
 | `rmw-unary-fast` | `04E` | `9CE` | `RMW_FAST` | `9CE 9CF 9D0` | ea, paging, store-order |
 
-Qualified overlays: 10.
+Qualified overlays: 12.

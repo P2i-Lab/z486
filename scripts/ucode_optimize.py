@@ -36,6 +36,7 @@ DEST_USTEP_X87_LOAD2 = 0x72 # P2i Lab: x87 m64 load overlay, wait for the second
 DEST_USTEP_X87_STORE2 = 0x73 # P2i Lab: x87 m64 store overlay, second result read.
 DEST_USTEP_X87_STATUS = 0x74 # P2i Lab: FNSTSW AX overlay, status word into OPR_R.
 DEST_USTEP_X87_LDCW = 0x75  # P2i Lab: FLDCW overlay, command and OPR_R to the x87.
+DEST_USTEP_X87_LOAD3 = 0x76 # P2i Lab: x87 m80 load overlay, wait for the third double word.
 DEST_USTEP_ALU = 0x7E       # Optimizer-owned: commit this word's ALU result to DSTREG.
 DEST_USTEP_BSWAP = 0x7C     # Optimizer-owned: byte-swap SRCREG into itself.
 ALUJMP_JDESCA = 0x20        # Optimizer-owned: jump if descriptor A bit is set.
@@ -98,6 +99,8 @@ class OverlayQualifier(IntEnum):
     X87_FNSTSW_AX = 8
     X87_FNST_M16 = 9
     X87_FLDCW = 10
+    X87_ST_M80 = 11
+    X87_M80_LOAD = 12
 
 
 class RecipeAction(IntEnum):
@@ -353,6 +356,69 @@ PATCHES = [
     Patch(0xA24, "FLDCW overlay: retire",
           copy_from=0x20F),
     Patch(0xA25, "FLDCW overlay: RNI delay slot",
+          copy_from=0x20E),
+
+    # P2i Lab: FSTP m80 (538). The destination is checked for writing where it will be
+    # written and with the same double-word accesses (the double words at +4, at +6 and at
+    # +0: TMPG keeps the operand address), so that nothing can fault after the command;
+    # then the three units as in the m64 store overlay: two double words and a word, each
+    # taken from the x87 into OPR_R and written. IND moves in the word that waits for the
+    # write (DLY). A30 and A31 write nothing (fallback point and its delay slot).
+    Patch(0xA30, "x87 m80 store overlay: fallback point",
+          copy_from=0x20E),
+    Patch(0xA31, "x87 m80 store overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA32, "x87 m80 store overlay: TMPG = operand address, IND += 4, 32-bit operand size",
+          copy_from=0x53A, fields=dict(alusrc=0x33)),
+    Patch(0xA33, "x87 m80 store overlay: check the double word at +4 for writing",
+          copy_from=0x030, fields=dict(bus=0x0A)),
+    Patch(0xA34, "x87 m80 store overlay: IND += 2",
+          copy_from=0x4D9, fields=dict(alusrc=0x31, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA35, "x87 m80 store overlay: check the double word at +6 for writing",
+          copy_from=0x030, fields=dict(bus=0x0A)),
+    Patch(0xA36, "x87 m80 store overlay: IND = operand address",
+          copy_from=0x563),
+    Patch(0xA37, "x87 m80 store overlay: check the low double word for writing",
+          copy_from=0x030, fields=dict(bus=0x0A)),
+    Patch(0xA38, "x87 m80 store overlay: command and low double word into OPR_R",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE, sub=0)),
+    Patch(0xA39, "x87 m80 store overlay: write the low double word",
+          copy_from=0x0AE),
+    Patch(0xA3A, "x87 m80 store overlay: after the write, IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F, sub=0)),
+    Patch(0xA3B, "x87 m80 store overlay: high double word into OPR_R",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE2, sub=0)),
+    Patch(0xA3C, "x87 m80 store overlay: write the high double word",
+          copy_from=0x0AE),
+    # (not IND += 4: the width of the `wr W` that follows is the last stride of IND, and a
+    # stride of 4 would make it a double word; 57A of the original routine does the same)
+    Patch(0xA3D, "x87 m80 store overlay: after the write, IND = operand address + 8",
+          copy_from=0x57A, fields=dict(src=0x12, alusrc=0x19)),
+    Patch(0xA3E, "x87 m80 store overlay: last word into OPR_R",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE2, sub=0)),
+    Patch(0xA3F, "x87 m80 store overlay: write the last word and retire",
+          copy_from=0x57B),
+    Patch(0xA40, "x87 m80 store overlay: RNI delay slot waits for the write",
+          copy_from=0x57C),
+
+    # P2i Lab: FLD m80 (4D3). As the m64 load overlay with a third demand read: the double
+    # words at +0, +4 and +6 (the last one overlaps: nothing is read beyond the ten bytes),
+    # then the command with the 80 bits. A49 does nothing (fallback delay slot).
+    Patch(0xA48, "x87 m80 direct-load overlay: wait for the low double word",
+          copy_from=0x20E),
+    Patch(0xA49, "x87 m80 direct-load overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA4A, "x87 m80 direct-load overlay: IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA4B, "x87 m80 direct-load overlay: wait for the double word at +4",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LOAD2, sub=0)),
+    Patch(0xA4C, "x87 m80 direct-load overlay: IND += 2",
+          copy_from=0x4D9, fields=dict(alusrc=0x31, src=0x3F, dst=0x7F, aluop=0x7F)),
+    Patch(0xA4D, "x87 m80 direct-load overlay: wait for the double word at +6, post the operand",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LOAD3, sub=0)),
+    Patch(0xA4E, "x87 m80 direct-load overlay: retire",
+          copy_from=0x20F),
+    Patch(0xA4F, "x87 m80 direct-load overlay: RNI delay slot",
           copy_from=0x20E),
 
     # Register-form FP instructions (4C1) post their FOP straight to the
@@ -721,6 +787,15 @@ OVERLAY_RECIPES = [
                   (0xA18, 0xA19, 0xA1A, 0xA1B, 0xA1C), OverlayQualifier.X87_FNST_M16,
                   RecipeAction.X87_OVERLAY, "x87-direct-status16",
                   ("ea", "paging", "x87-order"), True),
+    OverlayRecipe("x87-st-m80", 0x538, 0xA30, EarlyKind.SEQ,
+                  (0xA30, 0xA31, 0xA32, 0xA33, 0xA34, 0xA35, 0xA36, 0xA37, 0xA38, 0xA39,
+                   0xA3A, 0xA3B, 0xA3C, 0xA3D, 0xA3E, 0xA3F, 0xA40), OverlayQualifier.X87_ST_M80,
+                  RecipeAction.X87_OVERLAY, "x87-direct-store80",
+                  ("ea", "paging", "x87-order"), True),
+    OverlayRecipe("x87-m80-load", 0x4D3, 0xA48, EarlyKind.LOAD,
+                  (0xA48, 0xA49, 0xA4A, 0xA4B, 0xA4C, 0xA4D, 0xA4E), OverlayQualifier.X87_M80_LOAD,
+                  RecipeAction.X87_OVERLAY, "x87-direct-m80",
+                  ("ea", "paging", "x87-order")),
     OverlayRecipe("x87-fldcw", 0x4DF, 0xA20, EarlyKind.SEQ,
                   (0xA20, 0xA21, 0xA22, 0xA23, 0xA24), OverlayQualifier.X87_FLDCW,
                   RecipeAction.X87_OVERLAY, "x87-direct-ldcw",
@@ -865,8 +940,8 @@ def validate_recipes(words: list[int]) -> None:
             raise ValueError(f"overlay {recipe.name}: source and overlay entries match")
         if recipe.action == RecipeAction.NONE:
             raise ValueError(f"overlay {recipe.name}: invalid action {recipe.action}")
-        if not 1 <= len(recipe.targets) <= 13 or recipe.targets[0] != recipe.entry:
-            raise ValueError(f"overlay {recipe.name}: target must be 1..6 words from its entry")
+        if not 1 <= len(recipe.targets) <= 17 or recipe.targets[0] != recipe.entry:
+            raise ValueError(f"overlay {recipe.name}: target must be 1..17 words from its entry")
         for addr in recipe.targets:
             if not 0 <= addr < ROM_DEPTH or words[addr] == default_word:
                 raise ValueError(f"overlay {recipe.name}: invalid target word 0x{addr:03X}")
@@ -954,6 +1029,10 @@ def render_recipe_svh(words: list[int]) -> str:
         if recipe.qualifier == OverlayQualifier.X87_FNST_M16:
             return "(modrm[7:6] != 2'b11) && ((opcode == 8'hD9) || (opcode == 8'hDD)) && " \
                    "(modrm[5:3] == 3'd7)"
+        if recipe.qualifier == OverlayQualifier.X87_ST_M80:
+            return "(modrm[7:6] != 2'b11) && (opcode == 8'hDB) && (modrm[5:3] == 3'd7)"
+        if recipe.qualifier == OverlayQualifier.X87_M80_LOAD:
+            return "(modrm[7:6] != 2'b11) && (opcode == 8'hDB) && (modrm[5:3] == 3'd5)"
         if recipe.qualifier == OverlayQualifier.X87_FLDCW:
             return "(modrm[7:6] != 2'b11) && (opcode == 8'hD9) && (modrm[5:3] == 3'd5)"
         if recipe.qualifier == OverlayQualifier.X87_REG:

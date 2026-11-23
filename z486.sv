@@ -3161,17 +3161,27 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_ldcw(x87_fldcw),
     .ldcw_word(uc_active && (uc_dest == DEST_USTEP_X87_LDCW)),
     .ldcw_go(uc_active && (uc_dest == DEST_USTEP_X87_LDCW) && !stall_mem),
+    // (P2i Lab: with DB /7, FSTP m80)
     .direct_store((i_bus.modrm[7:6] != 2'b11) &&
-                  ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
-                  ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),
-    .direct_store64((i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDD) &&
-                    ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),
+                  ((((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
+                    ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
+                   ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)))),
+    // (the m64 and the m80 forms: their overlays need the fpu64 x87)
+    .direct_store64((i_bus.modrm[7:6] != 2'b11) &&
+                    (((i_bus.opcode == 8'hDD) &&
+                      ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
+                     ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)))),
     .store2_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE2)),
     .store2_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE2) && !stall_mem),
     .direct_data32(i_bus.data32),
+    // (the forms read in several double words: m64, and DB /5 FLD m80)
     .direct_m64((i_bus.modrm[7:6] != 2'b11) &&
-                ((i_bus.opcode == 8'hDC) || ((i_bus.opcode == 8'hDD) && (i_bus.modrm[5:3] == 3'd0)))),
+                ((i_bus.opcode == 8'hDC) || ((i_bus.opcode == 8'hDD) && (i_bus.modrm[5:3] == 3'd0)) ||
+                 ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd5)))),
+    .direct_m80((i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDB) &&
+                (i_bus.modrm[5:3] == 3'd5)),
     .load2_word(uc_active && (uc_dest == DEST_USTEP_X87_LOAD2)),
+    .load3_word(uc_active && (uc_dest == DEST_USTEP_X87_LOAD3)),
     .store_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE)),
     .store_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE) && !stall_mem),
     .store_opr_commit(x87_store_opr_commit),

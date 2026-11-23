@@ -27,6 +27,7 @@ module x87_unit #(
     input  logic        direct_data32,      // ...in 32-bit operand size.
     input  logic        direct_m64,         // P2i Lab: the issuing x87 form is a direct m64 load.
     input  logic        load2_word,         // ...and its second wait word is current.
+    input  logic        load3_word,         // P2i Lab: ...the third wait word of an m80 load.
     input  logic        store_word,         // The store overlay's command/read word is current.
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
     input  logic        direct_status,      // P2i Lab: the issuing form is FNSTSW AX,
@@ -35,6 +36,7 @@ module x87_unit #(
     input  logic        ldcw_word,          // ...its command word is current,
     input  logic        ldcw_go,            // ...with its operand read (no memory stall).
     input  logic        direct_store64,     // P2i Lab: the issuing store form is an m64 one.
+    input  logic        direct_m80,         // P2i Lab: the issuing form is FLD m80 (with direct_m64).
     input  logic        store2_word,        // ...its second read word is current,
     input  logic        store2_go,          // ...with no memory stall.
     output logic        store_opr_commit,   // The store result arrived: write OPR_R.
@@ -155,16 +157,31 @@ logic [31:0] direct_lo_r;
 wire         direct_m64_lo  = direct_active && direct_m64_r && !direct_lo_valid_r;  // first read
 wire         direct_m64_hi  = direct_active && direct_m64_r && direct_lo_valid_r;   // second read
 wire         direct_lo_take = direct_m64_lo && direct_data_valid_r;
-wire         direct_valid_x = direct_valid && (!direct_m64_r || (direct_lo_valid_r && load2_word));
+// P2i Lab: FLD m80 reads three double words, at +0, +4 and +6: its overlay has a second
+// and a third wait word; in the second one the double word at +4 moves to direct_mid_r and
+// the sequencer goes on (IND += 2); in the third one the read at +6 gives the last word (its
+// high half) and the three parts go to x87_control together. The third read has its own
+// word: a second wait word still current after its read (memory stall) must not start it.
+logic        direct_m80_r;         // The direct load in progress is an m80 one.
+logic        direct_mid_valid_r;   // ...and its double word at +4 is read.
+logic [31:0] direct_mid_r;
+wire         direct_m80_mid  = direct_m64_hi && direct_m80_r && !direct_mid_valid_r;
+wire         direct_m80_end  = direct_m64_hi && direct_m80_r && direct_mid_valid_r;
+wire         direct_mid_take = direct_m80_mid && load2_word && direct_data_valid_r;
+// the word in which the last read of a multi-part load runs
+wire         direct_last_word = direct_m80_r ? (direct_m80_end && load3_word) : load2_word;
+wire         direct_valid_x = direct_valid && (!direct_m64_r ||
+                                              (direct_lo_valid_r && direct_last_word));
 wire         direct_release = direct_valid_x && direct_ready;
 
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
-                        (!direct_m64_hi || load2_word);
+                        (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
 assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE)) ||
-                    (direct_m64_hi && load2_word && !direct_release) ||
+                    (direct_m64_hi && direct_last_word && !direct_release) ||
+                    (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||
                     (direct_cw_r && ldcw_word && !cw_sent_r);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
@@ -234,7 +251,9 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m32_valid(direct_valid_x || spec_valid || cw_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
-        .direct_m64(direct_m64_r && !cw_valid), .direct_m64_hi(direct_data_r),
+        .direct_m64(direct_m64_r && !cw_valid),
+        .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
+        .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
@@ -330,6 +349,9 @@ always_ff @(posedge clk) begin
         direct_m64_r        <= 1'b0;
         direct_lo_valid_r   <= 1'b0;
         direct_lo_r         <= 32'h0;
+        direct_m80_r        <= 1'b0;
+        direct_mid_valid_r  <= 1'b0;
+        direct_mid_r        <= 32'h0;
         direct_sw_r         <= 1'b0;
         spec_pending_r      <= 1'b0;
         st_gone_r           <= 1'b0;
@@ -351,6 +373,8 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_m80_r        <= 1'b0;
+            direct_mid_valid_r  <= 1'b0;
         end
 
         if (dcmd_pending_r && br_accepted)
@@ -377,6 +401,8 @@ always_ff @(posedge clk) begin
                                  (!direct_m64 || DIRECT_M64_OK);
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
+            direct_m80_r        <= direct_m80;
+            direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
                                  direct_allowed && DIRECT_M64_OK;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
@@ -426,6 +452,13 @@ always_ff @(posedge clk) begin
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
         end
+        // The same for the double word at +4 of an m80 load.
+        if (direct_mid_take) begin
+            direct_mid_r        <= direct_data_r;
+            direct_mid_valid_r  <= 1'b1;
+            direct_issued_r     <= 1'b0;
+            direct_data_valid_r <= 1'b0;
+        end
 
         if (cancel) begin
             direct_st_r         <= 1'b0;
@@ -438,6 +471,8 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_m80_r        <= 1'b0;
+            direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= 1'b0;
             spec_pending_r      <= 1'b0;
             st_gone_r           <= 1'b0;
