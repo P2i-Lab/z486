@@ -17,6 +17,10 @@ import struct
 import sys
 
 seed, nops, outdir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+# MODE 2 (optional fourth argument) adds: integer writes of a memory operand right before an
+# x87 load of it, integer reads of a result right after its x87 store, and more instruction
+# kinds (FUCOM*, FCOMPP, FPREM, FPREM1, FSCALE, FXTRACT, FBSTP, FBLD)
+mode = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 rnd = random.Random(seed)
 
 # ---------------------------------------------------------------- the constant table
@@ -64,6 +68,16 @@ for v in (0, 1, -1, 5, 2 ** 40, -(2 ** 40), 2 ** 63 - 1, -(2 ** 63), 10 ** 15, -
 for rc in range(4):
     for pc in (0, 2, 3):
         add("cw", struct.pack("<H", 0x007F | (pc << 8) | (rc << 10)))
+if mode >= 2:
+    # packed decimal operands for FBLD: 18 digits, two per byte, then the sign byte
+    consts["bcd"] = []
+    for digits, neg in ((0, 0), (1, 0), (123456789, 1), (999999999999999999, 0), (100000000000000000, 1),
+                        (31415926535897932, 0)):
+        raw = bytearray(10)
+        for i in range(9):
+            raw[i] = (digits // 10 ** (2 * i)) % 10 | ((digits // 10 ** (2 * i + 1)) % 10) << 4
+        raw[9] = 0x80 if neg else 0
+        add("bcd", bytes(raw))
 while len(data) % 16:
     data.append(0)
 RES = len(data)                     # the result area follows the constants
@@ -108,9 +122,87 @@ ARITH = {"f32": 0xD8, "f64": 0xDC, "i32": 0xDA, "i16": 0xDE}
 STORE = {"f32": (0xD9, 2), "f64": (0xDD, 2), "i16": (0xDF, 2), "i32": (0xDB, 2)}
 STOREP = {"f32": (0xD9, 3), "f64": (0xDD, 3), "f80": (0xDB, 7), "i16": (0xDF, 3), "i32": (0xDB, 3), "i64": (0xDF, 7)}
 
+PAT32 = [0x00000000, 0x3F800000, 0xBF800000, 0x40490FDB, 0x7F800000, 0xFF800000, 0x7FC00001, 0x7FA00000,
+         0x00000001, 0x007FFFFF, 0x00800000, 0x7F7FFFFF, 0x4B800000, 0xCB000001, 0x3EAAAAAB, 0x00012345]
+
+def imov(kind):
+    """an integer write of a fresh memory operand of this kind; returns its offset"""
+    off = dst(kind)
+    if kind == "i16":
+        v = rnd.choice([0, 1, 0xFFFF, 0x7FFF, 0x8000, rnd.getrandbits(16)])
+        prog.append(("txt", "    mov word [bx+%d], 0x%04X" % (off, v), "    mov word ptr [rbx+%d], 0x%04X" % (off, v)))
+    else:
+        for k in range(SIZE[kind] // 4):
+            v = rnd.choice(PAT32) if rnd.random() < 0.7 else rnd.getrandbits(32)
+            if kind == "f64" and k == 1 and rnd.random() < 0.7:
+                v = rnd.choice([0x3FF00000, 0xBFF00000, 0x40091EB8, 0x7FF00000, 0x7FF80000, 0x7FF40000,
+                                0x00000000, 0x000FFFFF, 0x00100000, 0x41E00000])
+            prog.append(("txt", "    mov dword [bx+%d], 0x%08X" % (off + 4 * k, v),
+                         "    mov dword ptr [rbx+%d], 0x%08X" % (off + 4 * k, v)))
+    return off
+
+
+def iread(kind, off):
+    """an integer copy of a memory operand to a fresh result slot"""
+    new = dst(kind)
+    pos = 0
+    while pos < SIZE[kind]:
+        if SIZE[kind] - pos >= 4:
+            prog.append(("txt", "    mov eax, [bx+%d]\n    mov [bx+%d], eax" % (off + pos, new + pos),
+                         "    mov eax, dword ptr [rbx+%d]\n    mov dword ptr [rbx+%d], eax" % (off + pos, new + pos)))
+            pos += 4
+        else:
+            prog.append(("txt", "    mov ax, [bx+%d]\n    mov [bx+%d], ax" % (off + pos, new + pos),
+                         "    mov ax, word ptr [rbx+%d]\n    mov word ptr [rbx+%d], ax" % (off + pos, new + pos)))
+            pos += 2
+
+
 n = 0
 while n < nops:
     r = rnd.random()
+    if mode >= 2 and rnd.random() < 0.22:
+        c = rnd.random()
+        if c < 0.40:
+            kind = rnd.choice(["f32", "f32", "i32", "i16", "f64", "i64"])
+            off = imov(kind)
+            if depth < 7 and rnd.random() < 0.75:
+                mem_ins(LOAD[kind][0], LOAD[kind][1], off)          # the load of it, at once
+                depth += 1
+            elif depth >= 1 and kind in ARITH and rnd.random() < 0.8:
+                mem_ins(ARITH[kind], rnd.choice([0, 1, 4, 5, 6, 7, 2]), off)
+        elif c < 0.70:
+            have = [k for k in ("f32", "f64", "f80", "i16", "i32", "i64") if stored[k]]
+            if have:
+                kind = rnd.choice(have)
+                iread(kind, stored[kind][-1] if rnd.random() < 0.8 else rnd.choice(stored[kind]))
+        elif c < 0.80 and depth >= 2:
+            i = rnd.randrange(1, depth)
+            w = rnd.random()
+            if w < 0.35:
+                reg_ins(0xDD, 0xE0 + i)                             # FUCOM ST(i)
+            elif w < 0.6:
+                reg_ins(0xDD, 0xE8 + i)                             # FUCOMP ST(i)
+                depth -= 1
+            elif w < 0.8:
+                reg_ins(0xDA, 0xE9)                                 # FUCOMPP
+                depth -= 2
+            else:
+                reg_ins(0xDE, 0xD9)                                 # FCOMPP
+                depth -= 2
+        elif c < 0.90 and depth >= 2:
+            reg_ins(0xD9, rnd.choice([0xF8, 0xF5, 0xFD]))           # FPREM FPREM1 FSCALE
+        elif c < 0.94 and 1 <= depth < 7:
+            reg_ins(0xD9, 0xF4)                                     # FXTRACT
+            depth += 1
+        elif c < 0.98 and depth >= 1:
+            mem_ins(0xDF, 6, dst("f80"))                            # FBSTP m80
+            stored["f80"].pop()                                     # (not an m80 real: never loaded as one)
+            depth -= 1
+        elif depth < 7 and consts.get("bcd"):
+            mem_ins(0xDF, 4, rnd.choice(consts["bcd"]))             # FBLD m80
+            depth += 1
+        n += 1
+        continue
     if depth == 0 or (r < 0.22 and depth < 7):
         if rnd.random() < 0.75:
             kind = rnd.choice(["f32", "f32", "f64", "f64", "f80", "i16", "i32", "i64"])

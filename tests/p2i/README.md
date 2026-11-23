@@ -23,7 +23,10 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   Linux on a real x86 CPU). Loads, arithmetic and compares with m32/m64/m80 and m16/m32/m64
   integer operands, register forms, stores, FNSTSW/FNSTCW/FLDCW, with no FWAIT between
   them unless one is drawn; operands come from a constant table and from results stored
-  earlier (a store followed by a load of the same place is a wanted case). All exceptions
+  earlier (a store followed by a load of the same place is a wanted case). With a fourth
+  argument of 2: integer writes of an operand right before the x87 load of it, integer
+  reads of a result right after its x87 store, FUCOM*, FCOMPP, FPREM, FPREM1, FSCALE,
+  FXTRACT, FBSTP and FBLD as well. All exceptions
   stay masked. `xr_ref.sh DIR` runs every `.S` on the machine it is called on and writes
   `xr_SEED.ref`; `xr_bench.sh RATE DIR SEEDS...` runs the programs on the bench at a pacer
   rate and compares every stored result, the control, status and tag words and the eight
