@@ -78,6 +78,7 @@ module data_access
     input  logic                    vm,
     input  logic                    seg_gp_fault,
     input  logic                    ss_flat32,
+    input  logic                    ss_direct16,   // P2i Lab: 16-bit stack, pointer away from its ends
     input  logic [5:0]              seg_readable,     // per segment: a read needs no microcode check
     // Data unit: load writeback and operands
     input  logic [31:0]             forwarded_esp,
@@ -549,7 +550,9 @@ always_ff @(posedge clk) begin
                     dcache_vipt_resolve_data, vipt_load_ex_r.lane,
                     vipt_load_ex_r.mem_size, vipt_load_ex_r.result_kind);
                 vipt_load_wb_ret_r <= vipt_load_ex_r.is_ret;
-                vipt_load_wb_target_r <= dcache_vipt_resolve_data;
+                vipt_load_wb_target_r <= format_hardwired_load(
+                    dcache_vipt_resolve_data, vipt_load_ex_r.lane,
+                    vipt_load_ex_r.mem_size, LOAD_RESULT_COPY);
                 vipt_load_wb_dst_r <= vipt_load_ex_r.dst;
                 vipt_load_wb_dst_onehot_r <= vipt_load_ex_r.dst_onehot;
                 vipt_load_wb_fwd_mask_r <= vipt_load_ex_r.is_alu ? 8'd0 : vipt_load_ex_r.dst_onehot;
@@ -634,7 +637,8 @@ always_ff @(posedge clk) begin
                 OPR_R, 2'd0, vipt_load_slow_r.mem_size,
                 vipt_load_slow_r.result_kind);
             vipt_load_wb_ret_r <= vipt_load_slow_r.is_ret;
-            vipt_load_wb_target_r <= OPR_R;
+            vipt_load_wb_target_r <= format_hardwired_load(
+                OPR_R, 2'd0, vipt_load_slow_r.mem_size, LOAD_RESULT_COPY);
             vipt_load_wb_dst_r <= vipt_load_slow_r.dst;
             vipt_load_wb_dst_onehot_r <= vipt_load_slow_r.dst_onehot;
             vipt_load_wb_fwd_mask_r <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
@@ -908,7 +912,7 @@ wire d2_vipt_movx = i_bus.has_0f && i_bus.data32 &&
 assign d2_vipt_alu = i_bus.vipt_alu;
 assign d2_vipt_dst = d2_vipt_ret ? 3'd4 :
                      d2_vipt_movx ? i_bus.src_reg_sel : i_bus.dst_reg_sel;
-assign d2_vipt_mem_size = d2_vipt_ret ? 2'd2 :
+assign d2_vipt_mem_size = d2_vipt_ret ? (i_bus.data32 ? 2'd2 : 2'd1) :
                           d2_vipt_movx ? i_bus.source_size : i_bus.operand_size;
 assign d2_vipt_write_size = (d2_vipt_movx || d2_vipt_ret) ? 2'd2
                                                           : i_bus.operand_size;
@@ -932,15 +936,21 @@ wire d2_vipt_moffs = !i_bus.has_0f && i_bus.has_moffs &&
 // takes this path. POP ESP keeps the ROM path.
 assign d2_vipt_pop = !i_bus.has_0f && (i_bus.opcode[7:3] == 5'b01011) &&
                    (i_bus.opcode[2:0] != 3'd4) && i_bus.stack_op &&
-                   pe && ss_flat32;
+                   ((pe && ss_flat32) || ss_direct16);
 // A 32-bit near RET is a direct load of its target: on writeback the load
 // port writes ESP (ESP + 4 + imm16) and the target redirects the front end,
 // as the hardware branch uStep does; its ROM words do not execute.
 wire d2_flat_ss32 = pe && ss_flat32;
 assign d2_vipt_ret = !i_bus.has_0f && ((i_bus.opcode == 8'hC3) || (i_bus.opcode == 8'hC2)) &&
-                     i_bus.data32 && i_bus.stack_op && d2_flat_ss32;
-assign d2_ret_esp = forwarded_esp + 32'd4 +
-                    ((i_bus.opcode == 8'hC2) ? {16'd0, i_bus.immediate[15:0]} : 32'd0);
+                     i_bus.stack_op && ((i_bus.data32 && d2_flat_ss32) || ss_direct16);
+// P2i Lab: on a 16-bit stack SP wraps at 16 bits and the upper half of ESP stays; a 16-bit
+// RET pops a word.
+wire [15:0] d2_ret_sp16 = forwarded_esp[15:0] + (i_bus.data32 ? 16'd4 : 16'd2) +
+                          ((i_bus.opcode == 8'hC2) ? i_bus.immediate[15:0] : 16'd0);
+assign d2_ret_esp = d2_flat_ss32
+                  ? (forwarded_esp + 32'd4 +
+                     ((i_bus.opcode == 8'hC2) ? {16'd0, i_bus.immediate[15:0]} : 32'd0))
+                  : {forwarded_esp[31:16], d2_ret_sp16};
 // A direct access skips the microcode's segment check; one whose segment is
 // not readable (a null selector) takes the ROM path, which faults.
 wire d2_seg_readable = !pe || vm || (i_bus.mem_seg < 4'd6 && seg_readable[i_bus.mem_seg[2:0]]);
@@ -953,9 +963,12 @@ assign d2_vipt_candidate = d2_seg_readable && !hardwired_off &&
                            !single_step;
 // A direct load or RMW waits while an older microcode read resolves or misses:
 // its own miss must not reach paging (and OPR_R) ahead of the older read.
+// P2i Lab: behind a write uop the load waits in D2. Issued on that edge, its probe would be
+// discarded (the write owns the cache's read port, and may still need paging) and replayed
+// from EX, two cycles later than a load that probes one cycle after the write.
 assign d2_vipt_load = d2_vipt_candidate && dcache_vipt_probe_ready && !ucrd_route_pre && !ucrd_busy &&
                       !vipt_load_replay_r.valid && !vipt_load_slow_busy &&
-                      !rmw_fast_active_r;
+                      !rmw_fast_active_r && !d2_vipt_older_store;
 wire d2_vipt_rmw_opcode = ((i_bus.opcode == 8'hF6) ||
                             (i_bus.opcode == 8'hF7))
                          ? ((i_bus.modrm[5:3] == 3'b010) ||

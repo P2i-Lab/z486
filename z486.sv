@@ -987,8 +987,14 @@ wire        d2_is_call = !i_bus.has_0f &&
                           ((i_bus.opcode == 8'hFF) && (i_bus.modrm[5:3] == 3'd2)));
 wire [31:0] call_return_sum = EIP + {27'd0, i_bus.length};
 wire [31:0] call_return = i_bus.data32 ? call_return_sum : {16'h0, call_return_sum[15:0]};
-wire        d2_ret_pred = d2_vipt_ret && rsb_valid[rsb_top_r];
-wire        ret_issue = vipt_issue_load && d2_vipt_ret;
+// P2i Lab: every near RET asks for its predicted line and pops the return-address stack,
+// whether it then issues as a direct load or through the microcode. Whether it is a direct
+// load now also depends on the stack pointer (a 16-bit stack), which can change while the
+// RET waits in D2; the prediction and its line request must not change with it.
+wire        d2_ret_op = !i_bus.has_0f && ((i_bus.opcode == 8'hC3) || (i_bus.opcode == 8'hC2)) &&
+                        i_bus.stack_op;
+wire        d2_ret_pred = d2_ret_op && rsb_valid[rsb_top_r];
+wire        ret_issue = i_issue && d2_ret_op;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         rsb_valid <= '0;
@@ -1018,9 +1024,13 @@ assign pf_spec_req = d2_resident && d2_push &&
                      !hardwired_off && !d2_spec_sent_r && !eip_write_now &&
                      !(pf_spec_owner_r && !spec_owner_release);
 // A RET checks its prediction when its probe resolves in EX.
+// P2i Lab: a 16-bit RET loads a word, in its byte lane.
+wire [31:0] ret_ex_shifted = dcache_vipt_resolve_data >> {vipt_load_ex_r.lane, 3'b000};
+wire [31:0] ret_ex_target = (vipt_load_ex_r.mem_size == 2'd2) ? ret_ex_shifted
+                                                             : {16'h0, ret_ex_shifted[15:0]};
 wire        ret_pred_wrong = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                              vipt_load_ex_r.is_ret &&
-                             (dcache_vipt_resolve_data != ret_pred_r);
+                             (ret_ex_target != ret_pred_r);
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || i_issue || interrupt_entry || any_fault || eip_write_now)
         d2_spec_sent_r <= 1'b0;
@@ -1048,7 +1058,7 @@ always_ff @(posedge clk) begin
         // redirects from microcode, unchecked against the prediction).
         if (i_issue)
             pf_spec_owner_r <= ((d2_spec_sent_r && !eip_write_now) || pf_spec_req) &&
-                               (!d2_vipt_ret || d2_vipt_load);
+                               (!d2_ret_op || d2_vipt_load);
         // A RET whose prediction was wrong, or whose probe missed (its
         // redirect waits for paging), gives up the line.
         if (q_flush || interrupt_entry || any_fault || vipt_load_slow_busy || ret_pred_wrong)
@@ -1431,6 +1441,20 @@ assign forwarded_esp = (recipe_esp_fwd || (pop_direct_r && i_first)) ? SIGMA :
                                             ? {ESP[31:16], recipe_shift_data[15:0]}
                                             : recipe_shift_data) :
                             vipt_esp_fwd ? vipt_esp_value : ESP;
+
+// P2i Lab: a 16-bit stack (real mode, V86, 16-bit protected mode) whose pointer is at least
+// 16 bytes from both ends of the segment. A direct POP or near RET reads at most 4 bytes at
+// the forwarded stack pointer, which is then the registered ESP or one push, pop or CALL
+// away from it (at most 4 bytes): the access stays inside the limit and does not wrap, so
+// it needs no limit check. An expand-down stack, and a stack pointer forwarded from any
+// other write (MOV SP, ADD SP, a direct RET...), keep the microcode path and its check.
+wire [15:0] ss_lim16 = (desc_cache[SEG_SS].G || (|desc_cache[SEG_SS].limit[19:16]))
+                     ? 16'hFFFF : desc_cache[SEG_SS].limit[15:0];
+wire        ss_room16 = (ESP[15:0] >= 16'd16) &&
+                        (({1'b0, ESP[15:0]} + 17'd16) <= {1'b0, ss_lim16});
+wire        ss_direct16 = !desc_cache[SEG_SS].D_B &&
+                          (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
+                          ss_room16 && !dly_esp_fwd && !shc_esp_fwd && !vipt_esp_fwd;
 
 // Base/index selectors latched as the instruction enters D2.
 // The instruction entering the skeleton, for the port-B dead-slot decision.
@@ -2071,6 +2095,7 @@ data_access data_access_inst (
     .vm(vm),
     .seg_gp_fault(seg_gp_fault),
     .ss_flat32(ss_flat32),
+    .ss_direct16(ss_direct16),
     .seg_readable(seg_readable),
     // Data unit: load writeback and operands
     .forwarded_esp(forwarded_esp),
@@ -2095,7 +2120,9 @@ data_access data_access_inst (
     .vipt_load_wb_valid_r(vipt_load_wb_valid_r),
     // D2 instruction and issue
     .d2_vipt_ea_hazard(d2_vipt_ea_hazard),
-    .EIP(EIP),
+    // P2i Lab: the restart address of a load whose issue lands on a control transfer's final
+    // word is the target, not the EIP that word has yet to write.
+    .EIP(issue_start),
     .hardwired_off(hardwired_off),
     .i_bus(i_bus),
     .i_issue(i_issue),
@@ -2506,10 +2533,16 @@ assign br_target = EIP + br_disp;
 // late in the cycle, so its address is added on its own and selected after
 // the adders; the other sources are selected before theirs. The precise CALL
 // redirect is named on its own here so the flags do not reach that select.
-wire        early_call_redirect = i_first && is_dword && br_is_call_rel && !early_redirected;
+// P2i Lab: a 16-bit CALL redirects at i_first too (its target truncated to 16 bits); its
+// microcode still pushes the return address and writes EIP, and its PREF no longer flushes.
+// The redirect waits for the first microcode word to execute: a flush cancels pending reads,
+// and while that word is held an older instruction may still be waiting for its read (found
+// by the random stack programs: a POP whose read missed, then a CALL).
+wire        early_call_redirect = i_first && uc_exec && br_is_call_rel && !early_redirected;
+wire [31:0] br_call_target = is_dword ? br_target : {16'h0, br_target[15:0]};
 wire [31:0] pf_branch_addr = CS_base + ea_reg;
 wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_target_r) :
-                             early_call_redirect ? (CS_base + br_target) :
+                             early_call_redirect ? (CS_base + br_call_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base + EIP) :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
@@ -2874,7 +2907,9 @@ always_ff @(posedge clk) begin
 
     // TMPeIP/TMPeSP: save EIP/ESP at instruction start and fault entry
     if (i_issue) begin
-        TMPeIP <= EIP;
+        // P2i Lab: an issue on a control transfer's final word (a 16-bit CALL redirects early
+        // and its microcode writes EIP last) starts at the target.
+        TMPeIP <= issue_start;
     end
     if (i_first)
         TMPeSP <= ESP;  // instruction-start ESP for a restartable fault frame
