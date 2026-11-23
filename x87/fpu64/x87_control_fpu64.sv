@@ -75,6 +75,9 @@ module x87_control (
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
+    output logic [15:0] cw_now,                 // The control word (valid when quiet).
+    input  logic        direct_cw,              // P2i Lab: the direct command is FLDCW, its
+                                                //   operand the low word of direct_m32_data.
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
     input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
     input  logic        direct_spec,            // P2i Lab: the direct command is a memory store
@@ -163,6 +166,7 @@ logic        f_hold;
 logic        f_late;
 logic        core_cmd_direct;
 logic        direct_spec_r;             // The queued direct command is a store ahead of its check.
+logic        direct_cw_r;               // The queued direct command is FLDCW.
 logic        core_spec_r;               // ...the store in the FPU is one.
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
@@ -339,7 +343,9 @@ assign error_n    = !f_es;
 assign quiet      = !f_busy && !cmd_valid && !direct_m32_pending && protocol_idle &&
                     !status_read_pending;
 assign sw_now     = f_sw;
-assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy;
+assign cw_now     = f_cw;
+// (not while a direct FLDCW is queued either: it is about to change the masks)
+assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r);
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
 // it is queued, and through its operand (which comes from here, not from the 80386): FWAIT
@@ -367,6 +373,7 @@ always_ff @(posedge clk) begin
         direct_m64_r <= 1'b0;
         direct_hi_r <= 32'h0;
         direct_spec_r <= 1'b0;
+        direct_cw_r <= 1'b0;
         core_spec_r <= 1'b0;
         dfeed_hi <= 1'b0;
         rx_active <= 1'b0;
@@ -419,6 +426,7 @@ always_ff @(posedge clk) begin
             direct_m64_r <= direct_m64;
             direct_hi_r <= direct_m64_hi;
             direct_spec_r <= direct_spec;
+            direct_cw_r <= direct_cw;
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -440,7 +448,7 @@ always_ff @(posedge clk) begin
             if (core_cmd_direct) begin
                 // the operand came with the command; a store ahead of its check has none
                 direct_m32_pending <= 1'b0;
-                dfeed <= d_ld_data;
+                dfeed <= d_ld_data || d_ld_cw;
                 if (d_st_data) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b0;

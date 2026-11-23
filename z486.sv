@@ -3132,6 +3132,12 @@ wire use_shifter_result = (uc_aluop == ALUJMP_SHIFT2) ||
 
 // P2i Lab: FNSTSW AX (DF E0) has its own direct path (the status word, no command).
 wire x87_fnstsw_ax = !i_bus.has_0f && (i_bus.opcode == 8'hDF) && (i_bus.modrm == 8'hE0);
+// FNSTCW m16 (D9 /7) and FNSTSW m16 (DD /7) take the same path and write the word;
+// FLDCW m16 (D9 /5) posts its command with the word the microcode has read.
+wire x87_fnst_m16  = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modrm[5:3] == 3'd7) &&
+                     ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDD));
+wire x87_fldcw     = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modrm[5:3] == 3'd5) &&
+                     (i_bus.opcode == 8'hD9);
 
 x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .clk(clk),
@@ -3150,8 +3156,11 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_allowed(!CR0[3] && !CR0[2] && !x87_off),
     .direct_fop(i.fop),
     .direct_reg((i_bus.modrm[7:6] == 2'b11) && !x87_fnstsw_ax),
-    .direct_status(x87_fnstsw_ax),
+    .direct_status(x87_fnstsw_ax || x87_fnst_m16),
     .status_word(uc_active && (uc_dest == DEST_USTEP_X87_STATUS)),
+    .direct_ldcw(x87_fldcw),
+    .ldcw_word(uc_active && (uc_dest == DEST_USTEP_X87_LDCW)),
+    .ldcw_go(uc_active && (uc_dest == DEST_USTEP_X87_LDCW) && !stall_mem),
     .direct_store((i_bus.modrm[7:6] != 2'b11) &&
                   ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
                   ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))),

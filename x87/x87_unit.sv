@@ -31,6 +31,9 @@ module x87_unit #(
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
     input  logic        direct_status,      // P2i Lab: the issuing form is FNSTSW AX,
     input  logic        status_word,        // ...and its status word is current.
+    input  logic        direct_ldcw,        // P2i Lab: the issuing form is FLDCW m16,
+    input  logic        ldcw_word,          // ...its command word is current,
+    input  logic        ldcw_go,            // ...with its operand read (no memory stall).
     input  logic        direct_store64,     // P2i Lab: the issuing store form is an m64 one.
     input  logic        store2_word,        // ...its second read word is current,
     input  logic        store2_go,          // ...with no memory stall.
@@ -112,6 +115,15 @@ wire         spec_go    = ST_SPEC && direct_st_r && (st_gone_r || st_cmd);
 wire         spec_drop  = ST_SPEC && direct_st_r && cancel;
 logic        st_unit_valid;        // x87_control: a result double word is ready.
 logic [31:0] st_unit_data;
+// P2i Lab, fpu64: FLDCW m16. The microcode reads the word operand into OPR_R (split_rdata);
+// in the command word the FOP and that word go to x87_control through its direct queue.
+logic        direct_cw_r;          // The issued instruction took the FLDCW path.
+logic        cw_sent_r;            // ...and its command is in the direct queue.
+// The read ends in the first cycle of the command word (the grace cycle of a DLY word):
+// OPR_R holds the operand from the cycle after.
+logic        ldcw_go_r;
+wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel;
+logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
 // P2i Lab: the second double word of an m64 store: a result read with no command.
 wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE);
 wire         st_read_req = (st_state == ST_READ);
@@ -130,7 +142,9 @@ logic [15:0] sw_now;               // ...its status word.
 wire         sw_ready = sw_quiet && !posted_pending && !dcmd_pending_r &&
                         (st_state == ST_IDLE) && !direct_active;
 wire         status_commit = direct_sw_r && status_word && sw_ready;
-assign direct_taken = direct_active || direct_reg_r || direct_st_r || direct_sw_r;
+// (FNSTCW m16 and FNSTSW m16 too: the control word for FNSTCW, D9)
+wire         status_cw = (direct_fop[10:8] == 3'b001);
+assign direct_taken = direct_active || direct_reg_r || direct_st_r || direct_sw_r || direct_cw_r;
 assign direct_reg_taken = direct_reg_r;
 // P2i Lab: a direct m64 load reads two double words. The first read is the m32 one; its
 // data moves to direct_lo_r and the sequencer goes on (IND += 4) to the second wait word,
@@ -151,7 +165,8 @@ assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_
 // wait word of an m64 load uses it as the store word does.
 assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE)) ||
                     (direct_m64_hi && load2_word && !direct_release) ||
-                    (direct_sw_r && status_word && !sw_ready);
+                    (direct_sw_r && status_word && !sw_ready) ||
+                    (direct_cw_r && ldcw_word && !cw_sent_r);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
 
@@ -185,7 +200,8 @@ if (ENABLE_X87) begin : gen_x87
     assign req_read_complete = br_read_complete && !dcmd_sel;
     assign req_rdata = br_rdata;
     assign store_opr_commit = st_got || status_commit;
-    assign store_opr_data = status_commit ? {16'h0, sw_now} : ST_SPEC ? st_unit_data : br_rdata;
+    assign store_opr_data = status_commit ? {16'h0, status_cw ? cw_now : sw_now} :
+                            ST_SPEC ? st_unit_data : br_rdata;
     x87_bridge bridge (
         .clk(clk), .reset(!reset_n),
         .req_valid(own_cmd || own_read || (!dcmd_sel && req_valid)),
@@ -215,9 +231,11 @@ if (ENABLE_X87) begin : gen_x87
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
-        .direct_m32_valid(direct_valid_x || spec_valid), .direct_m32_fop(direct_fop),
-        .direct_m32_data(direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
-        .direct_m64(direct_m64_r), .direct_m64_hi(direct_data_r),
+        .direct_m32_valid(direct_valid_x || spec_valid || cw_valid), .direct_m32_fop(direct_fop),
+        .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
+                         direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
+        .direct_m64(direct_m64_r && !cw_valid), .direct_m64_hi(direct_data_r),
+        .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .sw_now(sw_now),
@@ -235,6 +253,7 @@ if (ENABLE_X87) begin : gen_x87
         .queue_safe(queue_safe), .debug_state(debug_state)
     );
 `ifndef X87_FPU64
+    assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
@@ -248,6 +267,7 @@ if (ENABLE_X87) begin : gen_x87
     assign t_late = 1'b0;
 `endif
 end else begin : gen_no_x87
+    assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
@@ -313,7 +333,13 @@ always_ff @(posedge clk) begin
         direct_sw_r         <= 1'b0;
         spec_pending_r      <= 1'b0;
         st_gone_r           <= 1'b0;
+        direct_cw_r         <= 1'b0;
+        cw_sent_r           <= 1'b0;
+        ldcw_go_r           <= 1'b0;
     end else begin
+        ldcw_go_r <= ldcw_go && direct_cw_r;
+        if (cw_valid && direct_ready)
+            cw_sent_r <= 1'b1;
         if (spec_valid && direct_ready)
             spec_pending_r <= 1'b0;
         if (st_cmd)
@@ -346,7 +372,8 @@ always_ff @(posedge clk) begin
 
         if (direct_launch) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
-                                 !direct_store && !direct_status && direct_allowed && queue_safe &&
+                                 !direct_store && !direct_status && !direct_ldcw &&
+                                 direct_allowed && queue_safe &&
                                  (!direct_m64 || DIRECT_M64_OK);
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
@@ -362,6 +389,11 @@ always_ff @(posedge clk) begin
                                  direct_allowed && error_n && direct_st_ok &&
                                  !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
             st_gone_r           <= 1'b0;
+            // FLDCW: only with every exception masked and no error (the queue then takes it)
+            direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
+                                 direct_allowed && error_n && queue_safe &&
+                                 !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+            cw_sent_r           <= 1'b0;
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe) &&
                                  !posted_pending && !dcmd_pending_r;
@@ -409,6 +441,8 @@ always_ff @(posedge clk) begin
             direct_sw_r         <= 1'b0;
             spec_pending_r      <= 1'b0;
             st_gone_r           <= 1'b0;
+            direct_cw_r         <= 1'b0;
+            cw_sent_r           <= 1'b0;
         end
     end
 end

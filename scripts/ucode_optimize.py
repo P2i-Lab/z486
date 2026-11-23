@@ -35,6 +35,7 @@ DEST_USTEP_X87_STORE = 0x71 # Optimizer-owned: x87 store command and result read
 DEST_USTEP_X87_LOAD2 = 0x72 # P2i Lab: x87 m64 load overlay, wait for the second double word.
 DEST_USTEP_X87_STORE2 = 0x73 # P2i Lab: x87 m64 store overlay, second result read.
 DEST_USTEP_X87_STATUS = 0x74 # P2i Lab: FNSTSW AX overlay, status word into OPR_R.
+DEST_USTEP_X87_LDCW = 0x75  # P2i Lab: FLDCW overlay, command and OPR_R to the x87.
 DEST_USTEP_ALU = 0x7E       # Optimizer-owned: commit this word's ALU result to DSTREG.
 DEST_USTEP_BSWAP = 0x7C     # Optimizer-owned: byte-swap SRCREG into itself.
 ALUJMP_JDESCA = 0x20        # Optimizer-owned: jump if descriptor A bit is set.
@@ -95,6 +96,8 @@ class OverlayQualifier(IntEnum):
     X87_M64_FLOAT = 6
     X87_ST_M64 = 7
     X87_FNSTSW_AX = 8
+    X87_FNST_M16 = 9
+    X87_FLDCW = 10
 
 
 class RecipeAction(IntEnum):
@@ -322,6 +325,35 @@ PATCHES = [
           copy_from=0x3E6),
     Patch(0xA14, "FNSTSW AX overlay: OPR_R to AX in the RNI delay slot",
           copy_from=0x3E7),
+
+    # P2i Lab: FNSTCW m16 and FNSTSW m16 (3D9). As FNSTSW AX: hardware puts the control or
+    # the status word into OPR_R once the x87 is idle; the routine's own last words (3E9,
+    # 3EA) write it at IND (the operand address: the overlay never moved IND) and retire.
+    Patch(0xA18, "FNSTCW/FNSTSW m16 overlay: fallback point",
+          copy_from=0x20E),
+    Patch(0xA19, "FNSTCW/FNSTSW m16 overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA1A, "FNSTCW/FNSTSW m16 overlay: the word into OPR_R once the x87 is idle",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STATUS, sub=0)),
+    Patch(0xA1B, "FNSTCW/FNSTSW m16 overlay: write the word and retire",
+          copy_from=0x3E9),
+    Patch(0xA1C, "FNSTCW/FNSTSW m16 overlay: RNI delay slot waits for the write",
+          copy_from=0x3EA),
+
+    # P2i Lab: FLDCW m16 (4DF). The word operand is read into OPR_R (517 of the original
+    # routine), then hardware posts the command and the operand to the x87 together.
+    Patch(0xA20, "FLDCW overlay: fallback point",
+          copy_from=0x20E),
+    Patch(0xA21, "FLDCW overlay: fallback delay slot",
+          copy_from=0x20E),
+    Patch(0xA22, "FLDCW overlay: read the word operand",
+          copy_from=0x517),
+    Patch(0xA23, "FLDCW overlay: after the read (DLY), command and operand to the x87",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0)),
+    Patch(0xA24, "FLDCW overlay: retire",
+          copy_from=0x20F),
+    Patch(0xA25, "FLDCW overlay: RNI delay slot",
+          copy_from=0x20E),
 
     # Register-form FP instructions (4C1) post their FOP straight to the
     # integrated x87; hardware records FIP/FCS/FOP (the 4CE/4CF/4D0 moves) when
@@ -685,6 +717,14 @@ OVERLAY_RECIPES = [
                   (0xA10, 0xA11, 0xA12, 0xA13, 0xA14), OverlayQualifier.X87_FNSTSW_AX,
                   RecipeAction.X87_OVERLAY, "x87-direct-status",
                   ("x87-order",), True),
+    OverlayRecipe("x87-fnst-m16", 0x3D9, 0xA18, EarlyKind.SEQ,
+                  (0xA18, 0xA19, 0xA1A, 0xA1B, 0xA1C), OverlayQualifier.X87_FNST_M16,
+                  RecipeAction.X87_OVERLAY, "x87-direct-status16",
+                  ("ea", "paging", "x87-order"), True),
+    OverlayRecipe("x87-fldcw", 0x4DF, 0xA20, EarlyKind.SEQ,
+                  (0xA20, 0xA21, 0xA22, 0xA23, 0xA24), OverlayQualifier.X87_FLDCW,
+                  RecipeAction.X87_OVERLAY, "x87-direct-ldcw",
+                  ("ea", "paging", "x87-order")),
     OverlayRecipe("rmw-m-r-fast", 0x04A, 0x9CB, EarlyKind.RMW,
                   (0x9CB, 0x9CC, 0x9CD), OverlayQualifier.RMW_MEMORY,
                   RecipeAction.RMW_FAST, "store/flags",
@@ -911,6 +951,11 @@ def render_recipe_svh(words: list[int]) -> str:
                    "((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))"
         if recipe.qualifier == OverlayQualifier.X87_FNSTSW_AX:
             return "(opcode == 8'hDF) && (modrm[7:3] == 5'b11100)"
+        if recipe.qualifier == OverlayQualifier.X87_FNST_M16:
+            return "(modrm[7:6] != 2'b11) && ((opcode == 8'hD9) || (opcode == 8'hDD)) && " \
+                   "(modrm[5:3] == 3'd7)"
+        if recipe.qualifier == OverlayQualifier.X87_FLDCW:
+            return "(modrm[7:6] != 2'b11) && (opcode == 8'hD9) && (modrm[5:3] == 3'd5)"
         if recipe.qualifier == OverlayQualifier.X87_REG:
             return "modrm[7:6] == 2'b11"
         if recipe.qualifier == OverlayQualifier.X87_ST_M32:

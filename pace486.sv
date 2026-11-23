@@ -189,6 +189,10 @@ assign fpu_extra   = npfx_sat + {2'd0, mem && use_idx};
 // FNSTSW AX: z486 reads the status word of the x87 directly (no command: the FPU does not
 // time it); its 3 clocks of table 10.3 are counted here
 wire       is_fnstsw_ax = !x_0f && x_opcode == 8'hDF && x_modrm == 8'hE0;
+// FNSTCW m16 and FNSTSW m16 the same (3 clocks each), with the clocks of their prefixes and
+// of their address like any instruction counted here
+wire       is_fnst_m16  = !x_0f && (x_opcode == 8'hD9 || x_opcode == 8'hDD) &&
+                          x_modrm[7:6] != 2'b11 && x_modrm[5:3] == 3'd7;
 
 // FIX: real and virtual-8086 mode / protected mode
 wire [6:0] c_fix   = (protected_mode && eb != 7'd0) ? eb : ea;
@@ -235,7 +239,7 @@ wire [6:0] c_static =
     (rule == R_ENTER)                   ? c_enter :
     (rule == R_BSF || rule == R_BSR)    ? 7'd6 + ea :
     (rule == R_RCX)                     ? ea      :
-    is_fnstsw_ax                        ? 7'd3    :     // read from the x87 without a command
+    (is_fnstsw_ax || is_fnst_m16)       ? 7'd3    :     // read from the x87 without a command
                                           7'd0;         // ESC (the FPU), invalid opcode
 
 // interrupt or exception (Interrupt Clock Counts Table): real mode 26, virtual-8086 mode 82,
@@ -243,7 +247,7 @@ wire [6:0] c_static =
 wire [7:0] c_int_mode  = real_mode ? 8'd26 : v8086_mode ? 8'd82 : (cpl == 2'd0) ? 8'd44 : 8'd71;
 
 wire [7:0] static_full = {1'b0, c_static} +
-                         ((rule != R_ESC) ? {1'b0, c_pfx} + {1'b0, c_ea} : 8'd0) +
+                         ((rule != R_ESC || is_fnst_m16) ? {1'b0, c_pfx} + {1'b0, c_ea} : 8'd0) +
                          ((rule == R_INTN) ? c_int_mode : 8'd0);
 // the static count less the clock taken at the issue (-1 for a count of 0: x87, invalid opcode)
 wire signed [9:0] stat_delta = $signed({2'b00, static_full}) - 10'sd1;

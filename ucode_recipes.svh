@@ -45,6 +45,14 @@ function automatic logic [11:0] recipe_effective_entry(
             if ((opcode == 8'hDF) && (modrm[7:3] == 5'b11100))
                 recipe_effective_entry = 12'hA10;
         end
+        12'h3D9: begin
+            if ((modrm[7:6] != 2'b11) && ((opcode == 8'hD9) || (opcode == 8'hDD)) && (modrm[5:3] == 3'd7))
+                recipe_effective_entry = 12'hA18;
+        end
+        12'h4DF: begin
+            if ((modrm[7:6] != 2'b11) && (opcode == 8'hD9) && (modrm[5:3] == 3'd5))
+                recipe_effective_entry = 12'hA20;
+        end
         12'h04A: begin
             if (modrm[7:6] != 2'b11)
                 recipe_effective_entry = 12'h9CB;
@@ -69,6 +77,8 @@ function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
         12'h9D3: recipe_fallback_entry = 12'h53C;
         12'hA00: recipe_fallback_entry = 12'h540;
         12'hA10: recipe_fallback_entry = 12'h3DA;
+        12'hA18: recipe_fallback_entry = 12'h3D9;
+        12'hA20: recipe_fallback_entry = 12'h4DF;
         12'h9CB: recipe_fallback_entry = 12'h04A;
         12'h9CE: recipe_fallback_entry = 12'h04E;
         default: recipe_fallback_entry = entry;
@@ -83,6 +93,8 @@ function automatic logic [1:0] recipe_action(input logic [11:0] entry);
         12'h9D3: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'hA00: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'hA10: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+        12'hA18: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+        12'hA20: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'h9CB: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9CE: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9C7: recipe_action = RECIPE_ACTION_INVLPG;
@@ -381,6 +393,14 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
             12'hA10: begin
                 // Direct x87 transport; normal sequencer retirement.
                 r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b0;
+            end
+            12'hA18: begin
+                // Direct x87 transport; normal sequencer retirement.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+            12'hA20: begin
+                // Direct x87 transport; normal sequencer retirement.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
             end
             12'h9CB: begin
                 // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
