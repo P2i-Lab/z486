@@ -294,13 +294,21 @@ PATCHES = [
           copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
     Patch(0xA67, "POPA486: OPR_R -> eCX, COUNTR--; load (eAX)",
           copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
-    Patch(0xA68, "POPA486: SIGMA = ESP + (width - 1)",
-          copy_from=0x088, fields=dict(aluop=0x0C)),
-    Patch(0xA69, "POPA486: SIGMA = SIGMA + 1 = ESP + width",
-          copy_from=0x088, fields=dict(src=0x1E, alusrc=0x30, aluop=0x0C)),
-    Patch(0xA6A, "POPA486: RNI, DLY for the last load; SIGMA -> eSP",
-          copy_from=0x095, fields=dict(src=0x1E, dst=0x5C)),
-    Patch(0xA6B, "POPA486: OPR_R -> eAX (COUNTR = 40h) in the RNI delay slot", copy_from=0x096),
+    Patch(0xA68, "POPA486: RNI, DLY for the last load; IND (past the frame) -> eSP",
+          copy_from=0x095, fields=dict(src=0x2E, dst=0x5C)),
+    Patch(0xA69, "POPA486: OPR_R -> eAX (COUNTR = 40h) in the RNI delay slot", copy_from=0x096),
+
+    # P2i Lab: the real-mode far-transfer tail without its five idle words (LLIM, TMPB <-
+    # IRF2 and SLIM rewrite the CS limit with itself, SPCR's mode ends with the
+    # instruction, the delay slot was blank). 2F0-2F4 stay for the protected-mode routines.
+    Patch(0x2EB, "real-mode far tail: CS base from the selector (SBRM), SIGMA = the selector",
+          copy_from=0x2ED),
+    Patch(0x2EC, "real-mode far tail: IND = the new IP", copy_from=0x2F0),
+    Patch(0x2ED, "real-mode far tail: eIP, PREF", copy_from=0x2F1),
+    Patch(0x2EE, "real-mode far tail: SIGMA -> CS + RNI", copy_from=0x2F3),
+    Patch(0x2EF, "real-mode far tail: PROTUN <- 0 in the RNI delay slot", copy_from=0x2F2),
+    Patch(0x2FA, "RETF (real mode): jump to the tail at 2EB, no LLIM",
+          fields=dict(dst=0x7F, alusrc=0x30, bus=0x3F)),
 
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87
