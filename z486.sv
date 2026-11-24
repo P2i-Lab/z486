@@ -106,7 +106,6 @@ wire        branch_condition_true;
 
 // Shared internal registers. Their owning units drive these interconnects.
 wire [31:0] TMPC, TMPG;
-wire [31:0] TMPB;                   // P2i Lab: for the descriptor cache write of a shortened load
 wire [31:0] PROTUN;                  // Protection register, owned by protection_unit
 wire [31:0] SIGMA;                  // ALU result
 wire [31:0] FLAGSB;                 // FLAGS backup for INT
@@ -156,8 +155,11 @@ wire [15:0] cs_source_value;
 wire        uc_exec;
 wire        prot_is_ptovrr;
 wire        ldf_commit;             // P2i Lab: a descriptor load's skipped tail commits (see ldf_ret)
+wire        ldf_tail;               //   ... in either of its two carrying words
 wire        ldf_w_commit;           //   ... with the write word as the carrying word (see ldf_w_ret)
 reg         ldf_wslot_r;            //   that word executes next: its bus write is not issued
+reg         ldf_slot_r;             //   (1) the delay slot of the test's redirect executes next
+wire        ldf_tail_word = ldf_slot_r || ldf_wslot_r;   // the carrying word is in the ROM register
 reg         ldf_w_gate_r;           //   the tail is 5DA's (a gate's target), not 5D5's
 wire [11:0] uc_addr;
 wire [6:0]  uc_dest;
@@ -1664,11 +1666,10 @@ segmentation_unit seg_unit (
     .init_stack_op    (i_bus.stack_op),
     .clear_descsw     (uc_dest == DEST_DESSTK),
     .seg_data         (seg_cmd_data),
-    .desc_lo          (TMPC),
+    // P2i Lab: in the word that carries a shortened descriptor load's tail, OPR_R is the low
+    // dword (TMPC takes it only at the end of that word, or holds bytes 2-5).
+    .desc_lo          (ldf_tail_word ? OPR_R : TMPC),
     .desc_hi          (desc_raw_hi),
-    .ldf_commit       (ldf_commit || ldf_w_commit),
-    .ldf_sdeh         (TMPB),
-    .ldf_sdes         (ldf_w_commit ? TMPC : {TMPB[15:0], OPR_R[31:16]}),
     .slctr            (SLCTR[15:0]),
     .transition       (prot_transition),
     .desc_cache       (desc_cache),
@@ -1811,6 +1812,13 @@ always_comb begin
             end
             default: ;
         endcase
+    end
+    // P2i Lab: the SDEH and SDES of a descriptor load whose tail is skipped (see ldf_ret):
+    // one full-descriptor write to the segment the routine was loading. The carrying word
+    // has no segment command of its own.
+    if (ldf_tail_word) begin
+        uc_seg_cmd = SEG_CMD_DESC;
+        uc_seg_target = SEG_NONE;
     end
 end
 
@@ -2444,7 +2452,6 @@ wire        ldf_desc_accessed = desc_raw_hi[12] && desc_raw_hi[8];   // code or 
 reg         ldf_t_site_r;           // the class was saved by a segment-register instruction
 wire        ldf_class_ok = (prot_saved_test_const == TST_DES_SIMPLE) && ldf_t_site_r;
 reg         ldf_arm_r;              // (1) the verdict word of such a load executes next
-reg         ldf_slot_r;             // (1) the delay slot of its redirect executes next
 reg         ldf_w1_r, ldf_w2_r;     // (2) the test passed to 5D5: its delay slot, then 5D5
 wire        ldf_pass_to_tail = prot_redirect_taken && prot_result_ptovrr &&
                                ((prot_jump_addr == UADDR_LDD_PASSED) ||
@@ -2480,6 +2487,7 @@ always_ff @(posedge clk) begin
 end
 assign ldf_commit = ldf_slot_r && uc_exec;
 assign ldf_w_commit = ldf_wslot_r && uc_exec;
+assign ldf_tail = ldf_commit || ldf_w_commit;
 
 
 //=============================================================================
@@ -2914,7 +2922,7 @@ always_ff @(posedge clk) begin
             op_size_du <= misc2_flag ? 2'd1 : 2'd2;
             op_size_dw <= misc2_flag ? 2'd1 : 2'd2;
             srcreg_size_src <= misc2_flag ? 2'd1 : 2'd2;
-        end else if (ldf_commit || ldf_w_commit) begin
+        end else if (ldf_tail) begin
             op_size <= op_size_decode;
             srcreg_size <= srcreg_size_decode;
             op_size_src <= op_size_src_decode;
@@ -3228,9 +3236,8 @@ data_unit data_unit_inst (
     .ea_index_value(ea_index_value),
     .forwarded_esp(forwarded_esp),
     .pend_write_mask(pend_write_mask),
-    .ldf_commit(ldf_commit || ldf_w_commit),
+    .ldf_commit(ldf_tail),
     .ldf_sigma(ldf_commit || (ldf_w_commit && !ldf_w_gate_r)),
-    .tmpb_o(TMPB),
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     // (the pointers once: not with the second double word of an m64 store)

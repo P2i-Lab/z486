@@ -23,9 +23,6 @@ module segmentation_unit
     input      [31:0]  seg_data,           // Descriptor command payload
     input      [31:0]  desc_lo,            // Descriptor low DWORD (from TMPC)
     input      [31:0]  desc_hi,            // Descriptor high DWORD (saved at PTOVRR)
-    input              ldf_commit,         // P2i Lab: the SDEH and SDES of a descriptor load in one step
-    input      [31:0]  ldf_sdeh,           //   the data of its SDEH (TMPB: the high DWORD)
-    input      [31:0]  ldf_sdes,           //   the data of its SDES (descriptor bytes 2-5)
     input      [15:0]  slctr,              // SLCTR register (null selector check for SDEL)
     input prot_transition_t transition,    // Protection-driven descriptor updates
 
@@ -565,23 +562,6 @@ always_ff @(posedge clk) begin
 
             default: ;
         endcase
-
-        // P2i Lab: the SDEH (5D7, data TMPB) and the SDES (5D8, data TMPC) of a descriptor
-        // load whose tail is skipped (z486.sv), as the two commands above write them.
-        if (ldf_commit) begin
-            if (desc_target_valid(desc_write_seg)) begin
-                desc_cache[desc_index(desc_write_seg)].base[31:24]  <= ldf_sdeh[31:24];
-                desc_cache[desc_index(desc_write_seg)].G            <= ldf_sdeh[23];
-                desc_cache[desc_index(desc_write_seg)].D_B          <= ldf_sdeh[22];
-                desc_cache[desc_index(desc_write_seg)].limit[19:16] <= ldf_sdeh[19:16];
-            end
-            desc_cache[desc_index(desc_write_seg)].P          <= ldf_sdes[31];
-            desc_cache[desc_index(desc_write_seg)].DPL        <= ldf_sdes[30:29];
-            desc_cache[desc_index(desc_write_seg)].S          <= ldf_sdes[28];
-            desc_cache[desc_index(desc_write_seg)].seg_type   <= ldf_sdes[27:24];
-            desc_cache[desc_index(desc_write_seg)].base[23:0] <= ldf_sdes[23:0];
-            desc_cache[desc_index(desc_write_seg)].A          <= ldf_sdes[24];
-        end
 
         if (transition.copy_stack_dpl)
             desc_cache[2].DPL <= transition.copy_dpl;

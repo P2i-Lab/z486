@@ -98,7 +98,6 @@ module data_unit
     output logic [7:0]  pend_write_mask,          // GPRs a late producer writes on this edge
     input  logic        ldf_commit,               // P2i Lab: a descriptor load skips its tail: TMPC <- OPR_R (5D9, 5DE, 5DF)
     input  logic        ldf_sigma,                //   ... and SIGMA <- TMPD (5D9 only)
-    output logic [31:0] tmpb_o,                   // P2i Lab: TMPB (the SDEH data of that tail)
     input  logic        x87_reg_commit,           // a direct register-form x87 op records FIP/FCS/FOP
     input  logic        x87_store_commit,         // a direct m32 store records FIP/FCS:FOP/operand
     input  logic        x87_load_commit,          // P2i Lab: a direct m32 load does the same
@@ -880,7 +879,6 @@ always_ff @(posedge clk) begin
             tmpc <= opr_r;
     end
 end
-assign tmpb_o = tmpb;
 
 task automatic write_gpr(
     input logic [2:0] reg_sel,
