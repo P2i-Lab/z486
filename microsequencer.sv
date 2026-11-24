@@ -50,6 +50,8 @@ module microsequencer
     input  logic        prot_redirect_prev,   // protection redirect delay-slot state
     input  logic        prot_redirect_valid,
     input  logic [11:0] prot_redirect_target,
+    input  logic        ldf_ret,              // P2i Lab: this protection redirect returns to the caller
+    input  logic        ldf_w_ret,            // P2i Lab: this word (5D5) returns to the caller
     input  logic        recipe_redirect_valid,
     input  logic [11:0] recipe_redirect_target,
     input  logic        set_rpl_redirect,
@@ -169,9 +171,15 @@ always_comb begin
             default: ;
         endcase
 
+        // P2i Lab: a descriptor load that needs no Accessed write returns from 5D5 (z486.sv).
+        if (ldf_w_ret) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = return_target;
+        end
         if (prot_redirect_valid) begin
             exec_redirect.valid = 1'b1;
-            exec_redirect.target = prot_redirect_target;
+            // P2i Lab: a descriptor load that needs no Accessed write ends here (z486.sv).
+            exec_redirect.target = ldf_ret ? return_target : prot_redirect_target;
         end
         if (recipe_redirect_valid) begin
             exec_redirect.valid = 1'b1;
@@ -333,7 +341,8 @@ always_ff @(posedge clk) begin
         if (flow_call) begin
             return_stack[return_sp] <= uaddr + 12'd1;
             return_sp <= return_sp + 2'd1;
-        end else if (flow_return) begin
+        end else if (flow_return || (prot_redirect_valid && ldf_ret) ||
+                     (uc_exec && ldf_w_ret)) begin
             return_sp <= return_sp - 2'd1;
         end
         if (gate_redirect) begin

@@ -106,6 +106,7 @@ wire        branch_condition_true;
 
 // Shared internal registers. Their owning units drive these interconnects.
 wire [31:0] TMPC, TMPG;
+wire [31:0] TMPB;                   // P2i Lab: for the descriptor cache write of a shortened load
 wire [31:0] PROTUN;                  // Protection register, owned by protection_unit
 wire [31:0] SIGMA;                  // ALU result
 wire [31:0] FLAGSB;                 // FLAGS backup for INT
@@ -154,6 +155,10 @@ wire [31:0] protun_write_value;
 wire [15:0] cs_source_value;
 wire        uc_exec;
 wire        prot_is_ptovrr;
+wire        ldf_commit;             // P2i Lab: a descriptor load's skipped tail commits (see ldf_ret)
+wire        ldf_w_commit;           //   ... with the write word as the carrying word (see ldf_w_ret)
+reg         ldf_wslot_r;            //   that word executes next: its bus write is not issued
+reg         ldf_w_gate_r;           //   the tail is 5DA's (a gate's target), not 5D5's
 wire [11:0] uc_addr;
 wire [6:0]  uc_dest;
 wire [5:0]  uc_source;
@@ -545,6 +550,8 @@ wire       recipe_slot_stale;               // Reclaimed RNI slot is stale
 // new request takes effect only on a pipeline flush, which discards D2's
 // decisions, so no instruction sees both settings.
 logic      fast_off_sim = 1'b0;           // simulation plusargs below
+logic      ldf_off_sim = 1'b0;            // +p2i_ldf_off: the 386's descriptor load (always writes Accessed)
+logic      ldf_w_off_sim = 1'b0;          // +p2i_ldf_w_off: only the shortcut of DS, ES, FS, GS loads
 // Caches off takes effect per request: a disabled L1 still patches store hits,
 // so it stays coherent and can come back on at any time.
 logic      cache_off_sim = 1'b0;
@@ -575,6 +582,10 @@ initial begin
         fast_off_sim = 1'b1;
     if ($test$plusargs("z486_cache_off"))
         cache_off_sim = 1'b1;
+    if ($test$plusargs("p2i_ldf_off"))
+        ldf_off_sim = 1'b1;
+    if ($test$plusargs("p2i_ldf_w_off"))
+        ldf_w_off_sim = 1'b1;
     if ($test$plusargs("z486_x87_off"))
         x87_off_sim = 1'b1;
     void'($value$plusargs("z486_fast_toggle=%d", fast_toggle_period));
@@ -1645,6 +1656,9 @@ segmentation_unit seg_unit (
     .seg_data         (seg_cmd_data),
     .desc_lo          (TMPC),
     .desc_hi          (desc_raw_hi),
+    .ldf_commit       (ldf_commit || ldf_w_commit),
+    .ldf_sdeh         (TMPB),
+    .ldf_sdes         (ldf_w_commit ? TMPC : {TMPB[15:0], OPR_R[31:16]}),
     .slctr            (SLCTR[15:0]),
     .transition       (prot_transition),
     .desc_cache       (desc_cache),
@@ -1891,7 +1905,7 @@ assign mem_op_eligible = core_live && !mem_servicing && !recipe_slot_stale && !s
                          !throttle_parked_r && !stall_pace && !vipt_load_exec_block &&
                          !(i_rni_delay && d2_vipt_candidate);
 // A failed protection test blocks bus operations in its delay slots.
-wire uc_data_busreq = !prot_redirect_prev &&
+wire uc_data_busreq = !prot_redirect_prev && !ldf_wslot_r &&
                       ((uc_is_mem_busop && !mem_is_io) ||
                        io_busop_rd || io_busop_wr);
 assign uc_busreq = uc_data_busreq || iack_busop;
@@ -2328,6 +2342,8 @@ wire selector_oob_wire = slctr_fwd[2]
 
 wire [1:0]  prot_desc_dpl;
 wire        protun_write_low16_nonzero;
+wire [5:0]  prot_saved_test_const;
+wire        prot_result_ptovrr;
 
 protection_unit protection_unit_inst (
     .clk(clk),
@@ -2376,9 +2392,84 @@ protection_unit protection_unit_inst (
     .redirect_taken(prot_redirect_taken),
     .redirect_prev(prot_redirect_prev),
     .is_ptovrr(prot_is_ptovrr),
+    .saved_test_const(prot_saved_test_const),
+    .result_ptovrr(prot_result_ptovrr),
     .effective_cpl(prot_cpl),
     .transition(prot_transition)
 );
+
+// P2i Lab: a descriptor load without the Accessed write, as on a 486.
+// LD_DESCRIPTOR (5C9) is the 80386's: when the protection test passes (PLA target 5D5) it
+// always rewrites the descriptor's access byte with the Accessed bit set (5D5, 5D6), then
+// fills the descriptor cache (5D7 SDEH, 5D8 SDES and RETURN, 5D9). A 486 "only updates the
+// Accessed bit if it is not already set" (i486 Programmer's Reference Manual, 21.3.6), and
+// loads a segment register in 9 clocks where the 386 took 18.
+// So when the test (a PTOVRR) passes on a code or data descriptor whose Accessed bit is
+// already set, the write is not made and the tail is shortened, in one of two ways. The
+// reads, the test and every failing or unusual case stay the original microcode's.
+//
+// (1) DS, ES, FS, GS loaded by a segment-register instruction (MOV, POP, LDS, LES, LFS,
+// LGS: class TST_DES_SIMPLE saved by a PTSAV below 600h): the test's redirect goes back to
+// the caller instead of 5D5, and the word in its delay slot (5D0) carries what the five
+// skipped words do besides the write: the descriptor cache fields of SDEH and SDES,
+// BITSDE (the operand size back to the instruction's), TMPC <- OPR_R and SIGMA <- TMPD.
+// Not reproduced: IND and its step (5D5: IND += 4) and OPR_W (5D6); these callers end
+// with SDEL and RNI and read none of them.
+// The verdict of the test at 5CD (or 5C8) arrives while 5CF executes; 5CE runs just before
+// it on every path, with the descriptor's high dword already in desc_raw_hi.
+//
+// (2) Any other load (CS and SS of far transfers, interrupts and returns, the task
+// switch): 5D5 executes as usual (TMPC <- SIGMA, IND += 4) and returns to the caller; 5D6,
+// the write word, is its delay slot: its bus write is not issued, OPR_W is loaded as usual,
+// and it carries SDEH (data TMPB), SDES (data TMPC), BITSDE and 5D9. Three words are
+// skipped and every microcode register is as the original leaves it.
+// The target of a gate (interrupts, call gates) passes to 5DA instead: the same tail, whose
+// last word sets the operand size from MISC2 (5DE BITS32, 5DF BITS16) and leaves SIGMA.
+// There 5DA returns and 5DB is the carrying word.
+localparam [11:0] UADDR_LDD_BEFORE_VERDICT = 12'h5CE;
+localparam [11:0] UADDR_LDD_PASSED         = 12'h5D5;   // PROT_TESTS_PASSED
+localparam [11:0] UADDR_LDD_PASSED_GATE    = 12'h5DA;   // the same for a gate's target
+wire        ldf_enabled = pe && !hardwired_off && !ldf_off_sim;
+wire        ldf_desc_accessed = desc_raw_hi[12] && desc_raw_hi[8];   // code or data, Accessed set
+reg         ldf_t_site_r;           // the class was saved by a segment-register instruction
+wire        ldf_class_ok = (prot_saved_test_const == TST_DES_SIMPLE) && ldf_t_site_r;
+reg         ldf_arm_r;              // (1) the verdict word of such a load executes next
+reg         ldf_slot_r;             // (1) the delay slot of its redirect executes next
+reg         ldf_w1_r, ldf_w2_r;     // (2) the test passed to 5D5: its delay slot, then 5D5
+wire        ldf_pass_to_tail = prot_redirect_taken && prot_result_ptovrr &&
+                               ((prot_jump_addr == UADDR_LDD_PASSED) ||
+                                (prot_jump_addr == UADDR_LDD_PASSED_GATE));
+wire        ldf_ret = ldf_arm_r && prot_result_ptovrr && (prot_jump_addr == UADDR_LDD_PASSED);
+wire        ldf_w_ret = ldf_w2_r &&
+                        (uc_addr == (ldf_w_gate_r ? UADDR_LDD_PASSED_GATE : UADDR_LDD_PASSED));
+always_ff @(posedge clk) begin
+    if (!reset_n || any_fault || interrupt_entry) begin
+        ldf_arm_r <= 1'b0;
+        ldf_slot_r <= 1'b0;
+        ldf_w1_r <= 1'b0;
+        ldf_w2_r <= 1'b0;
+        ldf_wslot_r <= 1'b0;
+        ldf_w_gate_r <= 1'b0;
+    end else if (uc_exec) begin
+        if (prot_redirect_taken)
+            ldf_w_gate_r <= (prot_jump_addr == UADDR_LDD_PASSED_GATE);
+        ldf_arm_r <= ldf_enabled && (uc_addr == UADDR_LDD_BEFORE_VERDICT) && ldf_class_ok &&
+                     ldf_desc_accessed;
+        ldf_slot_r <= prot_redirect_taken && ldf_ret;
+        ldf_w1_r <= ldf_enabled && !ldf_w_off_sim && ldf_pass_to_tail && !ldf_ret &&
+                    ldf_desc_accessed;
+        ldf_w2_r <= ldf_w1_r;
+        ldf_wslot_r <= ldf_w_ret;
+    end
+end
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        ldf_t_site_r <= 1'b0;
+    else if (uc_exec && pe && (uc_aluop[6:3] == 4'b1100))     // PTSAV (60-67)
+        ldf_t_site_r <= (uc_addr[11:8] < 4'h6);
+end
+assign ldf_commit = ldf_slot_r && uc_exec;
+assign ldf_w_commit = ldf_wslot_r && uc_exec;
 
 
 //=============================================================================
@@ -2632,6 +2723,8 @@ microsequencer microsequencer_inst (
     .prot_redirect_prev(prot_redirect_prev),
     .prot_redirect_valid(prot_redirect_taken),
     .prot_redirect_target(prot_jump_addr),
+    .ldf_ret(ldf_ret),
+    .ldf_w_ret(ldf_w_ret),
     .recipe_redirect_valid(recipe_fallback_taken),
     .recipe_redirect_target(recipe_fallback_entry(i.entry_point)),
     .set_rpl_redirect(prot_transition.set_rpl_redirect),
@@ -2792,6 +2885,23 @@ always_ff @(posedge clk) begin
             end
             default: ;
         endcase
+        // P2i Lab: the skipped tail of a descriptor load contains BITSDE (5D7), or for a
+        // gate's target BITS32 (5DE) or BITS16 (5DF) as JMISC2 chooses at 5DC.
+        if (ldf_w_commit && ldf_w_gate_r) begin
+            op_size <= misc2_flag ? 2'd1 : 2'd2;
+            srcreg_size <= misc2_flag ? 2'd1 : 2'd2;
+            op_size_src <= misc2_flag ? 2'd1 : 2'd2;
+            op_size_du <= misc2_flag ? 2'd1 : 2'd2;
+            op_size_dw <= misc2_flag ? 2'd1 : 2'd2;
+            srcreg_size_src <= misc2_flag ? 2'd1 : 2'd2;
+        end else if (ldf_commit || ldf_w_commit) begin
+            op_size <= op_size_decode;
+            srcreg_size <= srcreg_size_decode;
+            op_size_src <= op_size_src_decode;
+            op_size_du <= op_size_src_decode;
+            op_size_dw <= op_size_src_decode;
+            srcreg_size_src <= srcreg_size_src_decode;
+        end
     end
 end
 
@@ -3097,6 +3207,9 @@ data_unit data_unit_inst (
     .ea_index_value(ea_index_value),
     .forwarded_esp(forwarded_esp),
     .pend_write_mask(pend_write_mask),
+    .ldf_commit(ldf_commit || ldf_w_commit),
+    .ldf_sigma(ldf_commit || (ldf_w_commit && !ldf_w_gate_r)),
+    .tmpb_o(TMPB),
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     // (the pointers once: not with the second double word of an m64 store)

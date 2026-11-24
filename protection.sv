@@ -69,6 +69,9 @@ module protection_unit
     output              redirect_taken,
     output              redirect_prev,
     output              is_ptovrr,
+    // P2i Lab: the test constant saved by PTSAV: the class of the descriptor load in progress
+    output        [5:0] saved_test_const,
+    output              result_ptovrr,    // the result now is a PTOVRR's: desc_raw_hi is its descriptor
 
     // Protection transition commands and effective privilege state.
     output       [1:0]  effective_cpl,
@@ -146,6 +149,19 @@ assign test_inflight = test_inflight_r;
 assign result_now = result_valid && test_inflight_r;
 assign redirect_taken = uc_exec && result_now && jump_valid;
 assign redirect_prev = redirect_prev_r;
+assign saved_test_const = saved_test_const_r;
+// P2i Lab: the kind of test travels with it through the two stages.
+logic        ptovrr_s1, ptovrr_s2;
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        ptovrr_s1 <= 1'b0;
+        ptovrr_s2 <= 1'b0;
+    end else if (pipe_en) begin
+        ptovrr_s1 <= test_en && is_ptovrr;
+        ptovrr_s2 <= ptovrr_s1;
+    end
+end
+assign result_ptovrr = ptovrr_s2;
 // SLCTR is a microcode scratch register and may be overwritten by later
 // descriptor operations.  Preserve the transition CPL until it is committed.
 wire [1:0] cpl_live = cpl_transition_r ? pending_cpl_r : cpl;
