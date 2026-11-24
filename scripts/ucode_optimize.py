@@ -298,6 +298,14 @@ PATCHES = [
           copy_from=0x095, fields=dict(src=0x2E, dst=0x5C)),
     Patch(0xA69, "POPA486: OPR_R -> eAX (COUNTR = 40h) in the RNI delay slot", copy_from=0x096),
 
+    # P2i Lab: CLI and STI restarted the prefetch at the next instruction (7EC IND = EIP, 7ED
+    # PREF, 7EE DLY) before their flag operation: three cycles and a refill of the queue for
+    # nothing the instruction needs (STI's one-instruction shadow is the decoder's boundary
+    # action; POPF and IRET change IF without it). The words are shared with the end of a
+    # task switch, so only the jump of CLI/STI changes: from 7F7 to 7EF.
+    Patch(0x7F7, "CLI/STI: privilege test, then straight to the flag operation at 7EF",
+          fields=dict(alusrc=0x37)),
+
     # P2i Lab: the real-mode far-transfer tail without its five idle words (LLIM, TMPB <-
     # IRF2 and SLIM rewrite the CS limit with itself, SPCR's mode ends with the
     # instruction, the delay slot was blank). 2F0-2F4 stay for the protected-mode routines.
