@@ -61,6 +61,7 @@ RULES_PLAIN = {  # opcodes without ModR/M: summed over their sub-rows
     0x74: (3, 1), 0x75: (1, 1), 0xE2: (20, 3), 0xE3: (13, 2), 0xC8: (57, 3), 0xC9: (15, 3),
     0xA4: (39, 3), 0xAB: (23, 1), 0xA6: (28, 1), 0xAE: (17, 1), 0xAC: (15, 1),
     0xCD: (30, 1), 0xCF: (15, 1), 0xE4: (14, 1), 0xE6: (16, 1), 0xEC: (14, 1), 0xEE: (16, 1),
+    0x52: (2, 1), 0x5A: (1, 1),         # assumption 4: PUSH after MOV SP,BP; POP after PUSH
 }
 RULES_MODRM = {  # (two-byte, opcode, mod == 3, reg): (clocks, instructions)
     (1, 0x94, 1, 0): (4, 1), (1, 0x95, 1, 0): (3, 1), (1, 0xB1, 0, 2): (17, 2),
@@ -69,7 +70,8 @@ RULES_MODRM = {  # (two-byte, opcode, mod == 3, reg): (clocks, instructions)
     (1, 0xBC, 1, 0): (58, 3), (1, 0xBD, 1, 0): (71, 3), (1, 0xBC, 0, 0): (23, 1),
     (0, 0xD3, 1, 2): (24, 2), (0, 0xD2, 1, 2): (23, 1), (0, 0xC1, 1, 2): (8, 1),
     (0, 0xF6, 1, 6): (16, 1), (0, 0xF7, 1, 6): (65, 2), (0, 0xF7, 1, 7): (27, 1),
-    (0, 0x8B, 0, 0): (4, 2), (0, 0xC7, 0, 0): (2, 1), (0, 0x81, 0, 0): (5, 1),
+    (0, 0x8B, 0, 0): (5, 2), (0, 0xC7, 0, 0): (2, 1), (0, 0x81, 0, 0): (5, 1),
+    (0, 0x8A, 0, 1): (2, 1), (0, 0x8A, 0, 5): (1, 1), (0, 0x8A, 0, 2): (2, 1),   # assumption 4
 }
 
 

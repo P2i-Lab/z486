@@ -30,9 +30,9 @@
 //
 // Every instruction also counts +1 per prefix byte (0F is part of the opcode; the REP
 // prefix of a string instruction is part of its row), +1 if its address has an index
-// register (assumption 5) and +1 if it has a displacement and an immediate (assumption 8).
-// Not modelled: the base register written by the previous instruction (+1, assumption 4),
-// misaligned accesses, cache misses, TLB misses. The x87 instructions count 0 here: the FPU
+// register (assumption 5), +1 if it has a displacement and an immediate (assumption 8) and
+// +1 if a register of its address is a destination register of the instruction before
+// (assumption 4, see c_agi). Not modelled: misaligned accesses, cache misses, TLB misses. The x87 instructions count 0 here: the FPU
 // times them (table 10.3, fpu_core), see the fpu_* ports.
 //
 module pace486 #(
@@ -174,7 +174,140 @@ wire       use_dsp = x_modrm[7:6] == 2'b01 || x_modrm[7:6] == 2'b10 ||
                      (x_modrm[7:6] == 2'b00 &&
                       (x_addr32 ? (x_modrm[2:0] == 3'b101 || (sib_on && x_sib[2:0] == 3'b101))
                                 : x_modrm[2:0] == 3'b110));
-wire [6:0] c_ea    = {6'd0, mem && use_idx} + {6'd0, mem && has_imm && use_dsp};
+
+// Assumption 4 (appendix E): "If the base register is the destination register of the
+// preceding instruction add 1 to the clock counts shown. Back-to-back PUSH and POP
+// instructions are not affected by this rule." A register of the address: base or index of
+// the ModR/M form, and the stack pointer of a stack instruction (the manual's sentence on
+// pushes and pops puts them under the rule). A destination register: the register operand
+// the instruction before writes (8-bit halves count for their register; AL / AX / DX of the
+// instructions that name no operand), so the stack pointer only when that instruction names
+// it (MOV SP,BP; ADD SP,n; LEA SP). Left out, the manual not naming them: the pointers a
+// string instruction or LOOP updates, and the SI / DI / BX a string instruction or XLAT
+// addresses with.
+// Registers as bit masks: bit 0 AX ... bit 3 BX, 4 SP, 5 BP, 6 SI, 7 DI.
+function automatic logic [7:0] f_dest(input logic of, input logic [7:0] op,
+                                      input logic [7:0] m);
+    logic [7:0] rm, rg, r8m, r8g, lo;
+    rm  = (m[7:6] == 2'b11) ? (8'd1 << m[2:0]) : 8'd0;
+    rg  = 8'd1 << m[5:3];
+    r8m = (m[7:6] == 2'b11) ? (8'd1 << m[1:0]) : 8'd0;
+    r8g = 8'd1 << m[4:3];
+    lo  = 8'd1 << op[2:0];
+    f_dest = 8'd0;
+    if (!of) begin
+        casez (op)
+            8'b00???000:              f_dest = (op[5:3] == 3'b111) ? 8'd0 : r8m;   // ALU r/m8, r8
+            8'b00???001:              f_dest = (op[5:3] == 3'b111) ? 8'd0 : rm;
+            8'b00???010:              f_dest = (op[5:3] == 3'b111) ? 8'd0 : r8g;   // ALU r8, r/m8
+            8'b00???011:              f_dest = (op[5:3] == 3'b111) ? 8'd0 : rg;
+            8'b00???10?:              f_dest = (op[5:3] == 3'b111) ? 8'd0 : 8'h01; // ALU AL/AX, imm
+            8'h27, 8'h2F, 8'h37, 8'h3F, 8'hD4, 8'hD5: f_dest = 8'h01;              // DAA ... AAD
+            8'b0100_????:             f_dest = lo;                                 // INC / DEC r
+            8'b0101_1???:             f_dest = lo;                                 // POP r
+            8'h61:                    f_dest = 8'hEF;                              // POPA
+            8'h69, 8'h6B:             f_dest = rg;                                 // IMUL r, r/m, imm
+            8'h80, 8'h82:             f_dest = (m[5:3] == 3'b111) ? 8'd0 : r8m;
+            8'h81, 8'h83:             f_dest = (m[5:3] == 3'b111) ? 8'd0 : rm;
+            8'h86:                    f_dest = r8m | r8g;                          // XCHG
+            8'h87:                    f_dest = rm | rg;
+            8'h88, 8'hC6:             f_dest = r8m;                                // MOV r/m8, ...
+            8'h89, 8'hC7, 8'h8C, 8'h8F: f_dest = rm;                               // MOV r/m, ...; POP r/m
+            8'h8A:                    f_dest = r8g;
+            8'h8B, 8'h8D, 8'hC4, 8'hC5: f_dest = rg;                               // MOV, LEA, LES, LDS
+            8'h90:                    f_dest = 8'd0;                               // NOP
+            8'b1001_0???:             f_dest = lo | 8'h01;                         // XCHG AX, r
+            8'h98, 8'h9F, 8'hA0, 8'hA1, 8'hD7, 8'hE4, 8'hE5, 8'hEC, 8'hED: f_dest = 8'h01;
+            8'h99:                    f_dest = 8'h04;                              // CWD
+            8'hAC, 8'hAD:             f_dest = 8'h01;                              // LODS: AL, AX
+            8'b1011_0???:             f_dest = 8'd1 << op[1:0];                    // MOV r8, imm8
+            8'b1011_1???:             f_dest = lo;                                 // MOV r, imm
+            8'hC0, 8'hD0, 8'hD2:      f_dest = r8m;                                // shifts
+            8'hC1, 8'hD1, 8'hD3:      f_dest = rm;
+            8'hC8, 8'hC9:             f_dest = 8'h20;                              // ENTER, LEAVE: BP
+            8'hDF:                    f_dest = (m == 8'hE0) ? 8'h01 : 8'd0;        // FNSTSW AX
+            8'hF6:                    f_dest = (m[5:4] == 2'b00) ? 8'd0 :
+                                               (m[5:4] == 2'b01) ? r8m : 8'h01;    // NOT, NEG; MUL, DIV
+            8'hF7:                    f_dest = (m[5:4] == 2'b00) ? 8'd0 :
+                                               (m[5:4] == 2'b01) ? rm : 8'h05;
+            8'hFE:                    f_dest = (m[5:4] == 2'b00) ? r8m : 8'd0;     // INC / DEC r/m8
+            8'hFF:                    f_dest = (m[5:4] == 2'b00) ? rm : 8'd0;
+            default:                  f_dest = 8'd0;
+        endcase
+    end else begin
+        casez (op)
+            8'h00:                    f_dest = (m[5:4] == 2'b00) ? rm : 8'd0;      // SLDT, STR
+            8'h01:                    f_dest = (m[5:3] == 3'b100) ? rm : 8'd0;     // SMSW
+            8'h02, 8'h03, 8'hAF, 8'hB2, 8'hB4, 8'hB5, 8'hB6, 8'hB7, 8'hBC, 8'hBD, 8'hBE, 8'hBF:
+                                      f_dest = rg;                                 // LAR ... MOVSX
+            8'h20, 8'h21, 8'h24:      f_dest = rm;                                 // MOV r, CRn / DRn / TRn
+            8'b1001_????:             f_dest = r8m;                                // SETcc
+            8'hA4, 8'hA5, 8'hAC, 8'hAD, 8'hAB, 8'hB3, 8'hBB: f_dest = rm;          // SHLD, SHRD, BTS, BTR, BTC
+            8'hBA:                    f_dest = (m[5:3] > 3'b100) ? rm : 8'd0;
+            8'hB0:                    f_dest = r8m | 8'h01;                        // CMPXCHG
+            8'hB1:                    f_dest = rm | 8'h01;
+            8'hC0:                    f_dest = r8m | r8g;                          // XADD
+            8'hC1:                    f_dest = rm | rg;
+            8'b1100_1???:             f_dest = lo;                                 // BSWAP
+            default:                  f_dest = 8'd0;
+        endcase
+    end
+endfunction
+
+function automatic logic [7:0] f_areg(input logic of, input logic [7:0] op, input logic [7:0] m,
+                                      input logic [7:0] s, input logic a32, input logic memf);
+    logic [7:0] r;
+    r = 8'd0;
+    if (memf) begin
+        if (a32) begin
+            if (m[2:0] == 3'b100) begin
+                if (!(m[7:6] == 2'b00 && s[2:0] == 3'b101)) r = r | (8'd1 << s[2:0]);
+                if (s[5:3] != 3'b100)                        r = r | (8'd1 << s[5:3]);
+            end else if (!(m[7:6] == 2'b00 && m[2:0] == 3'b101))
+                r = 8'd1 << m[2:0];
+        end else begin
+            case (m[2:0])
+                3'd0: r = 8'b0100_1000;                                  // BX + SI
+                3'd1: r = 8'b1000_1000;                                  // BX + DI
+                3'd2: r = 8'b0110_0000;                                  // BP + SI
+                3'd3: r = 8'b1010_0000;                                  // BP + DI
+                3'd4: r = 8'b0100_0000;                                  // SI
+                3'd5: r = 8'b1000_0000;                                  // DI
+                3'd6: r = (m[7:6] == 2'b00) ? 8'd0 : 8'b0010_0000;       // disp16, or BP
+                3'd7: r = 8'b0000_1000;                                  // BX
+            endcase
+        end
+    end
+    if (!of) begin
+        casez (op)
+            // the stack pointer of a stack instruction
+            8'b0101_????, 8'b000?_?11?, 8'h60, 8'h61, 8'h68, 8'h6A, 8'h8F, 8'h9A, 8'h9C, 8'h9D,
+            8'hC2, 8'hC3, 8'hC8, 8'hCA, 8'hCB, 8'hCC, 8'hCD, 8'hCE, 8'hCF, 8'hE8:
+                                                        r = r | 8'b0001_0000;
+            8'hFF: if (m[5:3] == 3'd2 || m[5:3] == 3'd3 || m[5:3] == 3'd6)
+                                                        r = r | 8'b0001_0000;   // CALL, PUSH r/m
+            default: ;
+        endcase
+    end else if (op == 8'hA0 || op == 8'hA1 || op == 8'hA8 || op == 8'hA9)
+        r = r | 8'b0001_0000;                                                   // PUSH / POP FS, GS
+    f_areg = r;
+endfunction
+
+// P2i Lab: +p2i_agi_off (simulation) leaves assumption 4 out.
+logic       agi_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_agi_off")) agi_off_sim = 1'b1;
+// synthesis translate_on
+// the destination registers of the instruction before (none after an interrupt or a fault)
+logic [7:0] d_prev;
+always_ff @(posedge clk) begin
+    if (!reset_n)                                    d_prev <= 8'd0;
+    else if (issue)                                  d_prev <= f_dest(x_0f, x_opcode, x_modrm);
+    else if (ev_boundary || ev_fault || ev_int_done) d_prev <= 8'd0;
+end
+wire       c_agi   = !agi_off_sim &&
+                     |(d_prev & f_areg(x_0f, x_opcode, x_modrm, x_sib, x_addr32, mem));
+wire [6:0] c_ea    = {6'd0, mem && use_idx} + {6'd0, mem && has_imm && use_dsp} + {6'd0, c_agi};
 
 // prefixes (the REP prefix of a string instruction is in its row)
 wire       is_str  = rule == R_STR7 || rule == R_STR12 || rule == R_INS || rule == R_OUTS;

@@ -184,10 +184,22 @@ t4:
     ; ---- prefix, index register, displacement with immediate: +1 each
     mov bx, SRC
     xor si, si
-    mov ax, [bx + si]           ; 8B mem /0: 1 + 1 (index)
+    mov ax, [bx + si]           ; 8B mem /0: 1 + 1 (index) + 1 (SI written just before)
     es mov ax, [bx]             ; 8B mem /0: 1 + 1 (prefix)
     mov word [bx + 4], 0x1234   ; C7 mem /0: 1 + 1 (displacement and immediate)
     add word [bx + si + 4], 0x1234  ; 81 mem /0: 3 + 1 + 1
+
+    ; ---- assumption 4: a register of the address is the destination register of the
+    ; instruction before: +1; pushes and pops one after the other are not affected
+    mov bx, SRC
+    mov cl, [bx]                ; 8A mem /1: 1 + 1 (BX written by the MOV before)
+    cmp bx, 0
+    mov ch, [bx]                ; 8A mem /5: 1 (CMP has no destination register)
+    mov bp, sp
+    mov dl, [bp + 0]            ; 8A mem /2: 1 + 1 (BP written by the MOV before)
+    mov sp, bp
+    push dx                     ; 52: 1 + 1 (the MOV before names the stack pointer)
+    pop dx                      ; 5A: 1 (a pop right after a push)
 
     mov al, 0x01
     out STATUS_PORT, al         ; (the statistics are written as this one issues)
