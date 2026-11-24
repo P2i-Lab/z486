@@ -339,8 +339,12 @@ wire skel_type = pb_b1_type(issue_instr, issue_recipe);
 // The successor: a one-byte opcode that is not a hardwired recipe, without REP or LOCK;
 // not x87 (its command goes to the FPU at issue), WAIT, HLT, BOUND, ARPL, undefined ones.
 logic b1m_off_sim = 1'b0;
+logic b1m_ld_off_sim = 1'b0;          // +p2i_b1m_ld_off: not behind loads (stage 2a)
+logic b1m_st_off_sim = 1'b0;          // +p2i_b1m_st_off: not behind stores and pushes (2b)
 // synthesis translate_off
 initial if ($test$plusargs("p2i_b1m_off")) b1m_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_b1m_ld_off")) b1m_ld_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_b1m_st_off")) b1m_st_off_sim = 1'b1;
 // synthesis translate_on
 function automatic logic pb_b1m_opcode(input dec_entry_t e);
     logic [7:0] o;
@@ -383,8 +387,19 @@ function automatic logic pb_b1m_noflag(input dec_entry_t e);
             (o == 8'hF6) || (o == 8'hF7) || (o == 8'hFA) || (o == 8'hFB) || (o == 8'hFF);
     end
 endfunction
-wire pbn_safe_m = pred_regonly && !mem_hazard && !shift_hazard &&
-    !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr, 1'b0) &&
+// Stage 2b: the predecessor is a single-uStep store (early kind STORE, no commit) or a push
+// of a register or an immediate (early kind STACK, commit ESP; a direct POP or RET is a
+// load). Its ESP is committed by the edge that ends its word; a stack successor's D2
+// address takes the forwarded ESP, as a hardwired one does.
+wire pred_store = !b1m_st_off_sim && !load_pipe_issue &&
+    !issue_recipe.writes_flags && !issue_recipe.writes_srcreg &&
+    (((issue_instr.recipe_early == RECIPE_EARLY_STORE) &&
+      (issue_recipe.commit_sel == RECIPE_COMMIT_NONE)) ||
+     ((issue_instr.recipe_early == RECIPE_EARLY_STACK) &&
+      (issue_recipe.commit_sel == RECIPE_COMMIT_ESP)));
+wire pbn_safe_m = (pred_regonly || pred_store) && !mem_hazard && !shift_hazard &&
+    !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
+                 issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
     (!issue_recipe.writes_flags || pb_b1m_noflag(pb_next_instr));
 wire pb_b1_from_issue = i_issue && issue_hardwired &&
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
@@ -404,18 +419,31 @@ wire pb_b1_from_load = load_pipe_issue && !tf_issue &&
     pb_load && pbn_type && pbn_safe && !pbn_load_alu_conf &&
     !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
     !load_pipe_ret;
+// P2i Lab (B1m, stage 2a): a microcode successor behind a plain direct load or POP. It
+// issued at the load's delay slot, two dead cycles after the load. It may issue at the
+// retire word, like a hardwired successor that waited out its EA interlock: the load's
+// register is written by the edge that ends the retire word, before the successor's first
+// word. Never at the load's first word: a microcode word's reads and writes are not known.
+wire pb_b1m_from_load = load_pipe_issue && !tf_issue && pb_load && pbn_type_m &&
+    !b1m_ld_off_sim &&
+    (issue_recipe.commit_sel == RECIPE_COMMIT_MEM) && !issue_recipe.writes_flags &&
+    !mem_hazard && !shift_hazard && !load_pipe_ret &&
+    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
+logic b1m_ld_r;         //   and a microcode successor waits for its retire word
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || any_fault) begin
         pb_b1_ok_r <= 1'b0;
         pb_load_slot_r <= 1'b0;
+        b1m_ld_r <= 1'b0;
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
         pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load ||
-                      (pb_b1_ok_r && pb_load_slot_r && !pb_issue);
+                      ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !pb_issue);
         pb_load_slot_r <= load_pipe_issue;
+        b1m_ld_r <= pb_b1m_from_load;
     end
 end
 

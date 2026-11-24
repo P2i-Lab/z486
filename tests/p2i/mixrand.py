@@ -122,8 +122,10 @@ def pop_any():
 
 # ---- instructions z486 runs from microcode
 def m_op():
-    k = rnd.randrange(30)
+    k = rnd.randrange(36)
     r, s = r16(), r16()
+    if k >= 30:
+        return w_op(k, r, s)
     if k == 0:
         emit("mov %s, %s" % (r, rnd.choice(["ds", "es", "cs", "ss", "fs", "gs"])))
     elif k == 1:
@@ -212,6 +214,31 @@ def m_op():
         emit("pushf")
         emit("cli")
         emit("popf")
+
+
+# ---- a store or a push, then at once a microcode instruction that reads the same memory
+def w_op(k, r, s):
+    o = off()
+    if k == 30:
+        emit("mov [bx + %d], %s" % (o, r))
+        emit("push word [bx + %d]" % o)
+        stack.append(("any", 2))
+    elif k == 31:
+        emit("mov [bx + %d], %s" % (o, r))
+        emit("%s word [bx + %d]" % (rnd.choice(["mul", "imul"]), o))
+    elif k == 32:
+        emit("push %s" % r)
+        emit("pop %s" % rnd.choice(["fs", "gs"]))
+    elif k == 33:
+        emit("push %s" % r)
+        emit("pop word [bx + %d]" % o)
+    elif k == 34:
+        emit("mov word [bx + %d], 0x%04x" % (o, imm()))
+        emit("xchg %s, [bx + %d]" % (s, o))
+    else:
+        emit("mov [bx + %d], %s" % (o, rnd.choice(R8)))
+        emit("mov si, 0x%04x" % (DATA + o))
+        emit("lodsb")
 
 
 def one():
