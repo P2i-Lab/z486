@@ -552,6 +552,7 @@ wire       recipe_slot_stale;               // Reclaimed RNI slot is stale
 logic      fast_off_sim = 1'b0;           // simulation plusargs below
 logic      ldf_off_sim = 1'b0;            // +p2i_ldf_off: the 386's descriptor load (always writes Accessed)
 logic      ldf_w_off_sim = 1'b0;          // +p2i_ldf_w_off: only the shortcut of DS, ES, FS, GS loads
+logic      call16_off_sim = 1'b0;         // +p2i_call16_off: a 16-bit CALL rel keeps its microcode flush
 // Caches off takes effect per request: a disabled L1 still patches store hits,
 // so it stays coherent and can come back on at any time.
 logic      cache_off_sim = 1'b0;
@@ -586,6 +587,8 @@ initial begin
         ldf_off_sim = 1'b1;
     if ($test$plusargs("p2i_ldf_w_off"))
         ldf_w_off_sim = 1'b1;
+    if ($test$plusargs("p2i_call16_off"))
+        call16_off_sim = 1'b1;
     if ($test$plusargs("z486_x87_off"))
         x87_off_sim = 1'b1;
     void'($value$plusargs("z486_fast_toggle=%d", fast_toggle_period));
@@ -985,6 +988,12 @@ wire [31:0] spec_disp      = i_bus.branch_rel8 ? {{24{i_bus.displacement[7]}}, i
 // A 16-bit operand size truncates the new EIP to 16 bits.
 wire [31:0] spec_target_sum = EIP + ({27'd0, i_bus.length} + spec_disp);
 wire [31:0] spec_target_eip = i_bus.data32 ? spec_target_sum : {16'h0, spec_target_sum[15:0]};
+// P2i Lab: the target a relative branch keeps at its issue (ea_reg). When the issue lands on
+// a control transfer's final word, the EIP register is not yet the start of the issuing
+// instruction (issue_start is): a 16-bit CALL that redirected early writes EIP only in its
+// last word, and a relative branch issued there took its target from the caller's EIP
+// (MS-DOS: a CALL to a routine that starts with JMP). Formed where issue_start is.
+wire [31:0] issue_target_eip;
 
 // Return-address stack: CALL pushes at issue; a direct-load RET predicts its
 // target line and keeps it only if the prediction matches.
@@ -996,7 +1005,7 @@ reg  [31:0] ret_pred_r;                // the issued RET's predicted target
 wire        d2_is_call = !i_bus.has_0f &&
                          ((i_bus.rel_branch_kind == REL_BRANCH_CALL) ||
                           ((i_bus.opcode == 8'hFF) && (i_bus.modrm[5:3] == 3'd2)));
-wire [31:0] call_return_sum = EIP + {27'd0, i_bus.length};
+wire [31:0] call_return_sum = issue_start + {27'd0, i_bus.length};
 wire [31:0] call_return = i_bus.data32 ? call_return_sum : {16'h0, call_return_sum[15:0]};
 // P2i Lab: every near RET asks for its predicted line and pops the return-address stack,
 // whether it then issues as a direct load or through the microcode. Whether it is a direct
@@ -1704,7 +1713,7 @@ segmentation_unit seg_unit (
     .au_split_ea_adjust(d2_entry.ea_uses_post_pop_esp ? (d2_entry.data32 ? 3'd4 : 3'd2) : 3'd0),
     .au_displacement(d2_agu_dec.disp),
     .au_branch_relative(i_bus.rel_branch_kind != REL_BRANCH_NONE),
-    .au_branch_target_eip(spec_target_eip),
+    .au_branch_target_eip(issue_target_eip),
     .au_issue_seg_base(issue_seg_base),
     .au_issue_eff_mask(issue_eff_mask),
     // Datapath: I-bus base/index reads and E-stage operands
@@ -2145,7 +2154,7 @@ data_access data_access_inst (
     .d2_vipt_ea_hazard(d2_vipt_ea_hazard),
     // P2i Lab: the restart address of a load whose issue lands on a control transfer's final
     // word is the target, not the EIP that word has yet to write.
-    .EIP(EIP),
+    .EIP(issue_start),
     .hardwired_off(hardwired_off),
     .i_bus(i_bus),
     .i_issue(i_issue),
@@ -2636,14 +2645,17 @@ assign br_target = EIP + br_disp;
 // P2i Lab: the redirect waits for the first microcode word to execute: a flush cancels
 // pending reads, and while that word is held an older instruction may still be waiting for
 // its read (a POP on the microcode path whose read missed, then a CALL).
-// A 16-bit CALL does not redirect here: it has no branch uStep, so its EIP is written by
-// the last word of its microcode, and the instruction at the target could issue on that
-// word with the old EIP still in spec_target_eip (a relative branch would miss its target).
-wire        early_call_redirect = i_first && uc_exec && is_dword && br_is_call_rel &&
-                                  !early_redirected;
+// A 16-bit CALL redirects here too, its target truncated to 16 bits. It has no branch
+// uStep: its microcode pushes the return address and writes EIP in its last word, and its
+// PREF no longer flushes. The instruction at the target can issue on that last word:
+// issue_start, issue_target_eip and the restart address given to data_access stand for
+// the EIP register there.
+wire        early_call_redirect = i_first && uc_exec && br_is_call_rel &&
+                                  (is_dword || !call16_off_sim) && !early_redirected;
+wire [31:0] br_call_target = is_dword ? br_target : {16'h0, br_target[15:0]};
 wire [31:0] pf_branch_addr = CS_base + ea_reg;
 wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_target_r) :
-                             early_call_redirect ? (CS_base + br_target) :
+                             early_call_redirect ? (CS_base + br_call_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base + EIP) :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
@@ -2813,6 +2825,13 @@ always @(posedge clk)
 assign issue_start = (uc_exec && recipe_rni && (uc_dest == DEST_eIP))
                    ? (is_dword ? eip_source_value : {16'h0, eip_source_value[15:0]})
                    : EIP;
+// P2i Lab: the relative target from the same start; the sum from the EIP register is the
+// speculative line's (spec_target_sum), the other is formed beside it and selected here.
+wire        issue_on_eip_word = uc_exec && recipe_rni && (uc_dest == DEST_eIP);
+wire [31:0] issue_eip_word_start = is_dword ? eip_source_value : {16'h0, eip_source_value[15:0]};
+wire [31:0] issue_target_sum_b = issue_eip_word_start + ({27'd0, i_bus.length} + spec_disp);
+wire [31:0] issue_target_sum = issue_on_eip_word ? issue_target_sum_b : spec_target_sum;
+assign issue_target_eip = i_bus.data32 ? issue_target_sum : {16'h0, issue_target_sum[15:0]};
 
 // EIP (Instruction Pointer)
 always_ff @(posedge clk) begin
@@ -3027,7 +3046,8 @@ always_ff @(posedge clk) begin
 
     // TMPeIP/TMPeSP: save EIP/ESP at instruction start and fault entry
     if (i_issue) begin
-        TMPeIP <= EIP;
+        // P2i Lab: an issue on a control transfer's final word starts at the target.
+        TMPeIP <= issue_start;
     end
     if (i_first)
         TMPeSP <= ESP;  // instruction-start ESP for a restartable fault frame
