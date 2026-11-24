@@ -326,10 +326,70 @@ wire skel_type = pb_b1_type(issue_instr, issue_recipe);
 // trap_active (tf_active_r) still describes its predecessor on this edge.
 // A Jcc's slot (folded, or its branch uStep) is dead when the branch falls
 // through; a taken branch blocks the issue and its flush drops the word.
+// P2i Lab: a microcode successor in the dead slot of a register-only predecessor (B1m).
+// A microcode instruction issued only at the RNI delay slot (B2): one dead cycle behind
+// every hardwired instruction. Its first word reads what the microcode says, not a recipe's
+// known registers, so it may take the slot only when nothing is in flight:
+//   - the predecessor (issuing now) is a single-uStep recipe that writes a register and
+//     flags by the edge that ends its word (early kind NONE or EA, commit ALU or none), or
+//     a Jcc that falls through (a taken one blocks the issue, as for B1);
+//   - no deferred load or shift commit is pending;
+//   - the successor's D2 address does not use the register the predecessor writes (the
+//     interlock of a hardwired successor; a stack instruction waits for a named ESP).
+// The successor: a one-byte opcode that is not a hardwired recipe, without REP or LOCK;
+// not x87 (its command goes to the FPU at issue), WAIT, HLT, BOUND, ARPL, undefined ones.
+logic b1m_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_b1m_off")) b1m_off_sim = 1'b1;
+// synthesis translate_on
+function automatic logic pb_b1m_opcode(input dec_entry_t e);
+    logic [7:0] o;
+    begin
+        o = e.opcode;
+        pb_b1m_opcode = !e.has_0f && (o[7:3] != 5'b11011) &&
+                        (o != 8'h9B) && (o != 8'hF4) && (o != 8'h62) && (o != 8'h63) &&
+                        (o != 8'hF1) && (o != 8'hD6) && (o != 8'h0F);
+    end
+endfunction
+wire pbn_type_m = !b1m_off_sim && !pbn_class[3] && pb_b1m_opcode(pb_next_instr) &&
+                  (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
+wire pred_regonly = issue_recipe.jcc ||
+    (((issue_instr.recipe_early == RECIPE_EARLY_NONE) ||
+      (issue_instr.recipe_early == RECIPE_EARLY_EA)) &&
+     ((issue_recipe.commit_sel == RECIPE_COMMIT_ALU) ||
+      (issue_recipe.commit_sel == RECIPE_COMMIT_NONE)) &&
+     !issue_recipe.writes_srcreg);
+// The predecessor's flags reach EFLAGS one edge after its registers (the registered
+// flag-forwarding boundary): in the slot they are still the old ones. Behind a predecessor
+// that writes flags, only an instruction whose first word neither reads nor writes EFLAGS:
+// 06-1F segment pushes and pops, 60/61, 69/6B, 6C-6F, 86/87, 8C, 8E, 8F, 91-99, 9A, 9C/9D
+// (PUSHF reads EFLAGS in a later word), A4-AF, C4/C5, C8-CB, CF, D4/D5, D7, E0-E7, EA,
+// EC-EF, F6/F7, FA/FB (their flag operation is a later word), FF. Not LAHF, SAHF, CLC,
+// STC, CMC, CLD, STD, INT n, INTO, the decimal adjusts, rotates through carry.
+function automatic logic pb_b1m_noflag(input dec_entry_t e);
+    logic [7:0] o;
+    begin
+        o = e.opcode;
+        pb_b1m_noflag =
+            ((o[7:5] == 3'b000) && (o[2:1] == 2'b11)) ||          // 06 07 0E 16 17 1E 1F
+            (o == 8'h60) || (o == 8'h61) || (o == 8'h69) || (o == 8'h6B) ||
+            (o[7:2] == 6'b011011) ||                              // 6C-6F
+            (o == 8'h86) || (o == 8'h87) || (o == 8'h8C) || (o == 8'h8E) || (o == 8'h8F) ||
+            ((o >= 8'h91) && (o <= 8'h9A)) || (o == 8'h9C) || (o == 8'h9D) ||
+            ((o >= 8'hA4) && (o <= 8'hAF)) ||
+            (o == 8'hC4) || (o == 8'hC5) || ((o >= 8'hC8) && (o <= 8'hCB)) || (o == 8'hCF) ||
+            (o == 8'hD4) || (o == 8'hD5) || (o == 8'hD7) ||
+            ((o >= 8'hE0) && (o <= 8'hE7)) || (o == 8'hEA) || ((o >= 8'hEC) && (o <= 8'hEF)) ||
+            (o == 8'hF6) || (o == 8'hF7) || (o == 8'hFA) || (o == 8'hFB) || (o == 8'hFF);
+    end
+endfunction
+wire pbn_safe_m = pred_regonly && !mem_hazard && !shift_hazard &&
+    !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr, 1'b0) &&
+    (!issue_recipe.writes_flags || pb_b1m_noflag(pb_next_instr));
 wire pb_b1_from_issue = i_issue && issue_hardwired &&
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
     !tf_issue &&
-    pb_load && pbn_type && pbn_safe;
+    pb_load && ((pbn_type && pbn_safe) || (pbn_type_m && pbn_safe_m));
 wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
     uc_exec && uc_next_rni && !i_issue && !i_rni_delay && !q_flush &&
     pb_valid && skel_type && head_issue_safe;
