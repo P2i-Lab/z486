@@ -1074,6 +1074,10 @@ localparam BUSOP_SLIM = 6'h33;        // Select LIMIT field of descriptor cache
 localparam BUSOP_36 = 6'h36;          // SIDT/SGDT helper
 localparam BUSOP_HLTS = 6'h3C;        // HLTS - Enter halt state
 localparam BUSOP_IACK = 6'h28;        // IACK - Interrupt acknowledge bus cycle
+// P2i Lab: a memory access and the IND step of the next word in one (PUSHA486, POPA486)
+localparam BUSOP_WR_PLUS = 6'h1B;     // WR, then IND = IND + alu_src (as IN+=)
+localparam BUSOP_WR_STEP = 6'h1E;     // WR, then IND += IND_DELTA (as IN+D)
+localparam BUSOP_RD_STEP = 6'h20;     // RD, then IND += IND_DELTA (as IN+D)
 
 // Microcode fault entry points
 // Fault entry points - these set SIGMA to vector-9, then at FAULT_ERR_CODE adds 9 to get vector
@@ -1102,6 +1106,8 @@ localparam [11:0] UADDR_XADD_M         = 12'h9DC;  // Optimizer-owned 486 XADD m
 localparam [11:0] UADDR_CMPXCHG_R      = 12'h9E2;  // Optimizer-owned 486 CMPXCHG r,r
 localparam [11:0] UADDR_CMPXCHG_M      = 12'h9E9;  // Optimizer-owned 486 CMPXCHG m,r
 localparam [11:0] UADDR_INVD           = 12'h9F3;  // Optimizer-owned 486 INVD/WBINVD
+localparam [11:0] UADDR_PUSHA486       = 12'hA50;  // P2i Lab: PUSHA/PUSHAD, one store per word
+localparam [11:0] UADDR_POPA486        = 12'hA60;  // P2i Lab: POPA/POPAD, one load per word
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 

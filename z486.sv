@@ -1104,6 +1104,7 @@ assign pf_spec_global_kill = pf_snoop_kill_r || cr3_write ||
 decoder decoder_inst (
     .clk        (clk),
     .reset_n    (reset_n),
+    .fast_off   (hardwired_off),
 
     // Prefetch queue interface (two-cursor protocol)
     .k1q     (k1q),

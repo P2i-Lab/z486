@@ -27,6 +27,7 @@ module decoder
     // Mode signals
     input               D,              // Default operand/address size (CS.D bit)
     input               pe_enable,      // Protected mode enable (CR0.PE)
+    input               fast_off,       // P2i Lab: the 386's own PUSHA/POPA routines
 
     // Control signals
     input               q_flush,        // Flush decoder on branch
@@ -105,6 +106,11 @@ wire       addr32 = code32_r ^ prefix_67;
 // (scripts/gen_recipe_rom.py).
 localparam int ENTRY_SLOT_BITS = 16 + RECIPE_ID_BITS;
 logic [ENTRY_SLOT_BITS-1:0] entry_rom_sel;
+// P2i Lab: +p2i_pusha_off (simulation) enters the 386's PUSHA/POPA routines.
+logic      pusha_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_pusha_off")) pusha_off_sim = 1'b1;
+// synthesis translate_on
 logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
 wire consume_prefix = !prefix_0f && is_prefix(opcode) &&
@@ -684,6 +690,7 @@ task automatic build_struct_work(
     logic        imm_sign_extend;
     logic        invalid_lock;
     logic        instr_bswap;
+    logic        instr_pusha, instr_popa;    // P2i Lab: entered at their unrolled routines
     logic        instr_xadd;
     logic        instr_cmpxchg;
     logic        instr_invd;
@@ -735,6 +742,8 @@ task automatic build_struct_work(
         instr_xadd = prefix_0f && (opcode[7:1] == 7'b1100000);
         instr_cmpxchg = prefix_0f && (opcode[7:1] == 7'b1011000);
         instr_invd = prefix_0f && (opcode[7:1] == 7'b0000100);
+        instr_pusha = !prefix_0f && (opcode == 8'h60) && !fast_off && !pusha_off_sim;
+        instr_popa = !prefix_0f && (opcode == 8'h61) && !fast_off && !pusha_off_sim;
         entry_486 = instr_bswap ? UADDR_BSWAP :
                     instr_xadd ? ((modrm[7:6] == 2'b11) ? UADDR_XADD_R : UADDR_XADD_M) :
                     instr_cmpxchg ? ((modrm[7:6] == 2'b11) ? UADDR_CMPXCHG_R
@@ -784,9 +793,12 @@ task automatic build_struct_work(
         if (!prefix_0f && (opcode[7:1] == 7'b1110000))
             w.entry.repeat_kind = opcode[0] ? REPEAT_KIND_LOOPE
                                              : REPEAT_KIND_LOOPNE;
+        // P2i Lab: PUSHA and POPA keep their stack flags and take another routine.
         w.entry.entry_point = invalid_lock ? UADDR_INVALID_LOCK :
                               (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
-                                  ? entry_486 : entry_final[11:0];
+                                  ? entry_486 :
+                              instr_pusha ? UADDR_PUSHA486 :
+                              instr_popa ? UADDR_POPA486 : entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];
         w.entry.stack_dir = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||

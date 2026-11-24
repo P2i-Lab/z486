@@ -262,6 +262,46 @@ PATCHES = [
     Patch(0x9CA, "NOP extension: blank RNI delay slot",
           copy_from=0x030),
 
+    # P2i Lab: PUSHA/PUSHAD without the loop of 08D-08F (three words per register). The
+    # set-up and the first store are the 386's; the other stores step IND themselves.
+    Patch(0xA50, "PUSHA486: SIGMA = ESP - (width - 1)", copy_from=0x088),
+    Patch(0xA51, "PUSHA486: IND = SIGMA - 1 (the lowest slot), SIGMA = the new SP", copy_from=0x089),
+    Patch(0xA52, "PUSHA486: store eDI, COUNTR = 6", copy_from=0x08A),
+    Patch(0xA53, "PUSHA486: IND += word size (and IND_DELTA)", copy_from=0x08B),
+    Patch(0xA54, "PUSHA486: store eSI, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA55, "PUSHA486: store eBP, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA56, "PUSHA486: store the old eSP, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA57, "PUSHA486: store eBX, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA58, "PUSHA486: store eDX, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA59, "PUSHA486: store eCX, COUNTR--, IND += IND_DELTA", copy_from=0x08C, fields=dict(bus=0x1E)),
+    Patch(0xA5A, "PUSHA486: store eAX + RNI", copy_from=0x08F),
+    Patch(0xA5B, "PUSHA486: SIGMA -> eSP in the RNI delay slot", copy_from=0x090),
+    # P2i Lab: POPA/POPAD without the loop of 092-094: one load per word, each word moving
+    # the previous load into its register through IRF (which drops the slot of eSP).
+    Patch(0xA60, "POPA486: COUNTR = 47h; load (eDI), IND += IND_DELTA",
+          copy_from=0x091, fields=dict(dst=0x7F, bus=0x20)),
+    Patch(0xA61, "POPA486: OPR_R -> eDI, COUNTR--; load (eSI)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA62, "POPA486: OPR_R -> eSI, COUNTR--; load (eBP)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA63, "POPA486: OPR_R -> eBP, COUNTR--; load (the slot of eSP)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA64, "POPA486: the slot of eSP is dropped, COUNTR--; load (eBX)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA65, "POPA486: OPR_R -> eBX, COUNTR--; load (eDX)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA66, "POPA486: OPR_R -> eDX, COUNTR--; load (eCX)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA67, "POPA486: OPR_R -> eCX, COUNTR--; load (eAX)",
+          copy_from=0x093, fields=dict(alusrc=0x3F, aluop=0x3F, bus=0x20)),
+    Patch(0xA68, "POPA486: SIGMA = ESP + (width - 1)",
+          copy_from=0x088, fields=dict(aluop=0x0C)),
+    Patch(0xA69, "POPA486: SIGMA = SIGMA + 1 = ESP + width",
+          copy_from=0x088, fields=dict(src=0x1E, alusrc=0x30, aluop=0x0C)),
+    Patch(0xA6A, "POPA486: RNI, DLY for the last load; SIGMA -> eSP",
+          copy_from=0x095, fields=dict(src=0x1E, dst=0x5C)),
+    Patch(0xA6B, "POPA486: OPR_R -> eAX (COUNTR = 40h) in the RNI delay slot", copy_from=0x096),
+
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87
     # eligibility falls back to the original 4D7 routine.
