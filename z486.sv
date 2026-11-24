@@ -2131,7 +2131,7 @@ data_access data_access_inst (
     .d2_vipt_ea_hazard(d2_vipt_ea_hazard),
     // P2i Lab: the restart address of a load whose issue lands on a control transfer's final
     // word is the target, not the EIP that word has yet to write.
-    .EIP(issue_start),
+    .EIP(EIP),
     .hardwired_off(hardwired_off),
     .i_bus(i_bus),
     .i_issue(i_issue),
@@ -2542,16 +2542,17 @@ assign br_target = EIP + br_disp;
 // late in the cycle, so its address is added on its own and selected after
 // the adders; the other sources are selected before theirs. The precise CALL
 // redirect is named on its own here so the flags do not reach that select.
-// P2i Lab: a 16-bit CALL redirects at i_first too (its target truncated to 16 bits); its
-// microcode still pushes the return address and writes EIP, and its PREF no longer flushes.
-// The redirect waits for the first microcode word to execute: a flush cancels pending reads,
-// and while that word is held an older instruction may still be waiting for its read (found
-// by the random stack programs: a POP whose read missed, then a CALL).
-wire        early_call_redirect = i_first && uc_exec && br_is_call_rel && !early_redirected;
-wire [31:0] br_call_target = is_dword ? br_target : {16'h0, br_target[15:0]};
+// P2i Lab: the redirect waits for the first microcode word to execute: a flush cancels
+// pending reads, and while that word is held an older instruction may still be waiting for
+// its read (a POP on the microcode path whose read missed, then a CALL).
+// A 16-bit CALL does not redirect here: it has no branch uStep, so its EIP is written by
+// the last word of its microcode, and the instruction at the target could issue on that
+// word with the old EIP still in spec_target_eip (a relative branch would miss its target).
+wire        early_call_redirect = i_first && uc_exec && is_dword && br_is_call_rel &&
+                                  !early_redirected;
 wire [31:0] pf_branch_addr = CS_base + ea_reg;
 wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_target_r) :
-                             early_call_redirect ? (CS_base + br_call_target) :
+                             early_call_redirect ? (CS_base + br_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base + EIP) :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
@@ -2916,9 +2917,7 @@ always_ff @(posedge clk) begin
 
     // TMPeIP/TMPeSP: save EIP/ESP at instruction start and fault entry
     if (i_issue) begin
-        // P2i Lab: an issue on a control transfer's final word (a 16-bit CALL redirects early
-        // and its microcode writes EIP last) starts at the target.
-        TMPeIP <= issue_start;
+        TMPeIP <= EIP;
     end
     if (i_first)
         TMPeSP <= ESP;  // instruction-start ESP for a restartable fault frame
