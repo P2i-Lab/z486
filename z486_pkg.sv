@@ -903,6 +903,7 @@ localparam ALUSRC_ESI = 6'h06;
 localparam ALUSRC_EDI = 6'h07;
 localparam ALUSRC_IMM8 = 6'h08;       // Sign-extended 8-bit immediate
 localparam ALUSRC_IMM = 6'h09;        // Full immediate
+localparam ALUSRC_CONST_1FFFF = 6'h0A; // P2i Lab: 0x1FFFF, the real-mode IRET's EFLAGS mask
 localparam ALUSRC_TMPB = 6'h0B;
 localparam ALUSRC_TMPC = 6'h0C;
 localparam ALUSRC_TMPD = 6'h0D;

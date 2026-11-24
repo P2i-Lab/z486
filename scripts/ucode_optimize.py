@@ -318,6 +318,17 @@ PATCHES = [
     Patch(0x2FA, "RETF (real mode): jump to the tail at 2EB, no LLIM",
           fields=dict(dst=0x7F, alusrc=0x30, bus=0x3F)),
 
+    # P2i Lab: the real-mode / V86 IRET formed its EFLAGS mask 0001FFFFh from MASK16 in three
+    # ALU words (80F PASS2, 810 ADD, 811 OR) and a move (812). The mask is now an ALU source
+    # constant (ALUSRC_CONST_1FFFF): a DLY for the FLAGS read, the AND, the jump to the far
+    # tail with FLAGS <- SIGMA in its delay slot. 814-815 are no longer reached.
+    Patch(0x810, "IRET (real mode): DLY, the FLAGS read commits", copy_from=0x807,
+          fields=dict(sub=0)),
+    Patch(0x811, "IRET (real mode): SIGMA = OPR_R AND 0001FFFFh", copy_from=0x813,
+          fields=dict(alusrc=0x0A)),
+    Patch(0x812, "IRET (real mode): jump to the far tail at 2EB", copy_from=0x814),
+    Patch(0x813, "IRET (real mode): FLAGS <- SIGMA in the delay slot", copy_from=0x815),
+
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87
     # eligibility falls back to the original 4D7 routine.
