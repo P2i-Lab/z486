@@ -1448,13 +1448,22 @@ assign forwarded_esp = (recipe_esp_fwd || (pop_direct_r && i_first)) ? SIGMA :
 // away from it (at most 4 bytes): the access stays inside the limit and does not wrap, so
 // it needs no limit check. An expand-down stack, and a stack pointer forwarded from any
 // other write (MOV SP, ADD SP, a direct RET...), keep the microcode path and its check.
-wire [15:0] ss_lim16 = (desc_cache[SEG_SS].G || (|desc_cache[SEG_SS].limit[19:16]))
-                     ? 16'hFFFF : desc_cache[SEG_SS].limit[15:0];
+// The delay slot a hardwired PUSH retains rewrites ESP with the value its recipe has just
+// committed: that forward is the registered ESP again.
+wire        esp_dly_push = dly_esp_fwd && recipe_state.hardwired &&
+                           (recipe_state.commit_sel == RECIPE_COMMIT_ESP);
+// (the effective limit capped at FFFFh: {limit, FFFh} when page-granular)
+wire [15:0] ss_lim16 = desc_cache[SEG_SS].G
+                     ? ((|desc_cache[SEG_SS].limit[19:4]) ? 16'hFFFF
+                                                          : {desc_cache[SEG_SS].limit[3:0], 12'hFFF})
+                     : ((|desc_cache[SEG_SS].limit[19:16]) ? 16'hFFFF
+                                                           : desc_cache[SEG_SS].limit[15:0]);
 wire        ss_room16 = (ESP[15:0] >= 16'd16) &&
                         (({1'b0, ESP[15:0]} + 17'd16) <= {1'b0, ss_lim16});
 wire        ss_direct16 = !desc_cache[SEG_SS].D_B &&
                           (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
-                          ss_room16 && !dly_esp_fwd && !shc_esp_fwd && !vipt_esp_fwd;
+                          ss_room16 && (!dly_esp_fwd || esp_dly_push) &&
+                          !shc_esp_fwd && !vipt_esp_fwd;
 
 // Base/index selectors latched as the instruction enters D2.
 // The instruction entering the skeleton, for the port-B dead-slot decision.
