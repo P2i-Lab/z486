@@ -108,8 +108,10 @@ localparam int ENTRY_SLOT_BITS = 16 + RECIPE_ID_BITS;
 logic [ENTRY_SLOT_BITS-1:0] entry_rom_sel;
 // P2i Lab: +p2i_pusha_off (simulation) enters the 386's PUSHA/POPA routines.
 logic      pusha_off_sim = 1'b0;
+logic      popsr_off_sim = 1'b0;      // +p2i_popsr_off: POP ES / POP DS enter at 0A7 in every mode
 // synthesis translate_off
 initial if ($test$plusargs("p2i_pusha_off")) pusha_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_popsr_off")) popsr_off_sim = 1'b1;
 // synthesis translate_on
 logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
@@ -691,6 +693,7 @@ task automatic build_struct_work(
     logic        invalid_lock;
     logic        instr_bswap;
     logic        instr_pusha, instr_popa;    // P2i Lab: entered at their unrolled routines
+    logic        instr_popsr_rm;             // P2i Lab: POP ES / POP DS in real mode, no mode jump
     logic        instr_xadd;
     logic        instr_cmpxchg;
     logic        instr_invd;
@@ -744,6 +747,8 @@ task automatic build_struct_work(
         instr_invd = prefix_0f && (opcode[7:1] == 7'b0000100);
         instr_pusha = !prefix_0f && (opcode == 8'h60) && !fast_off && !pusha_off_sim;
         instr_popa = !prefix_0f && (opcode == 8'h61) && !fast_off && !pusha_off_sim;
+        instr_popsr_rm = !prefix_0f && ((opcode == 8'h07) || (opcode == 8'h1F)) &&
+                         !pe_enable && !fast_off && !popsr_off_sim;
         entry_486 = instr_bswap ? UADDR_BSWAP :
                     instr_xadd ? ((modrm[7:6] == 2'b11) ? UADDR_XADD_R : UADDR_XADD_M) :
                     instr_cmpxchg ? ((modrm[7:6] == 2'b11) ? UADDR_CMPXCHG_R
@@ -798,7 +803,8 @@ task automatic build_struct_work(
                               (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
                                   ? entry_486 :
                               instr_pusha ? UADDR_PUSHA486 :
-                              instr_popa ? UADDR_POPA486 : entry_final[11:0];
+                              instr_popa ? UADDR_POPA486 :
+                              instr_popsr_rm ? UADDR_POPSR_RM : entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];
         w.entry.stack_dir = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||

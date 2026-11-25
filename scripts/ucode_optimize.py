@@ -150,8 +150,12 @@ PATCHES = [
     # and RF stored as 0 (i486 PRM: PUSHFD reads RF as clear). Keeping this in
     # the generated z486 ROM avoids changing the shared MASK16 literal used by
     # interrupt and fault delivery.
-    Patch(0x7F3, "486 PUSHFD: keep AC, store VM and RF as 0, before architectural mask",
-          fields=dict(alusrc=0x11)),
+    # P2i Lab: that mask and the architectural one of 7F4 (00077FD7h) in one constant,
+    # 00047FD7h (ALUSRC 0x0E); 7F4 is then the store with RNI and 7F5 its delay slot.
+    Patch(0x7F3, "486 PUSHFD: keep AC, store VM and RF as 0, and the architectural mask",
+          fields=dict(alusrc=0x0E)),
+    Patch(0x7F4, "PUSHF: the store, RNI (the former 7F5)", copy_from=0x7F5),
+    Patch(0x7F5, "PUSHF: the delay slot (the former 7F6)", copy_from=0x7F6),
     # Interrupt and exception entry: the 386 clears the whole high word of
     # EFLAGS (MASK16) at 632 (more-privilege, including from V86) and 8D5
     # (trap/interrupt gate), where it holds only VM and RF. The i486 PRM's INT
@@ -328,6 +332,30 @@ PATCHES = [
           fields=dict(alusrc=0x0A)),
     Patch(0x812, "IRET (real mode): jump to the far tail at 2EB", copy_from=0x814),
     Patch(0x813, "IRET (real mode): FLAGS <- SIGMA in the delay slot", copy_from=0x815),
+
+    # P2i Lab: CALL r/m (memory): the target is requested before the push. 07C reads it and
+    # jumps to A70; its delay slot 07D latches the return address and commits the read.
+    # ESP and EIP are written after the store, as before.
+    Patch(0x07C, "CALL [m]: RD the target, jump to A70",
+          fields=dict(src=0x29, alusrc=0x30, aluop=0x71)),
+    Patch(0x07D, "CALL [m]: OPR_W <- EIP, DLY (the read commits) in the delay slot",
+          copy_from=0x07E, fields=dict(bus=0x3F, sub=0)),
+    Patch(0xA70, "CALL [m]: IND <- the target", copy_from=0x080),
+    Patch(0xA71, "CALL [m]: PREF", copy_from=0x7ED),
+    Patch(0xA72, "CALL [m]: IND = ESP - size (stack), SIGMA too", copy_from=0x07D),
+    Patch(0xA73, "CALL [m]: the store of the return address",
+          copy_from=0x07E, fields=dict(dst=0x7F, src=0x3F)),
+    Patch(0xA74, "CALL [m]: eSP <- SIGMA behind the DLY for the store (07F without its jump)",
+          copy_from=0x07F, fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0xA75, "CALL [m]: eIP <- the target, RNI", copy_from=0x068, fields=dict(src=0x2D)),
+    Patch(0xA76, "CALL [m]: the delay slot", copy_from=0x069),
+
+    # P2i Lab: POP ES / POP DS in real mode, entered by the decoder when CR0.PE is clear:
+    # 0A7-0AB without the jump to the protected-mode routine (0A8).
+    Patch(0xA80, "POP sreg (real mode): eSP, RD_WORD", copy_from=0x0A7),
+    Patch(0xA81, "POP sreg (real mode): SPTR, DLY", copy_from=0x0A9),
+    Patch(0xA82, "POP sreg (real mode): SBRM, RNI", copy_from=0x0AA),
+    Patch(0xA83, "POP sreg (real mode): SEGREG <- SIGMA in the delay slot", copy_from=0x0AB),
 
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87

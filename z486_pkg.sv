@@ -903,6 +903,7 @@ localparam ALUSRC_ESI = 6'h06;
 localparam ALUSRC_EDI = 6'h07;
 localparam ALUSRC_IMM8 = 6'h08;       // Sign-extended 8-bit immediate
 localparam ALUSRC_IMM = 6'h09;        // Full immediate
+localparam ALUSRC_CONST_47FD7 = 6'h0E; // P2i Lab: 0x47FD7, PUSHF's EFLAGS image mask (FFFCFFFF and 77FD7)
 localparam ALUSRC_CONST_1FFFF = 6'h0A; // P2i Lab: 0x1FFFF, the real-mode IRET's EFLAGS mask
 localparam ALUSRC_TMPB = 6'h0B;
 localparam ALUSRC_TMPC = 6'h0C;
@@ -1109,6 +1110,7 @@ localparam [11:0] UADDR_CMPXCHG_M      = 12'h9E9;  // Optimizer-owned 486 CMPXCH
 localparam [11:0] UADDR_INVD           = 12'h9F3;  // Optimizer-owned 486 INVD/WBINVD
 localparam [11:0] UADDR_PUSHA486       = 12'hA50;  // P2i Lab: PUSHA/PUSHAD, one store per word
 localparam [11:0] UADDR_POPA486        = 12'hA60;  // P2i Lab: POPA/POPAD, one load per word
+localparam [11:0] UADDR_POPSR_RM       = 12'hA80;  // P2i Lab: POP ES / POP DS in real mode
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 

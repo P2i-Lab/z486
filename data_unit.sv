@@ -596,6 +596,7 @@ function automatic logic [31:0] read_alu_source(input logic [5:0] field);
         ALUSRC_CONST_NEG4: read_alu_source = 32'hffff_fffc;
         ALUSRC_MASK16: read_alu_source = 32'h0000_ffff;
         ALUSRC_CONST_1FFFF: read_alu_source = 32'h0001_ffff;
+        ALUSRC_CONST_47FD7: read_alu_source = 32'h0004_7fd7;
         ALUSRC_CONST_0: read_alu_source = 32'd0;
         ALUSRC_WORDSZ: read_alu_source = is_dword ? 32'd4 :
                                          op_size == 2'd0 ? 32'd1 : 32'd2;
