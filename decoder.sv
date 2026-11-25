@@ -747,7 +747,8 @@ task automatic build_struct_work(
         instr_invd = prefix_0f && (opcode[7:1] == 7'b0000100);
         instr_pusha = !prefix_0f && (opcode == 8'h60) && !fast_off && !pusha_off_sim;
         instr_popa = !prefix_0f && (opcode == 8'h61) && !fast_off && !pusha_off_sim;
-        instr_popsr_rm = !prefix_0f && ((opcode == 8'h07) || (opcode == 8'h1F)) &&
+        instr_popsr_rm = !prefix_0f && ((opcode == 8'h07) || (opcode == 8'h1F) ||
+                                        (opcode == 8'h17)) &&
                          !pe_enable && !fast_off && !popsr_off_sim;
         entry_486 = instr_bswap ? UADDR_BSWAP :
                     instr_xadd ? ((modrm[7:6] == 2'b11) ? UADDR_XADD_R : UADDR_XADD_M) :
@@ -804,7 +805,9 @@ task automatic build_struct_work(
                                   ? entry_486 :
                               instr_pusha ? UADDR_PUSHA486 :
                               instr_popa ? UADDR_POPA486 :
-                              instr_popsr_rm ? UADDR_POPSR_RM : entry_final[11:0];
+                              instr_popsr_rm ? ((opcode[4:3] == 2'b10) ? UADDR_POPSS_RM
+                                                                         : UADDR_POPSR_RM) :
+                              entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];
         w.entry.stack_dir = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||

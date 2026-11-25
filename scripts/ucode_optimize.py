@@ -326,12 +326,21 @@ PATCHES = [
     # ALU words (80F PASS2, 810 ADD, 811 OR) and a move (812). The mask is now an ALU source
     # constant (ALUSRC_CONST_1FFFF): a DLY for the FLAGS read, the AND, the jump to the far
     # tail with FLAGS <- SIGMA in its delay slot. 814-815 are no longer reached.
-    Patch(0x810, "IRET (real mode): DLY, the FLAGS read commits", copy_from=0x807,
-          fields=dict(sub=0)),
-    Patch(0x811, "IRET (real mode): SIGMA = OPR_R AND 0001FFFFh", copy_from=0x813,
+    #
+    # P2i Lab, 25 November: the PREF four words before the end, so that the target issues in
+    # the RNI delay slot instead of two cycles after it (the queue refill is hidden). The jump
+    # leaves for a private tail: CS comes from COUNTR (SIGMA carries the FLAGS image there).
+    Patch(0x810, "IRET (real mode): DLY, the FLAGS read commits; jump to A91",
+          copy_from=0x814, fields=dict(src=0x2A, alusrc=0x11)),
+    Patch(0x811, "IRET (real mode): CS base from the selector (SBRM) in the delay slot",
+          copy_from=0x2ED),
+    Patch(0xA91, "IRET (real mode): IND = the new IP", copy_from=0x2F0),
+    Patch(0xA92, "IRET (real mode): eIP, PREF", copy_from=0x2F1),
+    Patch(0xA93, "IRET (real mode): SIGMA = OPR_R AND 0001FFFFh", copy_from=0x813,
           fields=dict(alusrc=0x0A)),
-    Patch(0x812, "IRET (real mode): jump to the far tail at 2EB", copy_from=0x814),
-    Patch(0x813, "IRET (real mode): FLAGS <- SIGMA in the delay slot", copy_from=0x815),
+    Patch(0xA94, "IRET (real mode): FLAGS <- SIGMA", copy_from=0x815),
+    Patch(0xA95, "IRET (real mode): CS <- COUNTR, RNI", copy_from=0x2F3, fields=dict(src=0x14)),
+    Patch(0xA96, "IRET (real mode): PROTUN <- 0 in the RNI delay slot", copy_from=0x2F2),
 
     # P2i Lab: CALL r/m (memory): the target is requested before the push. 07C reads it and
     # jumps to A70; its delay slot 07D latches the return address and commits the read.
@@ -356,6 +365,32 @@ PATCHES = [
     Patch(0xA81, "POP sreg (real mode): SPTR, DLY", copy_from=0x0A9),
     Patch(0xA82, "POP sreg (real mode): SBRM, RNI", copy_from=0x0AA),
     Patch(0xA83, "POP sreg (real mode): SEGREG <- SIGMA in the delay slot", copy_from=0x0AB),
+    # P2i Lab, 25 November: POP SS likewise (0A2-0A6 without the LJMPP at 0A3).
+    Patch(0xA84, "POP SS (real mode): eSP, RD_WORD", copy_from=0x0A2),
+    Patch(0xA85, "POP SS (real mode): SPTR, DLY", copy_from=0x0A4),
+    Patch(0xA86, "POP SS (real mode): SBRM, RNI", copy_from=0x0A5),
+    Patch(0xA87, "POP SS (real mode): SEGREG <- SIGMA in the delay slot", copy_from=0x0A6),
+
+    # P2i Lab, 25 November: LD_DESCRIPTOR for the segment-register instructions with the
+    # low-dword read and the protection test in one word (A8B): OPR_R still holds the high
+    # dword there (the read commits at the next bus or DLY word), as at 5CD. 5C9-5D2 stay for
+    # the far transfers, gates and task switches.
+    Patch(0xA88, "LDD486: IND = selector + 4", copy_from=0x5C9),
+    Patch(0xA89, "LDD486: RD_D the high dword", copy_from=0x5CA),
+    Patch(0xA8A, "LDD486: DLY, IND -= 4", copy_from=0x5CB),
+    Patch(0xA8B, "LDD486: RD_D the low dword, PROTUN <- the high dword, PTOVRR",
+          copy_from=0x5CD, fields=dict(bus=0x07, sub=3)),
+    Patch(0xA8C, "LDD486: TMPB <- the high dword (before the verdict)", copy_from=0x5CE),
+    Patch(0xA8D, "LDD486: the verdict word", copy_from=0x5CF),
+    Patch(0xA8E, "LDD486: the carrying delay slot", copy_from=0x5D0),
+    Patch(0xA8F, "LDD486: no redirect: #GP", copy_from=0x5D1),
+    Patch(0xA90, "LDD486: its delay slot", copy_from=0x5D2),
+    Patch(0x581, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x586, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x58A, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x58E, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x596, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x5A0, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
 
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87

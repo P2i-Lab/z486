@@ -1111,6 +1111,7 @@ localparam [11:0] UADDR_INVD           = 12'h9F3;  // Optimizer-owned 486 INVD/W
 localparam [11:0] UADDR_PUSHA486       = 12'hA50;  // P2i Lab: PUSHA/PUSHAD, one store per word
 localparam [11:0] UADDR_POPA486        = 12'hA60;  // P2i Lab: POPA/POPAD, one load per word
 localparam [11:0] UADDR_POPSR_RM       = 12'hA80;  // P2i Lab: POP ES / POP DS in real mode
+localparam [11:0] UADDR_POPSS_RM       = 12'hA84;  // P2i Lab: POP SS in real mode
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 

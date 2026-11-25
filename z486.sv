@@ -2472,7 +2472,9 @@ always_ff @(posedge clk) begin
     end else if (uc_exec) begin
         if (prot_redirect_taken)
             ldf_w_gate_r <= (prot_jump_addr == UADDR_LDD_PASSED_GATE);
-        ldf_arm_r <= ldf_enabled && (uc_addr == UADDR_LDD_BEFORE_VERDICT) && ldf_class_ok &&
+        // P2i Lab: A8C is the same word in the segment-register copy LDD486 (A88-A90)
+        ldf_arm_r <= ldf_enabled && ((uc_addr == UADDR_LDD_BEFORE_VERDICT) ||
+                                     (uc_addr == 12'hA8C)) && ldf_class_ok &&
                      ldf_desc_accessed;
         ldf_slot_r <= prot_redirect_taken && ldf_ret;
         ldf_w1_r <= ldf_enabled && !ldf_w_off_sim && ldf_pass_to_tail && !ldf_ret &&
