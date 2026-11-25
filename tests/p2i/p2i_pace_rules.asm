@@ -201,6 +201,17 @@ t4:
     push dx                     ; 52: 1 + 1 (the MOV before names the stack pointer)
     pop dx                      ; 5A: 1 (a pop right after a push)
 
+    ; ---- assumption 2: an operand that crosses a doubleword boundary: +3
+    mov bx, SRC
+    nop
+    mov dx, [bx + 3]            ; 8B mem /2: 1 + 3 (a word at offset 3)
+    nop
+    mov si, [bx + 1]            ; 8B mem /6: 1 (a word at offset 1 stays in its doubleword)
+    nop
+    mov edi, [bx + 0x12]        ; 8B mem /7: 1 + 1 (prefix) + 3 (a dword at offset 2)
+    nop
+    mov edi, [bx + 0x14]        ; 8B mem /7: 1 + 1 (aligned)
+
     mov al, 0x01
     out STATUS_PORT, al         ; (the statistics are written as this one issues)
     hlt

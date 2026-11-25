@@ -32,7 +32,8 @@
 // prefix of a string instruction is part of its row), +1 if its address has an index
 // register (assumption 5), +1 if it has a displacement and an immediate (assumption 8) and
 // +1 if a register of its address is a destination register of the instruction before
-// (assumption 4, see c_agi). Not modelled: misaligned accesses, cache misses, TLB misses. The x87 instructions count 0 here: the FPU
+// (assumption 4, see c_agi). Each memory operand that crosses a
+// doubleword boundary adds 3 (assumption 2, see t_mis). Not modelled: cache misses, TLB misses. The x87 instructions count 0 here: the FPU
 // times them (table 10.3, fpu_core), see the fpu_* ports.
 //
 module pace486 #(
@@ -75,6 +76,7 @@ module pace486 #(
     input  logic        ev_shift,        // a shift or rotate takes its count
     input  logic [4:0]  ev_shift_cnt,
     input  logic        ev_decntr,       // the count register is decremented (REP iteration)
+    input  logic        ev_misalign,     // a memory operand that crosses a dword boundary: one pulse
 
     // interrupts and exceptions
     input  logic        ev_boundary,     // an event is taken at an instruction boundary
@@ -504,6 +506,18 @@ wire        t_src    = ev_tmpb  && (rule == R_BSF || rule == R_BSR) && !src_seen
 wire        t_shift  = ev_shift && rule == R_RCX && !shift_seen;
 wire        t_setcc  = first && rule == R_COND && is_setcc && cond_true;
 wire        t_cmpx   = ev_cmpx && rule == R_COND && is_cmpxchg && cond_true;
+// Assumption 2 (appendix E): "Accesses are aligned. Add three clocks to each misaligned
+// access." Chapter 2: the processor converts a transfer that is not aligned "into multiple
+// transfers", which "reduce speed by requiring extra bus cycles": the penalty is that of
+// the second transfer, so it is counted for an operand that crosses a doubleword boundary
+// (a word at offset 3, a dword at offsets 1 to 3), once per such access, as many times as
+// an instruction makes one. Not while an x87 instruction executes: the FPU times it.
+logic        mis_off_sim = 1'b0;         // +p2i_mis_off (simulation): the rule left out
+// synthesis translate_off
+initial if ($test$plusargs("p2i_mis_off")) mis_off_sim = 1'b1;
+// synthesis translate_on
+wire        t_mis    = ev_misalign && !mis_off_sim && rule != R_ESC;
+logic        b_mis;
 logic        b_mul, b_bs, b_shift, b_condx, b_int_start, b_int_late, b_int_ext, b_int_pf;
 logic [31:0] b_val;
 logic [1:0]  b_msize;
@@ -550,6 +564,7 @@ always_ff @(posedge clk) begin
         b_condx     <= 1'b0;
         b_int_start <= 1'b0;
         b_int_late  <= 1'b0;
+        b_mis       <= 1'b0;
         rep_first   <= 1'b1;
         mul_seen    <= 1'b0;
         src_seen    <= 1'b0;
@@ -557,13 +572,14 @@ always_ff @(posedge clk) begin
         shift_seen  <= 1'b0;
     end else begin
         chg_r       <= sel_ev ? sum_a1 : sum_a0;
-        chgb_r      <= chg_b_rule + chg_b_int;
+        chgb_r      <= chg_b_rule + chg_b_int + (b_mis ? 11'sd3 : 11'sd0);
         b_mul       <= t_mul;
         b_bs        <= t_src;
         b_shift     <= t_shift;
         b_condx     <= t_setcc || t_cmpx;
         b_int_start <= t_int_start;
         b_int_late  <= t_int_late;
+        b_mis       <= t_mis;
         if (issue) begin
             rep_first  <= 1'b1;
             mul_seen   <= 1'b0;
@@ -661,6 +677,7 @@ wire signed [10:0] ref_dyn =
     (t_src   ? f_dbs(ev_tmpb_v, rule == R_BSF, x_data32) : 11'sd0) +
     (t_shift ? f_drcx(ev_shift_cnt, is8, x_data32) : 11'sd0) +
     (t_rep   ? d_rep : 11'sd0) +
+    (t_mis   ? 11'sd3 : 11'sd0) +
     (t_int_start ? $signed({3'b000, c_int_mode + ((ev_boundary && ev_boundary_ext) ? 8'd11 :
                                                   (ev_fault && ev_pf) ? 8'd24 : 8'd0)}) :
      t_int_late  ? $signed({3'b000, c_int_late}) : 11'sd0);

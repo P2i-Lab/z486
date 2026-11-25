@@ -385,6 +385,7 @@ wire        mem_opt_wait;           // optimistic read missed: stall all uops un
 wire        mem_accepted;           // memory request accepted (ready pulse)
 wire        mem_complete_now;       // combinational, request completing THIS cycle
 wire        mem_read_complete;      // paging-owned demand read data is valid
+wire        mem_cross_event;        // P2i Lab: a memory operand crossing a dword boundary (pacer)
 
 // Prefetch ↔ paging unit toggle signals
 wire        pf_req_toggle;
@@ -2247,6 +2248,7 @@ paging_unit paging_inst (
     .demand_idle        (paging_demand_idle),
     .mem_complete_now   (mem_complete_now), // combinational: bus op completing this cycle
     .mem_read_complete  (mem_read_complete),
+    .mem_cross_event    (mem_cross_event),
     .mem_dly_grace      (mem_dly_grace),
     .mem_write_dly_grace(mem_write_dly_grace),
     .mem_opt_wait       (mem_opt_wait),
@@ -3535,6 +3537,7 @@ pace486 pace (
     .ev_shift_cnt(alu_src[4:0]),
     // REP string instructions decrement COUNTR once per element.
     .ev_decntr(uc_exec && (uc_aluop == ALUJMP_DECNTR)),
+    .ev_misalign(mem_cross_event),
     .ev_boundary(pace_boundary),
     .ev_boundary_ext(pace_boundary_ext),
     .ev_fault(any_fault && !pace_fault_d),

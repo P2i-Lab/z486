@@ -35,6 +35,8 @@ module paging_unit
     output              demand_idle,       // A demand request would be captured this cycle
     output              mem_complete_now,  // Completion shortcut (disabled: use registered mem_servicing clear)
     output              mem_read_complete, // Demand operand read, excluding walker traffic
+    output              mem_cross_event,   // P2i Lab: pulse between the two halves of a memory operand
+                                           // that crosses a doubleword boundary (for the 486 pacer)
     output reg          mem_dly_grace,     // Pulse: dcache lookup cycle of an optimistic demand read;
                                            // a pure-DLY uop may execute this cycle (data lands end of cycle)
     output              mem_write_dly_grace, // PG_MEM_TLB cycle of a write that posts THIS cycle (no fault,
@@ -385,6 +387,9 @@ assign pf_ack_bypass = ((state == PG_PF_BIU_WAIT) || pf_fast_pending) &&
 
 wire idle_mem_crossing = access_crosses_dword(mem_op_size, linear_addr[1:0]);
 wire idle_io_crossing = mem_is_io && idle_mem_crossing;
+// P2i Lab: one pulse per data access that crosses a doubleword boundary: the one-cycle
+// handoff between its halves. Port I/O and check-only requests are not memory operands.
+assign mem_cross_event = (state == PG_CROSS_PREP2) && !req_is_io && !req_check_only;
 wire [31:0] idle_request_linear = idle_inta_req ? mem_inta_addr : linear_addr;
 wire idle_x87_io_req = mem_is_io &&
                        (idle_request_linear[31:3] == 29'h1000_001f) &&
