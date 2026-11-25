@@ -197,6 +197,9 @@ reg        storeq_valid[0:STOREQ_DEPTH-1];
 reg [STOREQ_IDX_BITS-1:0] storeq_head;
 reg [STOREQ_IDX_BITS-1:0] storeq_tail;
 reg [STOREQ_CNT_BITS-1:0] storeq_count;
+// P2i Lab: the age order of the slots, registered: storeq_younger_r[i][j] = slot j is younger
+// than slot i (see the forwarding below)
+logic [STOREQ_DEPTH-1:0] storeq_younger_r [0:STOREQ_DEPTH-1];
 reg        storeq_draining;
 
 wire storeq_full = (storeq_count == STOREQ_DEPTH_VALUE);
@@ -506,22 +509,101 @@ wire [STOREQ_CNT_BITS-1:0] storeq_count_wr_next =
      storeq_merge_lookup ? (storeq_dequeuing ? storeq_count - 1'b1 : storeq_count)
                          : (storeq_dequeuing ? storeq_count : storeq_count + 1'b1);
 
-always_comb begin
+// P2i Lab: the forwarding from the store queue without rotating the slots by storeq_tail
+// and without merging them one after the other: for each byte lane the youngest live slot
+// whose dword matches and whose byte enable is set wins (storeq_younger_r gives the order).
+// Same result as the age-ordered merge chain it replaces, on the same cycle.
+logic [STOREQ_DEPTH-1:0] sqf_m_req, sqf_m_fill, sqf_m_line;
+always_comb begin : sqf_forward
+    logic [STOREQ_DEPTH-1:0] cand, win;
+    logic [7:0] v;
+    for (int i = 0; i < STOREQ_DEPTH; i++) begin
+        sqf_m_req[i]  = storeq_valid[i] && (storeq_addr[i] == req_addr_dw);
+        sqf_m_fill[i] = storeq_valid[i] && (storeq_addr[i] == fill_addr_dw);
+        sqf_m_line[i] = storeq_valid[i] && (storeq_addr[i][29:2] == req_addr_r[31:4]);
+    end
     lookup_forward_data = lookup_way_data;
     fill_word_data = mem_dout;
     bypass_forward_data = mem_dout;
     wide_line_data = mem_line_dout;
-
-    // Oldest to youngest, so the youngest matching store's bytes win.
-    for (int k = 0; k < STOREQ_DEPTH; k++) begin
-        if (k < storeq_count) begin
-            lookup_forward_data = forward_storeq_slot(lookup_forward_data, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_dw);
-            fill_word_data = forward_storeq_slot(fill_word_data, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], fill_addr_dw);
-            bypass_forward_data = forward_storeq_slot(bypass_forward_data, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_dw);
-            wide_line_data = forward_storeq_line_slot(wide_line_data, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_r[31:4]);
+    for (int b = 0; b < 4; b++) begin
+        // the request's dword: the cache lookup and the bypass of a fill
+        for (int i = 0; i < STOREQ_DEPTH; i++) cand[i] = sqf_m_req[i] && storeq_be[i][b];
+        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+        v = 8'h00;
+        for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
+        if (|cand) begin
+            lookup_forward_data[8*b +: 8] = v;
+            bypass_forward_data[8*b +: 8] = v;
+        end
+        // the fill's current dword
+        for (int i = 0; i < STOREQ_DEPTH; i++) cand[i] = sqf_m_fill[i] && storeq_be[i][b];
+        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+        v = 8'h00;
+        for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
+        if (|cand) fill_word_data[8*b +: 8] = v;
+        // the four dwords of the request's line
+        for (int d = 0; d < 4; d++) begin
+            for (int i = 0; i < STOREQ_DEPTH; i++)
+                cand[i] = sqf_m_line[i] && (storeq_addr[i][1:0] == d[1:0]) && storeq_be[i][b];
+            for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+            v = 8'h00;
+            for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
+            if (|cand) wide_line_data[32*d + 8*b +: 8] = v;
         end
     end
 end
+
+// The former age-ordered merge chain, kept for the simulation check below only.
+// synthesis translate_off
+logic [31:0] sqf_ref_lookup, sqf_ref_fill, sqf_ref_bypass;
+logic [127:0] sqf_ref_wide;
+always_comb begin
+    sqf_ref_lookup = lookup_way_data;
+    sqf_ref_fill = mem_dout;
+    sqf_ref_bypass = mem_dout;
+    sqf_ref_wide = mem_line_dout;
+    for (int k = 0; k < STOREQ_DEPTH; k++) begin
+        if (k < storeq_count) begin
+            sqf_ref_lookup = forward_storeq_slot(sqf_ref_lookup, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_dw);
+            sqf_ref_fill = forward_storeq_slot(sqf_ref_fill, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], fill_addr_dw);
+            sqf_ref_bypass = forward_storeq_slot(sqf_ref_bypass, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_dw);
+            sqf_ref_wide = forward_storeq_line_slot(sqf_ref_wide, storeq_valid[storeq_age_idx(storeq_tail, k)], storeq_addr[storeq_age_idx(storeq_tail, k)], storeq_data[storeq_age_idx(storeq_tail, k)], storeq_be[storeq_age_idx(storeq_tail, k)], req_addr_r[31:4]);
+        end
+    end
+end
+integer sqf_errors = 0;
+always @(posedge clk) begin
+    if (!reset) begin
+        if (sqf_ref_lookup !== lookup_forward_data || sqf_ref_fill !== fill_word_data ||
+            sqf_ref_bypass !== bypass_forward_data || sqf_ref_wide !== wide_line_data) begin
+            if (sqf_errors < 8)
+                $display("[l1_cache] P2I STOREQ FORWARD MISMATCH at %0t: lookup %h/%h fill %h/%h bypass %h/%h",
+                         $time, sqf_ref_lookup, lookup_forward_data, sqf_ref_fill, fill_word_data,
+                         sqf_ref_bypass, bypass_forward_data);
+            sqf_errors = sqf_errors + 1;
+        end
+        for (int i = 0; i < STOREQ_DEPTH; i++) begin
+            automatic int ai = (i >= storeq_tail) ? i - storeq_tail : i + STOREQ_DEPTH - storeq_tail;
+            if (storeq_valid[i] !== (ai < storeq_count)) begin
+                if (sqf_errors < 8)
+                    $display("[l1_cache] P2I STOREQ VALID MISMATCH at %0t: slot %0d valid %b age %0d count %0d",
+                             $time, i, storeq_valid[i], ai, storeq_count);
+                sqf_errors = sqf_errors + 1;
+            end
+            for (int j = 0; j < STOREQ_DEPTH; j++) begin
+                automatic int aj = (j >= storeq_tail) ? j - storeq_tail : j + STOREQ_DEPTH - storeq_tail;
+                if (i != j && storeq_younger_r[i][j] !== (aj > ai)) begin
+                    if (sqf_errors < 8)
+                        $display("[l1_cache] P2I STOREQ ORDER MISMATCH at %0t: slots %0d %0d", $time, i, j);
+                    sqf_errors = sqf_errors + 1;
+                end
+            end
+        end
+    end
+end
+final if (sqf_errors != 0) $display("[l1_cache] P2I STOREQ CHECK: %0d errors", sqf_errors);
+// synthesis translate_on
 
 // Preread runs on every ready idle cycle, with no cpu_valid/TLB gating: when
 // no request is accepted the preread results are garbage that S_LOOKUP never
@@ -701,6 +783,9 @@ always_ff @(posedge clk) begin
         snoop_valid_r <= 1'b0;
         for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
             storeq_valid[i] <= 1'b0;
+        for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
+            for (integer j = 0; j < STOREQ_DEPTH; j = j + 1)
+                storeq_younger_r[i][j] <= (j > i);
     end else begin
         ready_r <= (state == S_IDLE) && ready_when_idle;
         resp_valid_r <= 1'b0;
@@ -715,6 +800,10 @@ always_ff @(posedge clk) begin
         if (storeq_draining && mem_ready) begin
             storeq_valid[storeq_tail] <= 1'b0;
             storeq_tail <= storeq_next_idx(storeq_tail);
+            // the drained slot becomes the youngest
+            for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
+                storeq_younger_r[i][storeq_tail] <= (i != storeq_tail);
+            storeq_younger_r[storeq_tail] <= '0;
             storeq_count <= storeq_count - 1'b1;
             storeq_draining <= 1'b0;
         end
