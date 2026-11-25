@@ -851,6 +851,11 @@ always @(posedge clk) begin
         // the memory operand moves by one unit for each unit taken or sent
         if (ld_take && (state == S_LDIN) || st_take)
             obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
+        // P2i Lab: the rate can fall to 0 while an instruction is in its 486 duration (the user
+        // sets "CPU Timing" back to Fast in the menu). The duration no longer counts then: t_on
+        // falls with it, else t_done never came and the FPU stayed busy for ever (the machine
+        // froze). A command taken in this cycle sets t_on from the same rate, below.
+        if (t_rate == 17'd0) t_on <= 1'b0;
         case (state)
         S_IDLE: if (cmd_valid) begin
             i_fop      <= cmd_fop;

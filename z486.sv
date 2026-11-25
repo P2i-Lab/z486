@@ -3445,6 +3445,26 @@ localparam [31:0] PACE_RATE_DX2  = (32'd26214400 + PACE_DIV / 32'd2) / PACE_DIV;
 // Simulation: +pace_rate=N sets any rate, +pace_observe counts without holding the CPU.
 logic [16:0] pace_rate_sim = 17'd0;
 logic        pace_observe  = 1'b0;
+// P2i Lab, simulation: +pace_sw_at=C +pace_sw_rate=R: C cycles after the start the rate becomes
+// R (0: the Fast setting), as when the user changes "CPU Timing" in the menu while the
+// machine runs. In synthesis pace_sw stays 0.
+logic        pace_sw       = 1'b0;
+logic [16:0] pace_sw_val   = 17'd0;
+// synthesis translate_off
+int unsigned pace_sw_at = 0, pace_sw_rate = 0, pace_sw_cyc = 0;
+initial begin
+    void'($value$plusargs("pace_sw_at=%d", pace_sw_at));
+    void'($value$plusargs("pace_sw_rate=%d", pace_sw_rate));
+end
+always @(posedge clk) begin
+    pace_sw_cyc <= pace_sw_cyc + 1;
+    if (pace_sw_at != 0 && pace_sw_cyc == pace_sw_at) begin
+        pace_sw     <= 1'b1;
+        pace_sw_val <= pace_sw_rate[16:0];
+        $display("[pace486] +pace_sw: rate %0d at cycle %0d", pace_sw_rate, pace_sw_cyc);
+    end
+end
+// synthesis translate_on
 // synthesis translate_off
 initial begin
     int unsigned pace_rate_arg;
@@ -3453,7 +3473,8 @@ initial begin
 end
 // synthesis translate_on
 
-assign      pace_rate = (pace_rate_sim != 17'd0) ? pace_rate_sim :
+assign      pace_rate = pace_sw                  ? pace_sw_val :
+                        (pace_rate_sim != 17'd0) ? pace_rate_sim :
                         (pace_sel == 2'd1)       ? PACE_RATE_DX33[16:0] :
                         (pace_sel == 2'd2)       ? PACE_RATE_DX2[16:0]  : 17'd0;
 
