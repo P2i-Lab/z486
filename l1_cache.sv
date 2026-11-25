@@ -99,7 +99,11 @@ localparam integer TAG_LSB = SET_MSB + 1;
 localparam integer TAG_MSB = PHYS_ADDR_BITS - 1;
 localparam integer TAG_RAM_BITS = (TAG_BITS < 16) ? 16 : (TAG_BITS + 1);
 localparam integer TAG_VALID_BIT = TAG_BITS;
-localparam integer STOREQ_DEPTH = `ifdef STOREQ_DEPTH_OVERRIDE `STOREQ_DEPTH_OVERRIDE `else 4 `endif;
+// P2i Lab: 8 entries (was 4). The queue drains one dword at a time to the memory behind the
+// cache (6 to 7 cycles per dword on the MiSTer SDRAM); with 4 entries a burst of pushes filled
+// it (an interrupt handler's prologue, PUSHA, 32-bit pushes on a misaligned stack: two entries
+// each) and the following stores, and the reads behind them, waited. 16 measured no better.
+localparam integer STOREQ_DEPTH = `ifdef STOREQ_DEPTH_OVERRIDE `STOREQ_DEPTH_OVERRIDE `else 8 `endif;
 localparam integer STOREQ_IDX_BITS = $clog2(STOREQ_DEPTH);
 localparam integer STOREQ_CNT_BITS = $clog2(STOREQ_DEPTH + 1);
 localparam [STOREQ_CNT_BITS-1:0] STOREQ_DEPTH_VALUE = STOREQ_CNT_BITS'(STOREQ_DEPTH);

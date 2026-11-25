@@ -648,7 +648,24 @@ module tb_protected_mode #(
     reg rd_line = 1'b0;
     // Idle cycles between dwords (+mem_beat_gap=N; 1 models x16 SDRAM).
     int mem_beat_gap = 0;
-    wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending;
+    // P2i Lab: +mem_wr_latency=N keeps the memory busy N - 1 cycles after a memory write
+    // (the MiSTer SDRAM takes 6 to 7 core cycles per dword; default 1: a write every cycle).
+    int mem_wr_latency = 1;
+    int wr_wait_count = 0;
+    longint wr_count = 0, wr_blocked = 0;
+    wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending ||
+                   (wr_wait_count != 0);
+    always @(posedge clk) begin
+        if (wr_wait_count != 0) wr_wait_count <= wr_wait_count - 1;
+        if (valid && ready && !rd_busy && write && !io) begin
+            wr_count <= wr_count + 1;
+            wr_wait_count <= mem_wr_latency - 1;
+        end
+        if (valid && (wr_wait_count != 0)) wr_blocked <= wr_blocked + 1;
+    end
+    final if (mem_wr_latency > 1)
+        $display("[TB] memory writes %0d, cycles a request waited behind a write %0d",
+                 wr_count, wr_blocked);
 
     // Memory behavior with configurable latency (ready/valid protocol)
     // Note: din is held stable (not cleared) to allow paging unit to sample it
@@ -1122,6 +1139,7 @@ module tb_protected_mode #(
         if ($value$plusargs("cycles=%d", max_cycles))
             $display("[TB] Max cycles: %0d", max_cycles);
         void'($value$plusargs("mem_beat_gap=%d", mem_beat_gap));
+        void'($value$plusargs("mem_wr_latency=%d", mem_wr_latency));
         if ($value$plusargs("mem_latency=%d", mem_latency))
             $display("[TB] Memory latency: %0d cycles", mem_latency);
         if ($test$plusargs("continue_on_hlt"))
