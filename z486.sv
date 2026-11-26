@@ -1982,8 +1982,96 @@ assign stall_invlpg = invlpg_active && !invlpg_priv_fault && !invlpg_ack;
 // transfer's final word.
 wire [31:0] cs_limit_eff = desc_cache[SEG_CS].G ? {desc_cache[SEG_CS].limit, 12'hFFF}
                                                 : {12'h000, desc_cache[SEG_CS].limit};
+// P2i Lab: "issue_start + length - 1 > limit" (33 bits: start 0 with length 0 wraps to
+// 1FFFFFFFFh, beyond any limit) as one compare of issue_start against T = limit + 1 - length,
+// formed from registers only (desc_cache[CS] and D2's entry): no adder after the late
+// issue_start select. T, in 34 bits, lies in -30 .. 2^32: T < 0 is beyond any start; otherwise
+// the instruction ends beyond the limit when start > T; the third term is the old wrap.
+function automatic logic code_limit_beyond(input [31:0] s, input [4:0] l, input [31:0] m);
+    logic [33:0] t;
+    t = {2'b00, m} + 34'd1 - {29'd0, l};
+    code_limit_beyond = t[33] || ({1'b0, s} > t[32:0]) || ((l == 5'd0) && (s == 32'd0));
+endfunction
+assign      issue_code_limit = code_limit_beyond(issue_start, i_bus.length, cs_limit_eff);
+// synthesis translate_off
+// P2i Lab: the old expression (33 bits), kept here only. issue_code_limit is a pure function of
+// issue_start, i_bus.length and cs_limit_eff: on every edge, in or out of reset, it must equal
+// the old one. At time 0 the RTL's function is compared with the old expression on edge and
+// random limits, every length and the starts around the threshold.
 wire [32:0] issue_last_byte = {1'b0, issue_start} + {28'd0, i_bus.length} - 33'd1;
-assign      issue_code_limit = issue_last_byte > {1'b0, cs_limit_eff};
+wire        issue_code_limit_old = issue_last_byte > {1'b0, cs_limit_eff};
+function automatic logic p2i_code_limit_old(input [31:0] s, input [4:0] l, input [31:0] m);
+    logic [32:0] x;
+    x = {1'b0, s} + {28'd0, l} - 33'd1;
+    p2i_code_limit_old = x > {1'b0, m};
+endfunction
+// The random values come from the block's own xorshift32 (p2i_r), not $urandom: Verilator has
+// one shared random stream, and drawing from it here would move the interrupts and toggles that
+// the bench and z486.sv draw later (+fuzz_irq_period, +z486_fast_toggle, +z486_cache_toggle).
+initial begin : p2i_codelim_selftest
+    logic [31:0] p2i_m;
+    logic [31:0] p2i_s;
+    logic [31:0] p2i_d;
+    logic [31:0] p2i_r;
+    logic [4:0]  p2i_l;
+    p2i_r = 32'h2545_F491;
+    for (int p2i_i = 0; p2i_i < 214; p2i_i++) begin
+        case (p2i_i)
+            0:  p2i_m = 32'h0000_0000;
+            1:  p2i_m = 32'h0000_0001;
+            2:  p2i_m = 32'h0000_0002;
+            3:  p2i_m = 32'h0000_000E;
+            4:  p2i_m = 32'h0000_000F;
+            5:  p2i_m = 32'h0000_0010;
+            6:  p2i_m = 32'h0000_001E;
+            7:  p2i_m = 32'h0000_001F;
+            8:  p2i_m = 32'h0000_0020;
+            9:  p2i_m = 32'h0000_FFFF;
+            10: p2i_m = 32'h0001_0000;
+            11: p2i_m = 32'h000F_FFFF;
+            12: p2i_m = 32'hFFFF_FFFE;
+            13: p2i_m = 32'hFFFF_FFFF;
+            default: begin
+                p2i_r = p2i_r ^ (p2i_r << 13);
+                p2i_r = p2i_r ^ (p2i_r >> 17);
+                p2i_r = p2i_r ^ (p2i_r << 5);
+                p2i_m = p2i_r;
+            end
+        endcase
+        for (int p2i_li = 0; p2i_li < 32; p2i_li++) begin
+            p2i_l = p2i_li[4:0];
+            for (int p2i_j = 0; p2i_j < 20; p2i_j++) begin
+                case (p2i_j)
+                    0: p2i_s = 32'h0000_0000;
+                    1: p2i_s = 32'h0000_0001;
+                    2: p2i_s = p2i_m;
+                    3: p2i_s = p2i_m + 32'd1;
+                    4: p2i_s = 32'hFFFF_FFFF;
+                    5, 6, 7, 8, 9, 10, 11: begin
+                        p2i_d = p2i_j - 8;      // d = -3 .. 3 (mod 2^32)
+                        p2i_s = p2i_m - {27'd0, p2i_l} + 32'd1 + p2i_d;
+                    end
+                    default: begin
+                        p2i_r = p2i_r ^ (p2i_r << 13);
+                        p2i_r = p2i_r ^ (p2i_r >> 17);
+                        p2i_r = p2i_r ^ (p2i_r << 5);
+                        p2i_s = p2i_r;
+                    end
+                endcase
+                if (code_limit_beyond(p2i_s, p2i_l, p2i_m) !== p2i_code_limit_old(p2i_s, p2i_l, p2i_m))
+                    $fatal(1, "P2I CODELIM MISMATCH: self-test start %08x len %0d limit %08x new %b old %b",
+                           p2i_s, p2i_l, p2i_m, code_limit_beyond(p2i_s, p2i_l, p2i_m),
+                           p2i_code_limit_old(p2i_s, p2i_l, p2i_m));
+            end
+        end
+    end
+end
+always @(posedge clk)
+    if ((^{issue_start, i_bus.length, cs_limit_eff} !== 1'bx) &&
+        (issue_code_limit !== issue_code_limit_old))
+        $fatal(1, "P2I CODELIM MISMATCH: start %08x len %0d limit %08x new %b old %b",
+               issue_start, i_bus.length, cs_limit_eff, issue_code_limit, issue_code_limit_old);
+// synthesis translate_on
 wire        code_limit_fault = uc_active && i_first && i_code_limit_r;
 assign gp_fault_trigger = (seg_gp_fault && !rd_fast_valid_r) ||
                           invlpg_priv_fault || code_limit_fault;
