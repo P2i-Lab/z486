@@ -16,6 +16,7 @@ module data_access
     input  logic                    dcache_vipt_probe_ready,
     input  logic [31:0]             dcache_vipt_resolve_data,
     input  logic                    dcache_vipt_resolve_hit,
+    input  logic                    dcache_vipt_hit_core,        // P2i Lab: the hit without resolve_valid
     input  logic                    dcache_vipt_fill_start,      // the miss's fill started
     input  logic                    dcache_vipt_fill_resp_valid, // its missing dword
     input  logic [31:0]             dcache_vipt_fill_resp_data,
@@ -119,6 +120,7 @@ module data_access
     output logic                    vipt_issue_load,
     // Microsequencer and core control
     input  logic                    any_fault,
+    input  logic                    wb_fault,         // P2i Lab: any_fault without the segment #GP
     input  logic                    gp_fault_trigger,
     input  dec_entry_t              i_ex,
     input  logic                    i_first,
@@ -333,11 +335,16 @@ wire vipt_load_ex_contained =
      (vipt_load_ex_r.lane != 2'd3)) ||
     ((vipt_load_ex_r.mem_size == 2'd2) &&
      (vipt_load_ex_r.lane == 2'd0));
+// P2i Lab: the EX hit without the segment-fault cone. With vipt_load_ex_r.valid the token holds
+// the segment check off (vipt_load_exec_block -> mem_op_eligible, the check's enable, is 0), so
+// seg_gp_fault is 0, and the EX term of dcache_vipt_resolve_valid (probed, translation_ok, !VGA)
+// is already in this AND: dcache_vipt_resolve_hit equals the L1's hit core (the same AND
+// without resolve_valid). Checked in simulation below ("P2I WBTOK MISMATCH").
 assign vipt_load_ex_hit = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                           vipt_load_ex_contained &&
                           vipt_translation_ok &&
-                          !vipt_tlb_is_vga_mem && !seg_gp_fault &&
-                          dcache_vipt_resolve_hit;
+                          !vipt_tlb_is_vga_mem &&
+                          dcache_vipt_hit_core;
 // Capture the destination operand from every registered EX token,
 // independently of translation, segmentation, and cache outcome. Plain loads
 // use it for byte/word merge forwarding; M3 uses it as the private ALU
@@ -541,7 +548,7 @@ always_ff @(posedge clk) begin
                 end else begin
                     vipt_load_replay_r <= vipt_load_ex_r;
                 end
-            end else if (vipt_load_ex_hit && !any_fault) begin
+            end else if (vipt_load_ex_hit && !wb_fault) begin  // P2i Lab: = !any_fault here
                 vipt_load_wb_valid_r <= 1'b1;
                 // A RET writes its new ESP through the load port and keeps
                 // the loaded target for the redirect.
@@ -559,7 +566,7 @@ always_ff @(posedge clk) begin
                 vipt_load_wb_size_r <= vipt_load_ex_r.write_size;
                 vipt_load_wb_is_alu_r <= vipt_load_ex_r.is_alu;
                 vipt_load_wb_alu_op_r <= vipt_load_ex_r.alu_op;
-            end else if (!any_fault) begin
+            end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
                 if (dcache_vipt_fill_start && !ucrd_valid_r)
                     vipt_load_fill_wait_r <= 1'b1;
                 else
@@ -653,10 +660,16 @@ always_ff @(posedge clk) begin
             vipt_load_slow_req_r <= 1'b0;
             vipt_load_slow_wait_r <= 1'b0;
             vipt_load_fill_wait_r <= 1'b0;
-            vipt_load_wb_valid_r <= 1'b0;
-            vipt_load_wb_fwd_mask_r <= 8'd0;
             vipt_load_ex_probed_r <= 1'b0;
             vipt_load_overlap_r <= 1'b0;
+        end
+        // P2i Lab: the write-back token (valid and forwarding mask) is cleared without the segment
+        // #GP. It is set only in a cycle with vipt_load_ex_r.valid, vipt_load_fill_wait_r or
+        // vipt_load_slow_wait_r, each of which holds the segment check off (seg_gp_fault = 0, so
+        // any_fault = wb_fault), and it is 0 by default in every other cycle.
+        if (q_flush || wb_fault || interrupt_entry) begin
+            vipt_load_wb_valid_r <= 1'b0;
+            vipt_load_wb_fwd_mask_r <= 8'd0;
         end
     end
 end
@@ -673,6 +686,150 @@ always_ff @(posedge clk) begin
     if (reset_n && vipt_load_wb_valid_r &&
         (vipt_load_wb_dst_onehot_r !== (8'h01 << vipt_load_wb_norm_dst)))
         $fatal(1, "VIPT WB destination mask mismatch");
+end
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab: check of the load write-back token and of the EX hit without the segment-fault cone
+// ("P2I WBTOK MISMATCH"), every edge with reset_n high from the first reset on:
+// (1) whenever vipt_load_ex_r.valid, vipt_load_fill_wait_r or vipt_load_slow_wait_r is set,
+//     seg_gp_fault is 0 and any_fault equals wb_fault (the invariant the change rests on), and
+//     wb_fault implies any_fault in every cycle;
+// (2) vipt_load_ex_hit equals the old expression (!seg_gp_fault, dcache_vipt_resolve_hit), and
+//     dcache_vipt_resolve_hit equals dcache_vipt_resolve_valid && dcache_vipt_hit_core;
+// (3) {vipt_load_wb_valid_r, vipt_load_wb_fwd_mask_r} equal reference registers driven by the
+//     old statements only (0 by default; set at the old EX hit with !any_fault, at the fill's
+//     dword and at the slow load's end; cleared by q_flush || any_fault || interrupt_entry);
+//     their next value does not depend on their own state;
+// (4) the WB payload equals the old next-state function evaluated on its real current value
+//     (hold, then the three old set sites): a one-step check.
+// The references are reset with the token, so writes made elsewhere by a testbench and values
+// before a register's first load do not matter.
+wire p2i_wbtok_hit_old = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
+                         vipt_load_ex_contained && vipt_translation_ok &&
+                         !vipt_tlb_is_vga_mem && !seg_gp_fault && dcache_vipt_resolve_hit;
+wire p2i_wbtok_ex_set_old = p2i_wbtok_hit_old && !any_fault;   // the old line 544
+wire p2i_wbtok_slow_set = vipt_load_slow_wait_r && !mem_servicing;
+logic        p2i_wbtok_on = 1'b0;
+logic        p2i_wbv_ref = 1'b0;
+logic  [7:0] p2i_wbm_ref = 8'd0;
+logic [31:0] p2i_wbd_ref = 32'd0;
+logic        p2i_wbr_ref = 1'b0;
+logic [31:0] p2i_wbt_ref = 32'd0;
+logic  [2:0] p2i_wbdst_ref = 3'd0;
+logic  [7:0] p2i_wbo_ref = 8'd0;
+logic  [1:0] p2i_wbs_ref = 2'd2;
+logic        p2i_wba_ref = 1'b0;
+logic  [4:0] p2i_wbop_ref = 5'd0;
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_wbtok_on <= 1'b1;
+        p2i_wbv_ref <= 1'b0;
+        p2i_wbm_ref <= 8'd0;
+        p2i_wbd_ref <= 32'd0;
+        p2i_wbr_ref <= 1'b0;
+        p2i_wbt_ref <= 32'd0;
+        p2i_wbdst_ref <= 3'd0;
+        p2i_wbo_ref <= 8'd0;
+        p2i_wbs_ref <= 2'd2;
+        p2i_wba_ref <= 1'b0;
+        p2i_wbop_ref <= 5'd0;
+    end else begin
+        p2i_wbv_ref <= 1'b0;
+        p2i_wbm_ref <= 8'd0;
+        p2i_wbd_ref <= vipt_load_wb_data_r;
+        p2i_wbr_ref <= vipt_load_wb_ret_r;
+        p2i_wbt_ref <= vipt_load_wb_target_r;
+        p2i_wbdst_ref <= vipt_load_wb_dst_r;
+        p2i_wbo_ref <= vipt_load_wb_dst_onehot_r;
+        p2i_wbs_ref <= vipt_load_wb_size_r;
+        p2i_wba_ref <= vipt_load_wb_is_alu_r;
+        p2i_wbop_ref <= vipt_load_wb_alu_op_r;
+        if (p2i_wbtok_ex_set_old) begin
+            p2i_wbv_ref <= 1'b1;
+            p2i_wbd_ref <= vipt_load_ex_r.is_ret ? vipt_load_ex_r.ret_esp
+                         : format_hardwired_load(
+                dcache_vipt_resolve_data, vipt_load_ex_r.lane,
+                vipt_load_ex_r.mem_size, vipt_load_ex_r.result_kind);
+            p2i_wbr_ref <= vipt_load_ex_r.is_ret;
+            p2i_wbt_ref <= format_hardwired_load(
+                dcache_vipt_resolve_data, vipt_load_ex_r.lane,
+                vipt_load_ex_r.mem_size, LOAD_RESULT_COPY);
+            p2i_wbdst_ref <= vipt_load_ex_r.dst;
+            p2i_wbo_ref <= vipt_load_ex_r.dst_onehot;
+            p2i_wbm_ref <= vipt_load_ex_r.is_alu ? 8'd0 : vipt_load_ex_r.dst_onehot;
+            p2i_wbs_ref <= vipt_load_ex_r.write_size;
+            p2i_wba_ref <= vipt_load_ex_r.is_alu;
+            p2i_wbop_ref <= vipt_load_ex_r.alu_op;
+        end
+        if (vipt_load_fill_done) begin
+            p2i_wbv_ref <= 1'b1;
+            p2i_wbd_ref <= format_hardwired_load(
+                dcache_vipt_fill_resp_data, vipt_load_slow_r.lane,
+                vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+            p2i_wbr_ref <= 1'b0;
+            p2i_wbt_ref <= dcache_vipt_fill_resp_data;
+            p2i_wbdst_ref <= vipt_load_slow_r.dst;
+            p2i_wbo_ref <= vipt_load_slow_r.dst_onehot;
+            p2i_wbm_ref <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            p2i_wbs_ref <= vipt_load_slow_r.write_size;
+            p2i_wba_ref <= vipt_load_slow_r.is_alu;
+            p2i_wbop_ref <= vipt_load_slow_r.alu_op;
+        end
+        if (p2i_wbtok_slow_set) begin
+            p2i_wbv_ref <= 1'b1;
+            p2i_wbd_ref <= vipt_load_slow_r.is_ret ? vipt_load_slow_r.ret_esp
+                         : format_hardwired_load(
+                OPR_R, 2'd0, vipt_load_slow_r.mem_size,
+                vipt_load_slow_r.result_kind);
+            p2i_wbr_ref <= vipt_load_slow_r.is_ret;
+            p2i_wbt_ref <= format_hardwired_load(
+                OPR_R, 2'd0, vipt_load_slow_r.mem_size, LOAD_RESULT_COPY);
+            p2i_wbdst_ref <= vipt_load_slow_r.dst;
+            p2i_wbo_ref <= vipt_load_slow_r.dst_onehot;
+            p2i_wbm_ref <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            p2i_wbs_ref <= vipt_load_slow_r.write_size;
+            p2i_wba_ref <= vipt_load_slow_r.is_alu;
+            p2i_wbop_ref <= vipt_load_slow_r.alu_op;
+        end
+        if (q_flush || any_fault || interrupt_entry) begin
+            p2i_wbv_ref <= 1'b0;
+            p2i_wbm_ref <= 8'd0;
+        end
+    end
+end
+always @(posedge clk) begin
+    if (reset_n && p2i_wbtok_on) begin
+        if ((vipt_load_ex_r.valid || vipt_load_fill_wait_r || vipt_load_slow_wait_r) &&
+            (seg_gp_fault || (any_fault !== wb_fault)))
+            $fatal(1, "P2I WBTOK MISMATCH: implication: ex %0d fill_wait %0d slow_wait %0d seg_gp_fault %0d any_fault %0d wb_fault %0d",
+                   vipt_load_ex_r.valid, vipt_load_fill_wait_r, vipt_load_slow_wait_r,
+                   seg_gp_fault, any_fault, wb_fault);
+        if (wb_fault && !any_fault)
+            $fatal(1, "P2I WBTOK MISMATCH: wb_fault without any_fault");
+        if (vipt_load_ex_hit !== p2i_wbtok_hit_old)
+            $fatal(1, "P2I WBTOK MISMATCH: EX hit %0d old %0d (probed %0d contained %0d translation %0d vga %0d seg_gp_fault %0d hit core %0d resolve hit %0d)",
+                   vipt_load_ex_hit, p2i_wbtok_hit_old, vipt_load_ex_probed_r,
+                   vipt_load_ex_contained, vipt_translation_ok, vipt_tlb_is_vga_mem,
+                   seg_gp_fault, dcache_vipt_hit_core, dcache_vipt_resolve_hit);
+        if (dcache_vipt_resolve_hit !== (dcache_vipt_resolve_valid && dcache_vipt_hit_core))
+            $fatal(1, "P2I WBTOK MISMATCH: resolve hit %0d, resolve_valid %0d hit core %0d",
+                   dcache_vipt_resolve_hit, dcache_vipt_resolve_valid, dcache_vipt_hit_core);
+        if ({vipt_load_wb_valid_r, vipt_load_wb_fwd_mask_r} !== {p2i_wbv_ref, p2i_wbm_ref})
+            $fatal(1, "P2I WBTOK MISMATCH: token valid %0d mask %02x, old %0d %02x",
+                   vipt_load_wb_valid_r, vipt_load_wb_fwd_mask_r, p2i_wbv_ref, p2i_wbm_ref);
+        if ({vipt_load_wb_data_r, vipt_load_wb_ret_r, vipt_load_wb_target_r, vipt_load_wb_dst_r,
+             vipt_load_wb_dst_onehot_r, vipt_load_wb_size_r, vipt_load_wb_is_alu_r,
+             vipt_load_wb_alu_op_r} !==
+            {p2i_wbd_ref, p2i_wbr_ref, p2i_wbt_ref, p2i_wbdst_ref, p2i_wbo_ref, p2i_wbs_ref,
+             p2i_wba_ref, p2i_wbop_ref})
+            $fatal(1, "P2I WBTOK MISMATCH: WB payload data %08x ret %0d target %08x dst %0d onehot %02x size %0d alu %0d op %0d, old %08x %0d %08x %0d %02x %0d %0d %0d",
+                   vipt_load_wb_data_r, vipt_load_wb_ret_r, vipt_load_wb_target_r,
+                   vipt_load_wb_dst_r, vipt_load_wb_dst_onehot_r, vipt_load_wb_size_r,
+                   vipt_load_wb_is_alu_r, vipt_load_wb_alu_op_r,
+                   p2i_wbd_ref, p2i_wbr_ref, p2i_wbt_ref, p2i_wbdst_ref, p2i_wbo_ref,
+                   p2i_wbs_ref, p2i_wba_ref, p2i_wbop_ref);
+    end
 end
 // synthesis translate_on
 

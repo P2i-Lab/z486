@@ -434,6 +434,7 @@ wire        dcache_vipt_probe_direct_accepted;
 wire        dcache_vipt_resolve_valid;
 wire [31:0] dcache_vipt_resolve_phys_addr;
 wire        dcache_vipt_resolve_hit;
+wire        dcache_vipt_hit_core;       // P2i Lab: the L1 hit without resolve_valid (data_access)
 wire [31:0] dcache_vipt_resolve_data;
 wire        dcache_vipt_resolve_fill;   // a direct-load miss may fill at once
 wire        dcache_vipt_fill_start;
@@ -942,6 +943,7 @@ memory #(
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_phys_addr_raw(dcache_vipt_resolve_phys_addr),
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
+    .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
@@ -2091,6 +2093,11 @@ always @(posedge clk)
 // div_overflow fires only at the first DIV7/PREDIV word
 assign any_fault_issue = gp_fault_trigger || page_fault;
 assign any_fault = any_fault_issue || div_overflow;
+// P2i Lab: any_fault without the segment #GP (seg_gp_fault && !rd_fast_valid_r), for the direct
+// load's write-back token in data_access: in every cycle in which that token can be set a load
+// token holds the segment check off (vipt_load_exec_block -> mem_op_eligible = check_en = 0),
+// so seg_gp_fault = 0 and any_fault = wb_fault there ("P2I WBTOK MISMATCH" in data_access).
+wire   wb_fault = page_fault || invlpg_priv_fault || code_limit_fault || div_overflow;
 // Registered any_fault is used for deferred SIGMA/TMPeSP writes.
 always_ff @(posedge clk) any_fault_r <= any_fault;
 wire [2:0]  data_fault_code;
@@ -2280,6 +2287,7 @@ data_access data_access_inst (
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
+    .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
@@ -2385,6 +2393,7 @@ data_access data_access_inst (
     .vipt_issue_load(vipt_issue_load),
     // Microsequencer and core control
     .any_fault(any_fault),
+    .wb_fault(wb_fault),
     .gp_fault_trigger(gp_fault_trigger),
     .i_ex(i),
     .i_first(i_first),

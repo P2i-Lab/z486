@@ -48,6 +48,7 @@ module cache_unit
     input  logic dcache_vipt_resolve_valid,
     input  logic [31:0] dcache_vipt_resolve_phys_addr_raw,
     output logic dcache_vipt_resolve_hit,
+    output logic dcache_vipt_hit_core,          // P2i Lab: the same hit without resolve_valid
     output logic [31:0] dcache_vipt_resolve_data,
     input  logic dcache_vipt_resolve_fill,      // a miss may fill at once
     output logic dcache_vipt_fill_start,        // the miss's fill started
@@ -126,6 +127,7 @@ wire dcache_vipt_is_device_mmio = ENABLE_DEVICE_MMIO &&
 
 // dcache_cpu_dout: port
 wire        dcache_vipt_resolve_hit_cache;
+wire        dcache_vipt_hit_core_cache;     // P2i Lab: the L1's hit without resolve_valid
 // dcache_cpu_ready: port
 // dcache_cpu_resp_valid: port
 // dcache_stores_drained: port
@@ -148,6 +150,10 @@ wire         icache_cpu_resp_valid;
 // icache_mem_burstcount: port
 // icache_mem_valid: port
 
+// P2i Lab: the hit without the L1's vipt_resolve_valid term, for data_access's direct-load EX
+// hit (dcache_vipt_resolve_hit = dcache_vipt_resolve_valid && dcache_vipt_hit_core).
+assign dcache_vipt_hit_core = dcache_vipt_hit_core_cache &&
+                              !dcache_vipt_is_device_mmio;
 assign dcache_vipt_resolve_hit = dcache_vipt_resolve_hit_cache &&
                                   !dcache_vipt_is_device_mmio;
 
@@ -283,6 +289,7 @@ l1_cache #(
     .vipt_resolve_valid(dcache_vipt_resolve_valid),
     .vipt_resolve_data(dcache_vipt_resolve_data),
     .vipt_resolve_hit(dcache_vipt_resolve_hit_cache),
+    .vipt_resolve_hit_core(dcache_vipt_hit_core_cache),
     // Device windows are not cacheable: their misses take the CPU port.
     .vipt_resolve_fill(dcache_vipt_resolve_fill && !dcache_vipt_is_device_mmio),
     .vipt_fill_start(dcache_vipt_fill_start),

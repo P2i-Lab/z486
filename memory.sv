@@ -58,6 +58,7 @@ module memory #(
     input              dcache_vipt_resolve_valid,
     input      [31:0]  dcache_vipt_resolve_phys_addr_raw,
     output             dcache_vipt_resolve_hit,
+    output             dcache_vipt_hit_core,  // P2i Lab: the same hit without resolve_valid
     output     [31:0]  dcache_vipt_resolve_data,
     input              dcache_vipt_resolve_fill,
     output             dcache_vipt_fill_start,
@@ -161,6 +162,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_phys_addr_raw(dcache_vipt_resolve_phys_addr_raw),
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
+    .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
