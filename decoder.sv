@@ -13,6 +13,8 @@ module decoder
     // Prefetch queue interface (two-cursor protocol)
     input        [63:0] k1q,            // registered raw window at the D1 cursor
     input        [63:0] k1q_early,      // speculative next window for entry-ROM preread
+    input        [15:0] k1q_early_nf,   // P2i Lab: its no-flush view (group ROM port A)
+    input        [15:0] k1q_early_fl,   // P2i Lab: its flush view (group ROM port B)
     input        [5:0]  k1q_avail,      // bytes fetched beyond the D1 cursor
     output       [3:0]  k1p_adv,        // D1 cursor advance (0-11 bytes: a prefix,
                                         //   or the whole rest of the instruction
@@ -185,15 +187,32 @@ always_ff @(posedge clk)
 // predicted opcode's group row (as in 16-bit protected mode, which keeps every
 // group distinct) and the predicted ModR/M.reg and memory bit. A held window
 // was predicted to hand off, so its ModR/M byte was already in view.
-wire [6:0] group_early = pla_group_lookup({1'b0, k1q_early[7:0], 1'b1,
-                                           prefix_0f_early});
-wire [9:0] group_rom_addr = {group_early[5:0], k1q_early[13:11],
-                             (k1q_early[15:14] != 2'b11)};
+// P2i Lab: q_flush no longer selects the address. Port A reads the no-flush view (the
+// preread window and the no-flush branch of prefix_0f_early above), port B the flush view
+// (the target window, 0F clear), and the registered q_flush picks the port's word next cycle:
+// the word the old single read latched at the q_flush-selected address, on the same cycle.
+wire prefix_0f_nf = !d1_preread_handoff && (consume_0f || prefix_0f);
+wire [6:0] group_early_a = pla_group_lookup({1'b0, k1q_early_nf[7:0], 1'b1,
+                                             prefix_0f_nf});
+wire [9:0] group_rom_addr_a = {group_early_a[5:0], k1q_early_nf[13:11],
+                               (k1q_early_nf[15:14] != 2'b11)};
+wire [6:0] group_early_b = pla_group_lookup({1'b0, k1q_early_fl[7:0], 1'b1,
+                                             1'b0});
+wire [9:0] group_rom_addr_b = {group_early_b[5:0], k1q_early_fl[13:11],
+                               (k1q_early_fl[15:14] != 2'b11)};
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] group_entry_rom [0:1023];
 initial $readmemh("pla_group_entry.hex", group_entry_rom);
-reg [4*ENTRY_SLOT_BITS-1:0] group_rom_q;
+reg [4*ENTRY_SLOT_BITS-1:0] group_rom_qa;
+reg [4*ENTRY_SLOT_BITS-1:0] group_rom_qb;
+always_ff @(posedge clk) begin
+    group_rom_qa <= group_entry_rom[group_rom_addr_a];
+    group_rom_qb <= group_entry_rom[group_rom_addr_b];
+end
+// P2i Lab: no reset and no enable, like the ROM reads: a copy of the last edge's q_flush.
+reg group_rom_flush_r;
 always_ff @(posedge clk)
-    group_rom_q <= group_entry_rom[group_rom_addr];
+    group_rom_flush_r <= q_flush;
+wire [4*ENTRY_SLOT_BITS-1:0] group_rom_q = group_rom_flush_r ? group_rom_qb : group_rom_qa;
 
 reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_hold_r;
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_hold_r;
@@ -1010,6 +1029,29 @@ always_ff @(posedge clk) begin
         $fatal(1, "group ROM preread mismatch: op=%02x modrm=%02x 0f=%b rom=%06x ref=%06x",
                opcode, modrm, prefix_0f, group_rom_sel,
                group_ref_word[{data32, pe_enable}*ENTRY_SLOT_BITS +: ENTRY_SLOT_BITS]);
+end
+
+// P2i Lab: the old single-port read (its address from k1q_early and prefix_0f_early, both
+// selected by q_flush), kept here only: every edge, the address the two ports select must be
+// the old address, and from the second edge on the selected word must be the old word.
+wire [6:0] p2i_group_early_old = pla_group_lookup({1'b0, k1q_early[7:0], 1'b1,
+                                                   prefix_0f_early});
+wire [9:0] p2i_group_rom_addr_old = {p2i_group_early_old[5:0], k1q_early[13:11],
+                                     (k1q_early[15:14] != 2'b11)};
+reg [4*ENTRY_SLOT_BITS-1:0] p2i_group_rom_q_old;
+reg [1:0] p2i_grp_edges = 2'd0;     // clock edges seen, saturating at 2
+always @(posedge clk) begin
+    p2i_group_rom_q_old <= group_entry_rom[p2i_group_rom_addr_old];
+    if (p2i_grp_edges != 2'd2)
+        p2i_grp_edges <= p2i_grp_edges + 2'd1;
+    if ((^{q_flush, p2i_group_rom_addr_old} !== 1'bx) &&
+        ((q_flush ? group_rom_addr_b : group_rom_addr_a) !== p2i_group_rom_addr_old))
+        $fatal(1, "P2I GROUP_ROM_DUAL MISMATCH: address flush=%b a=%03x b=%03x old=%03x",
+               q_flush, group_rom_addr_a, group_rom_addr_b, p2i_group_rom_addr_old);
+    if ((p2i_grp_edges != 2'd0) && (^p2i_group_rom_q_old !== 1'bx) &&
+        (group_rom_q !== p2i_group_rom_q_old))
+        $fatal(1, "P2I GROUP_ROM_DUAL MISMATCH: word flush_r=%b q=%h old=%h",
+               group_rom_flush_r, group_rom_q, p2i_group_rom_q_old);
 end
 
 // The ROM holds the PLA entry, or its opcode-qualified overlay entry.

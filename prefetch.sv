@@ -12,6 +12,8 @@ module prefetch
     // Queue read interface to the decoder (two cursors, one pop point)
     output     [63:0] k1q,        // registered raw window at the D1 cursor
     output     [63:0] k1q_early,  // speculative window for synchronous entry ROM
+    output     [15:0] k1q_early_nf,  // P2i Lab: its no-flush view (group ROM port A)
+    output     [15:0] k1q_early_fl,  // P2i Lab: its flush view (group ROM port B)
     output     [5:0]  k1q_avail,      // bytes fetched beyond the D1 cursor
     input      [3:0]  k1p_adv,        // D1 cursor advance this cycle (0-11: a
                                      //   prefix, or the instruction rest at handoff)
@@ -382,6 +384,10 @@ end
 wire [63:0] k1q_preread_nf = d1_window(queue_nf, k1p_preread_word, k1p_preread_boff);
 wire [63:0] k1q_preread_next = q_flush ? k1q_flush_next : k1q_preread_nf;
 assign k1q_early = k1q_preread_next;
+// P2i Lab: the two views before the q_flush select, for the decoder's two group ROM ports
+// (opcode and ModR/M bytes only).
+assign k1q_early_nf = k1q_preread_nf[15:0];
+assign k1q_early_fl = k1q_flush_next[15:0];
 
 // q_flush gives both cursor views the same redirected origin. Otherwise the
 // real cursor advances exactly when structural preread and committed advance
