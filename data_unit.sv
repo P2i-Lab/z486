@@ -1160,9 +1160,77 @@ wire flag2_sf = flag2_size_r == 2'd0 ? flag2_result_r[7] :
                                             flag2_result_r[31];
 wire flag2_pf = ~^flag2_result_r[7:0];
 
+// P2i Lab: SIGMA's next state as one final 4:1 select (timing study 5, fwd5-sigma, with its
+// review's fix). The old always_ff was a priority chain (stack issue > call gate > exec
+// {SHIFT1 setup | barrel | 17 ALU aluops | 8 mul/div aluops if muldiv_sigma_write}, then the
+// descriptor tail ldf_sigma, then any_fault, else hold) that Quartus built as up to four LUTs
+// after the late setup / barrel / ALU results. Now reset and any_fault stay on the synchronous
+// clear and the hold on a clock enable (sg_we: exactly the cycles in which the old chain
+// assigned SIGMA), and two kept select bits (11 ALU, 10 barrel, 01 SHIFT1 setup, 00 sg_other)
+// pick the value in one LUT per bit. The exec port and the mul/div guard act only through
+// sg_we: when sg_we is set and none of ldf_sigma / stack / gate is, exec is 1 and the word is
+// one of the exec classes, so they are not needed in the selects or in sg_other (uc_exec still
+// enters the selects and sg_other through ldf_sigma and gate_detect, which carry it).
+// Checked in simulation below ("P2I SIGMA5 MISMATCH").
+wire sg_alu17 = (aluop == ALUJMP_ALU)    || (aluop == ALUJMP_INCDEC) ||
+                (aluop == ALUJMP_IMCS)   || (aluop == ALUJMP_SZ_EXT) ||
+                (aluop == ALUJMP_AND)    || (aluop == ALUJMP_OR)     ||
+                (aluop == ALUJMP_XOR)    || (aluop == ALUJMP_SIGN)   ||
+                (aluop == ALUJMP_ADD)    || (aluop == ALUJMP_ADC)    ||
+                (aluop == ALUJMP_SUB)    || (aluop == ALUJMP_CMP)    ||
+                (aluop == ALUJMP_PASS)   || (aluop == ALUJMP_PASS2)  ||
+                (aluop == ALUJMP_AAAAAS) || (aluop == ALUJMP_DAADAS) ||
+                (aluop == ALUJMP_SERECO);
+wire sg_md8   = (aluop == ALUJMP_IMUL3)  || (aluop == ALUJMP_IMUL4)  ||
+                (aluop == ALUJMP_SZ_EX2) || (aluop == ALUJMP_DIV5)   ||
+                (aluop == ALUJMP_PREDIV) || (aluop == ALUJMP_IDIV1)  ||
+                (aluop == ALUJMP_IDIV2)  || (aluop == ALUJMP_DIV7);
+wire sg_sel_case = (shift_sigma_sel != 2'd1) && (shift_sigma_sel != 2'd2);
+wire sg_stack = instr_start && stack_op;
+wire sg_k1 = (shift_sigma_sel == 2'd2) || (sg_sel_case && sg_alu17);  // ALU or barrel
+wire sg_k0 = (shift_sigma_sel == 2'd1) || (sg_sel_case && sg_alu17);  // ALU or SHIFT1 setup
+`Z486_KEEP_NODE wire sg_s1 = !sg_stack && !gate_detect && !ldf_sigma && sg_k1;
+`Z486_KEEP_NODE wire sg_s0 = !sg_stack && !gate_detect && !ldf_sigma && sg_k0;
+wire [31:0] sg_stack_delta = stack_data32 ? 32'd4 : 32'd2;
+wire [15:0] sg_new_sp = stack_dir ? forwarded_esp[15:0] + sg_stack_delta[15:0]
+                                  : forwarded_esp[15:0] - sg_stack_delta[15:0];
+wire [31:0] sg_stack_value = stack32 ? (stack_dir ? forwarded_esp + sg_stack_delta
+                                                  : forwarded_esp - sg_stack_delta)
+                                     : {forwarded_esp[31:16], sg_new_sp};
+// P2i Lab: the other writers, in the old priority (ldf_sigma came after the chain). ldf_sigma
+// is the last word of a descriptor load's skipped tail (5D9: PASS2 of TMPD); LES and its kin
+// take their offset register from it. The mul/div value is used only when sg_we is set by
+// an executed mul/div word that writes SIGMA (no other case reaches it with both selects 0).
+`Z486_KEEP_NODE wire [31:0] sg_other = ldf_sigma   ? tmpd :
+                                       sg_stack    ? sg_stack_value :
+                                       gate_detect ? {16'd0, tmpc[31:16]} :
+                                                     muldiv_sigma_value;
+wire [31:0] sigma_d = sg_s1 ? (sg_s0 ? alu_result : shift_result)
+                            : (sg_s0 ? shift_setup_result : sg_other);
+wire sg_we = ldf_sigma || sg_stack || gate_detect ||
+             (exec && (sg_k1 || sg_k0 || (sg_sel_case && sg_md8 && muldiv_sigma_write)));
+
+// Fault handling has final priority over a current arithmetic result.
 always_ff @(posedge clk) begin
-    if (!reset_n) begin
+    if (!reset_n || any_fault)
         sigma <= 32'd0;
+    else if (sg_we)
+        sigma <= sigma_d;
+end
+
+// synthesis translate_off
+// P2i Lab: check of the SIGMA rewrite ("P2I SIGMA5 MISMATCH"). p2i_sigma5_old is the old
+// always_ff's statement list (its SIGMA writes made blocking assignments to r, r starting at
+// the hold value), kept here only. Every edge whose controls are known: the new next state
+// must equal the old function on the real current state (no history, so testbench writes
+// after reset and uninitialised registers do not matter). From the second edge after the
+// first edge with reset_n low: sigma must equal a shadow register run with the old function.
+// The two aluop lists must be disjoint (the proof uses it).
+function automatic logic [31:0] p2i_sigma5_old(input logic [31:0] hold);
+    logic [31:0] r;
+    r = hold;
+    if (!reset_n) begin
+        r = 32'd0;
     end else begin
         if (instr_start && stack_op) begin
             logic [31:0] stack_delta;
@@ -1170,20 +1238,20 @@ always_ff @(posedge clk) begin
 
             stack_delta = stack_data32 ? 32'd4 : 32'd2;
             if (stack32) begin
-                sigma <= stack_dir ? forwarded_esp + stack_delta
+                r = stack_dir ? forwarded_esp + stack_delta
                                    : forwarded_esp - stack_delta;
             end else begin
                 new_sp = stack_dir ? forwarded_esp[15:0] + stack_delta[15:0]
                                    : forwarded_esp[15:0] - stack_delta[15:0];
-                sigma <= {forwarded_esp[31:16], new_sp};
+                r = {forwarded_esp[31:16], new_sp};
             end
         end else if (gate_detect) begin
-            sigma <= {16'd0, tmpc[31:16]};
+            r = {16'd0, tmpc[31:16]};
         end else if (exec) begin
             if (shift_sigma_sel == 2'd1)
-                sigma <= shift_setup_result;
+                r = shift_setup_result;
             else if (shift_sigma_sel == 2'd2)
-                sigma <= shift_result;
+                r = shift_result;
             else case (aluop)
                 ALUJMP_ALU,
                 ALUJMP_INCDEC,
@@ -1201,7 +1269,7 @@ always_ff @(posedge clk) begin
                 ALUJMP_PASS2,
                 ALUJMP_AAAAAS,
                 ALUJMP_DAADAS,
-                ALUJMP_SERECO: sigma <= alu_result;
+                ALUJMP_SERECO: r = alu_result;
 
                 ALUJMP_IMUL3,
                 ALUJMP_IMUL4,
@@ -1212,7 +1280,7 @@ always_ff @(posedge clk) begin
                 ALUJMP_IDIV2,
                 ALUJMP_DIV7:
                     if (muldiv_sigma_write)
-                        sigma <= muldiv_sigma_value;
+                        r = muldiv_sigma_value;
                 default: ;
             endcase
         end
@@ -1220,13 +1288,34 @@ always_ff @(posedge clk) begin
         // P2i Lab: the last word of a descriptor load's skipped tail (5D9: PASS2 of TMPD);
         // LES and its kin take their offset register from it.
         if (ldf_sigma)
-            sigma <= tmpd;
+            r = tmpd;
 
         // Fault handling has final priority over a current arithmetic result.
         if (any_fault)
-            sigma <= 32'd0;
+            r = 32'd0;
     end
+    p2i_sigma5_old = r;
+endfunction
+wire [31:0] p2i_sigma5_new = (!reset_n || any_fault) ? 32'd0 : (sg_we ? sigma_d : sigma);
+logic [31:0] p2i_sigma5_shadow;
+logic        p2i_sigma5_on = 1'b0;
+always @(posedge clk) begin
+    p2i_sigma5_shadow <= p2i_sigma5_old(p2i_sigma5_shadow);
+    if (!reset_n)
+        p2i_sigma5_on <= 1'b1;
+    if ((^{reset_n, any_fault, ldf_sigma, instr_start, stack_op, gate_detect, exec,
+           shift_sigma_sel, aluop, muldiv_sigma_write} !== 1'bx) &&
+        (p2i_sigma5_new !== p2i_sigma5_old(sigma)))
+        $fatal(1, "P2I SIGMA5 MISMATCH: next new=%08x old=%08x (we=%0d s1=%0d s0=%0d sel=%0d aluop=%02x exec=%0d stack=%0d gate=%0d ldf=%0d fault=%0d mdw=%0d)",
+               p2i_sigma5_new, p2i_sigma5_old(sigma), sg_we, sg_s1, sg_s0, shift_sigma_sel,
+               aluop, exec, sg_stack, gate_detect, ldf_sigma, any_fault, muldiv_sigma_write);
+    if (sg_alu17 && sg_md8)
+        $fatal(1, "P2I SIGMA5 MISMATCH: aluop %02x in both the ALU and the mul/div lists", aluop);
+    if (p2i_sigma5_on && (^p2i_sigma5_shadow !== 1'bx) && (sigma !== p2i_sigma5_shadow))
+        $fatal(1, "P2I SIGMA5 MISMATCH: register sigma=%08x shadow of the old one=%08x",
+               sigma, p2i_sigma5_shadow);
 end
+// synthesis translate_on
 
 // Branch control consumes only the selected condition, not the full forwarded
 // flags bus. Evaluate it beside the forwarding mux so a just-retired shift or
