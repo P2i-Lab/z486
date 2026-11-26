@@ -75,6 +75,8 @@ module microsequencer
     // port B's at issue) and its predecoded fields
     output logic [50:0] uc,
     output logic [50:0] uc_next,              // the word that becomes uc next cycle
+    output logic [50:0] uc_next_a,            // P2i Lab: port A's word (uc_next when !pb_slot)
+    output logic [50:0] uc_next_b,            // P2i Lab: port B's word (uc_next when pb_slot)
     output logic [5:0]  uc_source_shift,
     output logic [3:0]  uc_shift_source_class,
     output logic [1:0]  uc_shift2_source,
@@ -266,6 +268,8 @@ ucode_rom microcode_rom_inst (
     .q_ce(rom_q_ce),
     .q_sel_b(pb_slot),
     .q_early(rom_q_early),
+    .q_early_a(uc_next_a),
+    .q_early_b(uc_next_b),
     .q(rom_q),
     .q_shift_source(uc_source_shift),
     .q_shift_source_class(uc_shift_source_class),

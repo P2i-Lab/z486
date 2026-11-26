@@ -25,6 +25,8 @@ module ucode_rom
     input              q_ce,            // load the output register
     input              q_sel_b,         // it loads port B's word (registered terms only)
     output      [50:0] q_early,         // the selected word, predecoded, before the register
+    output      [50:0] q_early_a,       // P2i Lab: port A's word, predecoded the same way
+    output      [50:0] q_early_b,       // P2i Lab: port B's word (q_early = q_sel_b ? q_early_b : q_early_a)
     output      [50:0] q,               // the executing microword
     output      [5:0]  q_shift_source,
     output      [3:0]  q_shift_source_class,
@@ -414,6 +416,10 @@ end
 
 assign q = q_r;
 assign q_early = {ucode_predecode(q_mem[36:0]), q_mem[36:0]};
+// P2i Lab: each port's word with the same predecode, so that a consumer of q_early can decode
+// both ports and select with q_sel_b after the decode: q_early == (q_sel_b ? q_early_b : q_early_a).
+assign q_early_a = {ucode_predecode(q_mem_a[36:0]), q_mem_a[36:0]};
+assign q_early_b = {ucode_predecode(q_mem_b[36:0]), q_mem_b[36:0]};
 assign q_kind_early = q_mem_a[39:37];
 assign q_kind_b = q_mem_b[39:37];
 

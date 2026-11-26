@@ -33,7 +33,9 @@ module data_unit
     input  logic        shift_captured,          // P2i Lab: registered captured-source decode
     input  logic        shift2_capture_ce,       // Advance q_mem -> q operand capture
     input  logic        shift2_next_valid,       // q_mem word is SHIFT2
-    input  logic [1:0]  shift2_next_source,      // q_mem SHIFT2 source class
+    input  logic [1:0]  shift2_next_source_a,    // P2i Lab: port A's next word: SHIFT2 source class
+    input  logic [1:0]  shift2_next_source_b,    // P2i Lab: port B's next word: SHIFT2 source class
+    input  logic        shift2_next_sel_b,       // P2i Lab: port B's word is next (pb_slot)
     input  logic        shift_uc_carry,          // BSR loop needs carry immediately
 
     // Event control: instruction lifecycle, faults and interrupt delivery
@@ -1609,6 +1611,12 @@ assign load_wb_commit_data = load_wb_is_alu ? load_wb_alu_result
 // A predecessor may update the selected temporary or SIGMA on this same edge,
 // so forward that exact value. SRCREG uses the existing load-WB bypass and the
 // architectural operand width; its preceding LDBSRU records that width.
+// P2i Lab: the source class is decoded from each ROM port's word in z486.sv and pb_slot
+// (shift2_next_sel_b) selects it here (timing study esp-seg-3): the old class of the selected
+// word on every cycle, so the case below is unchanged and each data candidate keeps its single
+// case level; pb_slot no longer goes through the ROM output mux and the decode.
+wire [1:0] shift2_next_source = shift2_next_sel_b ? shift2_next_source_b
+                                                  : shift2_next_source_a;
 always_comb begin
     case (shift2_next_source)
         2'd0: shift2_capture_value = (exec && dest == DEST_TMPC)

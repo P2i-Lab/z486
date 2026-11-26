@@ -471,6 +471,8 @@ wire [11:0] uaddr;                  // Address being fetched in the current ucod
 wire [11:0] uc_addr_mem_r;          // Address aligned with the ROM q_mem stage
 wire [50:0] uc;                     // Current microcode word + pre-computed bits (50:37)
 wire [50:0] uc_next;
+wire [50:0] uc_next_a;              // P2i Lab: port A's word (uc_next = pb_slot ? uc_next_b : uc_next_a)
+wire [50:0] uc_next_b;              // P2i Lab: port B's word
 wire [5:0]  uc_buscode;             // Bus operation code from microcode
 wire [5:0]  uc_alu_src;             // ALU source / micro-jump offset field
 wire [6:0]  uc_aluop;               // ALU operation / microcode jump condition
@@ -834,13 +836,44 @@ function automatic [1:0] shift2_source_next_decode(input [5:0] source);
         default:    shift2_source_next_decode = 2'd0;
     endcase
 endfunction
+// P2i Lab: the same decodes of each ROM port's word, pb_slot selecting after them (timing study
+// esp-seg-3). uc_next = pb_slot ? uc_next_b : uc_next_a, and a decode of a 2:1 mux is the 2:1 mux
+// of the decodes: the old values on every cycle, but pb_slot no longer goes through the ROM
+// output mux and the decodes. The data unit selects the 2-bit source class with pb_slot, in
+// front of its unchanged capture case.
+wire       uc_next_a_captures = (uc_next_a[17:11] == ALUJMP_SHIFT2) ||
+                                ((uc_next_a[17:11] == ALUJMP_SHIFT) &&
+                                 (uc_next_a[23:18] == SRC_SRCREG));
+wire       uc_next_b_captures = (uc_next_b[17:11] == ALUJMP_SHIFT2) ||
+                                ((uc_next_b[17:11] == ALUJMP_SHIFT) &&
+                                 (uc_next_b[23:18] == SRC_SRCREG));
+wire       uc_next_captures_shift_source = pb_slot ? uc_next_b_captures : uc_next_a_captures;
+wire [1:0] uc_next_a_shift2_source = shift2_source_next_decode(uc_next_a[23:18]);
+wire [1:0] uc_next_b_shift2_source = shift2_source_next_decode(uc_next_b[23:18]);
+// synthesis translate_off
+// P2i Lab: the old decodes of the selected word (uc_next), compared every cycle with what the
+// data unit uses: the capture enable at its port and the source class its capture case selects
+// on, read inside it (so a crossed connection or a wrong select there is caught too). That case
+// is unchanged, so the same class gives the same capture value.
 wire       uc_next_is_shift2 = uc_next[17:11] == ALUJMP_SHIFT2;
 wire       uc_next_is_src_shift =
     (uc_next[17:11] == ALUJMP_SHIFT) &&
     (uc_next[23:18] == SRC_SRCREG);
-wire       uc_next_captures_shift_source = uc_next_is_shift2 ||
-                                           uc_next_is_src_shift;
+wire       p2i_old_next_captures = uc_next_is_shift2 ||
+                                   uc_next_is_src_shift;
 wire [1:0] uc_next_shift2_source = shift2_source_next_decode(uc_next[23:18]);
+always @(posedge clk)
+    if (reset_n) begin
+        if (data_unit_inst.shift2_next_valid !== p2i_old_next_captures)
+            $fatal(1, "P2I PBSLOT MISMATCH: capture enable %0d old %0d (pb_slot %0d uc_addr %03x)",
+                   data_unit_inst.shift2_next_valid, p2i_old_next_captures, pb_slot, uc_addr);
+        if (data_unit_inst.shift2_next_source !== uc_next_shift2_source)
+            $fatal(1, "P2I PBSLOT MISMATCH: capture source %0d old %0d (a %0d b %0d sel_b %0d uc_addr %03x)",
+                   data_unit_inst.shift2_next_source, uc_next_shift2_source,
+                   data_unit_inst.shift2_next_source_a, data_unit_inst.shift2_next_source_b,
+                   data_unit_inst.shift2_next_sel_b, uc_addr);
+    end
+// synthesis translate_on
 
 // synthesis translate_off
 // The immutable Intel ROM has only two plain SHIFT words whose source is
@@ -1427,7 +1460,16 @@ endfunction
 
 // Predecode from uc_next (the microword that becomes uc next cycle); register on
 // the same enable as uc so dly_gpr_*_pre_r tracks decode_dly_gpr(uc_dest).
-wire [5:0] dly_gpr_pre   = decode_dly_gpr(uc_next[30:24]);
+// P2i Lab: decoded from each ROM port's word, pb_slot selecting last (exact: both calls read the
+// same current-cycle state, and uc_next = pb_slot ? uc_next_b : uc_next_a).
+wire [5:0] dly_gpr_pre   = pb_slot ? decode_dly_gpr(uc_next_b[30:24])
+                                   : decode_dly_gpr(uc_next_a[30:24]);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (dly_gpr_pre !== decode_dly_gpr(uc_next[30:24])))
+        $fatal(1, "P2I PBSLOT MISMATCH: dly_gpr_pre %02x old %02x (pb_slot %0d uc_addr %03x)",
+               dly_gpr_pre, decode_dly_gpr(uc_next[30:24]), pb_slot, uc_addr);
+// synthesis translate_on
 reg        dly_gpr_we_pre_r;
 reg [2:0]  dly_gpr_sel_pre_r;
 reg [1:0]  dly_gpr_mode_pre_r;
@@ -1986,7 +2028,16 @@ wire uc_data_busreq = !prot_redirect_prev && !ldf_wslot_r &&
 assign uc_busreq = uc_data_busreq || iack_busop;
 assign mem_req_current = mem_op_eligible && uc_busreq;  // drives paging unit
 // Delay prefetch on upcoming demand memory
-wire mem_req_upcoming = uc_next[39] && !halted && (uc_active || d2_resident);
+// P2i Lab: each ROM port's memory-op predecode, pb_slot selecting last
+// (uc_next[39] = pb_slot ? uc_next_b[39] : uc_next_a[39]).
+wire mem_req_upcoming = (pb_slot ? uc_next_b[39] : uc_next_a[39]) &&
+                        !halted && (uc_active || d2_resident);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (mem_req_upcoming !== (uc_next[39] && !halted && (uc_active || d2_resident))))
+        $fatal(1, "P2I PBSLOT MISMATCH: mem_req_upcoming %0d (pb_slot %0d uc_addr %03x)",
+               mem_req_upcoming, pb_slot, uc_addr);
+// synthesis translate_on
 
 // VM as the current instruction issued. An IRET to V86 sets VM before it
 // reads the rest of its frame from the ring-0 stack; those reads stay
@@ -2826,6 +2877,8 @@ microsequencer microsequencer_inst (
     // Microinstruction to the units (port A's ROM output, predecoded)
     .uc(uc),
     .uc_next(uc_next),
+    .uc_next_a(uc_next_a),
+    .uc_next_b(uc_next_b),
     .uc_source_shift(uc_source_shift),
     .uc_shift_source_class(uc_shift_source_class),
     .uc_shift2_source(uc_shift2_source),
@@ -3240,7 +3293,9 @@ data_unit data_unit_inst (
     .shift_captured(uc_shift_captured),
     .shift2_capture_ce(microcode_rom_ce),
     .shift2_next_valid(uc_next_captures_shift_source),
-    .shift2_next_source(uc_next_shift2_source),
+    .shift2_next_source_a(uc_next_a_shift2_source),
+    .shift2_next_source_b(uc_next_b_shift2_source),
+    .shift2_next_sel_b(pb_slot),
     .shift_uc_carry(uc_shift_uc_carry),
     // Event control: instruction lifecycle, faults and interrupt delivery
     .instr_start(i_issue),
