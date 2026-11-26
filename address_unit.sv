@@ -129,10 +129,61 @@ wire [31:0] ea_add_b = split_ea_use ? displacement : ea_simple_b;
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
 wire [31:0] effective_addr = ea_is_16bit_r
                            ? {16'd0, ea_offset_full[15:0]} : ea_offset_full;
-wire [31:0] linear32 = ea_offset_full + issue_seg_base;
-wire [31:0] linear16 = {16'd0, ea_offset_full[15:0]} + issue_seg_base;
+// P2i Lab (lin-fuse, timing study 5 lt5-1): base + a + b in one carry chain, written base first
+// so that synthesis does not build it on ea_offset_full (kept for effective_addr):
+// (s + a + b) mod 2^32 is the old ea_offset_full + issue_seg_base. Both address sizes have the
+// same low 16 bits, so the 16-bit form takes its low half from the same chain; its high half is
+// base[31:16] + cy16, cy16 = the carry of ((a16 + b16) mod 2^16) + base16 = floor(T / 2^16) - c16
+// with T = base16 + a16 + b16 (lin_lo3, exact in 18 bits) and c16 = the carry of a16 + b16
+// (lin_lo2[16]): lin_lo3[17:16] = 0 -> 0 (c16 = 0), 1 -> !c16, 2 -> 1 (c16 = 1), 3 impossible.
+// base[31:16] + 1 comes from registers only.
+wire [31:0] linear32 = issue_seg_base + ea_add_a + ea_add_b;
+wire [17:0] lin_lo3  = {2'b00, issue_seg_base[15:0]} + {2'b00, ea_add_a[15:0]} + {2'b00, ea_add_b[15:0]};
+wire [16:0] lin_lo2  = {1'b0, ea_add_a[15:0]} + {1'b0, ea_add_b[15:0]};
+wire        lin_cy16 = lin_lo3[17] | (lin_lo3[16] & !lin_lo2[16]);
+wire [15:0] lin_hi1  = issue_seg_base[31:16] + 16'd1;
+wire [31:0] linear16 = {lin_cy16 ? lin_hi1 : issue_seg_base[31:16], linear32[15:0]};
 wire [31:0] effective_linear = (ea_is_16bit_r || !issue_eff_mask)
                              ? linear16 : linear32;
+// synthesis translate_off
+// P2i Lab (lin-fuse): simulation reference: the old two-adder expressions on ea_offset_full
+// (base5 address_unit.sv:132-135), kept here only. Both sides are combinational functions of
+// the same current inputs (no state): compared on every cycle with reset_n high, without a
+// start-up phase; the X guard matters only in a 4-state simulator (ea_base / ea_index /
+// ea_is_16bit_r are not reset and stay X until the first d2_start). The two arithmetic facts
+// the carry formula rests on are asserted too. Coverage, printed at the end: ModR/M issues in
+// the 16-bit form, with a carry into bits 16-31 (lin_cy16; of them with a16 + b16 >= 10000h),
+// and with a16 + b16 >= 10000h but no carry (lin_lo2[16] && !lin_cy16: [bp-2] on a base whose
+// low half is small).
+wire [31:0] p2i_lin32_ref  = ea_offset_full + issue_seg_base;
+wire [31:0] p2i_lin16_ref  = {16'd0, ea_offset_full[15:0]} + issue_seg_base;
+wire [31:0] p2i_lineff_ref = (ea_is_16bit_r || !issue_eff_mask) ? p2i_lin16_ref : p2i_lin32_ref;
+always @(posedge clk)
+    if (reset_n && !$isunknown({ea_add_a, ea_add_b, issue_seg_base, ea_is_16bit_r, issue_eff_mask})) begin
+        if ((linear32 !== p2i_lin32_ref) || (linear16 !== p2i_lin16_ref) ||
+            (effective_linear !== p2i_lineff_ref))
+            $fatal(1, "P2I LINFUSE MISMATCH: a=%08x b=%08x s=%08x l32=%08x ref=%08x l16=%08x ref=%08x eff=%08x ref=%08x form16=%0d",
+                   ea_add_a, ea_add_b, issue_seg_base, linear32, p2i_lin32_ref,
+                   linear16, p2i_lin16_ref, effective_linear, p2i_lineff_ref,
+                   (ea_is_16bit_r || !issue_eff_mask));
+        if ((lin_lo3[17] && !lin_lo2[16]) || (lin_lo3[17:16] == 2'b11))
+            $fatal(1, "P2I LINFUSE MISMATCH: carry premise lo3=%05x lo2=%05x (a=%08x b=%08x s=%08x)",
+                   lin_lo3, lin_lo2, ea_add_a, ea_add_b, issue_seg_base);
+    end
+longint p2i_linfuse_n16 = 0, p2i_linfuse_cy_n = 0, p2i_linfuse_cyw_n = 0, p2i_linfuse_wrap_n = 0;
+always @(posedge clk)
+    if (reset_n && instr_issue && instr.has_modrm && (ea_is_16bit_r || !issue_eff_mask)) begin
+        p2i_linfuse_n16 <= p2i_linfuse_n16 + 1;
+        if (lin_cy16)
+            p2i_linfuse_cy_n <= p2i_linfuse_cy_n + 1;
+        if (lin_cy16 && lin_lo2[16])
+            p2i_linfuse_cyw_n <= p2i_linfuse_cyw_n + 1;
+        if (lin_lo2[16] && !lin_cy16)
+            p2i_linfuse_wrap_n <= p2i_linfuse_wrap_n + 1;
+    end
+final $display("[address_unit] linfuse coverage: 16-bit-form ModR/M issues %0d, carry into bits 16-31 (lin_cy16) %0d (%0d with a16+b16 >= 10000h), a16+b16 >= 10000h without carry (lin_lo2[16] && !lin_cy16) %0d",
+               p2i_linfuse_n16, p2i_linfuse_cy_n, p2i_linfuse_cyw_n, p2i_linfuse_wrap_n);
+// synthesis translate_on
 // Alignment participates in same-cycle VIPT admission. It depends only on the
 // low address bits, so keep both full-width EA and relocation adders out of it.
 wire [3:0] issue_linear_low_sum = {2'b0, ea_add_a[1:0]} +
