@@ -1205,6 +1205,14 @@ address_unit address_unit_inst (
     .seg_sel(seg_sel),
     .seg_base_pending(seg_base_exec),
     .eff_mask_pending(eff_mask_exec),
+    // P2i Lab: both readbacks of each kind, selected by au_instr_issue at exec_ind_r's last
+    // level (lt5-4); the issue-selected results go along for the simulation check only.
+    .lar_issue({16'h0, lar_ar_issue, 8'h0}),
+    .lar_exec({16'h0, lar_ar_exec, 8'h0}),
+    .llim_issue(llim_issue),
+    .llim_exec(llim_exec),
+    .lbas_issue(lbas_issue),
+    .lbas_exec(lbas_exec),
     .lar_result(lar_result),
     .llim_result(llim_result),
     .lbas_result(lbas_result),
