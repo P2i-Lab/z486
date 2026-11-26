@@ -445,7 +445,14 @@ assign vipt_fill_start = vipt_fill_start_now;
 assign vipt_fill_resp_valid = fill_resp_valid_r;
 assign vipt_fill_resp_data = dout_r;
 wire [BRAM_ADDR_BITS-1:0] req_bram_addr = {req_set_r, req_word_r};
-wire can_accept_cpu = (state == S_IDLE) && !reset && (!cpu_write || cpu_protect_write || storeq_can_accept);
+// P2i Lab: no store-queue factor. ready_r is only set together with S_IDLE and a store queue
+// that is not full (ready_when_idle in a cycle with no enqueue, or the S_LOOKUP store's
+// storeq_count_wr_next != STOREQ_DEPTH_VALUE, the count it leaves), so in arm 1 of accept_cpu
+// the old factor (!cpu_write || cpu_protect_write || storeq_can_accept) was always 1. It put the
+// request's address compare (cpu_protect_write) and mem_ready (storeq_can_accept) on arm 1,
+// hence on state / ready_r / req_valid_r (cpu_write still reaches accept_cpu through
+// lookup_wr_accept). Checked in simulation after the FSM ("P2I DC_ACCEPT MISMATCH").
+wire can_accept_cpu = (state == S_IDLE) && !reset;
 wire ready_when_idle = !reset && storeq_can_accept;
 // Store pipelining, like the i486 write buffer taking one store per clock:
 // while a store enqueues in S_LOOKUP, accept the next store and preread its
@@ -853,10 +860,16 @@ always_ff @(posedge clk) begin
                     req_set_r <= cpu_set;
                     req_word_r <= cpu_word;
                 end
-                if (accept_cpu) begin
-                    ready_r <= 1'b0;
-                    req_valid_r <= 1'b1;
-                    state <= S_LOOKUP;
+                // P2i Lab: accept_cpu needs cpu_valid (both of its arms) and vipt_fill_start_now
+                // needs !cpu_valid, so testing cpu_valid first takes the same branch as the old
+                // "if (accept_cpu) ... else if (vipt_fill_start_now)": the S_FILL entry and the
+                // fill_* / req_addr_r captures below no longer wait for accept_cpu.
+                if (cpu_valid) begin
+                    if (accept_cpu) begin
+                        ready_r <= 1'b0;
+                        req_valid_r <= 1'b1;
+                        state <= S_LOOKUP;
+                    end
                 end else if (vipt_fill_start_now) begin
                     ready_r <= 1'b0;
                     req_addr_r <= vipt_resolve_phys_addr;
@@ -1025,6 +1038,47 @@ always_ff @(posedge clk) begin
         endcase
     end
 end
+
+// synthesis translate_off
+// P2i Lab: check of can_accept_cpu without the store-queue factor and of the S_IDLE branch
+// tested on cpu_valid first ("P2I DC_ACCEPT MISMATCH"), every cycle with reset low from the
+// first clock edge with reset high on (nothing is checked before the first reset):
+// - ready_r in S_IDLE never sees a full store queue (the invariant that makes the factor
+//   redundant; stronger than storeq_can_accept, which also passes a full queue whose drain
+//   completes this cycle);
+// - the old accept expression, evaluated on the current state and inputs, equals accept_cpu;
+// - accept_cpu and vipt_fill_start_now are never both true;
+// - after an S_IDLE cycle the state is S_LOOKUP exactly when the old accept was true, and
+//   S_FILL exactly when the old priority (!old accept && vipt_fill_start_now) started the fill.
+wire p2i_acc_old_can = (state == S_IDLE) && !reset &&
+                       (!cpu_write || cpu_protect_write || storeq_can_accept);
+wire p2i_acc_old = (cpu_valid && ready_r && p2i_acc_old_can) || lookup_wr_accept;
+logic p2i_acc_on = 1'b0;
+logic p2i_acc_idle_r = 1'b0;
+logic p2i_acc_lookup_r = 1'b0;
+logic p2i_acc_fill_r = 1'b0;
+always @(posedge clk) begin
+    if (reset)
+        p2i_acc_on <= 1'b1;
+    p2i_acc_idle_r <= !reset && (state == S_IDLE);
+    p2i_acc_lookup_r <= p2i_acc_old;
+    p2i_acc_fill_r <= !p2i_acc_old && vipt_fill_start_now;
+    if (p2i_acc_on && !reset) begin
+        if (ready_r && (state == S_IDLE) && (storeq_count >= STOREQ_DEPTH_VALUE))
+            $fatal(1, "P2I DC_ACCEPT MISMATCH: ready_r in S_IDLE with the store queue full (count %0d draining %0d mem_ready %0d)",
+                   storeq_count, storeq_draining, mem_ready);
+        if (accept_cpu !== p2i_acc_old)
+            $fatal(1, "P2I DC_ACCEPT MISMATCH: accept_cpu %0d old %0d (state %0d ready_r %0d write %0d protect %0d count %0d)",
+                   accept_cpu, p2i_acc_old, state, ready_r, cpu_write, cpu_protect_write, storeq_count);
+        if (accept_cpu && vipt_fill_start_now)
+            $fatal(1, "P2I DC_ACCEPT MISMATCH: accept_cpu and vipt_fill_start_now both set");
+        if (p2i_acc_idle_r && (((state == S_LOOKUP) !== p2i_acc_lookup_r) ||
+                               ((state == S_FILL) !== p2i_acc_fill_r)))
+            $fatal(1, "P2I DC_ACCEPT MISMATCH: state %0d after S_IDLE, old accept %0d, old fill start %0d",
+                   state, p2i_acc_lookup_r, p2i_acc_fill_r);
+    end
+end
+// synthesis translate_on
 
 // synthesis translate_off
 always_ff @(posedge clk) begin
