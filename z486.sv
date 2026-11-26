@@ -3561,6 +3561,8 @@ pace486 pace (
     // REP string instructions decrement COUNTR once per element.
     .ev_decntr(uc_exec && (uc_aluop == ALUJMP_DECNTR)),
     .ev_misalign(mem_cross_event),
+    // P2i Lab: the outer-level path of RETF / IRET (686) and the IRET to V86 (AC0, 63F)
+    .ev_outer(uc_exec && ((uc_addr == 12'h686) || (uc_addr == 12'hAC0) || (uc_addr == 12'h63F))),
     .ev_boundary(pace_boundary),
     .ev_boundary_ext(pace_boundary_ext),
     .ev_fault(any_fault && !pace_fault_d),

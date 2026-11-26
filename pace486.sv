@@ -77,6 +77,7 @@ module pace486 #(
     input  logic [4:0]  ev_shift_cnt,
     input  logic        ev_decntr,       // the count register is decremented (REP iteration)
     input  logic        ev_misalign,     // a memory operand that crosses a dword boundary: one pulse
+    input  logic        ev_outer,        // a RETF / IRET returns to an outer level or to V86: one pulse
 
     // interrupts and exceptions
     input  logic        ev_boundary,     // an event is taken at an instruction boundary
@@ -518,6 +519,19 @@ initial if ($test$plusargs("p2i_mis_off")) mis_off_sim = 1'b1;
 // synthesis translate_on
 wire        t_mis    = ev_misalign && !mis_off_sim && rule != R_ESC;
 logic        b_mis;
+// Returns to an outer privilege level (table 10.1): RET far 35 (17 at the same level), RET far
+// imm 36 (18), IRET 36 (20), V86 included (a return from ring 0 to the ring-3 V86 program).
+// The static count is the same-level one; the microcode's outer-level path adds the rest, once.
+logic        outer_off_sim = 1'b0;       // +p2i_outer_off (simulation): the rule left out
+// synthesis translate_off
+initial if ($test$plusargs("p2i_outer_off")) outer_off_sim = 1'b1;
+// synthesis translate_on
+logic        outer_seen;
+wire        is_far_ret = !x_0f && (x_opcode == 8'hCF || x_opcode == 8'hCA || x_opcode == 8'hCB);
+wire        t_outer  = ev_outer && !outer_off_sim && is_far_ret && !outer_seen;
+wire signed [10:0] d_outer = (x_opcode == 8'hCF) ? 11'sd16 : 11'sd18;
+logic        b_outer;
+logic signed [10:0] b_douter;
 logic        b_mul, b_bs, b_shift, b_condx, b_int_start, b_int_late, b_int_ext, b_int_pf;
 logic [31:0] b_val;
 logic [1:0]  b_msize;
@@ -565,6 +579,9 @@ always_ff @(posedge clk) begin
         b_int_start <= 1'b0;
         b_int_late  <= 1'b0;
         b_mis       <= 1'b0;
+        b_outer     <= 1'b0;
+        b_douter    <= 11'sd0;
+        outer_seen  <= 1'b0;
         rep_first   <= 1'b1;
         mul_seen    <= 1'b0;
         src_seen    <= 1'b0;
@@ -572,7 +589,8 @@ always_ff @(posedge clk) begin
         shift_seen  <= 1'b0;
     end else begin
         chg_r       <= sel_ev ? sum_a1 : sum_a0;
-        chgb_r      <= chg_b_rule + chg_b_int + (b_mis ? 11'sd3 : 11'sd0);
+        chgb_r      <= chg_b_rule + chg_b_int + (b_mis ? 11'sd3 : 11'sd0) +
+                       (b_outer ? b_douter : 11'sd0);
         b_mul       <= t_mul;
         b_bs        <= t_src;
         b_shift     <= t_shift;
@@ -580,7 +598,11 @@ always_ff @(posedge clk) begin
         b_int_start <= t_int_start;
         b_int_late  <= t_int_late;
         b_mis       <= t_mis;
+        b_outer     <= t_outer;
+        b_douter    <= d_outer;
+        if (t_outer) outer_seen <= 1'b1;
         if (issue) begin
+            outer_seen <= 1'b0;
             rep_first  <= 1'b1;
             mul_seen   <= 1'b0;
             src_seen   <= 1'b0;
@@ -678,6 +700,7 @@ wire signed [10:0] ref_dyn =
     (t_shift ? f_drcx(ev_shift_cnt, is8, x_data32) : 11'sd0) +
     (t_rep   ? d_rep : 11'sd0) +
     (t_mis   ? 11'sd3 : 11'sd0) +
+    (t_outer ? d_outer : 11'sd0) +
     (t_int_start ? $signed({3'b000, c_int_mode + ((ev_boundary && ev_boundary_ext) ? 8'd11 :
                                                   (ev_fault && ev_pf) ? 8'd24 : 8'd0)}) :
      t_int_late  ? $signed({3'b000, c_int_late}) : 11'sd0);
