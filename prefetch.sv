@@ -18,6 +18,9 @@ module prefetch
     input      [3:0]  k1p_adv,        // D1 cursor advance this cycle (0-11: a
                                      //   prefix, or the instruction rest at handoff)
     input      [3:0]  k1p_preread_adv,// structural advance independent of D2 availability
+    input             k1p_hold_req,   // P2i Lab: D1 hands off structurally into an occupied D2
+                                     //   (decoder, no i_issue in it)
+    input             i_issue,        // P2i Lab: D2 issues: the last select of the D1 window
     output     [31:0] k2q,       // 4 bytes at pop_cursor + k2p_off
     output     [5:0]  k2q_avail,     // bytes fetched beyond that point
     input      [4:0]  k2p_off,       // literal offset from the pop cursor
@@ -392,9 +395,26 @@ assign k1q_early_fl = k1q_flush_next[15:0];
 // q_flush gives both cursor views the same redirected origin. Otherwise the
 // real cursor advances exactly when structural preread and committed advance
 // agree; disagreement means D2 held the handoff.
-wire k1p_commit_preread = q_flush || (k1p_adv == k1p_preread_adv);
-wire [63:0] k1q_next = q_flush ? k1q_flush_next :
-                       (k1p_adv == k1p_preread_adv) ? k1q_preread_nf : k1q_hold_next;
+// P2i Lab: they agree exactly when !k1p_hold_req || i_issue (the decoder's k1p_hold_req has
+// no i_issue term), for every input. The 4-bit compare (k1p_adv == k1p_preread_adv), whose
+// k1p_adv carried i_issue through d1_handoff (pb_load), is gone: i_issue is the last select,
+// the Shannon expansion on i_issue of
+//     q_flush ? flush : ((!k1p_hold_req || i_issue) ? preread : hold),
+// with both cofactors kept as nodes so that Quartus does not rebuild a shared select of
+// i_issue ahead of the 64 window bits. The unused k1p_commit_preread (the same compare) is
+// dropped.
+`Z486_KEEP_NODE wire [63:0] k1q_next_iss = q_flush ? k1q_flush_next : k1q_preread_nf;
+`Z486_KEEP_NODE wire [63:0] k1q_next_hld = q_flush ? k1q_flush_next :
+                                           k1p_hold_req ? k1q_hold_next : k1q_preread_nf;
+wire [63:0] k1q_next = i_issue ? k1q_next_iss : k1q_next_hld;
+// synthesis translate_off
+// P2i Lab: the old select and the old window, kept here only, for the K1QEQ check (in the
+// check block below, ahead of the D1 window checks).
+wire        p2i_k1qeq_take_old = (k1p_adv == k1p_preread_adv);
+wire [63:0] p2i_k1qeq_next_old = q_flush ? k1q_flush_next :
+                                 p2i_k1qeq_take_old ? k1q_preread_nf : k1q_hold_next;
+wire        p2i_k1qeq_known = (^{q_flush, k1p_adv, k1p_preread_adv, k1p_hold_req, i_issue} !== 1'bx);
+// synthesis translate_on
 
 // synthesis translate_off
 wire [31:0] k1p_reference_word_cur = queue_next[ptr_idx(k1p_word_next)];
@@ -434,6 +454,18 @@ wire [63:0] k1q_early_reference = d1_window(queue_next_packed, ref_preread_word,
 // read until the refill, so only that case may differ.
 wire k1q_window_dont_care = q_flush && !spec_flush_hit;
 always_ff @(posedge clk) begin
+    // P2i Lab: K1QEQ check, every clock edge out of reset, first in this block so that a
+    // broken select is reported before the window reference sees it. Both are combinational
+    // identities on the current signals (no start-up delay; testbench writes cannot upset
+    // them): the decoder's hold term with i_issue gives the old select, and k1q_next is the
+    // old 64-bit window. The X guard only matters to a 4-state simulator.
+    if (reset_n && p2i_k1qeq_known && ((!k1p_hold_req || i_issue) !== p2i_k1qeq_take_old))
+        $fatal(1, "P2I K1QEQ MISMATCH: select hold_req %b issue %b, old (adv %0d == preread %0d) %b",
+               k1p_hold_req, i_issue, k1p_adv, k1p_preread_adv, p2i_k1qeq_take_old);
+    if (reset_n && p2i_k1qeq_known && (k1q_next !== p2i_k1qeq_next_old))
+        $fatal(1, "P2I K1QEQ MISMATCH: window %h old %h (flush %b hold_req %b issue %b adv %0d preread %0d)",
+               k1q_next, p2i_k1qeq_next_old, q_flush, k1p_hold_req, i_issue,
+               k1p_adv, k1p_preread_adv);
     if (reset_n && !k1q_window_dont_care && (k1q_next !== k1q_reference))
         $fatal(1, "PF D1 WINDOW MISMATCH: selected=%h reference=%h",
                k1q_next, k1q_reference);

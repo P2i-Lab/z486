@@ -20,6 +20,9 @@ module decoder
                                         //   or the whole rest of the instruction
                                         //   at handoff - struct AND literal bytes)
     output       [3:0]  k1p_preread_adv,// structural advance without D2 backpressure
+    output              k1p_hold_req,   // P2i Lab: D1 hands off structurally into an occupied
+                                        //   D2 (no i_issue in it): the two advances are
+                                        //   equal exactly when !k1p_hold_req || i_issue
     input        [31:0] k2q,            // 4 bytes at pop_cursor + k2p_off
     input        [5:0]  k2q_avail,      // bytes fetched beyond that point
     output       [4:0]  k2p_off,        // literal offset from the pop cursor
@@ -217,6 +220,10 @@ wire [4*ENTRY_SLOT_BITS-1:0] group_rom_q = group_rom_flush_r ? group_rom_qb : gr
 reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_hold_r;
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_hold_r;
 reg        entry_rom_use_q_r;
+// P2i Lab: q_flush || (k1p_adv == k1p_preread_adv), with the compare written as the exact
+// identity !k1p_hold_req || i_issue (see k1p_hold_req below): no 4-bit compare of the two
+// advances, and i_issue enters at the last level instead of through d1_handoff.
+wire       entry_rom_use_q_next = q_flush || !k1p_hold_req || i_issue;
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
         entry_rom_hold_r <= '0;
@@ -227,7 +234,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             entry_rom_hold_r <= entry_rom_q;
             group_rom_hold_r <= group_rom_q;
         end
-        entry_rom_use_q_r <= q_flush || (k1p_adv == k1p_preread_adv);
+        entry_rom_use_q_r <= entry_rom_use_q_next;  // P2i Lab: the same value (see above)
     end
 end
 wire [4*ENTRY_SLOT_BITS-1:0] entry_rom_current = entry_rom_use_q_r
@@ -356,6 +363,26 @@ assign k1p_adv = (consume_prefix || consume_0f) ? 4'd1 :
 assign k1p_preread_adv = (consume_prefix || consume_0f) ? 4'd1 :
                         d1_preread_handoff ? handoff_adv[3:0] :
                         4'd0;
+// P2i Lab: D1 hands off structurally (no prefix or 0F byte, struct ready) while D2 is
+// occupied, with a non-zero advance. Then k1p_preread_adv = handoff_adv[3:0], and k1p_adv is
+// that only if D2 issues (d1_slot_ready = !skel_v || i_issue), else 0. In every other case the
+// two advances are equal: both 1 for a prefix or 0F byte, both 0 when the struct is not ready,
+// both handoff_adv[3:0] when D2 is empty or issues, and 0 = 0 when handoff_adv[3:0] is 0.
+// So, for every input, (k1p_adv == k1p_preread_adv) == (!k1p_hold_req || i_issue).
+// k1p_hold_req has no i_issue term: the prefetch's D1 window select and entry_rom_use_q_next
+// take i_issue last.
+assign k1p_hold_req = d1_preread_handoff && skel_v && (handoff_adv[3:0] != 4'd0);
+// synthesis translate_off
+// P2i Lab: K1QEQ check (decoder side), every clock edge out of reset: the entry-ROM select
+// register's new input equals the old q_flush || (k1p_adv == k1p_preread_adv). A
+// combinational identity on the current signals: testbench register writes cannot upset it.
+always @(posedge clk)
+    if (reset_n && (^{q_flush, k1p_adv, k1p_preread_adv, k1p_hold_req, i_issue} !== 1'bx) &&
+        (entry_rom_use_q_next !== (q_flush || (k1p_adv == k1p_preread_adv))))
+        $fatal(1, "P2I K1QEQ MISMATCH: entry ROM select %b old %b (flush %b hold_req %b issue %b adv %0d preread %0d)",
+               entry_rom_use_q_next, q_flush || (k1p_adv == k1p_preread_adv), q_flush,
+               k1p_hold_req, i_issue, k1p_adv, k1p_preread_adv);
+// synthesis translate_on
 
 //=============================================================================
 // The skeleton register (D1 -> D2 pipeline boundary; Step 2's lookahead)
