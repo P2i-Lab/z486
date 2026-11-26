@@ -42,6 +42,7 @@
 `define Z486_BLOCK_RAM_NO_RW_CHECK (* ram_style = "block" *)
 `define Z486_DISTRIBUTED_RAM       (* ram_style = "distributed" *)
 `define Z486_KEEP                  (* keep = "true" *)
+`define Z486_KEEP_NODE             (* keep = "true" *)  // P2i Lab: keep a combinational node
 `define Z486_NO_PRUNE              (* dont_touch = "true" *)
 `define Z486_REPLICATE             (* max_fanout = 32 *)
 `elsif Z486_ALTERA
@@ -49,6 +50,7 @@
 `define Z486_BLOCK_RAM_NO_RW_CHECK (* ramstyle = "M10K, no_rw_check" *)
 `define Z486_DISTRIBUTED_RAM       (* ramstyle = "MLAB, no_rw_check" *)
 `define Z486_KEEP                  (* preserve *)
+`define Z486_KEEP_NODE             (* keep *)  // P2i Lab: keep a combinational node (preserve = registers only)
 `define Z486_NO_PRUNE              (* noprune *)
 `define Z486_REPLICATE             (* syn_replicate = 1 *)
 `else
@@ -56,6 +58,7 @@
 `define Z486_BLOCK_RAM_NO_RW_CHECK
 `define Z486_DISTRIBUTED_RAM
 `define Z486_KEEP
+`define Z486_KEEP_NODE
 `define Z486_NO_PRUNE
 `define Z486_REPLICATE
 `endif
