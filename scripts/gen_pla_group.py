@@ -111,6 +111,7 @@ def build_group_entry_rom(group_map, group_entry_pats, row_source):
 UADDR_UD = 0x082B                     # #UD: FAULT 6
 UADDR_MOV_TR_R = 0x0391               # MOV TRn,rd
 UADDR_MOV_R_TR = 0x03B6               # MOV rd,TRn
+UADDR_INT_RM = 0x0A97                 # P2i Lab: INT n in real mode and V86 (ucode_optimize.py)
 ENTRY_PATCHES = [
     # 0F 07: the 386's LOADALL is #UD on the 486.
     ("?00000111??11", UADDR_UD, "0F 07 LOADALL386 -> #UD"),
@@ -120,6 +121,9 @@ ENTRY_PATCHES = [
     # modelled): writes are dropped, reads return the page-cache register.
     ("?010110010?01", UADDR_MOV_TR_R, "0F 26 /3 MOV TR3,rd"),
     ("?010110111?01", UADDR_MOV_R_TR, "0F 24 /3 MOV rd,TR3"),
+    # P2i Lab: INT n on the PE=0 lane (real mode and V86) enters a shorter routine at A97
+    # instead of 7FD (the IOPL test, then straight to the V86 split and the IDT read).
+    ("?11001101?010", UADDR_INT_RM, "CD INT n, real mode / V86 -> A97"),
 ]
 PATCH_BEGIN = "        // ---- 486 patches (scripts/gen_pla_group.py ENTRY_PATCHES) ----"
 PATCH_END = "        // ---- end 486 patches ----"

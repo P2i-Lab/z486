@@ -10,6 +10,7 @@ function automatic logic [15:0] pla_entry_lookup(
         13'b?00000111??11: pla_entry_lookup = 16'b0000100000101011; // 0F 07 LOADALL386 -> #UD
         13'b?010110010?01: pla_entry_lookup = 16'b0000001110010001; // 0F 26 /3 MOV TR3,rd
         13'b?010110111?01: pla_entry_lookup = 16'b0000001110110110; // 0F 24 /3 MOV rd,TR3
+        13'b?11001101?010: pla_entry_lookup = 16'b0000101010010111; // CD INT n, real mode / V86 -> A97
         // ---- end 486 patches ----
         // Entries with zero output
         13'b?000000001?01: pla_entry_lookup = 16'b0000000000000000;

@@ -342,6 +342,25 @@ PATCHES = [
     Patch(0xA95, "IRET (real mode): CS <- COUNTR, RNI", copy_from=0x2F3, fields=dict(src=0x14)),
     Patch(0xA96, "IRET (real mode): PROTUN <- 0 in the RNI delay slot", copy_from=0x2F2),
 
+    # P2i Lab, 26 November: INT n, INT 3 and INTO go to 8A0, not through 89F (ICESIG only,
+    # inert without an in-circuit emulator).
+    Patch(0x808, "INT n: LJUMP 8A0 (skip the inert 89F)", fields=dict(alusrc=0x20)),
+    Patch(0x816, "INT 3: LJUMP 8A0 (skip the inert 89F)", fields=dict(alusrc=0x20)),
+    Patch(0x829, "INTO: LJUMP 8A0 (skip the inert 89F)", fields=dict(alusrc=0x20)),
+    # P2i Lab, 26 November: INT n in real mode and V86 mode, entered at A97 by the decode PLA
+    # (scripts/gen_pla_group.py ENTRY_PATCHES): the IOPL test, then straight to the V86 split
+    # (8A2) and to the real-mode IDT read (8A5).
+    Patch(0xA97, "INT n (real / V86): JIO_OK +3 (-> A9B)", copy_from=0x7FD, fields=dict(alusrc=0x03)),
+    Patch(0xA98, "INT n (real / V86): SIGMA = the vector (delay slot)", copy_from=0x809),
+    Patch(0xA99, "INT n (V86, IOPL < 3): LJUMP 801, #GP(0)", copy_from=0x808,
+          fields=dict(src=0x20, alusrc=0x01)),
+    Patch(0xA9A, "INT n (V86, IOPL < 3): delay slot", copy_from=0x800),
+    Patch(0xA9B, "INT n (real / V86): LJMP86 8B0", copy_from=0x8A2),
+    Patch(0xA9C, "INT n (real / V86): BITS32 (delay slot)", copy_from=0x8A1),
+    Patch(0xA9D, "INT n (real mode): TMPB <- SIGMA, LDBSLU", copy_from=0x8A3),
+    Patch(0xA9E, "INT n (real mode): LJUMP 8A5", copy_from=0x808, fields=dict(src=0x22, alusrc=0x25)),
+    Patch(0xA9F, "INT n (real mode): SHIFT (delay slot)", copy_from=0x8A4),
+
     # P2i Lab: CALL r/m (memory): the target is requested before the push. 07C reads it and
     # jumps to A70; its delay slot 07D latches the return address and commits the read.
     # ESP and EIP are written after the store, as before.
