@@ -17,6 +17,12 @@ module segmentation_unit
     input      [3:0]   seg_target,         // Target segment (SEG_ES..SEG_GDT, SEG_NONE)
     input      [3:0]   exec_seg_cmd,       // Microcode command, independent of issue INIT_SEG
     input      [3:0]   exec_seg_target,    // Microcode target, independent of issue INIT_SEG
+    // P2i Lab: the microcode word's own payload and STSSAF / CTSSAF (exact under uc_exec), and
+    // the INIT_SEG target of an issuing instruction, so that i_issue selects at the last level.
+    input      [31:0]  exec_seg_data,
+    input              exec_stssaf,
+    input              exec_ctssaf,
+    input      [3:0]   init_seg_target,
     input              init_addr32,        // D2 instruction address size for INIT_SEG
     input              init_stack_op,      // D2 stack operation for INIT_SEG
     input              clear_descsw,       // DESSTK mode bit for UPDATE_SEG
@@ -55,8 +61,6 @@ module segmentation_unit
     input              is_mem_op,          // Memory operation (needs limit check)
     input              is_write,           // Write operation (needs writable check)
 
-    output     [31:0]  seg_base_pending,   // Next seg_base_r (this cycle's pending base),
-                                           // so z486 can pre-register linear_address = base+IND
     output             eff_mask_pending,   // Next (addr_size || is_dtable): 0 => mask offset to 16b
     output     [31:0]  seg_base_exec,      // Pending base excluding issue-only INIT_SEG
     output             eff_mask_exec,      // Pending mask excluding issue-only INIT_SEG
@@ -183,52 +187,6 @@ wire [31:0] GS_base = desc_cache[SEG_GS].base;
 
 wire [31:0] eff_offset = (addr_size || is_dtable) ? offset : {16'h0, offset[15:0]};
 
-reg [31:0] seg_base_pending_c;
-reg        addr_size_pending_c;
-reg        is_dtable_pending_c;
-always_comb begin
-    seg_base_pending_c  = seg_base_r;         // hold when no command
-    addr_size_pending_c = addr_size;
-    is_dtable_pending_c = is_dtable;
-    if (seg_cmd_valid) begin
-        if (stssaf_pulse && seg_sel == SEG_SS)
-            seg_base_pending_c = SS_base;      // (does not change addr_size/is_dtable)
-        case (seg_cmd)
-            SEG_CMD_INIT_SEG: begin
-                seg_base_pending_c  = seg_base_for(seg_target, 1'b0);
-                addr_size_pending_c = (init_stack_op && pe) ? desc_cache[SEG_SS].D_B
-                                                            : init_addr32;
-                is_dtable_pending_c = 1'b0;
-            end
-            SEG_CMD_UPDATE_SEG: begin
-                is_dtable_pending_c = (seg_target == SEG_IDT || seg_target == SEG_GDT);
-                if (clear_descsw) begin
-                    seg_base_pending_c  = seg_base_for(seg_target, 1'b0);
-                    addr_size_pending_c = pe ? desc_cache[SEG_SS].D_B : i_addr32_r;
-                end else if (seg_target == SEG_IO) begin
-                    // I/O is not a segmented memory offset. Preserve reserved
-                    // 32-bit coprocessor ports; IN/OUT sources are already
-                    // zero-extended to their architectural port width.
-                    seg_base_pending_c  = 32'h0;
-                    addr_size_pending_c = 1'b1;
-                end else begin
-                    seg_base_pending_c  = seg_base_for(seg_target, descsw_mode);
-                    addr_size_pending_c = ((i_stack_op_r || stack_push_mode) && pe && seg_target == SEG_SS)
-                                          ? (descsw_mode ? desc_cache[SEG_CS].D_B : desc_cache[SEG_SS].D_B)
-                                          : i_addr32_r;
-                end
-            end
-            SEG_CMD_DESCSW: begin
-                seg_base_pending_c  = CS_base;
-                addr_size_pending_c = pe ? desc_cache[SEG_CS].D_B : i_addr32_r;
-                is_dtable_pending_c = 1'b0;
-            end
-            default: ;                         // SPCR/others: keep stssaf-or-hold
-        endcase
-    end
-end
-assign seg_base_pending = seg_base_pending_c;
-assign eff_mask_pending = addr_size_pending_c || is_dtable_pending_c;
 // Compute the older microcode instruction's relocation view independently of
 // a simultaneous issue-time INIT_SEG.  This prevents D2 admission and its EA
 // from selecting the execution address register's base/mask inputs.
@@ -271,6 +229,31 @@ always_comb begin
 end
 assign seg_base_exec = seg_base_exec_c;
 assign eff_mask_exec = addr_size_exec_c || is_dtable_exec_c;
+// P2i Lab: the base seg_base_r takes from a microcode word: seg_base_exec_c with STSSAF from the
+// microword field (exact under uc_exec), so that uc_exec is not deep in its cone.
+reg [31:0] seg_base_exec_x;
+always_comb begin
+    seg_base_exec_x = seg_base_r;
+    if (exec_stssaf && seg_sel == SEG_SS)
+        seg_base_exec_x = SS_base;
+    case (exec_seg_cmd)
+        SEG_CMD_UPDATE_SEG: begin
+            if (clear_descsw)
+                seg_base_exec_x = seg_base_for(exec_seg_target, 1'b0);
+            else if (exec_seg_target == SEG_IO)
+                seg_base_exec_x = 32'h0;
+            else
+                seg_base_exec_x = seg_base_for(exec_seg_target, descsw_mode);
+        end
+        SEG_CMD_DESCSW: seg_base_exec_x = CS_base;
+        default: ;
+    endcase
+end
+// P2i Lab: the next (addr_size || is_dtable): an issuing instruction's INIT_SEG mask (the
+// decoder's issue mask, the same expression), else the microcode word's, else the held one.
+assign eff_mask_pending = au_instr_issue ? au_issue_eff_mask
+                        : au_exec ? eff_mask_exec
+                        : (addr_size || is_dtable);
 
 assign is_stack_fault = (seg_sel == SEG_SS);
 
@@ -458,22 +441,25 @@ always_ff @(posedge clk) begin
         gdt_base <= 32'h0;
         gdt_limit <= 20'h003FF;
 `endif
-    end else if (seg_cmd_valid) begin
-        case (seg_cmd)
+    end else begin
+        // P2i Lab: the microcode word's own command. At an issue the command was INIT_SEG,
+        // which writes no descriptor, so the issue only kills the write.
+        if (au_exec && !au_instr_issue) begin
+        case (exec_seg_cmd)
             SEG_CMD_SBRM: begin
                 // Real-mode segment register load: set base = segment × 16.
                 // Limit and granularity are NOT reset, thus preserving "unreal mode"
-                case (seg_target[2:0])
-                    SEG_ES:  desc_cache[0].base <= {12'h0, seg_data[15:0], 4'h0};
+                case (exec_seg_target[2:0])
+                    SEG_ES:  desc_cache[0].base <= {12'h0, exec_seg_data[15:0], 4'h0};
                     SEG_CS: begin
-                        desc_cache[1].base <= {12'h0, seg_data[15:0], 4'h0};
+                        desc_cache[1].base <= {12'h0, exec_seg_data[15:0], 4'h0};
                         desc_cache[1].D_B <= 1'b0;
                     end
-                    SEG_SS:  desc_cache[2].base <= {12'h0, seg_data[15:0], 4'h0};
-                    SEG_DS:  desc_cache[3].base <= {12'h0, seg_data[15:0], 4'h0};
-                    SEG_FS:  desc_cache[4].base <= {12'h0, seg_data[15:0], 4'h0};
-                    SEG_GS:  desc_cache[5].base <= {12'h0, seg_data[15:0], 4'h0};
-                    SEG_IDT: idt_base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_SS:  desc_cache[2].base <= {12'h0, exec_seg_data[15:0], 4'h0};
+                    SEG_DS:  desc_cache[3].base <= {12'h0, exec_seg_data[15:0], 4'h0};
+                    SEG_FS:  desc_cache[4].base <= {12'h0, exec_seg_data[15:0], 4'h0};
+                    SEG_GS:  desc_cache[5].base <= {12'h0, exec_seg_data[15:0], 4'h0};
+                    SEG_IDT: idt_base <= {12'h0, exec_seg_data[15:0], 4'h0};
                     default: ;
                 endcase
             end
@@ -481,48 +467,48 @@ always_ff @(posedge clk) begin
             SEG_CMD_SAR: begin
                 automatic logic [3:0] sar_seg;
                 automatic logic [2:0] sar_idx;
-                sar_seg = effective_target(seg_target);
+                sar_seg = effective_target(exec_seg_target);
                 sar_idx = desc_index(sar_seg);
                 if (desc_target_valid(sar_seg)) begin
-                    desc_cache[sar_idx].P        <= seg_data[15];
-                    desc_cache[sar_idx].DPL      <= seg_data[14:13];
-                    desc_cache[sar_idx].S        <= seg_data[12];
-                    desc_cache[sar_idx].seg_type <= seg_data[11:8];
-                    desc_cache[sar_idx].G        <= seg_data[7];
-                    desc_cache[sar_idx].D_B      <= seg_data[6];
-                    desc_cache[sar_idx].A        <= seg_data[8];
+                    desc_cache[sar_idx].P        <= exec_seg_data[15];
+                    desc_cache[sar_idx].DPL      <= exec_seg_data[14:13];
+                    desc_cache[sar_idx].S        <= exec_seg_data[12];
+                    desc_cache[sar_idx].seg_type <= exec_seg_data[11:8];
+                    desc_cache[sar_idx].G        <= exec_seg_data[7];
+                    desc_cache[sar_idx].D_B      <= exec_seg_data[6];
+                    desc_cache[sar_idx].A        <= exec_seg_data[8];
                 end
             end
 
             SEG_CMD_SLIM: begin
                 automatic logic [3:0] slim_seg;
-                slim_seg = effective_target(seg_target);
+                slim_seg = effective_target(exec_seg_target);
                 if (desc_target_valid(slim_seg))
-                    desc_cache[desc_index(slim_seg)].limit <= seg_data[19:0];
+                    desc_cache[desc_index(slim_seg)].limit <= exec_seg_data[19:0];
             end
 
             SEG_CMD_SDEH: begin
                 automatic logic [3:0] sdeh_seg;
                 automatic logic [2:0] sdeh_idx;
-                sdeh_seg = effective_target(seg_target);
+                sdeh_seg = effective_target(exec_seg_target);
                 sdeh_idx = desc_index(sdeh_seg);
                 if (desc_target_valid(sdeh_seg)) begin
-                    desc_cache[sdeh_idx].base[31:24]  <= seg_data[31:24];
-                    desc_cache[sdeh_idx].G            <= seg_data[23];
-                    desc_cache[sdeh_idx].D_B          <= seg_data[22];
-                    desc_cache[sdeh_idx].limit[19:16] <= seg_data[19:16];
+                    desc_cache[sdeh_idx].base[31:24]  <= exec_seg_data[31:24];
+                    desc_cache[sdeh_idx].G            <= exec_seg_data[23];
+                    desc_cache[sdeh_idx].D_B          <= exec_seg_data[22];
+                    desc_cache[sdeh_idx].limit[19:16] <= exec_seg_data[19:16];
                 end
             end
 
             SEG_CMD_SDES: begin
                 automatic logic [2:0] sdes_idx;
                 sdes_idx = desc_index(desc_write_seg);
-                desc_cache[sdes_idx].P          <= seg_data[31];
-                desc_cache[sdes_idx].DPL        <= seg_data[30:29];
-                desc_cache[sdes_idx].S          <= seg_data[28];
-                desc_cache[sdes_idx].seg_type   <= seg_data[27:24];
-                desc_cache[sdes_idx].base[23:0] <= seg_data[23:0];
-                desc_cache[sdes_idx].A          <= seg_data[24];
+                desc_cache[sdes_idx].P          <= exec_seg_data[31];
+                desc_cache[sdes_idx].DPL        <= exec_seg_data[30:29];
+                desc_cache[sdes_idx].S          <= exec_seg_data[28];
+                desc_cache[sdes_idx].seg_type   <= exec_seg_data[27:24];
+                desc_cache[sdes_idx].base[23:0] <= exec_seg_data[23:0];
+                desc_cache[sdes_idx].A          <= exec_seg_data[24];
             end
 
             SEG_CMD_SDEL: begin
@@ -534,7 +520,7 @@ always_ff @(posedge clk) begin
                     null_desc.P = 1'b1;
                     desc_cache[desc_index(desc_write_seg)] <= null_desc;
                 end else begin
-                    desc_cache[desc_index(desc_write_seg)].limit[15:0] <= seg_data[15:0];
+                    desc_cache[desc_index(desc_write_seg)].limit[15:0] <= exec_seg_data[15:0];
                     if (desc_write_seg == SEG_TR)
                         desc_cache[6].seg_type[1] <= 1'b1;
                 end
@@ -542,33 +528,36 @@ always_ff @(posedge clk) begin
 
             SEG_CMD_DESC: begin
                 automatic logic [3:0] full_seg;
-                full_seg = effective_target(seg_target);
+                full_seg = effective_target(exec_seg_target);
                 if (desc_target_valid(full_seg))
                     desc_cache[desc_index(full_seg)] <= decode_descriptor(desc_lo, desc_hi);
             end
 
             SEG_CMD_SBAS: begin
                 if (dt_target_idt)
-                    idt_base <= seg_data;
+                    idt_base <= exec_seg_data;
                 else
-                    gdt_base <= seg_data;
+                    gdt_base <= exec_seg_data;
             end
 
             SEG_CMD_SLIM_TABLE: begin
                 if (dt_target_idt)
-                    idt_limit <= {4'h0, seg_data[15:0]};
+                    idt_limit <= {4'h0, exec_seg_data[15:0]};
                 else
-                    gdt_limit <= {4'h0, seg_data[15:0]};
+                    gdt_limit <= {4'h0, exec_seg_data[15:0]};
             end
 
             default: ;
         endcase
+        end
 
-        if (transition.copy_stack_dpl)
-            desc_cache[2].DPL <= transition.copy_dpl;
+        if (seg_cmd_valid) begin
+            if (transition.copy_stack_dpl)
+                desc_cache[2].DPL <= transition.copy_dpl;
 
-        if (transition.conform_dpl)
-            desc_cache[1].DPL <= transition.conform_dpl_value;
+            if (transition.conform_dpl)
+                desc_cache[1].DPL <= transition.conform_dpl_value;
+        end
     end
 end
 
@@ -576,15 +565,25 @@ always_ff @(posedge clk) begin
     if (!reset_n) begin
         dt_target_idt <= 1'b0;
         desc_write_seg <= 4'd0;
-    end else if (seg_cmd_valid) begin
-        if (seg_target == SEG_IDT)
+    end else if (au_instr_issue) begin
+        // P2i Lab: the INIT_SEG target of the issuing instruction, else the microcode's.
+        if (init_seg_target == SEG_IDT)
             dt_target_idt <= 1'b1;
-        else if (seg_target == SEG_GDT)
+        else if (init_seg_target == SEG_GDT)
             dt_target_idt <= 1'b0;
 
-        if (seg_target != SEG_NONE &&
-            seg_target != SEG_IDT && seg_target != SEG_GDT && seg_target != SEG_IO)
-            desc_write_seg <= seg_target;
+        if (init_seg_target != SEG_NONE &&
+            init_seg_target != SEG_IDT && init_seg_target != SEG_GDT && init_seg_target != SEG_IO)
+            desc_write_seg <= init_seg_target;
+    end else if (au_exec) begin
+        if (exec_seg_target == SEG_IDT)
+            dt_target_idt <= 1'b1;
+        else if (exec_seg_target == SEG_GDT)
+            dt_target_idt <= 1'b0;
+
+        if (exec_seg_target != SEG_NONE &&
+            exec_seg_target != SEG_IDT && exec_seg_target != SEG_GDT && exec_seg_target != SEG_IO)
+            desc_write_seg <= exec_seg_target;
     end
 end
 
@@ -612,15 +611,33 @@ always_ff @(posedge clk) begin
         // the instruction, like RF; a same-cycle STSSAF/CTSSAF below wins.
         if (instr_done)
             tss_access_flag <= 1'b0;
-        if (seg_cmd_valid) begin
-            seg_base_r <= seg_base_pending_c;
-            addr_size  <= addr_size_pending_c;
-            is_dtable  <= is_dtable_pending_c;
+        // P2i Lab: an issuing instruction (INIT_SEG) and a microcode word select at the last
+        // level; the same values as the old seg_cmd-keyed block.
+        if (au_instr_issue) begin
+            seg_base_r <= seg_base_for(init_seg_target, 1'b0);
+            addr_size  <= au_issue_eff_mask;
+            is_dtable  <= 1'b0;
+            if (stssaf_pulse)
+                tss_access_flag <= 1'b1;
+            if (ctssaf_pulse)
+                tss_access_flag <= 1'b0;
+            seg_sel <= init_seg_target;
+            seg_is_io <= (init_seg_target == SEG_IO);
+            seg_limit_r <= seg_limit_for(init_seg_target, 1'b0);
+            {seg_expdown_r, seg_big_r} <= seg_expdown_for(init_seg_target, 1'b0);
+            i_addr32_r <= init_addr32;
+            i_stack_op_r <= init_stack_op;
+            stack_push_mode <= 1'b0;
+            descsw_mode <= 1'b0;
+        end else if (au_exec) begin
+            seg_base_r <= seg_base_exec_x;
+            addr_size  <= addr_size_exec_c;
+            is_dtable  <= is_dtable_exec_c;
             // STSSAF/CTSSAF arrive as aluop sidebands so the same uop's busop
             // seg_cmd still executes (608: CTSSAF+SDEL dropped the new-stack
             // limit, leaving a stale CS limit for the gate frame pushes).
             // Applied before the case so a same-cycle command wins conflicts.
-            if (stssaf_pulse) begin
+            if (exec_stssaf) begin
                 stack_push_mode <= 1'b0;
                 descsw_mode <= 1'b0;
                 tss_access_flag <= 1'b1;
@@ -629,30 +646,19 @@ always_ff @(posedge clk) begin
                     {seg_expdown_r, seg_big_r} <= seg_expdown_for(SEG_SS, 1'b0);
                 end
             end
-            if (ctssaf_pulse)
+            if (exec_ctssaf)
                 tss_access_flag <= 1'b0;
-            case (seg_cmd)
-                SEG_CMD_INIT_SEG: begin
-                    seg_sel <= seg_target;
-                    seg_is_io <= (seg_target == SEG_IO);
-                    seg_limit_r <= seg_limit_for(seg_target, 1'b0);
-                    {seg_expdown_r, seg_big_r} <= seg_expdown_for(seg_target, 1'b0);
-                    i_addr32_r <= init_addr32;
-                    i_stack_op_r <= init_stack_op;
-                    stack_push_mode <= 1'b0;
-                    descsw_mode <= 1'b0;
-                end
-
+            case (exec_seg_cmd)
                 SEG_CMD_UPDATE_SEG: begin
-                    seg_sel <= seg_target;
-                    seg_is_io <= (seg_target == SEG_IO);
+                    seg_sel <= exec_seg_target;
+                    seg_is_io <= (exec_seg_target == SEG_IO);
                     if (clear_descsw) begin
                         descsw_mode <= 1'b0;
-                        seg_limit_r <= seg_limit_for(seg_target, 1'b0);
-                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(seg_target, 1'b0);
+                        seg_limit_r <= seg_limit_for(exec_seg_target, 1'b0);
+                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(exec_seg_target, 1'b0);
                     end else begin
-                        seg_limit_r <= seg_limit_for(seg_target, descsw_mode);
-                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(seg_target, descsw_mode);
+                        seg_limit_r <= seg_limit_for(exec_seg_target, descsw_mode);
+                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(exec_seg_target, descsw_mode);
                     end
                 end
 
@@ -674,6 +680,360 @@ always_ff @(posedge clk) begin
         end
     end
 end
+
+// synthesis translate_off
+// P2i Lab: simulation reference of the old seg_cmd-keyed blocks (verbatim, written to *_ref).
+seg_desc_t  desc_cache_ref [0:7];
+logic [31:0] idt_base_ref, gdt_base_ref, seg_base_r_ref, seg_limit_r_ref;
+logic [19:0] idt_limit_ref, gdt_limit_ref;
+logic [3:0]  desc_write_seg_ref, seg_sel_ref;
+logic        dt_target_idt_ref, seg_is_io_ref, is_dtable_ref, addr_size_ref;
+logic        seg_expdown_r_ref, seg_big_r_ref, stack_push_mode_ref, descsw_mode_ref;
+logic        tss_access_flag_ref, i_addr32_r_ref, i_stack_op_r_ref;
+reg [31:0] seg_base_pending_ref_c;
+reg        addr_size_pending_ref_c;
+reg        is_dtable_pending_ref_c;
+always_comb begin
+    seg_base_pending_ref_c  = seg_base_r;         // hold when no command
+    addr_size_pending_ref_c = addr_size;
+    is_dtable_pending_ref_c = is_dtable;
+    if (seg_cmd_valid) begin
+        if (stssaf_pulse && seg_sel == SEG_SS)
+            seg_base_pending_ref_c = SS_base;      // (does not change addr_size/is_dtable)
+        case (seg_cmd)
+            SEG_CMD_INIT_SEG: begin
+                seg_base_pending_ref_c  = seg_base_for(seg_target, 1'b0);
+                addr_size_pending_ref_c = (init_stack_op && pe) ? desc_cache[SEG_SS].D_B
+                                                            : init_addr32;
+                is_dtable_pending_ref_c = 1'b0;
+            end
+            SEG_CMD_UPDATE_SEG: begin
+                is_dtable_pending_ref_c = (seg_target == SEG_IDT || seg_target == SEG_GDT);
+                if (clear_descsw) begin
+                    seg_base_pending_ref_c  = seg_base_for(seg_target, 1'b0);
+                    addr_size_pending_ref_c = pe ? desc_cache[SEG_SS].D_B : i_addr32_r;
+                end else if (seg_target == SEG_IO) begin
+                    // I/O is not a segmented memory offset. Preserve reserved
+                    // 32-bit coprocessor ports; IN/OUT sources are already
+                    // zero-extended to their architectural port width.
+                    seg_base_pending_ref_c  = 32'h0;
+                    addr_size_pending_ref_c = 1'b1;
+                end else begin
+                    seg_base_pending_ref_c  = seg_base_for(seg_target, descsw_mode);
+                    addr_size_pending_ref_c = ((i_stack_op_r || stack_push_mode) && pe && seg_target == SEG_SS)
+                                          ? (descsw_mode ? desc_cache[SEG_CS].D_B : desc_cache[SEG_SS].D_B)
+                                          : i_addr32_r;
+                end
+            end
+            SEG_CMD_DESCSW: begin
+                seg_base_pending_ref_c  = CS_base;
+                addr_size_pending_ref_c = pe ? desc_cache[SEG_CS].D_B : i_addr32_r;
+                is_dtable_pending_ref_c = 1'b0;
+            end
+            default: ;                         // SPCR/others: keep stssaf-or-hold
+        endcase
+    end
+end
+always_ff @(posedge clk) begin
+    for (int k = 0; k < 8; k++)
+        desc_cache_ref[k] <= desc_cache[k];
+    idt_base_ref <= idt_base;
+    idt_limit_ref <= idt_limit;
+    gdt_base_ref <= gdt_base;
+    gdt_limit_ref <= gdt_limit;
+    if (!reset_n) begin
+`ifdef VERILATOR
+        desc_cache_ref[0] <= seg_init_es;
+        desc_cache_ref[1] <= seg_init_cs;
+        desc_cache_ref[2] <= seg_init_ss;
+        desc_cache_ref[3] <= seg_init_ds;
+        desc_cache_ref[4] <= seg_init_fs;
+        desc_cache_ref[5] <= seg_init_gs;
+        desc_cache_ref[6] <= seg_init_tr;
+        desc_cache_ref[7] <= seg_init_ldt;
+        idt_base_ref <= seg_init_idt.base;
+        idt_limit_ref <= seg_init_idt.limit;
+        gdt_base_ref <= seg_init_gdt.base;
+        gdt_limit_ref <= seg_init_gdt.limit;
+`else
+        desc_cache_ref[0] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[1] <= seg_desc_reset_cs();
+        desc_cache_ref[2] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[3] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[4] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[5] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[6] <= seg_desc_real_mode(16'h0000);
+        desc_cache_ref[7] <= seg_desc_real_mode(16'h0000);
+        idt_base_ref <= 32'h0;
+        idt_limit_ref <= 20'h003FF;
+        gdt_base_ref <= 32'h0;
+        gdt_limit_ref <= 20'h003FF;
+`endif
+    end else if (seg_cmd_valid) begin
+        case (seg_cmd)
+            SEG_CMD_SBRM: begin
+                // Real-mode segment register load: set base = segment × 16.
+                // Limit and granularity are NOT reset, thus preserving "unreal mode"
+                case (seg_target[2:0])
+                    SEG_ES:  desc_cache_ref[0].base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_CS: begin
+                        desc_cache_ref[1].base <= {12'h0, seg_data[15:0], 4'h0};
+                        desc_cache_ref[1].D_B <= 1'b0;
+                    end
+                    SEG_SS:  desc_cache_ref[2].base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_DS:  desc_cache_ref[3].base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_FS:  desc_cache_ref[4].base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_GS:  desc_cache_ref[5].base <= {12'h0, seg_data[15:0], 4'h0};
+                    SEG_IDT: idt_base_ref <= {12'h0, seg_data[15:0], 4'h0};
+                    default: ;
+                endcase
+            end
+
+            SEG_CMD_SAR: begin
+                automatic logic [3:0] sar_seg;
+                automatic logic [2:0] sar_idx;
+                sar_seg = effective_target(seg_target);
+                sar_idx = desc_index(sar_seg);
+                if (desc_target_valid(sar_seg)) begin
+                    desc_cache_ref[sar_idx].P        <= seg_data[15];
+                    desc_cache_ref[sar_idx].DPL      <= seg_data[14:13];
+                    desc_cache_ref[sar_idx].S        <= seg_data[12];
+                    desc_cache_ref[sar_idx].seg_type <= seg_data[11:8];
+                    desc_cache_ref[sar_idx].G        <= seg_data[7];
+                    desc_cache_ref[sar_idx].D_B      <= seg_data[6];
+                    desc_cache_ref[sar_idx].A        <= seg_data[8];
+                end
+            end
+
+            SEG_CMD_SLIM: begin
+                automatic logic [3:0] slim_seg;
+                slim_seg = effective_target(seg_target);
+                if (desc_target_valid(slim_seg))
+                    desc_cache_ref[desc_index(slim_seg)].limit <= seg_data[19:0];
+            end
+
+            SEG_CMD_SDEH: begin
+                automatic logic [3:0] sdeh_seg;
+                automatic logic [2:0] sdeh_idx;
+                sdeh_seg = effective_target(seg_target);
+                sdeh_idx = desc_index(sdeh_seg);
+                if (desc_target_valid(sdeh_seg)) begin
+                    desc_cache_ref[sdeh_idx].base[31:24]  <= seg_data[31:24];
+                    desc_cache_ref[sdeh_idx].G            <= seg_data[23];
+                    desc_cache_ref[sdeh_idx].D_B          <= seg_data[22];
+                    desc_cache_ref[sdeh_idx].limit[19:16] <= seg_data[19:16];
+                end
+            end
+
+            SEG_CMD_SDES: begin
+                automatic logic [2:0] sdes_idx;
+                sdes_idx = desc_index(desc_write_seg);
+                desc_cache_ref[sdes_idx].P          <= seg_data[31];
+                desc_cache_ref[sdes_idx].DPL        <= seg_data[30:29];
+                desc_cache_ref[sdes_idx].S          <= seg_data[28];
+                desc_cache_ref[sdes_idx].seg_type   <= seg_data[27:24];
+                desc_cache_ref[sdes_idx].base[23:0] <= seg_data[23:0];
+                desc_cache_ref[sdes_idx].A          <= seg_data[24];
+            end
+
+            SEG_CMD_SDEL: begin
+                if (slctr[15:2] == 14'b0) begin
+                    automatic seg_desc_t null_desc;
+                    null_desc = '0;
+                    null_desc.base = 32'hFFFFFFFF;
+                    null_desc.limit = 20'hFFFFF;
+                    null_desc.P = 1'b1;
+                    desc_cache_ref[desc_index(desc_write_seg)] <= null_desc;
+                end else begin
+                    desc_cache_ref[desc_index(desc_write_seg)].limit[15:0] <= seg_data[15:0];
+                    if (desc_write_seg == SEG_TR)
+                        desc_cache_ref[6].seg_type[1] <= 1'b1;
+                end
+            end
+
+            SEG_CMD_DESC: begin
+                automatic logic [3:0] full_seg;
+                full_seg = effective_target(seg_target);
+                if (desc_target_valid(full_seg))
+                    desc_cache_ref[desc_index(full_seg)] <= decode_descriptor(desc_lo, desc_hi);
+            end
+
+            SEG_CMD_SBAS: begin
+                if (dt_target_idt)
+                    idt_base_ref <= seg_data;
+                else
+                    gdt_base_ref <= seg_data;
+            end
+
+            SEG_CMD_SLIM_TABLE: begin
+                if (dt_target_idt)
+                    idt_limit_ref <= {4'h0, seg_data[15:0]};
+                else
+                    gdt_limit_ref <= {4'h0, seg_data[15:0]};
+            end
+
+            default: ;
+        endcase
+
+        if (transition.copy_stack_dpl)
+            desc_cache_ref[2].DPL <= transition.copy_dpl;
+
+        if (transition.conform_dpl)
+            desc_cache_ref[1].DPL <= transition.conform_dpl_value;
+    end
+end
+
+always_ff @(posedge clk) begin
+    dt_target_idt_ref <= dt_target_idt;
+    desc_write_seg_ref <= desc_write_seg;
+    if (!reset_n) begin
+        dt_target_idt_ref <= 1'b0;
+        desc_write_seg_ref <= 4'd0;
+    end else if (seg_cmd_valid) begin
+        if (seg_target == SEG_IDT)
+            dt_target_idt_ref <= 1'b1;
+        else if (seg_target == SEG_GDT)
+            dt_target_idt_ref <= 1'b0;
+
+        if (seg_target != SEG_NONE &&
+            seg_target != SEG_IDT && seg_target != SEG_GDT && seg_target != SEG_IO)
+            desc_write_seg_ref <= seg_target;
+    end
+end
+
+//=============================================================================
+// Segment selection, address size, and mode flags
+//=============================================================================
+always_ff @(posedge clk) begin
+    seg_sel_ref <= seg_sel;
+    seg_is_io_ref <= seg_is_io;
+    is_dtable_ref <= is_dtable;
+    addr_size_ref <= addr_size;
+    seg_base_r_ref <= seg_base_r;
+    seg_limit_r_ref <= seg_limit_r;
+    {seg_expdown_r_ref, seg_big_r_ref} <= {seg_expdown_r, seg_big_r};
+    stack_push_mode_ref <= stack_push_mode;
+    descsw_mode_ref <= descsw_mode;
+    tss_access_flag_ref <= tss_access_flag;
+    i_addr32_r_ref <= i_addr32_r;
+    i_stack_op_r_ref <= i_stack_op_r;
+    if (!reset_n) begin
+        seg_sel_ref <= SEG_DS;
+        seg_is_io_ref <= 1'b0;
+        is_dtable_ref <= 1'b0;
+        addr_size_ref <= 1'b0;
+        seg_base_r_ref <= 32'h0;  // DS_base at reset
+        seg_limit_r_ref <= 32'hFFFF;
+        {seg_expdown_r_ref, seg_big_r_ref} <= 2'b00;
+        stack_push_mode_ref <= 1'b0;
+        descsw_mode_ref <= 1'b0;
+        tss_access_flag_ref <= 1'b0;
+        i_addr32_r_ref <= 1'b0;
+        i_stack_op_r_ref <= 1'b0;
+    end else begin
+        // The TSS access flag marks a fault taken while the microcode reads or
+        // writes a TSS (FAULT then skips setting RF, 893). Nothing in the
+        // microcode clears it after a completed task switch, so it ends with
+        // the instruction, like RF; a same-cycle STSSAF/CTSSAF below wins.
+        if (instr_done)
+            tss_access_flag_ref <= 1'b0;
+        if (seg_cmd_valid) begin
+            seg_base_r_ref <= seg_base_pending_ref_c;
+            addr_size_ref  <= addr_size_pending_ref_c;
+            is_dtable_ref  <= is_dtable_pending_ref_c;
+            // STSSAF/CTSSAF arrive as aluop sidebands so the same uop's busop
+            // seg_cmd still executes (608: CTSSAF+SDEL dropped the new-stack
+            // limit, leaving a stale CS limit for the gate frame pushes).
+            // Applied before the case so a same-cycle command wins conflicts.
+            if (stssaf_pulse) begin
+                stack_push_mode_ref <= 1'b0;
+                descsw_mode_ref <= 1'b0;
+                tss_access_flag_ref <= 1'b1;
+                if (seg_sel == SEG_SS) begin
+                    seg_limit_r_ref <= seg_limit_for(SEG_SS, 1'b0);
+                    {seg_expdown_r_ref, seg_big_r_ref} <= seg_expdown_for(SEG_SS, 1'b0);
+                end
+            end
+            if (ctssaf_pulse)
+                tss_access_flag_ref <= 1'b0;
+            case (seg_cmd)
+                SEG_CMD_INIT_SEG: begin
+                    seg_sel_ref <= seg_target;
+                    seg_is_io_ref <= (seg_target == SEG_IO);
+                    seg_limit_r_ref <= seg_limit_for(seg_target, 1'b0);
+                    {seg_expdown_r_ref, seg_big_r_ref} <= seg_expdown_for(seg_target, 1'b0);
+                    i_addr32_r_ref <= init_addr32;
+                    i_stack_op_r_ref <= init_stack_op;
+                    stack_push_mode_ref <= 1'b0;
+                    descsw_mode_ref <= 1'b0;
+                end
+
+                SEG_CMD_UPDATE_SEG: begin
+                    seg_sel_ref <= seg_target;
+                    seg_is_io_ref <= (seg_target == SEG_IO);
+                    if (clear_descsw) begin
+                        descsw_mode_ref <= 1'b0;
+                        seg_limit_r_ref <= seg_limit_for(seg_target, 1'b0);
+                        {seg_expdown_r_ref, seg_big_r_ref} <= seg_expdown_for(seg_target, 1'b0);
+                    end else begin
+                        seg_limit_r_ref <= seg_limit_for(seg_target, descsw_mode);
+                        {seg_expdown_r_ref, seg_big_r_ref} <= seg_expdown_for(seg_target, descsw_mode);
+                    end
+                end
+
+                SEG_CMD_SPCR: begin
+                    stack_push_mode_ref <= 1'b1;
+                end
+
+                SEG_CMD_DESCSW: begin
+                    stack_push_mode_ref <= 1'b1;
+                    seg_sel_ref <= SEG_SS;
+                    seg_is_io_ref <= 1'b0;
+                    descsw_mode_ref <= 1'b1;
+                    seg_limit_r_ref <= seg_limit_for(SEG_CS, 1'b0);
+                    {seg_expdown_r_ref, seg_big_r_ref} <= seg_expdown_for(SEG_SS, 1'b1);
+                end
+
+                default: ;
+            endcase
+        end
+    end
+end
+
+int p2i_seg_ref_n = 0;
+always @(posedge clk) begin
+    if (!reset_n)
+        p2i_seg_ref_n <= 0;
+    else if (p2i_seg_ref_n < 2)
+        p2i_seg_ref_n <= p2i_seg_ref_n + 1;
+    if (reset_n && p2i_seg_ref_n >= 1) begin
+        for (int k = 0; k < 8; k++)
+            if (desc_cache[k] !== desc_cache_ref[k])
+                $fatal(1, "P2I SEG REF MISMATCH: desc_cache[%0d] %h ref %h", k, desc_cache[k], desc_cache_ref[k]);
+        if ({idt_base, idt_limit, gdt_base, gdt_limit} !==
+            {idt_base_ref, idt_limit_ref, gdt_base_ref, gdt_limit_ref})
+            $fatal(1, "P2I SEG REF MISMATCH: IDTR/GDTR");
+        if ({dt_target_idt, desc_write_seg, seg_sel, seg_is_io, is_dtable, addr_size,
+             seg_expdown_r, seg_big_r, stack_push_mode, descsw_mode, tss_access_flag,
+             i_addr32_r, i_stack_op_r} !==
+            {dt_target_idt_ref, desc_write_seg_ref, seg_sel_ref, seg_is_io_ref, is_dtable_ref,
+             addr_size_ref, seg_expdown_r_ref, seg_big_r_ref, stack_push_mode_ref,
+             descsw_mode_ref, tss_access_flag_ref, i_addr32_r_ref, i_stack_op_r_ref})
+            $fatal(1, "P2I SEG REF MISMATCH: flags %b ref %b",
+                   {dt_target_idt, desc_write_seg, seg_sel, seg_is_io, is_dtable, addr_size,
+                    seg_expdown_r, seg_big_r, stack_push_mode, descsw_mode, tss_access_flag,
+                    i_addr32_r, i_stack_op_r},
+                   {dt_target_idt_ref, desc_write_seg_ref, seg_sel_ref, seg_is_io_ref, is_dtable_ref,
+                    addr_size_ref, seg_expdown_r_ref, seg_big_r_ref, stack_push_mode_ref,
+                    descsw_mode_ref, tss_access_flag_ref, i_addr32_r_ref, i_stack_op_r_ref});
+        if ({seg_base_r, seg_limit_r} !== {seg_base_r_ref, seg_limit_r_ref})
+            $fatal(1, "P2I SEG REF MISMATCH: base %h limit %h ref %h %h",
+                   seg_base_r, seg_limit_r, seg_base_r_ref, seg_limit_r_ref);
+        if (eff_mask_pending !== (addr_size_pending_ref_c || is_dtable_pending_ref_c))
+            $fatal(1, "P2I SEG REF MISMATCH: eff_mask_pending");
+    end
+end
+// synthesis translate_on
 
 address_unit address_unit_inst (
     .clk(clk),

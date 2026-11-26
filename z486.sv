@@ -261,6 +261,7 @@ wire         vipt_load_slow_wait_r;
 wire        dly_gpr_we;
 wire        eff_mask_pending;
 reg  [3:0]  seg_cmd;
+reg  [3:0]  uc_seg_cmd;             // P2i Lab: read early by ea_inval_all
 wire gate_detect_cond;
 wire [31:0] br_target;
 reg         early_redirected;
@@ -1589,8 +1590,20 @@ wire seg_cmd_mutates = (seg_cmd != SEG_CMD_NONE) &&
                        (seg_cmd != SEG_CMD_INIT_SEG) &&
                        (seg_cmd != SEG_CMD_UPDATE_SEG) &&
                        (seg_cmd != SEG_CMD_SPCR);
-wire ea_inval_all = (seg_cmd_valid && seg_cmd_mutates) ||
+// P2i Lab: the command term from the microcode word's own command (INIT_SEG, the issue's, never
+// mutates), so i_issue enters at the last level.
+wire uc_seg_cmd_mutates = (uc_seg_cmd != SEG_CMD_NONE) &&
+                          (uc_seg_cmd != SEG_CMD_INIT_SEG) &&
+                          (uc_seg_cmd != SEG_CMD_UPDATE_SEG) &&
+                          (uc_seg_cmd != SEG_CMD_SPCR);
+wire ea_inval_all = (uc_exec && !i_issue && uc_seg_cmd_mutates) ||
                     (d2_agu_effmask_r != eff_mask_pending);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (ea_inval_all !== ((seg_cmd_valid && seg_cmd_mutates) ||
+                                      (d2_agu_effmask_r != eff_mask_pending))))
+        $fatal(1, "P2I EA_INVAL MISMATCH: uc_addr=%03x", uc_addr);
+// synthesis translate_on
 
 // Eligibility: 32-bit memory ModR/M EA, no moffs/stack, no same-cycle conflict.
 wire d2_agu_valid = d2_push &&
@@ -1616,7 +1629,6 @@ wire        mem_seg_is_io;
 wire        descsw_mode;
 wire        mem_is_dtable;
 wire        tss_access_flag;
-wire [31:0] seg_base_pending;  // next seg_base_r from seg unit; for unified linear_address relocate
 wire [31:0] seg_base_exec;     // microcode relocation view, excluding issue INIT_SEG
 wire        eff_mask_exec;
 wire [31:0] seg_lar_result, seg_llim_result, seg_lbas_result;
@@ -1624,7 +1636,6 @@ wire [31:0] seg_lar_result, seg_llim_result, seg_lbas_result;
 // Segmentation unit command encoder
 reg  [3:0]  seg_cmd_target;
 reg  [31:0] seg_cmd_data;
-reg  [3:0]  uc_seg_cmd;
 reg  [3:0]  uc_seg_target;
 reg  [31:0] uc_seg_data;
 // Decoded instruction register (all fields from decoder, latched at i_issue)
@@ -1664,6 +1675,10 @@ segmentation_unit seg_unit (
     .seg_target       (seg_cmd_target),
     .exec_seg_cmd     (uc_seg_cmd),
     .exec_seg_target  (uc_seg_target),
+    .exec_seg_data    (uc_seg_data),
+    .exec_stssaf      (uc_aluop == ALUJMP_STSSAF),
+    .exec_ctssaf      (uc_aluop == ALUJMP_CTSSAF),
+    .init_seg_target  (init_final_seg),
     .init_addr32      (i_bus.addr32),
     .init_stack_op    (i_bus.stack_op),
     .clear_descsw     (uc_dest == DEST_DESSTK),
@@ -1701,7 +1716,6 @@ segmentation_unit seg_unit (
     .check_en         (mem_op_eligible),
     .is_mem_op        (gp_fault_mem_op),
     .is_write         (gp_fault_wr_op),
-    .seg_base_pending (seg_base_pending),
     .eff_mask_pending (eff_mask_pending),
     .seg_base_exec    (seg_base_exec),
     .eff_mask_exec    (eff_mask_exec),
