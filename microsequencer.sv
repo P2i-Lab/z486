@@ -292,6 +292,62 @@ assign uc_next = rom_q_early;
 assign d2_kind = rom_kind_b;
 
 // synthesis translate_off
+// P2i Lab: check of fe5-seqadv (event_control.sv: seq_advance without its i_issue term),
+// "P2I SEQADV MISMATCH". The uaddr_next chain above, copied here only, is evaluated with the
+// sequential step forced on and forced off. Every cycle the copy taken with the real step must
+// be uaddr_next; every issue must have pb_slot (the premise); in an issue cycle both copies must
+// be uaddr_next (an issue cycle never uses the sequential step, so the old step, which could be
+// 1 there, gives the same ROM address). Outside an issue cycle event_control.sv checks that the
+// step is the old one. All of it reads the current state only (no registered copy). The copy
+// with the real step is chosen by an "if", as the chain above takes the step: a 4-state
+// simulator (XSim) sees seq_advance = X at the first edge after reset (fault_suppress_delay_slot
+// has no reset), where both take the "off" branch.
+logic [11:0] p2i_seqadv_on;          // uaddr_next with the sequential step forced on
+logic [11:0] p2i_seqadv_off;         // uaddr_next with the sequential step forced off
+logic [11:0] p2i_seqadv_cur;         // uaddr_next with the real step (the copy of the chain)
+always_comb begin
+    p2i_seqadv_on  = uaddr + 12'd1;
+    p2i_seqadv_off = uaddr;
+    if (exec_redirect.valid) begin
+        p2i_seqadv_on  = exec_redirect.target;
+        p2i_seqadv_off = exec_redirect.target;
+    end
+    if (pb_slot) begin
+        p2i_seqadv_on  = pb_entry_r + 12'd1;
+        p2i_seqadv_off = pb_entry_r + 12'd1;
+    end
+    if (fault_redirect.valid) begin
+        p2i_seqadv_on  = fault_redirect.target;
+        p2i_seqadv_off = fault_redirect.target;
+    end
+    if (boundary_redirect.valid) begin
+        p2i_seqadv_on  = boundary_redirect.target;
+        p2i_seqadv_off = boundary_redirect.target;
+    end
+    if (!reset_n) begin
+        p2i_seqadv_on  = 12'h000;
+        p2i_seqadv_off = 12'h000;
+    end
+    p2i_seqadv_cur = p2i_seqadv_off;
+    if (seq_advance)
+        p2i_seqadv_cur = p2i_seqadv_on;
+end
+always @(posedge clk)
+    if (reset_n) begin
+        if (uaddr_next !== p2i_seqadv_cur)
+            $fatal(1, "P2I SEQADV MISMATCH: uaddr_next %03x, copy %03x (step %b on %03x off %03x pb_slot %b issue %b uc_addr %03x)",
+                   uaddr_next, p2i_seqadv_cur, seq_advance,
+                   p2i_seqadv_on, p2i_seqadv_off, pb_slot, i_issue, uc_addr);
+        if (i_issue && !pb_slot)
+            $fatal(1, "P2I SEQADV MISMATCH: an issue cycle without pb_slot (pb_valid %b i_rni_delay %b macro_active %b uc_addr %03x)",
+                   pb_valid_r, i_rni_delay, macro_active, uc_addr);
+        if (i_issue && ((p2i_seqadv_on !== uaddr_next) || (p2i_seqadv_off !== uaddr_next)))
+            $fatal(1, "P2I SEQADV MISMATCH: an issue cycle uses the sequential step: uaddr_next %03x, step on %03x, off %03x (pb_slot %b uc_addr %03x)",
+                   uaddr_next, p2i_seqadv_on, p2i_seqadv_off, pb_slot, uc_addr);
+    end
+// synthesis translate_on
+
+// synthesis translate_off
 always @(posedge clk)
     if (reset_n && i_issue && !pb_slot)
         $fatal(1, "an issue without port B's first word");

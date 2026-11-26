@@ -256,10 +256,31 @@ assign gate_detect_cond = pe && (uc_buscode == BUSOP_SDEL) &&
                           (desc_raw_hi[11:8] == 4'hC);
 assign gate_detect_now = uc_exec && gate_detect_cond;
 
-assign seq_advance = (((i_issue | uc_exec |
+// P2i Lab: no i_issue term (timing study 5, fe5-seqadv). seq_advance feeds only the
+// sequential step (uaddr + 1) of the microsequencer's uaddr_next, and pb_slot, a later
+// assignment there, overrides that step. Every issue has pb_slot: i_issue needs pb_issue_b23 or
+// pb_issue (z486.sv), pb_issue_b23 needs pb_valid && (i_rni_delay || !uc_active), pb_issue
+// needs pb_valid && pb_dead_slot && pb_b1_ready, and pb_slot = pb_valid && ((pb_dead_slot &&
+// pb_b1_ready) || i_rni_delay || !uc_active) (hardwired_control.sv). So the term never chose an
+// address, but it was the critical leg of the ROM address (i_issue -> seq_advance -> rom_addr
+// -> M10K address register). Checked below and in microsequencer.sv ("P2I SEQADV MISMATCH").
+assign seq_advance = (((uc_exec |
                         direct_wb_retire) |
                        (fault_suppress_delay_slot & !stall)) &
                       !halted && !repeat_active);
+
+// synthesis translate_off
+// P2i Lab: the old seq_advance, kept here only. Outside an issue cycle the removed term is 0,
+// so the new step must be the old one; in an issue cycle microsequencer.sv checks that the ROM
+// address does not depend on the step. Both sides read the current inputs only.
+wire p2i_seq_adv_old = (((i_issue | uc_exec | direct_wb_retire) |
+                         (fault_suppress_delay_slot & !stall)) & !halted && !repeat_active);
+always @(posedge clk)
+    if (reset_n && !i_issue && (seq_advance !== p2i_seq_adv_old))
+        $fatal(1, "P2I SEQADV MISMATCH: seq_advance %b old %b outside an issue cycle (uc_exec %b wb_retire %b fsds %b stall %b halted %b repeat %b uc_addr %03x)",
+               seq_advance, p2i_seq_adv_old, uc_exec, direct_wb_retire,
+               fault_suppress_delay_slot, stall, halted, repeat_active, uc_addr);
+// synthesis translate_on
 
 // Fault redirects override the port-B continuation. A page fault has priority over a
 // simultaneous segment/general-protection fault, matching the original tree.
