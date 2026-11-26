@@ -332,9 +332,9 @@ wire [1:0] handoff_raw_lit_off = handoff_raw_lit_off_w[1:0];
 // registered skeleton completes D2. It directly launches an empty D2 pipe.
 wire [3:0] handoff_lit_size = {1'b0, handoff_work.lit1_size} +
                               {1'b0, handoff_work.lit2_size};
-wire handoff_one_d2 = (handoff_work.lit2_kind == LIT_NONE ||
-                       handoff_lit_size <= 4'd4) &&
-                      (k1q_avail >= {1'b0, handoff_adv});
+// P2i Lab: handoff_one_d2 (the literal-fit test AND k1q_avail >= handoff_adv) is gone: its
+// only reader, decq_has_jmp_call, no longer needs the fit half. The old expression is kept in
+// the "P2I JMPCALL" simulation check after decq_has_jmp_call.
 wire [3:0] handoff_raw_need = (handoff_work.lit2_kind == LIT_NONE ||
                                handoff_lit_size <= 4'd4)
                             ? handoff_lit_size
@@ -683,10 +683,54 @@ function automatic logic entry_jmp_call(input dec_entry_t e);
                      (e.rel_branch_kind == REL_BRANCH_CALL);
 endfunction
 
+// P2i Lab: no literal-fit test (lit2_kind == LIT_NONE || lit1_size + lit2_size <= 4) in the
+// D1 term. entry_jmp_call(d1_issue_entry) is 1 only for E8, E9 and EB without 0F
+// (build_struct_work), which pla_control_opcode_lookup gives no ModR/M and one literal (E8/E9
+// one immediate of 2 or 4 bytes, EB one disp8), so the test was 1 whenever this term could be.
+// It put the whole literal-size decode on halt_speculative -> pf_can_fetch -> pf_linear_addr.
+// Checked in simulation below ("P2I JMPCALL MISMATCH").
 assign decq_has_jmp_call =
     (d2_push && entry_jmp_call(push_entry)) ||
     // D1 holds a decoded instruction until D2 takes it.
-    (d1_preread_handoff && handoff_one_d2 && entry_jmp_call(d1_issue_entry));
+    (d1_preread_handoff && (k1q_avail >= {1'b0, handoff_adv}) &&
+     entry_jmp_call(d1_issue_entry));
+
+// synthesis translate_off
+// P2i Lab: check of decq_has_jmp_call without the literal-fit test ("P2I JMPCALL MISMATCH"),
+// every clock edge with reset_n high. All terms are combinational on the current values, so
+// testbench writes and registers not yet loaded cannot upset it ((a) skips an X, 4-state only):
+// (a) the old expression, with handoff_one_d2 as it was, equals decq_has_jmp_call;
+// (b) the invariant the change rests on: a D1 JMP/CALL rel passes the literal-fit test;
+// (c) the table facts behind (b): a D1 JMP/CALL rel has no ModR/M, no SIB, no second literal.
+//     In 16-bit code without 66/67 the fit test is 1 for every instruction (at most 4 literal
+//     bytes), so only (c) can see a JMP/CALL that gained a ModR/M or a second literal there.
+wire p2i_jmpcall_fit = (handoff_work.lit2_kind == LIT_NONE) ||
+                       (handoff_lit_size <= 4'd4);
+wire p2i_jmpcall_one_d2 = p2i_jmpcall_fit && (k1q_avail >= {1'b0, handoff_adv});
+wire p2i_jmpcall_old = (d2_push && entry_jmp_call(push_entry)) ||
+                       (d1_preread_handoff && p2i_jmpcall_one_d2 &&
+                        entry_jmp_call(d1_issue_entry));
+wire p2i_jmpcall_d1 = entry_jmp_call(d1_issue_entry);
+always @(posedge clk) begin
+    if (reset_n) begin
+        if ((^{decq_has_jmp_call, p2i_jmpcall_old} !== 1'bx) &&
+            (decq_has_jmp_call !== p2i_jmpcall_old))
+            $fatal(1, "P2I JMPCALL MISMATCH: new %b old %b op %02x 0f %b avail %0d adv %0d d2_push %b d1 %b",
+                   decq_has_jmp_call, p2i_jmpcall_old, opcode, prefix_0f, k1q_avail,
+                   handoff_adv, d2_push, d1_preread_handoff);
+        if (p2i_jmpcall_d1 && !p2i_jmpcall_fit)
+            $fatal(1, "P2I JMPCALL MISMATCH: JMP/CALL rel fails the literal-fit test: op %02x 0f %b lit1 %0d lit2 kind %0d size %0d",
+                   opcode, prefix_0f, handoff_work.lit1_size, handoff_work.lit2_kind,
+                   handoff_work.lit2_size);
+        if (p2i_jmpcall_d1 &&
+            ((handoff_work.lit2_kind != LIT_NONE) || handoff_work.entry.has_modrm ||
+             struct_work.need_sib))
+            $fatal(1, "P2I JMPCALL MISMATCH: JMP/CALL rel with a ModR/M or a second literal: op %02x 0f %b modrm %b sib %b lit2 kind %0d",
+                   opcode, prefix_0f, handoff_work.entry.has_modrm, struct_work.need_sib,
+                   handoff_work.lit2_kind);
+    end
+end
+// synthesis translate_on
 
 //=============================================================================
 // Structural Decode
@@ -804,6 +848,9 @@ task automatic build_struct_work(
             ((opcode[7:2] == 6'b011011) ||  // 6C-6F: INS/OUTS
              (opcode[7:2] == 6'b111001) ||  // E4-E7: IN/OUT imm8
              (opcode[7:2] == 6'b111011));   // EC-EF: IN/OUT DX
+        // P2i Lab: decq_has_jmp_call's D1 test relies on JMP/CALL rel being E8, E9 and EB
+        // without 0F, which pla_control_opcode_lookup gives no ModR/M and one literal. A change
+        // here or in those PLA rows must keep that (checked in simulation, "P2I JMPCALL").
         if ((!prefix_0f && (opcode[7:4] == 4'h7)) ||
             ( prefix_0f && (opcode[7:4] == 4'h8)))
             w.entry.rel_branch_kind = REL_BRANCH_JCC;
