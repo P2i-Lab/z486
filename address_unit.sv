@@ -291,13 +291,87 @@ always_ff @(posedge clk) begin
         ea <= branch_relative ? branch_target_eip : effective_addr;
 end
 
+// P2i Lab: one shared IND adder for the three adding operations (timing study au-fwdmask-3):
+// IN=+ (PLUS_ALU), IN+= / WR_PLUS (PLUS) and IN+D / WR_STEP / RD_STEP (IN_PLUS_D). Operands
+// and 16-bit mask are selected from the registered microword fields ahead of the adder, and
+// the sum enters the register's last level: a 2:1 against every other operation (ind_other,
+// which also holds when nothing is written). The same value as the old per-operation case on
+// every edge (simulation reference below).
+wire        ind_op_pa   = (ind_op == INDOP_PLUS_ALU);
+wire        ind_op_plus = (ind_op == INDOP_PLUS);
+wire        ind_op_ipd  = (ind_op == INDOP_IN_PLUS_D);
+wire        ind_add_sel = ind_op_pa || ind_op_plus || ind_op_ipd;
+wire [31:0] ind_add_a   = (ind_op_pa && !ind_source_irf2) ? source_value : ind;
+// P2i Lab: operand b = IN+D ? ind_delta : (IN=+ && Jcc) ? alu_value_hold : alu_value, with the
+// late alu_value at the last 2:1 so each operand bit stays {select, alu_value[k], early[k]}
+// (fits the adder's LUT); the selects and the early arm come from registers.
+wire        ind_add_b_alu   = !ind_op_ipd && !(ind_op_pa && jcc_word);
+wire [31:0] ind_add_b_early = ind_op_ipd ? ind_delta : alu_value_hold;
+wire [31:0] ind_add_b       = ind_add_b_alu ? alu_value : ind_add_b_early;
+wire [31:0] ind_add_sum = ind_add_a + ind_add_b;
+// P2i Lab: IN=+ masks only for the stack, code and segment destination classes (the old
+// eff_mask_pending default was never applied); IN+= in real mode with a 16-bit address; IN+D
+// in real mode with a 16-bit address, else by the stack's B bit (CS's under DESCSW).
+wire        ind_pa_m16   = (ind_dest_class == INDDEST_DESSTK) ? (!pe || !ss_stack32)
+                         : (ind_dest_class == INDDEST_DESCOD) ? !is_dword
+                         : (ind_dest_class == INDDEST_DESSEG) ? !exec_addr32
+                         : 1'b0;
+wire        ind_plus_m16 = !pe && !exec_addr32;
+wire        ind_ipd_m16  = !pe ? !exec_addr32 : !(descsw_mode ? cs_stack32 : ss_stack32);
+wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_ipd_m16;
+
+// P2i Lab: every other operation (the old right-hand sides), and the held value when the
+// word writes nothing (LPCR with another class, no IND operation).
+logic [31:0] ind_other;
+always_comb begin
+    ind_other = exec_ind_r;
+    case (ind_op)
+        INDOP_ALU2: ind_other = alu_value;
+        INDOP_SRC: begin
+            ind_other = source_value;
+            if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
+                ind_other = {16'd0, source_value[15:0]};
+            else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
+                ind_other = {16'd0, source_value[15:0]};
+        end
+        INDOP_LAR:  ind_other = lar_result;
+        INDOP_LLIM: ind_other = llim_result;
+        INDOP_LBAS: ind_other = lbas_result;
+        INDOP_LPCR: begin
+            case (ind_dest_class)
+                INDDEST_PFERRC: ind_other = {29'd0, fault_code};
+                INDDEST_LATTTF: ind_other = fault_addr;
+                INDDEST_PDBR:   ind_other = cr3;
+                default: ;
+            endcase
+        end
+        default: ;
+    endcase
+end
+
 // The execution IND value is a shadow while a simultaneous D2 issue owns the
 // architectural output. Let it update independently so D2 admission and its
 // segment-fault qualification do not select through the execution update mux.
 // Ownership below still gives the newly issued instruction priority.
 always_ff @(posedge clk) begin
-    if (!reset_n) begin
+    if (!reset_n)
         exec_ind_r <= 32'd0;
+    else if (exec)
+        exec_ind_r <= ind_add_sel
+                    ? {ind_add_m16 ? 16'd0 : ind_add_sum[31:16], ind_add_sum[15:0]}
+                    : ind_other;
+end
+
+// synthesis translate_off
+// P2i Lab: simulation reference of the old exec_ind_r block (verbatim, written to
+// exec_ind_ref_r). Each edge it first copies the real register, then applies the old body: the
+// old next-state function evaluated on the real current state. From the second clock edge
+// after a reset the real register must equal it (nothing is compared before the first reset).
+logic [31:0] exec_ind_ref_r;
+always_ff @(posedge clk) begin
+    exec_ind_ref_r <= exec_ind_r;   // one step: the old body below on the real state
+    if (!reset_n) begin
+        exec_ind_ref_r <= 32'd0;
     end else if (exec) begin
         automatic logic mask16 = !eff_mask_pending;
 
@@ -319,38 +393,38 @@ always_ff @(posedge clk) begin
                                ind_dest_class == INDDEST_DESCOD ||
                                ind_dest_class == INDDEST_DESSEG))
                     next_ind = {16'd0, next_ind[15:0]};
-                exec_ind_r <= next_ind;
+                exec_ind_ref_r <= next_ind;
             end
-            INDOP_ALU2: exec_ind_r <= alu_value;
+            INDOP_ALU2: exec_ind_ref_r <= alu_value;
             INDOP_SRC: begin
                 automatic logic [31:0] next_ind = source_value;
                 if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
                     next_ind = {16'd0, next_ind[15:0]};
                 else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
                     next_ind = {16'd0, next_ind[15:0]};
-                exec_ind_r <= next_ind;
+                exec_ind_ref_r <= next_ind;
             end
             INDOP_PLUS: begin
                 automatic logic [31:0] next_ind = ind + alu_value;
                 if (!pe && !exec_addr32)
                     next_ind = {16'd0, next_ind[15:0]};
-                exec_ind_r <= next_ind;
+                exec_ind_ref_r <= next_ind;
             end
             INDOP_IN_PLUS_D: begin
                 automatic logic [31:0] next_ind = ind + ind_delta;
                 if (!pe ? !exec_addr32
                         : !(descsw_mode ? cs_stack32 : ss_stack32))
                     next_ind = {16'd0, next_ind[15:0]};
-                exec_ind_r <= next_ind;
+                exec_ind_ref_r <= next_ind;
             end
-            INDOP_LAR:  exec_ind_r <= lar_result;
-            INDOP_LLIM: exec_ind_r <= llim_result;
-            INDOP_LBAS: exec_ind_r <= lbas_result;
+            INDOP_LAR:  exec_ind_ref_r <= lar_result;
+            INDOP_LLIM: exec_ind_ref_r <= llim_result;
+            INDOP_LBAS: exec_ind_ref_r <= lbas_result;
             INDOP_LPCR: begin
                 case (ind_dest_class)
-                    INDDEST_PFERRC: exec_ind_r <= {29'd0, fault_code};
-                    INDDEST_LATTTF: exec_ind_r <= fault_addr;
-                    INDDEST_PDBR:   exec_ind_r <= cr3;
+                    INDDEST_PFERRC: exec_ind_ref_r <= {29'd0, fault_code};
+                    INDDEST_LATTTF: exec_ind_ref_r <= fault_addr;
+                    INDDEST_PDBR:   exec_ind_ref_r <= cr3;
                     default: ;
                 endcase
             end
@@ -358,6 +432,22 @@ always_ff @(posedge clk) begin
         endcase
     end
 end
+int         p2i_exec_ind_n = 0;     // 0 before the first reset, 1 reset / first edge after, 2 compare
+logic       p2i_exec_ind_exec_d;
+logic [8:0] p2i_exec_ind_ctrl_d;
+always @(posedge clk) begin
+    p2i_exec_ind_exec_d <= exec;
+    p2i_exec_ind_ctrl_d <= ind_ctrl;
+    if (!reset_n)
+        p2i_exec_ind_n <= 1;
+    else if (p2i_exec_ind_n == 1)
+        p2i_exec_ind_n <= 2;
+    if (reset_n && p2i_exec_ind_n == 2 && (exec_ind_r !== exec_ind_ref_r))
+        $fatal(1, "P2I EXEC_IND_ADD MISMATCH: exec_ind_r=%08x ref=%08x (last edge: exec=%0d op=%0d irf2=%0d class=%0d)",
+               exec_ind_r, exec_ind_ref_r, p2i_exec_ind_exec_d, p2i_exec_ind_ctrl_d[3:0],
+               p2i_exec_ind_ctrl_d[4], p2i_exec_ind_ctrl_d[7:5]);
+end
+// synthesis translate_on
 
 // The address an issuing instruction's first memory access uses: the
 // forwarded ESP for a stack operation, the immediate for moffs, else the
