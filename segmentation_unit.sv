@@ -37,9 +37,11 @@ module segmentation_unit
     output logic [19:0] idt_limit,
     output logic [31:0] gdt_base,
     output logic [19:0] gdt_limit,
-    output     [31:0]  lar_result,         // LAR combinational readback (keyed by seg_target)
-    output logic [31:0] llim_result,       // LLIM combinational readback (keyed by seg_target)
-    output     [31:0]  lbas_result,        // LBAS combinational readback (keyed by seg_target)
+    // P2i Lab: the three readbacks are selected by au_instr_issue at the last level (issue:
+    // init_seg_target, else exec_seg_target), the same values as keyed by seg_target.
+    output     [31:0]  lar_result,         // LAR combinational readback
+    output logic [31:0] llim_result,       // LLIM combinational readback
+    output     [31:0]  lbas_result,        // LBAS combinational readback
     input              lbas_dr_sel,        // COUNTR selects DR0-3/TR6-7: LBAS reads lbas_dr_value
     input      [31:0]  lbas_dr_value,
 
@@ -375,20 +377,74 @@ function automatic [3:0] effective_target(input [3:0] target);
 endfunction
 
 // LAR/LLIM/LBAS: z486 routes these to IND in same cycle
-seg_desc_t lar_desc;
-wire [7:0] lar_ar_byte = {lar_desc.P, lar_desc.DPL, lar_desc.S, lar_desc.seg_type};
-assign lar_desc = desc_for(seg_target);
-assign lar_result = {16'h0, lar_ar_byte, 8'h0};
+// P2i Lab: the readback for an issuing instruction's INIT_SEG target and the readback for the
+// microcode word's target are computed separately and the issue selects at the last level, so
+// that i_issue (through seg_target) is not deep in the exec_ind_r cone. z486.sv drives
+// seg_target = i_issue ? init_final_seg : uc_seg_target, the two targets given here as
+// init_seg_target / exec_seg_target: each result equals the old seg_target-keyed one.
+function automatic [31:0] llim_for(input [3:0] target);
+    case (target)
+        SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS, SEG_TR, SEG_LDT:
+            llim_for = expand_raw_limit(raw_limit_for(target, 1'b0));
+        SEG_IDT: llim_for = {12'h0, idt_limit};
+        SEG_GDT: llim_for = {12'h0, gdt_limit};
+        default: llim_for = 32'h0;
+    endcase
+endfunction
+// P2i Lab: the four lookups in an always_comb, not continuous assignments: desc_for / llim_for
+// read desc_cache, GDTR and IDTR from the module, and an event-driven simulator re-evaluates a
+// continuous assignment only when a function argument changes, an always_comb also when what the
+// called function reads changes (LRM 9.2.2.2.1). Synthesis and Verilator: the same logic.
+seg_desc_t lar_desc_issue, lar_desc_exec;
+logic [31:0] llim_issue, llim_exec;
+always_comb begin
+    lar_desc_issue = desc_for(init_seg_target);
+    lar_desc_exec  = desc_for(exec_seg_target);
+    llim_issue     = llim_for(init_seg_target);
+    llim_exec      = llim_for(exec_seg_target);
+end
+wire [7:0] lar_ar_issue = {lar_desc_issue.P, lar_desc_issue.DPL, lar_desc_issue.S, lar_desc_issue.seg_type};
+wire [7:0] lar_ar_exec  = {lar_desc_exec.P, lar_desc_exec.DPL, lar_desc_exec.S, lar_desc_exec.seg_type};
+assign lar_result = au_instr_issue ? {16'h0, lar_ar_issue, 8'h0} : {16'h0, lar_ar_exec, 8'h0};
+always_comb begin
+    llim_result = au_instr_issue ? llim_issue : llim_exec;
+end
+wire [31:0] lbas_issue = lbas_dr_sel ? lbas_dr_value : lar_desc_issue.base;
+wire [31:0] lbas_exec  = lbas_dr_sel ? lbas_dr_value : lar_desc_exec.base;
+assign lbas_result = au_instr_issue ? lbas_issue : lbas_exec;
+// synthesis translate_off
+// P2i Lab: simulation reference: the old seg_target-keyed readback (base4's expressions, written
+// to *_ref; lar_desc_ref in an always_comb for the simulator reason above, same value).
+// Both sides are combinational functions of the same current state: compared on every cycle.
+seg_desc_t lar_desc_ref;
+wire [7:0] lar_ar_byte_ref = {lar_desc_ref.P, lar_desc_ref.DPL, lar_desc_ref.S, lar_desc_ref.seg_type};
+always_comb begin
+    lar_desc_ref = desc_for(seg_target);
+end
+wire [31:0] lar_result_ref = {16'h0, lar_ar_byte_ref, 8'h0};
+logic [31:0] llim_result_ref;
 always_comb begin
     case (seg_target)
         SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS, SEG_TR, SEG_LDT:
-            llim_result = expand_raw_limit(raw_limit_for(seg_target, 1'b0));
-        SEG_IDT: llim_result = {12'h0, idt_limit};
-        SEG_GDT: llim_result = {12'h0, gdt_limit};
-        default: llim_result = 32'h0;
+            llim_result_ref = expand_raw_limit(raw_limit_for(seg_target, 1'b0));
+        SEG_IDT: llim_result_ref = {12'h0, idt_limit};
+        SEG_GDT: llim_result_ref = {12'h0, gdt_limit};
+        default: llim_result_ref = 32'h0;
     endcase
 end
-assign lbas_result = lbas_dr_sel ? lbas_dr_value : lar_desc.base;
+wire [31:0] lbas_result_ref = lbas_dr_sel ? lbas_dr_value : lar_desc_ref.base;
+always @(posedge clk) begin
+    if (reset_n && (seg_target !== (au_instr_issue ? init_seg_target : exec_seg_target)))
+        $fatal(1, "P2I LARRB MISMATCH: seg_target %0d, issue=%0d init=%0d exec=%0d",
+               seg_target, au_instr_issue, init_seg_target, exec_seg_target);
+    if (reset_n && ({lar_result, llim_result, lbas_result} !==
+                    {lar_result_ref, llim_result_ref, lbas_result_ref}))
+        $fatal(1, "P2I LARRB MISMATCH: issue=%0d init=%0d exec=%0d lar %h ref %h llim %h ref %h lbas %h ref %h",
+               au_instr_issue, init_seg_target, exec_seg_target,
+               lar_result, lar_result_ref, llim_result, llim_result_ref,
+               lbas_result, lbas_result_ref);
+end
+// synthesis translate_on
 
 // Testbench can't force unpacked array struct elements, so use individual regs
 `ifdef VERILATOR
