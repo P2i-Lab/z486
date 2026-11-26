@@ -14,6 +14,7 @@ module shifter
     input  logic [3:0]  source_class,       // Predecoded SHIFT1 operand source
     input  logic [1:0]  shift2_source,      // Predecoded SHIFT2 operand source
     input  logic        is_shift2,          // ROM-predecoded SHIFT2 control
+    input  logic        captured,           // P2i Lab: SHIFT2 or SHIFT SRCREG, registered with the word
     input  logic        capture_ce,         // q_mem -> q advance
     input  logic        capture_valid,      // Upcoming q word prereads its operand
     input  logic [31:0] capture_value,      // Forwarded upcoming shift operand
@@ -71,8 +72,19 @@ logic [31:0] source_value;
 logic [31:0] alu_value;
 logic [31:0] shift2_operand_r;
 
-wire use_captured_source = is_shift2 ||
-    ((aluop == ALUJMP_SHIFT) && (source_class == 4'd3));
+// P2i Lab: registered in ucode_rom with the word (the same decode of the same fields).
+wire use_captured_source = captured;
+// synthesis translate_off
+logic p2i_cap_on = 1'b0;    // from the first executed word on (the ROM registers are loaded)
+always @(posedge clk) begin
+    if (exec)
+        p2i_cap_on <= 1'b1;
+    if (reset_n && p2i_cap_on &&
+        (captured !== (is_shift2 || ((aluop == ALUJMP_SHIFT) && (source_class == 4'd3)))))
+        $fatal(1, "P2I SHIFT CAPTURED MISMATCH: aluop=%02x class=%0d captured=%0d",
+               aluop, source_class, captured);
+end
+// synthesis translate_on
 wire [5:0] width = op_size == 2'd0 ? 6'd8 :
                    op_size == 2'd1 ? 6'd16 : 6'd32;
 wire dst_sign = op_size == 2'd0 ? alu_dst[7] :
