@@ -197,9 +197,9 @@ reg        storeq_valid[0:STOREQ_DEPTH-1];
 reg [STOREQ_IDX_BITS-1:0] storeq_head;
 reg [STOREQ_IDX_BITS-1:0] storeq_tail;
 reg [STOREQ_CNT_BITS-1:0] storeq_count;
-// P2i Lab: the age order of the slots, registered: storeq_younger_r[i][j] = slot j is younger
-// than slot i (see the forwarding below)
-logic [STOREQ_DEPTH-1:0] storeq_younger_r [0:STOREQ_DEPTH-1];
+// P2i Lab: storeq_own_be_r[i][b] = slot i has byte b enabled and no younger valid slot of the
+// same dword has it (see the forwarding below)
+logic [3:0] storeq_own_be_r [0:STOREQ_DEPTH-1];
 reg        storeq_draining;
 
 wire storeq_full = (storeq_count == STOREQ_DEPTH_VALUE);
@@ -511,11 +511,12 @@ wire [STOREQ_CNT_BITS-1:0] storeq_count_wr_next =
 
 // P2i Lab: the forwarding from the store queue without rotating the slots by storeq_tail
 // and without merging them one after the other: for each byte lane the youngest live slot
-// whose dword matches and whose byte enable is set wins (storeq_younger_r gives the order).
+// whose dword matches and whose byte enable is set wins. That slot is the one that owns the
+// byte (storeq_own_be_r), so the selection is one AND per slot.
 // Same result as the age-ordered merge chain it replaces, on the same cycle.
 logic [STOREQ_DEPTH-1:0] sqf_m_req, sqf_m_fill, sqf_m_line;
 always_comb begin : sqf_forward
-    logic [STOREQ_DEPTH-1:0] cand, win;
+    logic [STOREQ_DEPTH-1:0] win;
     logic [7:0] v;
     for (int i = 0; i < STOREQ_DEPTH; i++) begin
         sqf_m_req[i]  = storeq_valid[i] && (storeq_addr[i] == req_addr_dw);
@@ -528,28 +529,25 @@ always_comb begin : sqf_forward
     wide_line_data = mem_line_dout;
     for (int b = 0; b < 4; b++) begin
         // the request's dword: the cache lookup and the bypass of a fill
-        for (int i = 0; i < STOREQ_DEPTH; i++) cand[i] = sqf_m_req[i] && storeq_be[i][b];
-        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_req[i] && storeq_own_be_r[i][b];
         v = 8'h00;
         for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-        if (|cand) begin
+        if (|win) begin
             lookup_forward_data[8*b +: 8] = v;
             bypass_forward_data[8*b +: 8] = v;
         end
         // the fill's current dword
-        for (int i = 0; i < STOREQ_DEPTH; i++) cand[i] = sqf_m_fill[i] && storeq_be[i][b];
-        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_fill[i] && storeq_own_be_r[i][b];
         v = 8'h00;
         for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-        if (|cand) fill_word_data[8*b +: 8] = v;
+        if (|win) fill_word_data[8*b +: 8] = v;
         // the four dwords of the request's line
         for (int d = 0; d < 4; d++) begin
             for (int i = 0; i < STOREQ_DEPTH; i++)
-                cand[i] = sqf_m_line[i] && (storeq_addr[i][1:0] == d[1:0]) && storeq_be[i][b];
-            for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = cand[i] && ((cand & storeq_younger_r[i]) == '0);
+                win[i] = sqf_m_line[i] && (storeq_addr[i][1:0] == d[1:0]) && storeq_own_be_r[i][b];
             v = 8'h00;
             for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-            if (|cand) wide_line_data[32*d + 8*b +: 8] = v;
+            if (|win) wide_line_data[32*d + 8*b +: 8] = v;
         end
     end
 end
@@ -591,11 +589,19 @@ always @(posedge clk) begin
                              $time, i, storeq_valid[i], ai, storeq_count);
                 sqf_errors = sqf_errors + 1;
             end
-            for (int j = 0; j < STOREQ_DEPTH; j++) begin
-                automatic int aj = (j >= storeq_tail) ? j - storeq_tail : j + STOREQ_DEPTH - storeq_tail;
-                if (i != j && storeq_younger_r[i][j] !== (aj > ai)) begin
+            // the own mask of a valid slot: its bytes minus those of every younger valid slot
+            // of the same dword (ages from storeq_tail)
+            if (storeq_valid[i]) begin
+                automatic logic [3:0] exp_own = storeq_be[i];
+                for (int j = 0; j < STOREQ_DEPTH; j++) begin
+                    automatic int aj = (j >= storeq_tail) ? j - storeq_tail : j + STOREQ_DEPTH - storeq_tail;
+                    if (i != j && storeq_valid[j] && aj > ai && storeq_addr[j] == storeq_addr[i])
+                        exp_own = exp_own & ~storeq_be[j];
+                end
+                if (storeq_own_be_r[i] !== exp_own) begin
                     if (sqf_errors < 8)
-                        $display("[l1_cache] P2I STOREQ ORDER MISMATCH at %0t: slots %0d %0d", $time, i, j);
+                        $display("[l1_cache] P2I STOREQ OWNBE MISMATCH at %0t: slot %0d own %b expected %b",
+                                 $time, i, storeq_own_be_r[i], exp_own);
                     sqf_errors = sqf_errors + 1;
                 end
             end
@@ -784,8 +790,7 @@ always_ff @(posedge clk) begin
         for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
             storeq_valid[i] <= 1'b0;
         for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
-            for (integer j = 0; j < STOREQ_DEPTH; j = j + 1)
-                storeq_younger_r[i][j] <= (j > i);
+            storeq_own_be_r[i] <= 4'h0;
     end else begin
         ready_r <= (state == S_IDLE) && ready_when_idle;
         resp_valid_r <= 1'b0;
@@ -800,10 +805,6 @@ always_ff @(posedge clk) begin
         if (storeq_draining && mem_ready) begin
             storeq_valid[storeq_tail] <= 1'b0;
             storeq_tail <= storeq_next_idx(storeq_tail);
-            // the drained slot becomes the youngest
-            for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
-                storeq_younger_r[i][storeq_tail] <= (i != storeq_tail);
-            storeq_younger_r[storeq_tail] <= '0;
             storeq_count <= storeq_count - 1'b1;
             storeq_draining <= 1'b0;
         end
@@ -887,14 +888,21 @@ always_ff @(posedge clk) begin
                     // Store-queue enqueue, moved here from the accept cycle so
                     // its enables come from registered request state instead of
                     // the TLB-gated accept.  All inputs are req_*_r registers.
+                    // P2i Lab: the older slots of this dword lose the store's bytes (the
+                    // merged or new slot below, written last, takes them).
+                    for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
+                        if (sqf_m_req[i])
+                            storeq_own_be_r[i] <= storeq_own_be_r[i] & ~req_be_r;
                     if (storeq_merge_lookup) begin
                         // Same-DWORD coalescing: fold into the newest entry.
                         storeq_data[storeq_prev] <= merge32(storeq_data[storeq_prev], req_din_r, req_be_r);
                         storeq_be[storeq_prev] <= storeq_be[storeq_prev] | req_be_r;
+                        storeq_own_be_r[storeq_prev] <= storeq_own_be_r[storeq_prev] | req_be_r;
                     end else begin
                         storeq_addr[storeq_head] <= req_addr_r[31:2];
                         storeq_data[storeq_head] <= req_din_r;
                         storeq_be[storeq_head] <= req_be_r;
+                        storeq_own_be_r[storeq_head] <= req_be_r;
                         storeq_valid[storeq_head] <= 1'b1;
                         storeq_head <= storeq_next_idx(storeq_head);
                     end
