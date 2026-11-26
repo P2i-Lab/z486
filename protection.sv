@@ -120,10 +120,38 @@ wire [31:0] protun_src = write_rpl_now ? {uc_source_value[31:2], desc_raw_hi_r[1
 wire [31:0] protun_next = (set_accessed && protun_src[12])
                            ? (protun_src | 32'h0000_0100)
                            : protun_src;
-wire [31:0] protun_fwd = protun_writing ? protun_next : protun_r;
+// P2i Lab: the forward takes protun_src, not protun_next. descriptor_value reads protun_fwd
+// only outside a PTOVRR word, where set_accessed = 0 and so protun_next = protun_src: the same
+// value on every cycle, without the PTOVRR accessed-bit term (source bit 12 -> descriptor bit 8,
+// a late path into the stage-1 register 'a'). protun_r still loads protun_next below.
+// In a PTOVRR word this is not the next PROTUN value: read it only through descriptor_value.
+wire [31:0] protun_fwd = protun_writing ? protun_src : protun_r;
 wire [31:0] descriptor_value = is_ptovrr ? opr_r :
                                (uc_alu_src == TST_DES_GRANUL)
                                    ? desc_raw_hi_r : protun_fwd;
+// synthesis translate_off
+// P2i Lab: PROTA check (simulation only). The old forward with protun_next and the old
+// descriptor value are kept here only. On every clock edge with reset_n high the descriptor
+// value must equal the old one, and outside a PTOVRR word the new forward must equal the old
+// forward (the lemma the equivalence rests on). Both sides are combinational functions of the
+// same current state: no start-up delay, and the testbench writes after reset cannot upset
+// them. An X in the old value (event-driven simulators only) skips that compare.
+wire [31:0] p2i_prota_fwd_old = protun_writing ? protun_next : protun_r;
+wire [31:0] p2i_prota_desc_old = is_ptovrr ? opr_r :
+                                 (uc_alu_src == TST_DES_GRANUL)
+                                     ? desc_raw_hi_r : p2i_prota_fwd_old;
+always @(posedge clk) begin
+    if (reset_n && (^p2i_prota_desc_old !== 1'bx) &&
+        (descriptor_value !== p2i_prota_desc_old))
+        $fatal(1, "P2I PROTA MISMATCH: descriptor %08x old %08x ptovrr=%0d granul=%0d wr=%0d src=%08x protun=%08x",
+               descriptor_value, p2i_prota_desc_old, is_ptovrr,
+               (uc_alu_src == TST_DES_GRANUL), protun_writing, protun_src, protun_r);
+    if (reset_n && !is_ptovrr && (^p2i_prota_fwd_old !== 1'bx) &&
+        (protun_fwd !== p2i_prota_fwd_old))
+        $fatal(1, "P2I PROTA MISMATCH: forward %08x old %08x wr=%0d src=%08x next=%08x protun=%08x",
+               protun_fwd, p2i_prota_fwd_old, protun_writing, protun_src, protun_next, protun_r);
+end
+// synthesis translate_on
 
 wire       descriptor_g = descriptor_value[23];
 wire       descriptor_p = descriptor_value[15];
