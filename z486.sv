@@ -283,6 +283,8 @@ wire [31:0] desc_raw_hi;            // Raw descriptor high DWORD, owned by prote
 wire        seg_cmd_valid;          // Segmentation command executes at i_issue/uc_exec
 
 seg_desc_t desc_cache [0:7];        // ES..GS, TR, and LDTR hidden descriptors
+wire        ss_room_tv_r;           // P2i Lab: {L >= 16, L - 16} of desc_cache[SS] (the 16-bit
+wire [15:0] ss_room_t_r;            // stack room check), registered in the segmentation unit
 wire D = desc_cache[SEG_CS].D_B;    // Default operand size
 wire [31:0] idt_base;
 wire [19:0] idt_limit;
@@ -1479,14 +1481,42 @@ assign forwarded_esp = (recipe_esp_fwd || (pop_direct_r && i_first)) ? SIGMA :
 // committed: that forward is the registered ESP again.
 wire        esp_dly_push = dly_esp_fwd && recipe_state.hardwired &&
                            (recipe_state.commit_sel == RECIPE_COMMIT_ESP);
+// P2i Lab: with L = the effective limit capped at FFFFh ({limit, FFFh} when page-granular),
+// "ESP[15:0] >= 16 and ESP[15:0] + 16 <= L" is "|ESP[15:4] and L >= 16 and ESP[15:0] <= L - 16"
+// (17-bit arithmetic, no overflow). The segmentation unit keeps {L >= 16, L - 16} of
+// desc_cache[SS] in a register written with its G / limit: no adder after ESP.
+wire        ss_room16 = (|ESP[15:4]) && ss_room_tv_r && (ESP[15:0] <= ss_room_t_r);
+// synthesis translate_off
+// The old expressions. From the second edge after reset (the protected-mode bench and the
+// snapshot restore write desc_cache[SS] right after reset; the register takes it up one edge
+// later) the register must equal {L >= 16, L - 16} and the room bit the old one, every cycle;
+// on the first edge the room bit may differ only while i_bus.stack_op is 0 (ss_direct16
+// reaches only d2_vipt_pop and d2_vipt_ret, both qualified by it; i_bus is D2's skel.entry,
+// never loaded before the first reset ends).
 // (the effective limit capped at FFFFh: {limit, FFFh} when page-granular)
 wire [15:0] ss_lim16 = desc_cache[SEG_SS].G
                      ? ((|desc_cache[SEG_SS].limit[19:4]) ? 16'hFFFF
                                                           : {desc_cache[SEG_SS].limit[3:0], 12'hFFF})
                      : ((|desc_cache[SEG_SS].limit[19:16]) ? 16'hFFFF
                                                            : desc_cache[SEG_SS].limit[15:0]);
-wire        ss_room16 = (ESP[15:0] >= 16'd16) &&
-                        (({1'b0, ESP[15:0]} + 17'd16) <= {1'b0, ss_lim16});
+wire        ss_room16_old = (ESP[15:0] >= 16'd16) &&
+                            (({1'b0, ESP[15:0]} + 17'd16) <= {1'b0, ss_lim16});
+wire [16:0] ss_room_thr_old = {(ss_lim16 >= 16'd16), ss_lim16 - 16'd16};
+int p2i_ssroom_n = 0;
+always @(posedge clk) begin
+    if (!reset_n)
+        p2i_ssroom_n <= 0;
+    else if (p2i_ssroom_n < 2)
+        p2i_ssroom_n <= p2i_ssroom_n + 1;
+    if (reset_n && p2i_ssroom_n >= 1 && ({ss_room_tv_r, ss_room_t_r} !== ss_room_thr_old))
+        $fatal(1, "P2I SSROOM MISMATCH: threshold %0d/%04x expected %0d/%04x (SS G=%0d limit=%05x)",
+               ss_room_tv_r, ss_room_t_r, ss_room_thr_old[16], ss_room_thr_old[15:0],
+               desc_cache[SEG_SS].G, desc_cache[SEG_SS].limit);
+    if (reset_n && (p2i_ssroom_n >= 1 || i_bus.stack_op) && (ss_room16 !== ss_room16_old))
+        $fatal(1, "P2I SSROOM MISMATCH: room %0d old %0d (SP=%04x L=%04x threshold %0d/%04x)",
+               ss_room16, ss_room16_old, ESP[15:0], ss_lim16, ss_room_tv_r, ss_room_t_r);
+end
+// synthesis translate_on
 wire        ss_direct16 = !desc_cache[SEG_SS].D_B &&
                           (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
                           ss_room16 && (!dly_esp_fwd || esp_dly_push) &&
@@ -1691,6 +1721,8 @@ segmentation_unit seg_unit (
     .slctr            (SLCTR[15:0]),
     .transition       (prot_transition),
     .desc_cache       (desc_cache),
+    .ss_room_tv       (ss_room_tv_r),
+    .ss_room_t        (ss_room_t_r),
     .idt_base         (idt_base),
     .idt_limit        (idt_limit),
     .gdt_base         (gdt_base),

@@ -33,6 +33,10 @@ module segmentation_unit
     input prot_transition_t transition,    // Protection-driven descriptor updates
 
     output seg_desc_t  desc_cache [0:7],   // ES..GS, TR, and LDTR hidden descriptors
+    // P2i Lab: {L >= 16, L - 16} of the SS entry, L = its effective limit capped at FFFFh,
+    // registered with desc_cache[SS] (z486.sv: the 16-bit stack room check)
+    output logic       ss_room_tv,
+    output logic [15:0] ss_room_t,
     output logic [31:0] idt_base,
     output logic [19:0] idt_limit,
     output logic [31:0] gdt_base,
@@ -615,6 +619,79 @@ always_ff @(posedge clk) begin
                 desc_cache[1].DPL <= transition.conform_dpl_value;
         end
     end
+end
+
+//=============================================================================
+// P2i Lab: the 16-bit stack room threshold of the SS entry
+//=============================================================================
+// z486.sv's direct POP / RET on a 16-bit stack needs ESP[15:0] >= 16 and ESP[15:0] + 16 <= L,
+// L = the SS entry's effective limit capped at FFFFh ({limit, FFFh} when page-granular). For
+// 16-bit values that is |ESP[15:4] && L >= 16 && ESP[15:0] <= L - 16, so z486.sv compares ESP
+// with a register, {ss_room_tv, ss_room_t} = ss_room_thr(G, limit) = {L >= 16, L - 16} of the
+// SS entry, with no adder after ESP. The register is loaded on every edge with ss_room_thr of
+// the value desc_cache[2] takes on that edge. The writers of desc_cache[2].G / .limit (the block
+// above) are the reset and, under au_exec && !au_instr_issue, the microcode word's SAR / SLIM /
+// SDEH / DESC aimed at SS (effective_target) and SDEL with desc_write_seg = SS. ss_room_thr is
+// applied to each writer's value and the late select comes last; with no write, to the entry
+// itself (the register's own value in hardware; it also takes up a testbench write to
+// desc_cache[2] one edge later).
+function automatic [16:0] ss_room_thr(input g, input [19:0] lim);
+    if (g)
+        ss_room_thr = {1'b1, ((|lim[19:4]) ? 16'hFFEF : {lim[3:0], 12'hFEF})};
+    else if (|lim[19:16])
+        ss_room_thr = {1'b1, 16'hFFEF};
+    else
+        ss_room_thr = {(|lim[15:4]), lim[15:4] - 12'd1, lim[3:0]};
+endfunction
+
+seg_desc_t   ss_room_rst;               // the SS entry's reset value (as in the block above)
+`ifdef VERILATOR
+assign ss_room_rst = seg_init_ss;
+`else
+assign ss_room_rst = seg_desc_real_mode(16'h0000);
+`endif
+seg_desc_t   ss_room_desc;              // the value a DESC writes
+assign ss_room_desc = decode_descriptor(desc_lo, desc_hi);
+wire  [16:0] ss_room_hold = ss_room_thr(desc_cache[2].G, desc_cache[2].limit);
+logic        ss_room_wr;                // the microcode word writes desc_cache[2].G / .limit
+logic [16:0] ss_room_wr_thr;            // ss_room_thr of the value it writes
+always_comb begin
+    ss_room_wr = 1'b0;
+    ss_room_wr_thr = ss_room_hold;
+    case (exec_seg_cmd)
+        SEG_CMD_SAR: begin              // G
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr_thr = ss_room_thr(exec_seg_data[7], desc_cache[2].limit);
+        end
+        SEG_CMD_SLIM: begin             // limit
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr_thr = ss_room_thr(desc_cache[2].G, exec_seg_data[19:0]);
+        end
+        SEG_CMD_SDEH: begin             // G and limit[19:16]
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr_thr = ss_room_thr(exec_seg_data[23],
+                                         {exec_seg_data[19:16], desc_cache[2].limit[15:0]});
+        end
+        SEG_CMD_SDEL: begin             // null selector: the null descriptor (G = 0, limit FFFFFh)
+            ss_room_wr = (desc_write_seg == SEG_SS);
+            ss_room_wr_thr = (slctr[15:2] == 14'b0)
+                           ? ss_room_thr(1'b0, 20'hFFFFF)
+                           : ss_room_thr(desc_cache[2].G,
+                                         {desc_cache[2].limit[19:16], exec_seg_data[15:0]});
+        end
+        SEG_CMD_DESC: begin             // the whole descriptor
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr_thr = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
+        end
+        default: ;
+    endcase
+end
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        {ss_room_tv, ss_room_t} <= ss_room_thr(ss_room_rst.G, ss_room_rst.limit);
+    else
+        {ss_room_tv, ss_room_t} <= (au_exec && !au_instr_issue && ss_room_wr) ? ss_room_wr_thr
+                                                                              : ss_room_hold;
 end
 
 always_ff @(posedge clk) begin
