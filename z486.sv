@@ -130,6 +130,11 @@ reg [1:0]  srcreg_size_decode;      // Decoded srcreg_size (saved at i_issue, re
 // not duplicated by the fitter, so the copies are explicit.
 `Z486_KEEP reg [1:0] op_size_du;             // data unit operand size
 `Z486_KEEP reg [1:0] op_size_dw;             // is_dword
+// P2i Lab: two more copies of op_size_du (written with it, below), each for one group of its
+// loads: op_size_sh drives the shifter's op_size port (width, data_size and the shift-size GPR
+// reads behind it), op_size_rd the data unit's ALU-source read (read_alu_source).
+`Z486_KEEP reg [1:0] op_size_sh;
+`Z486_KEEP reg [1:0] op_size_rd;
 `Z486_KEEP reg [1:0] op_size_src_decode;
 `Z486_KEEP reg [1:0] srcreg_size_src;
 `Z486_KEEP reg [1:0] srcreg_size_src_decode;
@@ -3104,6 +3109,8 @@ always_ff @(posedge clk) begin
         srcreg_size <= 2'd1;
         op_size_src <= 2'd1;
         op_size_du <= 2'd1;
+        op_size_sh <= 2'd1;                 // P2i Lab: op_size_du's copies
+        op_size_rd <= 2'd1;
         op_size_dw <= 2'd1;
         srcreg_size_src <= 2'd1;
     end else if (i_issue && !halted) begin
@@ -3112,6 +3119,8 @@ always_ff @(posedge clk) begin
         op_size_decode <= i_bus.operand_size;
         op_size_src <= i_bus.operand_size;
         op_size_du <= i_bus.operand_size;
+        op_size_sh <= i_bus.operand_size;   // P2i Lab: op_size_du's copies
+        op_size_rd <= i_bus.operand_size;
         op_size_dw <= i_bus.operand_size;
         op_size_src_decode <= i_bus.operand_size;
         srcreg_size <= i_bus.source_size;
@@ -3121,14 +3130,19 @@ always_ff @(posedge clk) begin
     end else if (uc_exec) begin
         // Microcode BITS operations
         case (uc_aluop)
-            ALUJMP_BITS8:  begin op_size <= 2'd0; srcreg_size <= 2'd0; op_size_src <= 2'd0; op_size_du <= 2'd0; op_size_dw <= 2'd0; srcreg_size_src <= 2'd0; end
-            ALUJMP_BITS16: begin op_size <= 2'd1; srcreg_size <= 2'd1; op_size_src <= 2'd1; op_size_du <= 2'd1; op_size_dw <= 2'd1; srcreg_size_src <= 2'd1; end
-            ALUJMP_BITS32: begin op_size <= 2'd2; srcreg_size <= 2'd2; op_size_src <= 2'd2; op_size_du <= 2'd2; op_size_dw <= 2'd2; srcreg_size_src <= 2'd2; end
+            ALUJMP_BITS8:  begin op_size <= 2'd0; srcreg_size <= 2'd0; op_size_src <= 2'd0; op_size_du <= 2'd0; op_size_dw <= 2'd0; srcreg_size_src <= 2'd0;
+                                 op_size_sh <= 2'd0; op_size_rd <= 2'd0; end  // P2i Lab: op_size_du's copies
+            ALUJMP_BITS16: begin op_size <= 2'd1; srcreg_size <= 2'd1; op_size_src <= 2'd1; op_size_du <= 2'd1; op_size_dw <= 2'd1; srcreg_size_src <= 2'd1;
+                                 op_size_sh <= 2'd1; op_size_rd <= 2'd1; end  // P2i Lab: op_size_du's copies
+            ALUJMP_BITS32: begin op_size <= 2'd2; srcreg_size <= 2'd2; op_size_src <= 2'd2; op_size_du <= 2'd2; op_size_dw <= 2'd2; srcreg_size_src <= 2'd2;
+                                 op_size_sh <= 2'd2; op_size_rd <= 2'd2; end  // P2i Lab: op_size_du's copies
             ALUJMP_BITSDE: begin
                 op_size <= op_size_decode;
                 srcreg_size <= srcreg_size_decode;
                 op_size_src <= op_size_src_decode;
                 op_size_du <= op_size_src_decode;
+                op_size_sh <= op_size_src_decode;   // P2i Lab: op_size_du's copies
+                op_size_rd <= op_size_src_decode;
                 op_size_dw <= op_size_src_decode;
                 srcreg_size_src <= srcreg_size_src_decode;
             end
@@ -3141,6 +3155,8 @@ always_ff @(posedge clk) begin
             srcreg_size <= misc2_flag ? 2'd1 : 2'd2;
             op_size_src <= misc2_flag ? 2'd1 : 2'd2;
             op_size_du <= misc2_flag ? 2'd1 : 2'd2;
+            op_size_sh <= misc2_flag ? 2'd1 : 2'd2;   // P2i Lab: op_size_du's copies
+            op_size_rd <= misc2_flag ? 2'd1 : 2'd2;
             op_size_dw <= misc2_flag ? 2'd1 : 2'd2;
             srcreg_size_src <= misc2_flag ? 2'd1 : 2'd2;
         end else if (ldf_tail) begin
@@ -3148,11 +3164,33 @@ always_ff @(posedge clk) begin
             srcreg_size <= srcreg_size_decode;
             op_size_src <= op_size_src_decode;
             op_size_du <= op_size_src_decode;
+            op_size_sh <= op_size_src_decode;         // P2i Lab: op_size_du's copies
+            op_size_rd <= op_size_src_decode;
             op_size_dw <= op_size_src_decode;
             srcreg_size_src <= srcreg_size_src_decode;
         end
     end
 end
+
+// synthesis translate_off
+// P2i Lab: op_size_sh and op_size_rd are written above in the same branches and with the same
+// right-hand sides as op_size_du, so they equal it on every cycle. Checked on every cycle from
+// the second edge after a reset on (nothing outside this block writes op_size*: no testbench,
+// harness or snapshot names them) ("P2I OPSH MISMATCH").
+logic       p2i_opsh_rst = 1'b0;    // a reset edge has been seen
+logic [1:0] p2i_opsh_n = 2'd0;      // edges since the reset release, saturating at 2
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_opsh_rst <= 1'b1;
+        p2i_opsh_n <= 2'd0;
+    end else if (p2i_opsh_n != 2'd2)
+        p2i_opsh_n <= p2i_opsh_n + 2'd1;
+    if (reset_n && p2i_opsh_rst && (p2i_opsh_n != 2'd0) &&
+        ((op_size_sh !== op_size_du) || (op_size_rd !== op_size_du)))
+        $fatal(1, "P2I OPSH MISMATCH: op_size_du=%0d op_size_sh=%0d op_size_rd=%0d (issue=%0d exec=%0d aluop=%02x)",
+               op_size_du, op_size_sh, op_size_rd, i_issue, uc_exec, uc_aluop);
+end
+// synthesis translate_on
 
 // GPR and internal registers
 always_ff @(posedge clk) begin
@@ -3419,6 +3457,8 @@ data_unit data_unit_inst (
     .instr(i),
     .next_instr(i_bus),
     .op_size(op_size_du),
+    .op_size_sh(op_size_sh),            // P2i Lab: op_size_du's copies (shifter, ALU-source read)
+    .op_size_rd(op_size_rd),
     .srcreg_size(srcreg_size_src),
     .op_size_src(op_size_src),
     .srcreg_size_src(srcreg_size_src),

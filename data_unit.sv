@@ -54,6 +54,8 @@ module data_unit
     input  dec_entry_t  instr,
     input  dec_entry_t  next_instr,              // D2 instruction for setup lookahead
     input  logic [1:0]  op_size,
+    input  logic [1:0]  op_size_sh,              // P2i Lab: equal to op_size, for the shifter only
+    input  logic [1:0]  op_size_rd,              // P2i Lab: equal to op_size, for read_alu_source only
     input  logic [1:0]  srcreg_size,
     input  logic [1:0]  op_size_src,             // Source-mux operand size
     input  logic [1:0]  srcreg_size_src,          // Source-mux register size
@@ -601,23 +603,77 @@ function automatic logic [31:0] read_alu_source(input logic [5:0] field);
         ALUSRC_CONST_1FFFF: read_alu_source = 32'h0001_ffff;
         ALUSRC_CONST_47FD7: read_alu_source = 32'h0004_7fd7;
         ALUSRC_CONST_0: read_alu_source = 32'd0;
+        // P2i Lab: op_size_rd, z486.sv's copy of op_size for this read (equal every cycle)
         ALUSRC_WORDSZ: read_alu_source = is_dword ? 32'd4 :
-                                         op_size == 2'd0 ? 32'd1 : 32'd2;
+                                         op_size_rd == 2'd0 ? 32'd1 : 32'd2;
         ALUSRC_NEGWSZ: read_alu_source = is_dword ? 32'hffff_fffc :
-                                         op_size == 2'd0 ? 32'hffff_ffff :
+                                         op_size_rd == 2'd0 ? 32'hffff_ffff :
                                                            32'hffff_fffe;
         ALUSRC_INCREM: read_alu_source = eflags[10] ?
-            (op_size == 2'd0 ? 32'hffff_ffff :
-             op_size == 2'd1 ? 32'hffff_fffe : 32'hffff_fffc) :
-            (op_size == 2'd0 ? 32'd1 : op_size == 2'd1 ? 32'd2 : 32'd4);
-        ALUSRC_BITS_V: read_alu_source = op_size == 2'd0 ? 32'd7 :
-                                          op_size == 2'd2 ? 32'd31 : 32'd15;
-        ALUSRC_DSTREG: read_alu_source = read_gpr_load_forwarded(dst_reg_sel_r, op_size);
-        ALUSRC_SRCREG: read_alu_source = read_gpr_load_forwarded(src_reg_sel_r, op_size);
+            (op_size_rd == 2'd0 ? 32'hffff_ffff :
+             op_size_rd == 2'd1 ? 32'hffff_fffe : 32'hffff_fffc) :
+            (op_size_rd == 2'd0 ? 32'd1 : op_size_rd == 2'd1 ? 32'd2 : 32'd4);
+        ALUSRC_BITS_V: read_alu_source = op_size_rd == 2'd0 ? 32'd7 :
+                                          op_size_rd == 2'd2 ? 32'd31 : 32'd15;
+        ALUSRC_DSTREG: read_alu_source = read_gpr_load_forwarded(dst_reg_sel_r, op_size_rd);
+        ALUSRC_SRCREG: read_alu_source = read_gpr_load_forwarded(src_reg_sel_r, op_size_rd);
         ALUSRC_ZERO: read_alu_source = 32'd0;
         default: read_alu_source = 32'd0;
     endcase
 endfunction
+
+// synthesis translate_off
+// P2i Lab: op_size_sh (the shifter's op_size port) and op_size_rd (read_alu_source above) are
+// z486.sv's copies of op_size_du, which drives op_size: equal on every cycle. Checked here from
+// the second edge after a reset on (z486.sv checks the registers) ("P2I OPSH MISMATCH"): the two
+// ports, the shifter instance's own op_size input (its wiring), and, when the live ALU source is
+// one of the six arms that read the size, read_alu_source's value against the base's arms, kept
+// here with op_size. The other arms are unchanged and not compared.
+function automatic logic [31:0] p2i_opsh_old_alu_source(input logic [5:0] field);
+    case (field)
+        ALUSRC_WORDSZ: p2i_opsh_old_alu_source = is_dword ? 32'd4 :
+                                                 op_size == 2'd0 ? 32'd1 : 32'd2;
+        ALUSRC_NEGWSZ: p2i_opsh_old_alu_source = is_dword ? 32'hffff_fffc :
+                                                 op_size == 2'd0 ? 32'hffff_ffff :
+                                                                   32'hffff_fffe;
+        ALUSRC_INCREM: p2i_opsh_old_alu_source = eflags[10] ?
+            (op_size == 2'd0 ? 32'hffff_ffff :
+             op_size == 2'd1 ? 32'hffff_fffe : 32'hffff_fffc) :
+            (op_size == 2'd0 ? 32'd1 : op_size == 2'd1 ? 32'd2 : 32'd4);
+        ALUSRC_BITS_V: p2i_opsh_old_alu_source = op_size == 2'd0 ? 32'd7 :
+                                                 op_size == 2'd2 ? 32'd31 : 32'd15;
+        ALUSRC_DSTREG: p2i_opsh_old_alu_source = read_gpr_load_forwarded(dst_reg_sel_r, op_size);
+        ALUSRC_SRCREG: p2i_opsh_old_alu_source = read_gpr_load_forwarded(src_reg_sel_r, op_size);
+        default:       p2i_opsh_old_alu_source = 32'd0;     // not compared
+    endcase
+endfunction
+wire        p2i_opsh_sized_src = (alu_source_live == ALUSRC_WORDSZ) ||
+                                 (alu_source_live == ALUSRC_NEGWSZ) ||
+                                 (alu_source_live == ALUSRC_INCREM) ||
+                                 (alu_source_live == ALUSRC_BITS_V) ||
+                                 (alu_source_live == ALUSRC_DSTREG) ||
+                                 (alu_source_live == ALUSRC_SRCREG);
+logic       p2i_opsh_du_rst = 1'b0; // a reset edge has been seen
+logic [1:0] p2i_opsh_du_n = 2'd0;   // edges since the reset release, saturating at 2
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_opsh_du_rst <= 1'b1;
+        p2i_opsh_du_n <= 2'd0;
+    end else if (p2i_opsh_du_n != 2'd2)
+        p2i_opsh_du_n <= p2i_opsh_du_n + 2'd1;
+    if (reset_n && p2i_opsh_du_rst && (p2i_opsh_du_n != 2'd0)) begin
+        if ((op_size_sh !== op_size) || (op_size_rd !== op_size) ||
+            (shifter_inst.op_size !== op_size))
+            $fatal(1, "P2I OPSH MISMATCH: data unit ports op_size=%0d op_size_sh=%0d op_size_rd=%0d, shifter op_size=%0d",
+                   op_size, op_size_sh, op_size_rd, shifter_inst.op_size);
+        if (p2i_opsh_sized_src &&
+            (alu_source_value_live !== p2i_opsh_old_alu_source(alu_source_live)))
+            $fatal(1, "P2I OPSH MISMATCH: ALU source %02x read %08x, base read %08x (op_size=%0d op_size_rd=%0d)",
+                   alu_source_live, alu_source_value_live,
+                   p2i_opsh_old_alu_source(alu_source_live), op_size, op_size_rd);
+    end
+end
+// synthesis translate_on
 
 function automatic logic [31:0] read_source(input logic [5:0] field);
     case (field)
@@ -1666,7 +1722,7 @@ shifter shifter_inst (
     .carry_in(eflags_fwd[0]),
     .shift_right(instr.shift_right),
     .shift_operation(instr.shift_operation),
-    .op_size(op_size),
+    .op_size(op_size_sh),               // P2i Lab: op_size's copy for the shifter
     .alu_dst(alu_dst),
     .alu_src(alu_src),
     .gpr_src_op_size(read_gpr_load_forwarded(src_reg_sel_r, op_size)),
