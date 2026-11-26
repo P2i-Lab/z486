@@ -114,6 +114,7 @@ wire [31:0] OPR_R;                  // Read operand register, owned by the pagin
 wire [31:0] OPR_W;                  // Bus operation data registers
 wire [31:0] IND;                    // Internal address register
 wire [31:0] IND_DELTA;              // Signed microcode address stride
+wire        IND_DELTA_DWORD;        // P2i Lab: IND_DELTA is +4 or -4 (registered with it)
 wire [31:0] ind_linear;             // Relocated linear address of IND
 wire        ind_linear_valid;
 wire [31:0] ea_reg;                 // Current instruction EA, owned by address_unit
@@ -1752,7 +1753,8 @@ segmentation_unit seg_unit (
     .au_issue_ea(ea_early),
     .au_ea(ea_reg),
     .au_ind(IND),
-    .au_ind_delta(IND_DELTA)
+    .au_ind_delta(IND_DELTA),
+    .au_ind_delta_dword(IND_DELTA_DWORD)
 );
 
 // Execution-relocation view of the microcode segment command.
@@ -1841,7 +1843,14 @@ end
 //=============================================================================
 
 // Access width: |IND_DELTA| for RD W/WR W, else the source width.
-wire ind_delta_dword = (IND_DELTA == 32'd4) || (IND_DELTA == -32'd4);
+// P2i Lab: the +-4 test is made when IND_DELTA is written (address_unit), not here every cycle.
+wire ind_delta_dword = IND_DELTA_DWORD;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (IND_DELTA_DWORD !== ((IND_DELTA == 32'd4) || (IND_DELTA == -32'd4))))
+        $fatal(1, "P2I IND_DELTA_DWORD MISMATCH: uc_addr=%03x ind_delta=%08x flag=%0d",
+               uc_addr, IND_DELTA, IND_DELTA_DWORD);
+// synthesis translate_on
 wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           ? ((ind_delta_dword && !uc_force_word) ? 2'd2 : 2'd1) :
                           uc_is_dword_op ? 2'd2 : srcreg_size;
