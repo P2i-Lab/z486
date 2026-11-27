@@ -707,6 +707,7 @@ localparam ALUJMP_JCT4N1 = 7'h46;   // Jump if low 4 bits of COUNTR != 1 (POPA/P
 localparam ALUJMP_JCNZNI = 7'h47;   // Jump if COUNTR != 0 and no interrupt (REP MOVS)
 localparam ALUJMP_JCNT1 = 7'h48;    // Jump if COUNTR == 1 (LOOP exit)
 localparam ALUJMP_JCNTN1 = 7'h49;   // Jump if COUNTR != 1 (ENTER inner loop)
+localparam ALUJMP_JREPNI = 7'h4A;   // P2i Lab: REP SCAS (23E): COUNTR != 0, ZF as the prefix wants, no interrupt
 localparam ALUJMP_JIO_OK = 7'h4B;   // Jump if CPL <= IOPL
 localparam ALUJMP_JMP = 7'h5A;
 localparam ALUJMP_JNT = 7'h5B;       // Jump if NT (Nested Task) bit is set (EFLAGS[14])

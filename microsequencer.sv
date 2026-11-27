@@ -427,6 +427,8 @@ function automatic logic reljump_condition(
         ALUJMP_JCNTN1: reljump_condition = c.count_not_one;
         ALUJMP_JCNT1: reljump_condition = c.count_one;
         ALUJMP_LOOPnE: reljump_condition = c.loopne;
+        // P2i Lab: REP SCAS (23E): the old loop's LOOPnE and JNOINT in one word
+        ALUJMP_JREPNI: reljump_condition = !c.loopne && c.no_interrupt;
         ALUJMP_JG: reljump_condition = c.greater;
         ALUJMP_JNC: reljump_condition = c.no_carry;
         ALUJMP_JNO: reljump_condition = c.no_overflow;

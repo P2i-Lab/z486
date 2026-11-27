@@ -44,6 +44,11 @@ ALUJMP_USTEP_AAD_SHIFT = 0x21 # Optimizer-owned: AAD barrel result and CF clear.
 ALUJMP_USTEP_IMUL_FLAGS = 0x1E # Optimizer-owned: IMUL CF/OF from the DSP product.
 ALUJMP_USTEP_FAULT_DONE = 0x22 # Optimizer-owned: fault delivery completion.
 ALUJMP_PASS = 0x14
+DEST_TMPC = 0x0C            # P2i Lab: canonical CROM destination encoding (REP SCAS 23A).
+SRC_SIGMA = 0x1E            # P2i Lab: canonical CROM source encoding (REP SCAS 23A).
+ALUSRC_OPR_R = 0x0F         # P2i Lab: z486 ALU source OPR_R (z486_pkg.sv ALUSRC_OPR_R).
+ALUJMP_DECNTR = 0x3F        # Canonical CROM ALU/jump encoding: COUNTR - 1.
+ALUJMP_JREPNI = 0x4A        # P2i Lab: REP SCAS loop test (z486_pkg.sv ALUJMP_JREPNI).
 SRC_USTEP_SEG_INDEX = 0x3A  # Optimizer-owned: decoded segment as legacy IRF selector.
 SRC_FOP = 0x3B              # Architectural x87 ESC/ModR/M command.
 SRC_MDTMP = 0x1D            # Multiplier low product / quotient.
@@ -864,6 +869,38 @@ PATCHES = [
     # address step while count remains nonzero and no interrupt is pending.
     Patch(0x268, "REP STOS: skip redundant per-element count check",
           fields=dict(alusrc=0x3D, aluop=0x47)),
+
+    # ---- REP SCAS 8 -> 6 words per element (P2i Lab, study 6 str-p3) ---------
+    # The 386 loop spent 8 words per element (23D RD / 23E DLY / 23F eDI / 240 TMPC <- OPR_R,
+    # JNOINT / 241 CMP / 23A DECNTR / 23B eCX, LOOPnE / 23C IND): a separate DECNTR word, the
+    # OPR_R copy and two tests. The new micro-jump JREPNI (microsequencer.sv) is LOOPnE's
+    # "not done" and JNOINT in one test. Same element order: read, compare, EDI / ECX, test; the
+    # DLY has no effect (nothing architectural moves before the element's data is in OPR_R), and
+    # the DECNTR word (the pacer's per-element event and hold point) follows the compare, as in
+    # the 386 routine. ECX = 0 ends at 238 / 239 as before; exit through LOOPnE / RNI / RPTI.
+    #   patched: 237 JCNTNZ -> 23A / 23A TMPC <- SIGMA, RD / 23B DLY / 23C CMP eAX - OPR_R /
+    #            23D eDI <- TMPC, DECNTR / 23E eCX <- COUNTR, JREPNI -> 23A / 23F IND (slot) /
+    #            240 eCX <- COUNTR, LOOPnE -> 239 / 241 RNI (slot) / 242 LJUMP 208 / 243 slot
+    #   cycles:  8c + 5 -> 6c + 7 (c >= 1); c = 0 stays 5. 244-246 are no longer reached.
+    Patch(0x236, "REP SCAS: IND <- ES:EDI, SIGMA = EDI + INCREM a word early (sidecar page)",
+          copy_from=0x238, fields=dict(op=7)),
+    Patch(0x237, "REP SCAS: count nonzero -> 23A", fields=dict(alusrc=0x02)),
+    Patch(0x23A, "REP SCAS: TMPC <- SIGMA (the next index), RD ES:[EDI]",
+          copy_from=0x23D, fields=dict(dst=DEST_TMPC, src=SRC_SIGMA)),
+    Patch(0x23B, "REP SCAS: DLY, the element's data", copy_from=0x23E),
+    Patch(0x23C, "REP SCAS: CMP eAX/AL - OPR_R", copy_from=0x241,
+          fields=dict(alusrc=ALUSRC_OPR_R)),
+    Patch(0x23D, "REP SCAS: eDI <- TMPC, DECNTR", copy_from=0x23F,
+          fields=dict(src=SRC_TMPC, aluop=ALUJMP_DECNTR)),
+    Patch(0x23E, "REP SCAS: eCX <- COUNTR, JREPNI -5 -> 23A", copy_from=0x23B,
+          fields=dict(aluop=ALUJMP_JREPNI, alusrc=0x3B)),
+    Patch(0x23F, "REP SCAS: [slot] IND <- ES:EDI, SIGMA = EDI + INCREM", copy_from=0x23C,
+          fields=dict(op=7)),
+    Patch(0x240, "REP SCAS: eCX <- COUNTR, LOOPnE -8 -> 239 when done", copy_from=0x23B,
+          fields=dict(alusrc=0x38)),
+    Patch(0x241, "REP SCAS: [slot] RNI when done", copy_from=0x244),
+    Patch(0x242, "REP SCAS: LJUMP 208 (RPTI)", copy_from=0x245),
+    Patch(0x243, "REP SCAS: [slot]", copy_from=0x246),
 
     # ---- IMUL r,r/m(,imm) 17 -> 12 cycles -----------------------------
     # The 80386 shift-and-add multiplier left the product split across

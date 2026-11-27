@@ -4267,6 +4267,152 @@ assign throttle_release_ready = pace_on ? (pace_release_ready && !pace_observe) 
 assign throttle_full          = pace_on ? pace_observe : thr_full;
 
 // synthesis translate_off
+// P2i Lab: check of edit_r1_scas (study 6, str-p3), "P2I SCAS". 235-243 run REP SCAS in six
+// words per element: 23A TMPC <- SIGMA, RD ES:[EDI]; 23B DLY; 23C CMP eAX/AL - OPR_R; 23D eDI <-
+// TMPC, DECNTR; 23E eCX <- COUNTR, JREPNI -> 23A; 23F IND <- ES:EDI (slot); exit by 240 LOOPnE
+// (-> 239 when done) or 242 RPTI. The reference is the instruction's state taken at its second
+// word (236; 235 may execute in a direct load's write-back cycle, before the register holds
+// it), again at each restart: ECX and EDI must move by exactly one element per compare, in the
+// address size, the upper halves kept with a 16-bit address. At each element read (23A): ECX /
+// EDI agree, COUNTR = ECX != 0, the read address is ES.base + the index. At 23C: the expected ZF
+// = the accumulator vs OPR_R. At 23E: EFLAGS.ZF is that ZF and EDI has moved; the word after
+// 23F's slot must be 23A exactly when the count is not exhausted, ZF is what the prefix wants
+// and no interrupt or data breakpoint is pending, else 240, where ECX / EDI agree. At a #PF or
+// #GP of an element read, ECX and EDI have not moved for that element and CR2 lies inside it.
+// JREPNI executes only at 23E, 23A-243 only inside a REP SCAS, 244-246 never. Nothing is
+// compared before a 235 executes after reset (the bench writes registers just after the reset
+// edge); the reference is dropped at the next issue.
+logic        p2i_scas_on   = 1'b0;     // a REP SCAS executes (from its 235)
+logic        p2i_scas_cap  = 1'b0;     // 235 executed: the reference is taken at 236
+logic        p2i_scas_rd   = 1'b0;     // an element read is out: 23A executed, 23C not yet
+logic        p2i_scas_slot = 1'b0;     // 23F executed: the next word is 23A or 240
+logic        p2i_scas_cont = 1'b0;     // 23E's expected decision: the next element
+logic        p2i_scas_zf   = 1'b0;     // ZF of the element just compared
+logic [31:0] p2i_scas_ecx0 = 32'd0;    // ECX / EDI at 236
+logic [31:0] p2i_scas_edi0 = 32'd0;
+logic [31:0] p2i_scas_ecx_e = 32'd0;   // their expected values (after the elements compared)
+logic [31:0] p2i_scas_edi_e = 32'd0;
+logic [31:0] p2i_scas_step = 32'd0;    // + or - the element size
+logic [31:0] p2i_scas_size = 32'd0;    // the element size
+logic [31:0] p2i_scas_am = 32'd0;      // address-size mask
+logic [31:0] p2i_scas_dm = 32'd0;      // operand-size mask
+wire         p2i_scas_instr = !i.has_0f && (i.opcode[7:1] == 7'b1010111) && i.has_rep;
+wire  [31:0] p2i_scas_esize = !i.opcode[0] ? 32'd1 : (i.data32 ? 32'd4 : 32'd2);
+wire         p2i_scas_ecx_ok = ((ECX & p2i_scas_am) == (p2i_scas_ecx_e & p2i_scas_am)) &&
+                               ((ECX & ~p2i_scas_am) == (p2i_scas_ecx0 & ~p2i_scas_am));
+wire         p2i_scas_edi_ok = ((EDI & p2i_scas_am) == (p2i_scas_edi_e & p2i_scas_am)) &&
+                               ((EDI & ~p2i_scas_am) == (p2i_scas_edi0 & ~p2i_scas_am));
+wire  [31:0] p2i_scas_lin = desc_cache[SEG_ES].base + (EDI & p2i_scas_am);
+wire  [31:0] p2i_scas_cr2_off = data_cr2_out - p2i_scas_lin;
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_scas_on   <= 1'b0;
+        p2i_scas_cap  <= 1'b0;
+        p2i_scas_rd   <= 1'b0;
+        p2i_scas_slot <= 1'b0;
+    end else begin
+        if (uc_exec && (uc_aluop == ALUJMP_JREPNI) && (uc_addr != 12'h23E))
+            $fatal(1, "P2I SCAS: JREPNI executes at %03x", uc_addr);
+        if (uc_exec && (uc_addr >= 12'h244) && (uc_addr <= 12'h246))
+            $fatal(1, "P2I SCAS: the unreachable word %03x executes", uc_addr);
+        if (uc_exec && (uc_addr >= 12'h23A) && (uc_addr <= 12'h243) && !p2i_scas_on)
+            $fatal(1, "P2I SCAS: word %03x executes outside a REP SCAS (opcode %02x)",
+                   uc_addr, i.opcode);
+        // A fault of an element read: nothing of that element done, CR2 inside it.
+        if (p2i_scas_on && !p2i_scas_cap &&
+            ((data_page_fault && p2i_scas_rd) ||
+             (gp_fault_trigger && (p2i_scas_rd || (uc_active && (uc_addr == 12'h23A)))))) begin
+            if (!p2i_scas_ecx_ok || !p2i_scas_edi_ok)
+                $fatal(1, "P2I SCAS: fault of an element read (pf %b gp %b) with ECX %08x EDI %08x, expected %08x %08x (am %08x)",
+                       data_page_fault, gp_fault_trigger, ECX, EDI, p2i_scas_ecx_e,
+                       p2i_scas_edi_e, p2i_scas_am);
+            if (data_page_fault && (p2i_scas_cr2_off >= p2i_scas_size))
+                $fatal(1, "P2I SCAS: #PF at CR2 %08x outside the element %08x (size %0d, EDI %08x)",
+                       data_cr2_out, p2i_scas_lin, p2i_scas_size, EDI);
+        end
+        // The word after 23F's slot.
+        if (uc_exec && p2i_scas_slot) begin
+            if (uc_addr !== (p2i_scas_cont ? 12'h23A : 12'h240))
+                $fatal(1, "P2I SCAS: next word %03x after 23F, expected %03x (ECX %08x ZF %b prefix %b no_interrupt then)",
+                       uc_addr, p2i_scas_cont ? 12'h23A : 12'h240, p2i_scas_ecx_e,
+                       p2i_scas_zf, i.rep_lock[0]);
+            p2i_scas_slot <= 1'b0;
+        end
+        if (uc_exec && p2i_scas_on && !p2i_scas_cap) begin
+            case (uc_addr)
+                12'h23A: begin
+                    if (!p2i_scas_ecx_ok || !p2i_scas_edi_ok)
+                        $fatal(1, "P2I SCAS: element read with ECX %08x EDI %08x, expected %08x %08x (am %08x)",
+                               ECX, EDI, p2i_scas_ecx_e, p2i_scas_edi_e, p2i_scas_am);
+                    if (((COUNTR & p2i_scas_am) != (ECX & p2i_scas_am)) ||
+                        ((ECX & p2i_scas_am) == 32'd0))
+                        $fatal(1, "P2I SCAS: element read with COUNTR %08x ECX %08x (am %08x)",
+                               COUNTR, ECX, p2i_scas_am);
+                    if (ind_linear !== p2i_scas_lin)
+                        $fatal(1, "P2I SCAS: element read at %08x, ES:EDI is %08x",
+                               ind_linear, p2i_scas_lin);
+                    p2i_scas_rd <= 1'b1;
+                end
+                12'h23C: begin
+                    p2i_scas_zf    <= ((EAX & p2i_scas_dm) == (OPR_R & p2i_scas_dm));
+                    p2i_scas_ecx_e <= p2i_scas_ecx_e - 32'd1;
+                    p2i_scas_edi_e <= p2i_scas_edi_e + p2i_scas_step;
+                    p2i_scas_rd    <= 1'b0;
+                end
+                12'h23E: begin
+                    if (EFLAGS[6] !== p2i_scas_zf)
+                        $fatal(1, "P2I SCAS: ZF %b at 23E, the compare of %08x with %08x gives %b",
+                               EFLAGS[6], EAX & p2i_scas_dm, OPR_R & p2i_scas_dm, p2i_scas_zf);
+                    if (!p2i_scas_edi_ok)
+                        $fatal(1, "P2I SCAS: EDI %08x at 23E, expected %08x", EDI, p2i_scas_edi_e);
+                    p2i_scas_cont <= ((p2i_scas_ecx_e & p2i_scas_am) != 32'd0) &&
+                                     (p2i_scas_zf == i.rep_lock[0]) &&
+                                     seq_conditions.no_interrupt;
+                end
+                12'h23F: p2i_scas_slot <= 1'b1;
+                12'h240: begin
+                    if (!p2i_scas_ecx_ok || !p2i_scas_edi_ok)
+                        $fatal(1, "P2I SCAS: exit with ECX %08x EDI %08x, expected %08x %08x",
+                               ECX, EDI, p2i_scas_ecx_e, p2i_scas_edi_e);
+                end
+                default: ;
+            endcase
+        end
+        // A fault ends the element read (after the case: a #GP raised by 23A's own word wins).
+        if (p2i_scas_on && (data_page_fault || gp_fault_trigger))
+            p2i_scas_rd <= 1'b0;
+        if (uc_exec && p2i_scas_cap && (uc_addr == 12'h236)) begin
+            p2i_scas_ecx0  <= ECX;
+            p2i_scas_edi0  <= EDI;
+            p2i_scas_ecx_e <= ECX;
+            p2i_scas_edi_e <= EDI;
+            p2i_scas_size  <= p2i_scas_esize;
+            p2i_scas_step  <= EFLAGS[10] ? (32'd0 - p2i_scas_esize) : p2i_scas_esize;
+            p2i_scas_am    <= i.addr32 ? 32'hFFFF_FFFF : 32'h0000_FFFF;
+            p2i_scas_dm    <= !i.opcode[0] ? 32'h0000_00FF :
+                              (i.data32 ? 32'hFFFF_FFFF : 32'h0000_FFFF);
+            p2i_scas_cap   <= 1'b0;
+        end
+        if (i_issue) begin
+            p2i_scas_on   <= 1'b0;
+            p2i_scas_cap  <= 1'b0;
+            p2i_scas_rd   <= 1'b0;
+            p2i_scas_slot <= 1'b0;
+        end
+        if (uc_exec && (uc_addr == 12'h235)) begin
+            if (!p2i_scas_instr)
+                $fatal(1, "P2I SCAS: 235 executes for opcode %02x (0F %b, REP %b)",
+                       i.opcode, i.has_0f, i.has_rep);
+            p2i_scas_on   <= 1'b1;
+            p2i_scas_cap  <= 1'b1;
+            p2i_scas_rd   <= 1'b0;
+            p2i_scas_slot <= 1'b0;
+        end
+    end
+end
+// synthesis translate_on
+
+// synthesis translate_off
 // Memory write watch: +watch_lo=<hex> +watch_hi=<hex> logs every external
 // memory write in [lo, hi) with the CS:EIP executing when it reaches the bus.
 // +watch2_lo/+watch2_hi add a second range.
