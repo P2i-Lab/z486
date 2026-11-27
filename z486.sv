@@ -3597,6 +3597,49 @@ always_ff @(posedge clk) begin
     end
 end
 
+// synthesis translate_off
+// P2i Lab: PUSHF / PUSHFD in real mode and V86 mode ("P2I PUSHF"). Their routine is 7F9 (eSP <-
+// SIGMA and the IOPL test, jump to 7F4), 7FA (SIGMA = EFLAGS AND 00047FD7h, the delay slot), 7F4
+// (the store of SIGMA, RNI) and 7F5 (its delay slot). When 7F4 executes for one of them: the
+// image it stores is EFLAGS AND 00047FD7h of that moment (a flag write of the predecessor not
+// yet in EFLAGS when 7FA read it would show here); SP has moved by the operand size from the
+// instruction-start ESP (TMPeSP), the upper half of ESP unchanged in V86 mode; the IOPL test has
+// passed (V86 mode needs IOPL 3). 7F4 and 7F5 run for PUSHF / PUSHFD only (any mode), and in real
+// and V86 mode 7F5 only after 7F4. Only executed words are checked: nothing at reset or at the
+// testbench's register writes after it.
+logic p2i_pushf_st_r;               // 7F4 has executed since the last issue
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        p2i_pushf_st_r <= 1'b0;
+    else if (uc_exec && (uc_addr == 12'h7F4))
+        p2i_pushf_st_r <= 1'b1;
+    else if (i_issue)
+        p2i_pushf_st_r <= 1'b0;
+    if (reset_n && uc_exec && ((uc_addr == 12'h7F4) || (uc_addr == 12'h7F5))) begin
+        if ((i.opcode != 8'h9C) || i.has_0f)
+            $fatal(1, "P2I PUSHF: word %03x executed for opcode %02x (0F %0d) at EIP %08x",
+                   uc_addr, i.opcode, i.has_0f, EIP);
+        else if (!pe || vm) begin
+            if ((uc_addr == 12'h7F5) && !p2i_pushf_st_r)
+                $fatal(1, "P2I PUSHF: delay slot 7F5 without the store 7F4 (EIP %08x)", EIP);
+            if (uc_addr == 12'h7F4) begin
+                if (SIGMA !== (EFLAGS & 32'h0004_7FD7))
+                    $fatal(1, "P2I PUSHF: stored image %08x, EFLAGS %08x (EIP %08x)",
+                           SIGMA, EFLAGS, EIP);
+                if (ESP[15:0] !== (TMPeSP[15:0] - (i.data32 ? 16'd4 : 16'd2)))
+                    $fatal(1, "P2I PUSHF: SP %04x at the store, %04x at the start, data32 %0d (EIP %08x)",
+                           ESP[15:0], TMPeSP[15:0], i.data32, EIP);
+                if (vm && (ESP[31:16] !== TMPeSP[31:16]))
+                    $fatal(1, "P2I PUSHF: V86 ESP upper half %04x, %04x at the start (EIP %08x)",
+                           ESP[31:16], TMPeSP[31:16], EIP);
+                if (vm && (EFLAGS[13:12] != 2'd3))
+                    $fatal(1, "P2I PUSHF: V86 store at IOPL %0d (EIP %08x)", EFLAGS[13:12], EIP);
+            end
+        end
+    end
+end
+// synthesis translate_on
+
 //=============================================================================
 // Unit 9: Address and integer datapath
 //=============================================================================

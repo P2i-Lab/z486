@@ -157,6 +157,29 @@ PATCHES = [
           fields=dict(alusrc=0x0E)),
     Patch(0x7F4, "PUSHF: the store, RNI (the former 7F5)", copy_from=0x7F5),
     Patch(0x7F5, "PUSHF: the delay slot (the former 7F6)", copy_from=0x7F6),
+    # P2i Lab, 27 November: PUSHF / PUSHFD in real mode and V86 mode (the PE = 0 lane of the
+    # entry PLA, pe_enable = PE && !VM, enters at 7F9) in four words instead of six. 7F9, the
+    # IOPL test (JIO_OK: V86 mode needs IOPL 3, real mode passes), also moves eSP <- SIGMA (the
+    # new stack pointer the entry's stack_op formed at issue, as 7F2 does on the protected-mode
+    # path) and jumps to the store 7F4 (offset 3Ah: 7FAh - 6); its delay slot 7FA forms the
+    # image, SIGMA = EFLAGS AND 00047FD7h (as 7F3). Before: 7F9, 7FA (blank), 7F2, 7F3, 7F4,
+    # 7F5; now the protected-mode order. EFLAGS is read in the second word, as on the
+    # protected-mode path: a flag-writing hardwired predecessor issued in the B1 slot has
+    # committed by then (hardwired_control.sv, pb_b1m_noflag); JIO_OK reads IOPL, VM and PE,
+    # which no hardwired instruction writes.
+    # 7F9 and 7FA are not reached from the entry PLA only: CLI and STI (entry 7F7, JIO_OK, delay
+    # slot 7F8) fall through them when their IOPL test fails (CPL > IOPL in protected mode,
+    # IOPL < 3 in V86 mode), as PUSHF / PUSHFD do in V86 mode at IOPL < 3: 7FB-800 (the other
+    # IOPL tests fail alike), 801 (LJUMP 85D), 802, 85D... #GP(0). On that path eSP now takes
+    # SIGMA (for CLI / STI whatever SIGMA held: with a 32-bit SS the whole ESP) and SIGMA the
+    # masked EFLAGS. Neither is seen: no word of 7FB-802 or 85D-899 reads ESP, 802 and 85D do
+    # not read SIGMA, 85D rewrites SIGMA (TMP_TR AND -4, TMP_TR = 0 from 802) and 89A the whole
+    # ESP from TMPeSP (the instruction-start ESP) before any frame push: the #GP(0) frames are
+    # unchanged. AND changes no flag; no RNI and no access is added, removed or reordered.
+    Patch(0x7F9, "PUSHF (real / V86): eSP <- SIGMA, JIO_OK -6 (-> 7F4, the store)",
+          fields=dict(dst=0x5C, src=0x1E, alusrc=0x3A)),
+    Patch(0x7FA, "PUSHF (real / V86): SIGMA = EFLAGS AND 00047FD7h in the delay slot (as 7F3)",
+          copy_from=0x7F3, fields=dict(alusrc=0x0E)),
     # Interrupt and exception entry: the 386 clears the whole high word of
     # EFLAGS (MASK16) at 632 (more-privilege, including from V86) and 8D5
     # (trap/interrupt gate), where it holds only VM and RF. The i486 PRM's INT
