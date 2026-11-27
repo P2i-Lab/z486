@@ -2030,6 +2030,10 @@ segmentation_unit seg_unit (
     .exec_seg_cmd     (uc_seg_cmd),
     .exec_seg_target  (uc_seg_target),
     .exec_seg_data    (uc_seg_data),
+    // P2i Lab (study 7, ssrt): the two sources of uc_seg_data, so that the SS room threshold
+    // and the flat flags take each command's payload from its own source
+    .exec_seg_dval    (dest_value),
+    .exec_seg_aval    (alu_src_data),
     .exec_stssaf      (uc_aluop == ALUJMP_STSSAF),
     .exec_ctssaf      (uc_aluop == ALUJMP_CTSSAF),
     .init_seg_target  (init_final_seg),

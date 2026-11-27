@@ -2,6 +2,7 @@
 // Segmentation Unit
 // Descriptor caches, segment limit and access checks, and address formation
 //
+`include "z486_platform.svh"
 module segmentation_unit
     import z486_pkg::*;
 (
@@ -20,6 +21,10 @@ module segmentation_unit
     // P2i Lab: the microcode word's own payload and STSSAF / CTSSAF (exact under uc_exec), and
     // the INIT_SEG target of an issuing instruction, so that i_issue selects at the last level.
     input      [31:0]  exec_seg_data,
+    // P2i Lab (study 7, ssrt): dest_value (= exec_seg_data under SAR / SLIM / SDEH) and
+    // alu_src_data (= exec_seg_data under SDES / SDEL)
+    input      [31:0]  exec_seg_dval,
+    input      [31:0]  exec_seg_aval,
     input              exec_stssaf,
     input              exec_ctssaf,
     input      [3:0]   init_seg_target,
@@ -657,6 +662,33 @@ assign ss_room_rst = seg_desc_real_mode(16'h0000);
 seg_desc_t   ss_room_desc;              // the value a DESC writes
 assign ss_room_desc = decode_descriptor(desc_lo, desc_hi);
 wire  [16:0] ss_room_hold = ss_room_thr(desc_cache[2].G, desc_cache[2].limit);
+// P2i Lab (study 7, ssrt): each command's threshold on its own source. SAR / SLIM / SDEH carry
+// dest_value (exec_seg_dval), SDEL alu_src_data (exec_seg_aval), DESC the descriptor; the
+// commands are mutually exclusive and each write condition is the old case arm's. The dest_value
+// arms come last (the late operand), the rest is a kept node; with no write, the hold.
+wire         ssr_exec   = au_exec && !au_instr_issue;
+wire         ssr_tgt_ss = (effective_target(exec_seg_target) == SEG_SS);
+wire         ssr_tgt_ds = (effective_target(exec_seg_target) == SEG_DS);
+wire         ssr_w_slim = (exec_seg_cmd == SEG_CMD_SLIM) && ssr_tgt_ss;
+wire         ssr_w_dv2  = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ss;
+wire         ssr_w_sdel = (exec_seg_cmd == SEG_CMD_SDEL) && (desc_write_seg == SEG_SS);
+wire         ssr_w_desc = (exec_seg_cmd == SEG_CMD_DESC) && ssr_tgt_ss;
+wire  [16:0] ssr_v_slim = ss_room_thr(desc_cache[2].G, exec_seg_dval[19:0]);
+wire  [16:0] ssr_v_dv2  = (exec_seg_cmd == SEG_CMD_SAR)
+                        ? ss_room_thr(exec_seg_dval[7], desc_cache[2].limit)
+                        : ss_room_thr(exec_seg_dval[23],
+                                      {exec_seg_dval[19:16], desc_cache[2].limit[15:0]});
+wire  [16:0] ssr_v_sdel = (slctr[15:2] == 14'b0)
+                        ? ss_room_thr(1'b0, 20'hFFFFF)
+                        : ss_room_thr(desc_cache[2].G,
+                                      {desc_cache[2].limit[19:16], exec_seg_aval[15:0]});
+wire  [16:0] ssr_v_desc = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
+`Z486_KEEP_NODE wire [16:0] ssr_rest = (ssr_exec && ssr_w_sdel) ? ssr_v_sdel
+                                     : (ssr_exec && ssr_w_desc) ? ssr_v_desc : ss_room_hold;
+wire  [16:0] ssr_next   = (ssr_exec && ssr_w_slim) ? ssr_v_slim
+                        : (ssr_exec && ssr_w_dv2)  ? ssr_v_dv2 : ssr_rest;
+// synthesis translate_off
+// The old block on exec_seg_data: the reference of the "P2I SSRT MISMATCH" check below.
 logic        ss_room_wr;                // the microcode word writes desc_cache[2].G / .limit
 logic [16:0] ss_room_wr_thr;            // ss_room_thr of the value it writes
 always_comb begin
@@ -690,12 +722,12 @@ always_comb begin
         default: ;
     endcase
 end
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n)
         {ss_room_tv, ss_room_t} <= ss_room_thr(ss_room_rst.G, ss_room_rst.limit);
     else
-        {ss_room_tv, ss_room_t} <= (au_exec && !au_instr_issue && ss_room_wr) ? ss_room_wr_thr
-                                                                              : ss_room_hold;
+        {ss_room_tv, ss_room_t} <= ssr_next;
 end
 
 //=============================================================================
@@ -731,6 +763,60 @@ assign ds_flat_rst = seg_desc_real_mode(16'h0000);
 wire         ssf_hold = flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, desc_cache[2].limit,
                                   desc_cache[2].seg_type);
 wire         dsf_hold = flat_ds_f(desc_cache[3].G, desc_cache[3].limit, desc_cache[3].seg_type);
+// P2i Lab (study 7, ssrt): the same split as ss_room above. SAR / SLIM / SDEH on dest_value
+// (exec_seg_dval, last), SDES / SDEL on alu_src_data (exec_seg_aval), DESC on the descriptor.
+wire         ssf_w_dv = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SLIM) ||
+                         (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ss;
+wire         ssf_dv   = (exec_seg_cmd == SEG_CMD_SAR)
+                      ? flat_ss_f(exec_seg_dval[7], exec_seg_dval[6], desc_cache[2].limit,
+                                  exec_seg_dval[11:8])
+                      : (exec_seg_cmd == SEG_CMD_SLIM)
+                      ? flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, exec_seg_dval[19:0],
+                                  desc_cache[2].seg_type)
+                      : flat_ss_f(exec_seg_dval[23], exec_seg_dval[22],
+                                  {exec_seg_dval[19:16], desc_cache[2].limit[15:0]},
+                                  desc_cache[2].seg_type);
+wire         ssf_w_av = ((exec_seg_cmd == SEG_CMD_SDES) || (exec_seg_cmd == SEG_CMD_SDEL)) &&
+                        (desc_write_seg == SEG_SS);
+wire         ssf_av   = (exec_seg_cmd == SEG_CMD_SDES)
+                      ? flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, desc_cache[2].limit,
+                                  exec_seg_aval[27:24])
+                      : (slctr[15:2] == 14'b0)
+                      ? flat_ss_f(1'b0, 1'b0, 20'hFFFFF, 4'h0)
+                      : flat_ss_f(desc_cache[2].G, desc_cache[2].D_B,
+                                  {desc_cache[2].limit[19:16], exec_seg_aval[15:0]},
+                                  desc_cache[2].seg_type);
+wire         ssf_w_rg = (exec_seg_cmd == SEG_CMD_DESC) && ssr_tgt_ss;
+wire         ssf_rg   = flat_ss_f(ss_room_desc.G, ss_room_desc.D_B, ss_room_desc.limit,
+                                  ss_room_desc.seg_type);
+`Z486_KEEP_NODE wire ssf_rest = (ssr_exec && ssf_w_av) ? ssf_av
+                              : (ssr_exec && ssf_w_rg) ? ssf_rg : ssf_hold;
+wire         ssf_next = (ssr_exec && ssf_w_dv) ? ssf_dv : ssf_rest;
+wire         dsf_w_dv = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SLIM) ||
+                         (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ds;
+wire         dsf_dv   = (exec_seg_cmd == SEG_CMD_SAR)
+                      ? flat_ds_f(exec_seg_dval[7], desc_cache[3].limit, exec_seg_dval[11:8])
+                      : (exec_seg_cmd == SEG_CMD_SLIM)
+                      ? flat_ds_f(desc_cache[3].G, exec_seg_dval[19:0], desc_cache[3].seg_type)
+                      : flat_ds_f(exec_seg_dval[23],
+                                  {exec_seg_dval[19:16], desc_cache[3].limit[15:0]},
+                                  desc_cache[3].seg_type);
+wire         dsf_w_av = ((exec_seg_cmd == SEG_CMD_SDES) || (exec_seg_cmd == SEG_CMD_SDEL)) &&
+                        (desc_write_seg == SEG_DS);
+wire         dsf_av   = (exec_seg_cmd == SEG_CMD_SDES)
+                      ? flat_ds_f(desc_cache[3].G, desc_cache[3].limit, exec_seg_aval[27:24])
+                      : (slctr[15:2] == 14'b0)
+                      ? flat_ds_f(1'b0, 20'hFFFFF, 4'h0)
+                      : flat_ds_f(desc_cache[3].G,
+                                  {desc_cache[3].limit[19:16], exec_seg_aval[15:0]},
+                                  desc_cache[3].seg_type);
+wire         dsf_w_rg = (exec_seg_cmd == SEG_CMD_DESC) && ssr_tgt_ds;
+wire         dsf_rg   = flat_ds_f(ss_room_desc.G, ss_room_desc.limit, ss_room_desc.seg_type);
+`Z486_KEEP_NODE wire dsf_rest = (ssr_exec && dsf_w_av) ? dsf_av
+                              : (ssr_exec && dsf_w_rg) ? dsf_rg : dsf_hold;
+wire         dsf_next = (ssr_exec && dsf_w_dv) ? dsf_dv : dsf_rest;
+// synthesis translate_off
+// The old block on exec_seg_data: the reference of the "P2I SSRT MISMATCH" check below.
 logic        ssf_wr, dsf_wr;            // the microcode word writes those fields of [2] / [3]
 logic        ssf_val, dsf_val;          // the flag of the value it writes
 always_comb begin
@@ -795,14 +881,61 @@ always_comb begin
         default: ;
     endcase
 end
+// coverage (+p2i_ssrt_cov): the first two edges on which each new arm writes (SS: SLIM,
+// SAR / SDEH, SDEL, DESC; flat flags: the dest_value, alu_src_data and descriptor arms of SS and
+// DS), with the payloads, as "P2I-COV SSRT" lines
+int p2i_ssrt_cov [0:9];
+bit p2i_ssrt_cov_on;
+initial begin
+    p2i_ssrt_cov_on = $test$plusargs("p2i_ssrt_cov");
+    for (int i = 0; i < 10; i++) p2i_ssrt_cov[i] = 0;
+end
+always @(posedge clk) begin
+    if (reset_n && ssr_exec && p2i_ssrt_cov_on) begin
+        for (int i = 0; i < 10; i++) begin
+            if ((i == 0 && ssr_w_slim) || (i == 1 && ssr_w_dv2) || (i == 2 && ssr_w_sdel) ||
+                (i == 3 && ssr_w_desc) || (i == 4 && ssf_w_dv) || (i == 5 && ssf_w_av) ||
+                (i == 6 && ssf_w_rg) || (i == 7 && dsf_w_dv) || (i == 8 && dsf_w_av) ||
+                (i == 9 && dsf_w_rg)) begin
+                if (p2i_ssrt_cov[i] < 2)
+                    $display("P2I-COV SSRT arm %0d cmd %0d dval %08h aval %08h data %08h", i,
+                             exec_seg_cmd, exec_seg_dval, exec_seg_aval, exec_seg_data);
+                p2i_ssrt_cov[i] = p2i_ssrt_cov[i] + 1;
+            end
+        end
+    end
+end
+always @(posedge clk) begin
+    if (reset_n) begin
+        if ((exec_seg_cmd == SEG_CMD_SAR || exec_seg_cmd == SEG_CMD_SLIM ||
+             exec_seg_cmd == SEG_CMD_SDEH) && !$isunknown(exec_seg_data) &&
+            exec_seg_data !== exec_seg_dval)
+            $fatal(1, "P2I SSRT MISMATCH (premise dval): cmd %0d data %08h dval %08h",
+                   exec_seg_cmd, exec_seg_data, exec_seg_dval);
+        if ((exec_seg_cmd == SEG_CMD_SDES || exec_seg_cmd == SEG_CMD_SDEL) &&
+            !$isunknown(exec_seg_data) && exec_seg_data !== exec_seg_aval)
+            $fatal(1, "P2I SSRT MISMATCH (premise aval): cmd %0d data %08h aval %08h",
+                   exec_seg_cmd, exec_seg_data, exec_seg_aval);
+        if (ssr_next !== ((ssr_exec && ss_room_wr) ? ss_room_wr_thr : ss_room_hold))
+            $fatal(1, "P2I SSRT MISMATCH (ss_room): cmd %0d new %05h old %05h", exec_seg_cmd,
+                   ssr_next, (ssr_exec && ss_room_wr) ? ss_room_wr_thr : ss_room_hold);
+        if (ssf_next !== ((ssr_exec && ssf_wr) ? ssf_val : ssf_hold))
+            $fatal(1, "P2I SSRT MISMATCH (ss_flat): cmd %0d new %0d old %0d", exec_seg_cmd,
+                   ssf_next, (ssr_exec && ssf_wr) ? ssf_val : ssf_hold);
+        if (dsf_next !== ((ssr_exec && dsf_wr) ? dsf_val : dsf_hold))
+            $fatal(1, "P2I SSRT MISMATCH (ds_flat): cmd %0d new %0d old %0d", exec_seg_cmd,
+                   dsf_next, (ssr_exec && dsf_wr) ? dsf_val : dsf_hold);
+    end
+end
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         ss_flat32 <= flat_ss_f(ss_room_rst.G, ss_room_rst.D_B, ss_room_rst.limit,
                                ss_room_rst.seg_type);
         ds_flat   <= flat_ds_f(ds_flat_rst.G, ds_flat_rst.limit, ds_flat_rst.seg_type);
     end else begin
-        ss_flat32 <= (au_exec && !au_instr_issue && ssf_wr) ? ssf_val : ssf_hold;
-        ds_flat   <= (au_exec && !au_instr_issue && dsf_wr) ? dsf_val : dsf_hold;
+        ss_flat32 <= ssf_next;
+        ds_flat   <= dsf_next;
     end
 end
 
