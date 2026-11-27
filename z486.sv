@@ -431,6 +431,8 @@ wire        dcache_req_accepted;
 wire        dcache_req_complete;
 wire        dcache_read_complete;
 wire [31:0] dcache_rdata;
+wire        dcache_rd_sink;             // P2i Lab: bus_unit's x87_sink, for paging's OPR_R write-back
+wire [31:0] dcache_rdata_normal;        // P2i Lab: bus_unit's normal_rdata, the same
 wire        dcache_vipt_probe_valid;
 wire [11:0] dcache_vipt_probe_offset;
 wire        dcache_vipt_probe_ready;
@@ -934,6 +936,8 @@ memory #(
     .dcache_req_complete(dcache_req_complete),
     .dcache_read_complete(dcache_read_complete),
     .dcache_rdata(dcache_rdata),
+    .dcache_rd_sink(dcache_rd_sink),
+    .dcache_rdata_normal(dcache_rdata_normal),
     .fast_store_valid(fast_store_valid),
     .fast_store_phys_addr_raw(st_take ? st_phys : rmw_fast_phys_r),
     .fast_store_be(fast_store_be),
@@ -2528,6 +2532,11 @@ paging_unit paging_inst (
     .dcache_req_complete(dcache_req_complete),
     .dcache_read_complete(dcache_read_complete),
     .dcache_rdata       (dcache_rdata),
+    // P2i Lab: dcache_rdata's pieces (the same nets bus_unit selects from), for OPR_R
+    .dcache_rd_sink     (dcache_rd_sink),
+    .dcache_rd_x87      (x87_read_complete),
+    .dcache_rdata_x87   (x87_rdata),
+    .dcache_rdata_normal(dcache_rdata_normal),
 
     // Instruction-prefetch physical request interface
     .icache_req_valid   (icache_req_valid),

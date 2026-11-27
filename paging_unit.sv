@@ -117,6 +117,12 @@ module paging_unit
     input               dcache_req_complete,  // Demand-side request complete
     input               dcache_read_complete, // Demand-side read data is valid this cycle
     input        [31:0] dcache_rdata,         // Demand-side read data
+    // P2i Lab: dcache_rdata's pieces (bus_unit: dcache_rdata = dcache_rd_sink ? FFFFFFFF :
+    // dcache_rd_x87 ? dcache_rdata_x87 : dcache_rdata_normal), for the OPR_R write-back
+    input               dcache_rd_sink,       // 486SX sink cycle (x87 off): reads all ones
+    input               dcache_rd_x87,        // x87 port read completes (x87_read_complete)
+    input        [31:0] dcache_rdata_x87,     // x87 port read data
+    input        [31:0] dcache_rdata_normal,  // cache / external read data
 
     //=========================================================================
     // PA bus to the cache unit: prefetch side
@@ -598,7 +604,115 @@ function automatic [1:0] second_half_bytes(input [1:0] offset, input [1:0] op_si
     second_half_bytes = total[1:0] - first[1:0];
 endfunction
 
-task automatic write_opr_r_bytes(
+// P2i Lab: the OPR_R read write-back with each data source's bytes placed first (timing study
+// 5, lt5-3). bus_unit's dcache_rdata = x87_sink ? FFFFFFFF : x87_read_complete ? x87_rdata :
+// normal_rdata went through the byte extraction below, so the late x87_read_complete (the x87
+// direct-command select, through stall_mem) and x87_sink (through the demand request) stood in
+// front of it. Each source is now placed on its own (opr_pl_norm, opr_pl_x87, opr_pl_ones) and
+// the two selects choose among the placed words at the last level (opr_rd_word, the same
+// priority: the sink first, then the x87 completion). opr_r_placed is the old task
+// write_opr_r_bytes as a function: cur with the task's byte updates (the bytes the task leaves
+// alone, its empty default arms included, keep cur). Its selects are registered and do not
+// depend on the data select, so the select of the placements equals the placement of the
+// select. The write-back writes only the bytes the old task wrote (opr_wr_mask, registered
+// selects only) and the placements take cur = 0 (a byte inside the mask never comes from cur):
+// the other bytes keep OPR_R through their clock enable, as with the old partial writes, and
+// the hold stays out of the data path behind the late selects. Written with if/else chains (no
+// case inside a function for Quartus 17). Checked in simulation below ("P2I OPRRD MISMATCH").
+function automatic [31:0] opr_r_placed(
+    input [31:0] cur,          // OPR_R now
+    input [31:0] din,          // Read data
+    input [1:0]  phys_low,     // Physical address [1:0] for byte extraction
+    input [1:0]  opr_offset,   // Where in OPR_R to write
+    input [1:0]  opr_bytes     // Number of bytes - 1
+);
+    logic [31:0] extracted;
+    logic [31:0] placed;
+    // First extract the relevant bytes from din based on physical address alignment
+    if (phys_low == 2'b00)
+        extracted = din;
+    else if (phys_low == 2'b01)
+        extracted = {8'h0, din[31:8]};
+    else if (phys_low == 2'b10)
+        extracted = {16'h0, din[31:16]};
+    else
+        extracted = {24'h0, din[31:24]};
+    // Then place them at opr_offset; every other byte keeps cur. A read starting at OPR_R
+    // byte 0 zero-extends its fragment (only its bytes: see the old task's note in the check).
+    placed = cur;
+    if (opr_offset == 2'd0) begin
+        if (opr_bytes == 2'd0)
+            placed = {24'h0, extracted[7:0]};
+        else if (opr_bytes == 2'd1)
+            placed = {16'h0, extracted[15:0]};
+        else if (opr_bytes == 2'd2)
+            placed = {8'h0, extracted[23:0]};
+        else
+            placed = extracted;
+    end else if (opr_offset == 2'd1) begin
+        if (opr_bytes == 2'd0)
+            placed[15:8] = extracted[7:0];      // 1 byte at [1]
+        else if (opr_bytes == 2'd1)
+            placed[23:8] = extracted[15:0];     // 2 bytes at [1:2]
+        else if (opr_bytes == 2'd2)
+            placed[31:8] = extracted[23:0];     // 3 bytes at [1:3]
+        // 4 bytes at [1]: cur (the task's empty default arm)
+    end else if (opr_offset == 2'd2) begin
+        if (opr_bytes == 2'd0)
+            placed[23:16] = extracted[7:0];     // 1 byte at [2]
+        else if (opr_bytes == 2'd1)
+            placed[31:16] = extracted[15:0];    // 2 bytes at [2:3]
+        // 3 or 4 bytes at [2]: cur (the task's empty default arm)
+    end else begin
+        placed[31:24] = extracted[7:0];         // 1 byte at [3]
+    end
+    opr_r_placed = placed;
+endfunction
+
+// P2i Lab: the bytes of OPR_R the old task writes (those opr_r_placed does not take from cur):
+// offset 0 all four (zero extension); offset 1 byte 1, bytes 1-2 or bytes 1-3 for 1, 2 or 3
+// bytes, none for 4; offset 2 byte 2 or bytes 2-3 for 1 or 2 bytes, none for 3 or 4; offset 3
+// byte 3.
+wire [3:0]  opr_wr_mask = (opr_offset_r == 2'd0) ? 4'b1111 :
+                          (opr_offset_r == 2'd1) ? ((opr_bytes_r == 2'd0) ? 4'b0010 :
+                                                    (opr_bytes_r == 2'd1) ? 4'b0110 :
+                                                    (opr_bytes_r == 2'd2) ? 4'b1110 : 4'b0000) :
+                          (opr_offset_r == 2'd2) ? ((opr_bytes_r == 2'd0) ? 4'b0100 :
+                                                    (opr_bytes_r == 2'd1) ? 4'b1100 : 4'b0000) :
+                                                   4'b1000;
+// P2i Lab: the three placed words (cur = 0: only the bytes in opr_wr_mask are written) and the
+// late selects at the last level.
+wire [31:0] opr_pl_norm = opr_r_placed(32'h0, dcache_rdata_normal,
+                                       opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [31:0] opr_pl_x87  = opr_r_placed(32'h0, dcache_rdata_x87,
+                                       opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [31:0] opr_pl_ones = opr_r_placed(32'h0, 32'hFFFF_FFFF,
+                                       opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [31:0] opr_rd_word = dcache_rd_sink ? opr_pl_ones :
+                          dcache_rd_x87  ? opr_pl_x87 : opr_pl_norm;
+
+// synthesis translate_off
+// P2i Lab: check of the OPR_R read write-back ("P2I OPRRD MISMATCH"), every edge with reset_n
+// high:
+// (a) dcache_rdata equals the select of the pieces the paging unit now receives (sink ?
+//     FFFFFFFF : x87 ? x87 data : normal data): bus_unit's own select, wired through memory.sv
+//     and z486.sv;
+// (b) in a cycle in which the old code wrote OPR_R (dcache_read_complete && !walk && !write &&
+//     !suppress), the new value (per byte: opr_wr_mask ? opr_rd_word : OPR_R) equals
+//     opr_r_placed(OPR_R, dcache_rdata itself) (the select of the placed words = the placement
+//     of the selected word in the mask's bytes, and the placement keeps OPR_R in the others);
+// (c) a reference register p2i_opr_ref: each edge it copies the real OPR_R, then applies the
+//     old statements (the old task, verbatim below as p2i_oprrd_old_bytes, on dcache_rdata under
+//     the old condition, then the fast_opr_commit override): the old next-state function on the
+//     real current state. From the second edge after a reset OPR_R must equal it (nothing is
+//     compared before the first reset);
+// (d) the mask's invariant: opr_wr_mask = the bytes in which opr_r_placed(0, 0, ...) and
+//     opr_r_placed(FFFFFFFF, 0, ...) agree (a byte from the data or zeroed agrees, a byte kept
+//     from cur differs), so a byte inside the mask never comes from cur.
+// All four look at the real current state only, so testbench writes and values before the
+// first reset do not matter.
+logic [31:0] p2i_opr_ref;
+task automatic p2i_oprrd_old_bytes(
     input [31:0] din,
     input [1:0]  phys_low,     // Physical address [1:0] for byte extraction
     input [1:0]  opr_offset,   // Where in OPR_R to write
@@ -623,32 +737,112 @@ task automatic write_opr_r_bytes(
             // selectors, and a 16-bit RETF to an outer 32-bit stack would
             // take ESP[31:16] from the SS slot beside SP.
             case (opr_bytes)
-                2'd0: OPR_R <= {24'h0, extracted[7:0]};
-                2'd1: OPR_R <= {16'h0, extracted[15:0]};
-                2'd2: OPR_R <= {8'h0, extracted[23:0]};
-                default: OPR_R <= extracted;
+                2'd0: p2i_opr_ref <= {24'h0, extracted[7:0]};
+                2'd1: p2i_opr_ref <= {16'h0, extracted[15:0]};
+                2'd2: p2i_opr_ref <= {8'h0, extracted[23:0]};
+                default: p2i_opr_ref <= extracted;
             endcase
         end
         2'd1: begin
             case (opr_bytes)
-                2'd0: OPR_R[15:8]  <= extracted[7:0];    // 1 byte at [1]
-                2'd1: OPR_R[23:8]  <= extracted[15:0];   // 2 bytes at [1:2]
-                2'd2: OPR_R[31:8]  <= extracted[23:0];   // 3 bytes at [1:3]
+                2'd0: p2i_opr_ref[15:8]  <= extracted[7:0];    // 1 byte at [1]
+                2'd1: p2i_opr_ref[23:8]  <= extracted[15:0];   // 2 bytes at [1:2]
+                2'd2: p2i_opr_ref[31:8]  <= extracted[23:0];   // 3 bytes at [1:3]
                 default: ;
             endcase
         end
         2'd2: begin
             case (opr_bytes)
-                2'd0: OPR_R[23:16] <= extracted[7:0];    // 1 byte at [2]
-                2'd1: OPR_R[31:16] <= extracted[15:0];   // 2 bytes at [2:3]
+                2'd0: p2i_opr_ref[23:16] <= extracted[7:0];    // 1 byte at [2]
+                2'd1: p2i_opr_ref[31:16] <= extracted[15:0];   // 2 bytes at [2:3]
                 default: ;
             endcase
         end
         2'd3: begin
-            OPR_R[31:24] <= extracted[7:0];               // 1 byte at [3]
+            p2i_opr_ref[31:24] <= extracted[7:0];               // 1 byte at [3]
         end
     endcase
 endtask
+wire [31:0] p2i_oprrd_mux = dcache_rd_sink ? 32'hFFFF_FFFF :
+                            dcache_rd_x87  ? dcache_rdata_x87 : dcache_rdata_normal;
+wire        p2i_oprrd_wr  = dcache_read_complete && !opr_is_walk_r &&
+                            !opr_is_write_r && !opr_suppress_r;
+wire [31:0] p2i_oprrd_next = {opr_wr_mask[3] ? opr_rd_word[31:24] : OPR_R[31:24],
+                              opr_wr_mask[2] ? opr_rd_word[23:16] : OPR_R[23:16],
+                              opr_wr_mask[1] ? opr_rd_word[15:8]  : OPR_R[15:8],
+                              opr_wr_mask[0] ? opr_rd_word[7:0]   : OPR_R[7:0]};
+wire [31:0] p2i_oprrd_c0 = opr_r_placed(32'h0, 32'h0, opr_phys_low_r, opr_offset_r,
+                                        opr_bytes_r);
+wire [31:0] p2i_oprrd_c1 = opr_r_placed(32'hFFFF_FFFF, 32'h0, opr_phys_low_r, opr_offset_r,
+                                        opr_bytes_r);
+wire [3:0]  p2i_oprrd_wrb = {p2i_oprrd_c0[31:24] == p2i_oprrd_c1[31:24],
+                             p2i_oprrd_c0[23:16] == p2i_oprrd_c1[23:16],
+                             p2i_oprrd_c0[15:8]  == p2i_oprrd_c1[15:8],
+                             p2i_oprrd_c0[7:0]   == p2i_oprrd_c1[7:0]};
+int         p2i_oprrd_n = 0;        // 0 before the first reset, 1 reset / first edge after, 2 compare
+logic [5:0] p2i_oprrd_last;         // last edge: wr, sink, x87, fast, offset, for the message
+int         p2i_oprrd_wr_n = 0;     // coverage: OPR_R read write-backs (W cycles)
+int         p2i_oprrd_x87_n = 0;    //   of x87 port data
+int         p2i_oprrd_sink_n = 0;   //   of 486SX sink data
+int         p2i_oprrd_cross_n = 0;  //   second parts of crossing reads (opr_offset_r 1-3)
+int         p2i_oprrd_lane_n = 0;   //   from lanes 1-3 (opr_phys_low_r != 0)
+always @(posedge clk) begin
+    p2i_opr_ref <= OPR_R;   // one step: the old statements below on the real state
+    if (!reset_n) begin
+        p2i_opr_ref <= 32'h0;
+    end else begin
+        if (dcache_read_complete && opr_is_walk_r) begin
+            // walker data: no OPR_R write
+        end else if (dcache_read_complete && !opr_is_write_r && !opr_suppress_r) begin
+            p2i_oprrd_old_bytes(dcache_rdata, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+        end
+        if (fast_opr_commit)
+            p2i_opr_ref <= fast_opr_data;
+    end
+    p2i_oprrd_last <= {p2i_oprrd_wr, dcache_rd_sink, dcache_rd_x87, fast_opr_commit,
+                       opr_offset_r};
+    if (!reset_n)
+        p2i_oprrd_n <= 1;
+    else if (p2i_oprrd_n == 1)
+        p2i_oprrd_n <= 2;
+    if (reset_n) begin
+        if (!$isunknown({dcache_rd_sink, dcache_rd_x87}) && (dcache_rdata !== p2i_oprrd_mux))
+            $fatal(1, "P2I OPRRD MISMATCH: dcache_rdata %08x, pieces %08x (sink %0d x87 %0d x87 data %08x normal %08x)",
+                   dcache_rdata, p2i_oprrd_mux, dcache_rd_sink, dcache_rd_x87, dcache_rdata_x87,
+                   dcache_rdata_normal);
+        if (p2i_oprrd_wr &&
+            (p2i_oprrd_next !== opr_r_placed(OPR_R, dcache_rdata, opr_phys_low_r, opr_offset_r,
+                                             opr_bytes_r)))
+            $fatal(1, "P2I OPRRD MISMATCH: write-back %08x, placed dcache_rdata %08x (OPR_R %08x rdata %08x mask %b sink %0d x87 %0d lane %0d offset %0d bytes %0d)",
+                   p2i_oprrd_next,
+                   opr_r_placed(OPR_R, dcache_rdata, opr_phys_low_r, opr_offset_r, opr_bytes_r),
+                   OPR_R, dcache_rdata, opr_wr_mask, dcache_rd_sink, dcache_rd_x87,
+                   opr_phys_low_r, opr_offset_r, opr_bytes_r + 1);
+        if (!$isunknown({opr_phys_low_r, opr_offset_r, opr_bytes_r}) &&
+            (opr_wr_mask !== p2i_oprrd_wrb))
+            $fatal(1, "P2I OPRRD MISMATCH: byte mask %b, bytes the placement writes %b (offset %0d bytes %0d)",
+                   opr_wr_mask, p2i_oprrd_wrb, opr_offset_r, opr_bytes_r + 1);
+        if ((p2i_oprrd_n == 2) && (OPR_R !== p2i_opr_ref))
+            $fatal(1, "P2I OPRRD MISMATCH: OPR_R %08x, old %08x (last edge: wr %0d sink %0d x87 %0d fast %0d offset %0d)",
+                   OPR_R, p2i_opr_ref, p2i_oprrd_last[5], p2i_oprrd_last[4], p2i_oprrd_last[3],
+                   p2i_oprrd_last[2], p2i_oprrd_last[1:0]);
+        if (p2i_oprrd_wr) begin
+            p2i_oprrd_wr_n <= p2i_oprrd_wr_n + 1;
+            if (dcache_rd_sink)
+                p2i_oprrd_sink_n <= p2i_oprrd_sink_n + 1;
+            else if (dcache_rd_x87)
+                p2i_oprrd_x87_n <= p2i_oprrd_x87_n + 1;
+            if (opr_offset_r != 2'd0)
+                p2i_oprrd_cross_n <= p2i_oprrd_cross_n + 1;
+            if (opr_phys_low_r != 2'd0)
+                p2i_oprrd_lane_n <= p2i_oprrd_lane_n + 1;
+        end
+    end
+end
+final $display("[paging_unit] oprrd coverage: OPR_R read write-backs %0d (x87 port data %0d, 486SX sink %0d, second parts %0d, lanes 1-3 %0d)",
+               p2i_oprrd_wr_n, p2i_oprrd_x87_n, p2i_oprrd_sink_n, p2i_oprrd_cross_n,
+               p2i_oprrd_lane_n);
+// synthesis translate_on
 
 //=============================================================================
 // Main State Machine
@@ -756,7 +950,12 @@ always_ff @(posedge clk or negedge reset_n) begin
             // synthesis translate_on
         end else if (dcache_read_complete && !opr_is_write_r && !opr_suppress_r) begin
             // Memory/IO/INTA read: byte-lane extraction (suppressed for first INTA dummy)
-            write_opr_r_bytes(dcache_rdata, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+            // P2i Lab: each source placed first, the x87 / 486SX selects last (opr_rd_word),
+            // written in the bytes the old task wrote (opr_wr_mask); the others keep OPR_R
+            if (opr_wr_mask[0]) OPR_R[7:0]   <= opr_rd_word[7:0];
+            if (opr_wr_mask[1]) OPR_R[15:8]  <= opr_rd_word[15:8];
+            if (opr_wr_mask[2]) OPR_R[23:16] <= opr_rd_word[23:16];
+            if (opr_wr_mask[3]) OPR_R[31:24] <= opr_rd_word[31:24];
             // synthesis translate_off
             if (TRACE_MEM_EN)
                 $display("PG MEM RD done: din=%08x phys_low=%0d offset=%0d bytes=%0d",

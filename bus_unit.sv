@@ -26,6 +26,8 @@ module bus_unit
     output logic dcache_req_complete,
     output logic dcache_read_complete,
     output logic [31:0] dcache_rdata,
+    output logic dcache_rd_sink,             // P2i Lab: x87_sink (dcache_rdata = all ones)
+    output logic [31:0] dcache_rdata_normal, // P2i Lab: normal_rdata (cache or external data)
 
     // Execution core: WR_FAST store in flight
     input  logic fast_store_valid,
@@ -157,6 +159,10 @@ assign dcache_read_complete = normal_read_complete || x87_read_complete ||
                               (x87_sink && !dcache_req_write);
 assign dcache_rdata = x87_sink ? 32'hFFFF_FFFF :
                       x87_read_complete ? x87_rdata : normal_rdata;
+// P2i Lab: dcache_rdata's select and data, for the paging unit's OPR_R write-back, which places
+// each source's bytes first and selects with the late x87_sink / x87_read_complete last.
+assign dcache_rd_sink = x87_sink;
+assign dcache_rdata_normal = normal_rdata;
 
 assign addr       = ext_addr_r;
 assign be         = ext_be_r;
