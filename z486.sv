@@ -1049,6 +1049,113 @@ prefetch prefetch_inst (
     .spec_global_kill(pf_spec_global_kill)
 );
 
+// synthesis translate_off
+// P2i Lab: SMC check (TAG SMC, "P2I SMC MISMATCH"). A branch-target line of the prefetch (the
+// active copy prefetch_inst.spec_line, and the victim spec_b_line it can swap in) that seeds the
+// queue must hold what memory holds: a 486 runs, after a jump, the bytes every earlier store
+// left. This mirror follows each copy without the prefetch's own store compares: where it came
+// from (the physical line of the I-cache request that returned it, l1_icache req_addr_r) and
+// what memory holds there now (the returned line, then every CPU store to that physical line as
+// the I-cache receives it, cache_unit icache_write_patch_*). An external write (snoop) makes both
+// copies unknown (the prefetch drops both a cycle later). The copies move where prefetch.sv's
+// register block moves spec_line and spec_b_line (the fill of an in-flight or adopted target
+// fetch, the swap, the move to the victim), whatever their validity bits say: validity is what
+// is checked. At every flush that seeds the queue from the buffered active line
+// (spec_flush_hit without spec_data_now), the words it seeds (from spec_off) must equal the
+// mirror's. The mirror is cleared while reset_n is low and written only from the core's own
+// signals: the testbench's register writes after reset release do not reach it.
+logic         p2i_smc_a_known, p2i_smc_b_known;
+logic [31:4]  p2i_smc_a_line,  p2i_smc_b_line;        // physical lines of the two copies
+logic [127:0] p2i_smc_a_mem,   p2i_smc_b_mem;         // what memory holds there now
+logic         p2i_smc_an_known, p2i_smc_bn_known;     // next values
+logic [31:4]  p2i_smc_an_line,  p2i_smc_bn_line;
+logic [127:0] p2i_smc_an_mem,   p2i_smc_bn_mem;
+wire          p2i_smc_fill = (q_flush && prefetch_inst.spec_data_now) ||
+                             (prefetch_inst.pf_ack_edge && !q_flush &&
+                              (prefetch_inst.spec_inflight ||
+                               (prefetch_inst.spec_adopted_r && !prefetch_inst.pf_drop_inflight &&
+                                !pf_fault)));
+wire          p2i_smc_req  = pf_spec_req && !q_flush &&
+                             !(prefetch_inst.spec_match_now || prefetch_inst.spec_inflight_match);
+wire          p2i_smc_swap = p2i_smc_req && prefetch_inst.spec_b_match;
+wire          p2i_smc_move = p2i_smc_req && !prefetch_inst.spec_b_match &&
+                             prefetch_inst.spec_valid && !prefetch_inst.spec_poison &&
+                             !prefetch_inst.spec_inflight;
+wire          p2i_smc_pv   = memory_inst.cache_unit_inst.icache_write_patch_valid;
+wire [31:0]   p2i_smc_pa   = memory_inst.cache_unit_inst.icache_write_patch_addr;
+wire [31:0]   p2i_smc_pd   = memory_inst.cache_unit_inst.icache_write_patch_data;
+wire [3:0]    p2i_smc_pb   = memory_inst.cache_unit_inst.icache_write_patch_be;
+function automatic [127:0] p2i_smc_store(input [127:0] line, input [1:0] word,
+                                         input [31:0] data, input [3:0] be);
+    begin
+        p2i_smc_store = line;
+        for (int b = 0; b < 4; b++)
+            if (be[b])
+                p2i_smc_store[int'(word) * 32 + b * 8 +: 8] = data[b * 8 +: 8];
+    end
+endfunction
+always_comb begin
+    p2i_smc_an_known = p2i_smc_a_known;
+    p2i_smc_an_line  = p2i_smc_a_line;
+    p2i_smc_an_mem   = p2i_smc_a_mem;
+    p2i_smc_bn_known = p2i_smc_b_known;
+    p2i_smc_bn_line  = p2i_smc_b_line;
+    p2i_smc_bn_mem   = p2i_smc_b_mem;
+    // the copies move as spec_line / spec_b_line do (the swap last, as in prefetch.sv)
+    if (p2i_smc_fill) begin
+        p2i_smc_an_known = 1'b1;
+        p2i_smc_an_line  = memory_inst.cache_unit_inst.icache_inst.req_addr_r[31:4];
+        p2i_smc_an_mem   = pf_rdata;
+    end
+    if (p2i_smc_swap) begin
+        p2i_smc_an_known = p2i_smc_b_known;
+        p2i_smc_an_line  = p2i_smc_b_line;
+        p2i_smc_an_mem   = p2i_smc_b_mem;
+    end
+    if (p2i_smc_swap || p2i_smc_move) begin
+        p2i_smc_bn_known = p2i_smc_a_known;
+        p2i_smc_bn_line  = p2i_smc_a_line;
+        p2i_smc_bn_mem   = p2i_smc_a_mem;
+    end
+    // a CPU store reaching the I-cache this cycle (applied to a line returned in this very
+    // cycle too: if the returned line already has it, nothing changes)
+    if (p2i_smc_pv && (p2i_smc_an_line == p2i_smc_pa[31:4]))
+        p2i_smc_an_mem = p2i_smc_store(p2i_smc_an_mem, p2i_smc_pa[3:2], p2i_smc_pd, p2i_smc_pb);
+    if (p2i_smc_pv && (p2i_smc_bn_line == p2i_smc_pa[31:4]))
+        p2i_smc_bn_mem = p2i_smc_store(p2i_smc_bn_mem, p2i_smc_pa[3:2], p2i_smc_pd, p2i_smc_pb);
+    // an external write: unknown
+    if (snoop_valid) begin
+        p2i_smc_an_known = 1'b0;
+        p2i_smc_bn_known = 1'b0;
+    end
+end
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_smc_a_known <= 1'b0;
+        p2i_smc_b_known <= 1'b0;
+        p2i_smc_a_line  <= '0;
+        p2i_smc_b_line  <= '0;
+        p2i_smc_a_mem   <= '0;
+        p2i_smc_b_mem   <= '0;
+    end else begin
+        if (q_flush && prefetch_inst.spec_flush_hit && !prefetch_inst.spec_data_now &&
+            p2i_smc_a_known)
+            for (int j = 0; j < 4; j++)
+                if ((j >= int'(prefetch_inst.spec_off[3:2])) &&
+                    (prefetch_inst.spec_line[j * 32 +: 32] !== p2i_smc_a_mem[j * 32 +: 32]))
+                    $fatal(1, "P2I SMC MISMATCH: flush to %08x seeded from a buffered line that differs from memory: line %07x0 (physical %07x0) word %0d buffered %08x memory %08x",
+                           pf_flush_addr, prefetch_inst.spec_addr, p2i_smc_a_line, j,
+                           prefetch_inst.spec_line[j * 32 +: 32], p2i_smc_a_mem[j * 32 +: 32]);
+        p2i_smc_a_known <= p2i_smc_an_known;
+        p2i_smc_b_known <= p2i_smc_bn_known;
+        p2i_smc_a_line  <= p2i_smc_an_line;
+        p2i_smc_b_line  <= p2i_smc_bn_line;
+        p2i_smc_a_mem   <= p2i_smc_an_mem;
+        p2i_smc_b_mem   <= p2i_smc_bn_mem;
+    end
+end
+// synthesis translate_on
+
 // z486 speculative branch-target fetch
 wire [31:0] spec_disp      = i_bus.branch_rel8 ? {{24{i_bus.displacement[7]}}, i_bus.displacement[7:0]}
                                           : i_bus.displacement;

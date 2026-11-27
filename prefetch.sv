@@ -267,6 +267,10 @@ wire spec_b_match = spec_req && !spec_match_now && spec_b_valid &&
 // same line) re-owns that fetch, as spec_match_now re-owns a buffered line.
 wire spec_inflight_match = spec_req && spec_inflight && !spec_poison && !spec_pend &&
                            (spec_addr == spec_linear[31:4]);
+// P2i Lab: the active line moves to the victim this cycle (the miss branch of the request
+// block below, with the same terms as its enables).
+wire spec_b_move = spec_req && !q_flush && !spec_match_now && !spec_inflight_match &&
+                   !spec_b_match && spec_valid && !spec_poison && !spec_inflight;
 wire spec_want   = ((spec_req && !spec_match_now && !spec_b_match && !spec_inflight_match) ||
                     spec_pend);
 wire spec_launch = spec_want && !pf_inflight && !q_flush && !pf_suspend &&
@@ -725,7 +729,11 @@ always_ff @(posedge clk or negedge reset_n) begin
         // Store commit / external snoop: the buffered (or in-flight) target
         // line may be stale; poison it (386 jump-must-refetch semantics).
         // A pending (not yet launched) request will fetch fresh data.
-        if (spec_global_kill || spec_b_store_hit)
+        // P2i Lab: also when a store hits the active line in the cycle it moves to the victim
+        // (spec_b_move): the copy moved is the line from before the store, and
+        // spec_b_store_hit compares the victim it replaces. One term on this flip-flop; the
+        // 157-bit move stays as it was. (A 486 refetches after a jump: tests/p2i/p2i_smc_victim.)
+        if (spec_global_kill || spec_b_store_hit || (spec_store_hit && spec_b_move))
             spec_b_valid <= 1'b0;
         if (spec_kill) begin
             spec_valid <= 1'b0;
