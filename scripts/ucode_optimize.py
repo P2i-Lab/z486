@@ -1071,6 +1071,105 @@ ENTRY_ACTIONS = {
     0x9C7: RecipeAction.INVLPG,
 }
 
+# P2i Lab (timing study 6, str-p1): microcode reads whose next word may run in the read's resolve
+# cycle while the read's translation is not known yet (data_access.sv ucrd_next_scratch). An
+# explicit list, the string reads of MOVS and CMPS: REP MOVS 1FD / 201, MOVS 212, REP CMPS 220 /
+# 222, CMPS 22C / 22E. Each is checked against the final ROM (resolve_scratch_problems), so a
+# microcode patch that moves or changes one of them stops this script:
+#   the read       bus RD, op 7 (no RNI or RPT), ALU NOPMOVE or DECNTR (no jump), and the word
+#                  before it ADD or NOPMOVE (no jump: the read is no delay slot, so the word that
+#                  follows it in execution is the next address);
+#   the next word  op 7 (no RNI, RPT or WIO), bus none or IND_SRC (no bus operation), destination
+#                  DES_ES, DES_OS (IND's segment), TMPC or none, ALU ADD or NOPMOVE (SIGMA and the
+#                  microcode flags only: no jump, no EFLAGS write), and no OPR_R read if it is a
+#                  DLY (the read's data may not be there yet).
+# Every fault entry sets IND, SIGMA (any_fault clears it) and TMPC up again before reading them,
+# and tests the microcode flags only after ALU ops of its own; REP MOVS's SREPF fix-up (882-88C)
+# reads COUNTR, ECX, ESI and EDI only. The LODS (252, 25B) and SCAS (23D, 248) reads pass the same
+# rule but are not listed (str-p1 does not cover them; str-p3 rewrites 235-243). Never list a
+# SCAS read whose next word writes EDI (str-p3's 23A / 23B).
+RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E)
+RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC = 0x3F, 0x16, 0x25
+RS_DEST_SCRATCH = (0x60, 0x5D, 0x0C, 0x7F)   # DES_ES, DES_OS, TMPC, none
+RS_ALU_ADD, RS_ALU_NOPMOVE, RS_ALU_DECNTR = 0x0C, 0x7F, 0x3F
+RS_SRC_OPR_R, RS_ALUSRC_OPR_R = 0x2D, 0x0F
+
+
+def resolve_scratch_problems(words: list[int], addr: int) -> list[str]:
+    """Why the read at addr may not let its next word run in its resolve cycle (empty: it may)."""
+    rd, nxt, prev = words[addr], words[addr + 1], words[addr - 1]
+    problems = []
+    if get_field(rd, "bus") != RS_BUS_RD:
+        problems.append("the word is not a RD")
+    if get_field(rd, "op") != 7:
+        problems.append("the read has an RNI or RPT op")
+    if get_field(rd, "aluop") not in (RS_ALU_NOPMOVE, RS_ALU_DECNTR):
+        problems.append("the read's ALU field may jump")
+    if get_field(prev, "aluop") not in (RS_ALU_ADD, RS_ALU_NOPMOVE):
+        problems.append("the word before the read may jump (the read would be a delay slot)")
+    if get_field(nxt, "op") != 7:
+        problems.append("the next word has an RNI, RPT or WIO op")
+    if get_field(nxt, "bus") not in (RS_BUS_NONE, RS_BUS_IND_SRC):
+        problems.append("the next word has a bus operation")
+    if get_field(nxt, "dst") not in RS_DEST_SCRATCH:
+        problems.append("the next word writes more than IND's segment, TMPC or nothing")
+    if get_field(nxt, "aluop") not in (RS_ALU_ADD, RS_ALU_NOPMOVE):
+        problems.append("the next word's ALU field is not ADD or NOPMOVE")
+    if get_field(nxt, "sub") == 0 and (get_field(nxt, "src") == RS_SRC_OPR_R or
+                                       get_field(nxt, "alusrc") == RS_ALUSRC_OPR_R):
+        problems.append("the next word is a DLY that reads OPR_R")
+    return problems
+
+
+def validate_resolve_scratch(words: list[int]) -> None:
+    if len(set(RESOLVE_SCRATCH_READS)) != len(RESOLVE_SCRATCH_READS):
+        raise ValueError("RESOLVE_SCRATCH_READS lists a read twice")
+    for addr in RESOLVE_SCRATCH_READS:
+        if not 1 <= addr < ROM_DEPTH - 1:
+            raise ValueError(f"resolve-scratch read 0x{addr:03X} is out of the ROM")
+        problems = resolve_scratch_problems(words, addr)
+        if problems:
+            raise ValueError(f"resolve-scratch read 0x{addr:03X}: " + "; ".join(problems))
+
+
+def render_resolve_scratch_svh(words: list[int]) -> list[str]:
+    validate_resolve_scratch(words)
+    reads = ", ".join(f"12'h{addr:03X}" for addr in RESOLVE_SCRATCH_READS)
+    return [
+        "// P2i Lab (timing study 6, str-p1): the microcode reads whose next word may run in the",
+        "// read's resolve cycle before the read's translation is known (data_access.sv",
+        "// ucrd_next_scratch): RESOLVE_SCRATCH_READS of scripts/ucode_optimize.py, each checked",
+        "// there against the ROM. The next word writes only IND (with its segment), SIGMA (and",
+        "// the microcode flags) or TMPC, with no RNI, bus operation or jump.",
+        "function automatic logic ucrd_resolve_scratch(input logic [11:0] a);",
+        "    case (a)",
+        f"        {reads}:",
+        "            ucrd_resolve_scratch = 1'b1;",
+        "        default:",
+        "            ucrd_resolve_scratch = 1'b0;",
+        "    endcase",
+        "endfunction",
+        "",
+    ]
+
+
+def render_resolve_scratch_manifest(words: list[int]) -> list[str]:
+    validate_resolve_scratch(words)
+    lines = [
+        "## Reads whose next word may run in the resolve cycle",
+        "",
+        "`RESOLVE_SCRATCH_READS` (data_access.sv `ucrd_next_scratch`, timing study 6 str-p1): the",
+        "next word writes only IND (with its segment), SIGMA (and the microcode flags) or TMPC,",
+        "with no RNI, bus operation or jump.",
+        "",
+        "| read | read word | next word |",
+        "| ---: | --- | --- |",
+    ]
+    for addr in RESOLVE_SCRATCH_READS:
+        lines.append(f"| `{addr:03X}` | `{words[addr]:010X}` | `{words[addr + 1]:010X}` |")
+    lines += ["", f"Reads: {len(RESOLVE_SCRATCH_READS)}.", ""]
+    return lines
+
 
 def read_words(path: Path) -> list[int]:
     words: list[int] = []
@@ -1266,6 +1365,7 @@ def render_recipe_manifest(words: list[int]) -> str:
             f"{hazards} |"
         )
     lines += ["", f"Qualified overlays: {len(OVERLAY_RECIPES)}.", ""]
+    lines += render_resolve_scratch_manifest(words)
     return "\n".join(lines)
 
 
@@ -1694,6 +1794,7 @@ def render_recipe_svh(words: list[int]) -> str:
     missing = set(recipes) - emitted
     if missing:
         raise ValueError(f"hardwired recipes missing from recipe_metadata: {sorted(missing)}")
+    lines += render_resolve_scratch_svh(words)
     return "\n".join(lines)
 
 

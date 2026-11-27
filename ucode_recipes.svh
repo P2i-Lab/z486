@@ -435,3 +435,17 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
     end
     recipe_metadata = r;
 endfunction
+
+// P2i Lab (timing study 6, str-p1): the microcode reads whose next word may run in the
+// read's resolve cycle before the read's translation is known (data_access.sv
+// ucrd_next_scratch): RESOLVE_SCRATCH_READS of scripts/ucode_optimize.py, each checked
+// there against the ROM. The next word writes only IND (with its segment), SIGMA (and
+// the microcode flags) or TMPC, with no RNI, bus operation or jump.
+function automatic logic ucrd_resolve_scratch(input logic [11:0] a);
+    case (a)
+        12'h1FD, 12'h201, 12'h212, 12'h220, 12'h222, 12'h22C, 12'h22E:
+            ucrd_resolve_scratch = 1'b1;
+        default:
+            ucrd_resolve_scratch = 1'b0;
+    endcase
+endfunction

@@ -64,3 +64,21 @@ The generated 40-bit ROM image stores the D2 early kind in bits 39:37.
 | `rmw-unary-fast` | `04E` | `9CE` | `RMW_FAST` | `9CE 9CF 9D0` | ea, paging, store-order |
 
 Qualified overlays: 12.
+
+## Reads whose next word may run in the resolve cycle
+
+`RESOLVE_SCRATCH_READS` (data_access.sv `ucrd_next_scratch`, timing study 6 str-p1): the
+next word writes only IND (with its segment), SIGMA (and the microcode flags) or TMPC,
+with no RNI, bus operation or jump.
+
+| read | read word | next word |
+| ---: | --- | --- |
+| `1FD` | `1F8B79FFD6` | `1DE01C6725` |
+| `201` | `1F8B79FFD6` | `1DE0306725` |
+| `212` | `1F8B7BFFD6` | `1DE01C6725` |
+| `220` | `1F8B7BFFD6` | `1DDD186725` |
+| `222` | `1F8D7BFFD6` | `1F8CB7FF7F` |
+| `22C` | `1F8B7BFFD6` | `1DDD186725` |
+| `22E` | `1FFFFFFFD6` | `1F8CB7FF7F` |
+
+Reads: 7.
