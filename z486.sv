@@ -3259,6 +3259,72 @@ always @(posedge clk)
                issue_entry, i_bus.entry_point);
 // synthesis translate_on
 
+// synthesis translate_off
+// P2i Lab: check of the real / V86 LDS / LES copies ("P2I LDSLES MISMATCH"): decoder.sv
+// instr_lxs_rm and the microcode at UADDR_LDS_RM / UADDR_LES_RM (0BB-0C1 / 0C2-0C8 without the
+// selector read's LJMPP word). The copies are exact only where that LJMPP is not taken
+// (pe && !vm clear); the 386 entries are exact in every mode (their LJMPP is evaluated live).
+//  (entry) every issue: an instruction on a copy is C4 / C5 without 0F, with a memory ModR/M,
+//          without LOCK, on its own copy (C5 LDS, C4 LES), with pe && !vm clear, the fast paths
+//          on and no +p2i_lxs_off. One-directional: the other way is the coverage count.
+//  (mode)  every executed word of the copies: pe && !vm clear; words 0-4 belong to the
+//          instruction latched at issue (i; the RNI delay slot may already see its successor).
+//  (opr)   word 2 (TMPD <- the offset, the selector read) and word 4 (the RNI word, DS / ES <-
+//          the selector) execute with no read in flight: no microcode read token (data_access
+//          ucrd_busy) and no paging request (mem_servicing). Word 2 is a bus word, which waits
+//          for both; word 4 relies on word 3's DLY (a hit resolving under a plain word is held,
+//          not committed).
+// Every term is a core register or an issue / execute strobe: i_issue needs pb_valid, which the
+// reset clears, and uc_addr resets to 000, so the bench's writes just after the reset release
+// cannot reach the check.
+logic        p2i_lxs_off_chk = 1'b0;   // +p2i_lxs_off (the decoder reads its own copy)
+initial if ($test$plusargs("p2i_lxs_off")) p2i_lxs_off_chk = 1'b1;
+wire         p2i_lxs_form = !i_bus.has_0f && ((i_bus.opcode == 8'hC4) || (i_bus.opcode == 8'hC5)) &&
+                            (i_bus.modrm[7:6] != 2'b11) && (i_bus.rep_lock != PREFIX_LOCK);
+wire         p2i_lxs_new = (i_bus.entry_point == UADDR_LDS_RM) ||
+                           (i_bus.entry_point == UADDR_LES_RM);
+wire  [11:0] p2i_lxs_own = i_bus.opcode[0] ? UADDR_LDS_RM : UADDR_LES_RM;
+wire  [11:0] p2i_lxs_kd = uc_addr - UADDR_LDS_RM;     // word index in the LDS copy (mod 4096)
+wire  [11:0] p2i_lxs_ke = uc_addr - UADDR_LES_RM;
+wire         p2i_lxs_in_ds = (p2i_lxs_kd < 12'd6);
+wire         p2i_lxs_in_es = (p2i_lxs_ke < 12'd6);
+wire  [11:0] p2i_lxs_k = p2i_lxs_in_ds ? p2i_lxs_kd : p2i_lxs_ke;
+int          p2i_lxs_n_ds = 0;          // coverage: LDS / LES issued on the copies
+int          p2i_lxs_n_es = 0;
+int          p2i_lxs_n_old = 0;         //   real / V86 C4 / C5 memory forms on the 386 entries
+always @(posedge clk) begin
+    if (reset_n && i_issue && !q_flush &&
+        (^{i_bus.entry_point, i_bus.opcode, i_bus.modrm, i_bus.rep_lock} !== 1'bx)) begin
+        if (p2i_lxs_new &&
+            (!p2i_lxs_form || (i_bus.entry_point != p2i_lxs_own) || (pe && !vm) ||
+             hardwired_off || p2i_lxs_off_chk))
+            $fatal(1, "P2I LDSLES MISMATCH (entry): entry %03x op %02x 0f %0d modrm %02x rep_lock %0d (pe %0d vm %0d fast_off %0d lxs_off %0d)",
+                   i_bus.entry_point, i_bus.opcode, i_bus.has_0f, i_bus.modrm, i_bus.rep_lock,
+                   pe, vm, hardwired_off, p2i_lxs_off_chk);
+        if (p2i_lxs_new && i_bus.opcode[0])
+            p2i_lxs_n_ds <= p2i_lxs_n_ds + 1;
+        else if (p2i_lxs_new)
+            p2i_lxs_n_es <= p2i_lxs_n_es + 1;
+        else if (p2i_lxs_form && !(pe && !vm) && !hardwired_off)
+            p2i_lxs_n_old <= p2i_lxs_n_old + 1;
+    end
+    if (reset_n && uc_exec && (p2i_lxs_in_ds || p2i_lxs_in_es)) begin
+        if ((pe && !vm) ||
+            ((p2i_lxs_k <= 12'd4) &&
+             (i.has_0f || (i.opcode != (p2i_lxs_in_ds ? 8'hC5 : 8'hC4)))))
+            $fatal(1, "P2I LDSLES MISMATCH (mode): word %03x (k %0d) op %02x 0f %0d pe %0d vm %0d",
+                   uc_addr, p2i_lxs_k, i.opcode, i.has_0f, pe, vm);
+        if (((p2i_lxs_k == 12'd2) || (p2i_lxs_k == 12'd4)) &&
+            (data_access_inst.ucrd_busy || mem_servicing))
+            $fatal(1, "P2I LDSLES MISMATCH (opr): word %03x runs with a read in flight (ucrd valid %0d held %0d miss %0d, mem_servicing %0d)",
+                   uc_addr, data_access_inst.ucrd_valid_r, data_access_inst.ucrd_held_r,
+                   data_access_inst.ucrd_miss_busy, mem_servicing);
+    end
+end
+final $display("[z486] LDSLES coverage: LDS %0d, LES %0d on the real / V86 copies; %0d real / V86 C4 / C5 memory forms on the 386 entries with the fast paths on",
+               p2i_lxs_n_ds, p2i_lxs_n_es, p2i_lxs_n_old);
+// synthesis translate_on
+
 // Instruction Signals (latched at i_issue)
 always_ff @(posedge clk) begin
     if (!reset_n) begin

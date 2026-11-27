@@ -477,6 +477,37 @@ PATCHES = [
     Patch(0xA86, "POP SS (real mode): SBRM, RNI", copy_from=0x0A5),
     Patch(0xA87, "POP SS (real mode): SEGREG <- SIGMA in the delay slot", copy_from=0x0A6),
 
+    # P2i Lab, 27 November: LDS / LES with a memory operand in real and V86 mode, entered by the
+    # decoder when CR0.PE && !EFLAGS.VM is clear (decoder.sv instr_lxs_rm): 0BB-0C1 / 0C2-0C8
+    # without the word of the selector read, which carried the jump to the protected-mode
+    # routine (LJMPP 59F / 595, never taken in these modes; its 12-bit target fills the source
+    # and ALU-source fields, so the offset capture TMPD <- OPR_R had a word of its own, 0BE /
+    # 0C5). The copy reads the selector in the word that takes the offset (OPR_R committed by
+    # the DLY before it; a bus word waits for any read in flight), the 386's POPA pattern
+    # (091-093): 7 -> 6 words (a 486: 6 clocks). check_lxs_words guards the twelve words.
+    Patch(0xB00, "LDS (real / V86): RD the offset", copy_from=0x0BB),
+    Patch(0xB01, "LDS (real / V86): IND += operand size, DLY (the offset commits)",
+          copy_from=0x0BC),
+    Patch(0xB02, "LDS (real / V86): TMPD <- the offset, RD_WORD the selector",
+          copy_from=0x0BE, fields=dict(bus=0x15)),
+    Patch(0xB03, "LDS (real / V86): DLY (the selector commits)",
+          copy_from=0x0BF),
+    Patch(0xB04, "LDS (real / V86): DS <- the selector (SBRM), SIGMA = the offset, RNI",
+          copy_from=0x0C0),
+    Patch(0xB05, "LDS (real / V86): SRCREG <- SIGMA in the delay slot",
+          copy_from=0x0C1),
+    Patch(0xB08, "LES (real / V86): RD the offset", copy_from=0x0C2),
+    Patch(0xB09, "LES (real / V86): IND += operand size, DLY (the offset commits)",
+          copy_from=0x0C3),
+    Patch(0xB0A, "LES (real / V86): TMPD <- the offset, RD_WORD the selector",
+          copy_from=0x0C5, fields=dict(bus=0x15)),
+    Patch(0xB0B, "LES (real / V86): DLY (the selector commits)",
+          copy_from=0x0C6),
+    Patch(0xB0C, "LES (real / V86): ES <- the selector (SBRM), SIGMA = the offset, RNI",
+          copy_from=0x0C7),
+    Patch(0xB0D, "LES (real / V86): SRCREG <- SIGMA in the delay slot",
+          copy_from=0x0C8),
+
     # P2i Lab, 25 November: LD_DESCRIPTOR for the segment-register instructions with the
     # low-dword read and the protection test in one word (A8B): OPR_R still holds the high
     # dword there (the read commits at the next bus or DLY word), as at 5CD. 5C9-5D2 stay for
@@ -1222,6 +1253,30 @@ def render_mif(words: list[int]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# P2i Lab, 27 November: the words of the real / V86 LDS / LES copies (decoder.sv instr_lxs_rm)
+# must be words nothing else uses: the unused value in ucode_base.hex (or past it), written by
+# exactly one patch, and copied from words that no patch changes (copy_from reads the base
+# image, so a patched source would be copied stale). Checked before the patches are applied.
+LXS_RM_WORDS = (tuple(range(0xB00, 0xB06)) + tuple(range(0xB08, 0xB0E)))
+
+
+def check_lxs_words(base: list[int]) -> None:
+    unused = (1 << UCODE_BITS) - 1
+    writes: dict[int, int] = {}
+    for p in PATCHES:
+        writes[p.addr] = writes.get(p.addr, 0) + 1
+    for addr in LXS_RM_WORDS:
+        if base[addr] != unused or writes.get(addr, 0) != 1:
+            raise ValueError(
+                f"LDS / LES copy word 0x{addr:03X}: base word {base[addr]:010X}, written by "
+                f"{writes.get(addr, 0)} patch(es); it must be unused and written once")
+    for p in PATCHES:
+        if p.addr in LXS_RM_WORDS and p.copy_from is not None and p.copy_from in writes:
+            raise ValueError(
+                f"patch at 0x{p.addr:03X} ({p.comment}) copies 0x{p.copy_from:03X}, "
+                f"which a patch changes")
+
+
 def apply_patches(base: list[int]) -> list[int]:
     words = base[:]
     print(f"Applying {len(PATCHES)} microcode patch(es):")
@@ -1835,6 +1890,7 @@ def main() -> int:
     args = ap.parse_args()
 
     base = read_words(args.base)
+    check_lxs_words(base)          # P2i Lab: the real / V86 LDS / LES copies
     words = apply_patches(base)
     validate_recipes(words)
     rom_words = annotate_recipes(words)
