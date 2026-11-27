@@ -71,6 +71,7 @@ class Patch:
     copy_from: int | None = None  # set this address's word from another base word
                                   # (fields, if also given, are applied on top)
     word: int | None = None       # absolute 37-bit word
+    fresh: bool = False           # P2i Lab: a new private word, blank in the base ROM
 
 
 class EarlyKind(IntEnum):
@@ -360,6 +361,69 @@ PATCHES = [
     Patch(0xA9D, "INT n (real mode): TMPB <- SIGMA, LDBSLU", copy_from=0x8A3),
     Patch(0xA9E, "INT n (real mode): LJUMP 8A5", copy_from=0x808, fields=dict(src=0x22, alusrc=0x25)),
     Patch(0xA9F, "INT n (real mode): SHIFT (delay slot)", copy_from=0x8A4),
+
+    # P2i Lab, 27 November (study ip-1, the exact swint-3): a software INT n, INT 3 or INTO whose
+    # gate check fails (8C1's TST_DES_INT_SW matches no term: gate DPL < CPL, as for every V86
+    # INT n of Windows and EMM386 at IOPL 3 through their DPL-0 gates, or an IDT entry that is not
+    # a gate) raises #GP(vector*8+2) through a private straight-line prologue instead of 8BD-8A3
+    # and 8B0: no PTGEN 2Ah and no second pass of 865-867, no hops 860 / 880 / 8A0 / 8A2, no
+    # conditional words whose conditions are false on this path. 8C0, the JMP 8BA reached only
+    # from 8BF (8B6 JINTSW), becomes an LJUMP to AA0. AA0-AA2 are 8BA-8BC: 8C1's verdict acts at
+    # AA1 with AA2 its delay slot, as at 8BB / 8BC, so usable gates are entered as before.
+    # AA3-AB7 leave every register, flag and descriptor field as 8BD-8A3 + 8B0 do, the LAR (AAD)
+    # right before the PTGEN 2Eh copy_stack_dpl (AAE) as 890 before 891, and jump to 8B1: 21
+    # words instead of 43 (protected mode) or 45 (V86). The hardware path (8B9, 8BA-8BE, 865...)
+    # is unchanged. Checked in simulation by z486.sv ("P2I V86INT").
+    Patch(0x8C0, "software INT n, gate check failed: LJUMP AA0 (was JMP 8BA); 8C1 stays its delay slot",
+          fields=dict(aluop=0x71, src=0x2A, alusrc=0x20)),
+    Patch(0xAA0, "INT n #GP prologue P0 = 8BA: SHIFT TMPD",
+          copy_from=0x8BA, fresh=True),
+    Patch(0xAA1, "INT n #GP prologue P1 = 8BB: TMPH <- SIGMA (8C1's verdict acts here)",
+          copy_from=0x8BB, fresh=True),
+    Patch(0xAA2, "INT n #GP prologue P2 = 8BC: DES_CS, PTSAV7, SPTR (the verdict's delay slot)",
+          copy_from=0x8BC, fresh=True),
+    Patch(0xAA3, "INT n #GP prologue Q1: SIGMA = TMP_TR OR 2 (TMP_TR = vector * 8: 865's AND -4 is inert)",
+          copy_from=0x865, fields=dict(aluop=0x09, alusrc=0x31), fresh=True),
+    Patch(0xAA4, "INT n #GP prologue Q2: TMPE <- SIGMA (the error code), SCNTFF",
+          copy_from=0x861, fields=dict(aluop=0x2C, alusrc=0x3F), fresh=True),
+    Patch(0xAA5, "INT n #GP prologue Q3 = 87B: TMPB <- SIGMA, LDBSLU 16",
+          copy_from=0x87B, fresh=True),
+    Patch(0xAA6, "INT n #GP prologue Q4 = 87C: SHIFT TMPB (the error code << 16)",
+          copy_from=0x87C, fresh=True),
+    Patch(0xAA7, "INT n #GP prologue Q5 = 87D: TMPB <- SIGMA, SERRCF",
+          copy_from=0x87D, fresh=True),
+    Patch(0xAA8, "INT n #GP prologue Q6 = 87E: SIGMA = TMPF AND 0000FFFFh",
+          copy_from=0x87E, fresh=True),
+    Patch(0xAA9, "INT n #GP prologue Q7 = 87F: SIGMA = SIGMA OR TMPB",
+          copy_from=0x87F, fresh=True),
+    Patch(0xAAA, "INT n #GP prologue Q8 = 848: TMPF <- SIGMA, SIGMA = 13 (PASS2)",
+          copy_from=0x848, fresh=True),
+    Patch(0xAAB, "INT n #GP prologue Q9: TMPC <- SIGMA (13), SINTHW (877 without its BITS32)",
+          copy_from=0x877, fields=dict(aluop=0x32), fresh=True),
+    Patch(0xAAC, "INT n #GP prologue Q10: TMPD <- SIGMA (13) (893 without its JTSSAF)",
+          copy_from=0x893, fields=dict(aluop=0x7F, alusrc=0x3F), fresh=True),
+    Patch(0xAAD, "INT n #GP prologue Q11: DES_SS <- NEG1, LAR, DLY (890 without its JNFLGB)",
+          copy_from=0x890, fields=dict(aluop=0x7F, alusrc=0x3F), fresh=True),
+    Patch(0xAAE, "INT n #GP prologue Q12 = 891: PROTUN <- IRF2, PTGEN 2Eh (right after the LAR)",
+          copy_from=0x891, fresh=True),
+    Patch(0xAAF, "INT n #GP prologue Q13: EFLAGS <- FLAGSB, JTSSAF +4 (-> AB4, as 893 -> 89A)",
+          copy_from=0x892, fields=dict(aluop=0x50, alusrc=0x04), fresh=True),
+    Patch(0xAB0, "INT n #GP prologue Q14: SIGMA = 0 - FFFF0000h = 00010000h (RF); JTSSAF's delay slot",
+          copy_from=0x865, fields=dict(src=0x38, alusrc=0x27, aluop=0x0E), fresh=True),
+    Patch(0xAB1, "INT n #GP prologue Q15 = 897: TMPB <- SIGMA",
+          copy_from=0x897, fresh=True),
+    Patch(0xAB2, "INT n #GP prologue Q16 = 898: SIGMA = EFLAGS OR TMPB",
+          copy_from=0x898, fresh=True),
+    Patch(0xAB3, "INT n #GP prologue Q17 = 899: EFLAGS <- SIGMA, SIGMA = TMPD (13)",
+          copy_from=0x899, fresh=True),
+    Patch(0xAB4, "INT n #GP prologue Q18: EIP <- TMPeIP, CTSSAF (894 without its ICESIG)",
+          copy_from=0x894, fields=dict(aluop=0x3A), fresh=True),
+    Patch(0xAB5, "INT n #GP prologue Q19: ESP <- TMPeSP (89A without its JICEWT)",
+          copy_from=0x89A, fields=dict(aluop=0x7F), fresh=True),
+    Patch(0xAB6, "INT n #GP prologue Q20: LJUMP 8B1",
+          copy_from=0x8A0, fields=dict(aluop=0x71, alusrc=0x31), fresh=True),
+    Patch(0xAB7, "INT n #GP prologue Q21: TMPB <- TMPC (13), LDBSLU 3 (8B0's work, the delay slot)",
+          copy_from=0x8B0, fields=dict(src=0x0C), fresh=True),
 
     # P2i Lab: CALL r/m (memory): the target is requested before the push. 07C reads it and
     # jumps to A70; its delay slot 07D latches the return address and commits the read.
@@ -1039,6 +1103,16 @@ def render_mif(words: list[int]) -> str:
 def apply_patches(base: list[int]) -> list[int]:
     words = base[:]
     print(f"Applying {len(PATCHES)} microcode patch(es):")
+    # P2i Lab: two patches at one address would silently overwrite each other (two families of
+    # changes claiming the same blank words), and a new private word must start blank.
+    owner: dict[int, str] = {}
+    for p in PATCHES:
+        if p.addr in owner:
+            raise ValueError(f"two patches at 0x{p.addr:03X}: {owner[p.addr]!r} and {p.comment!r}")
+        owner[p.addr] = p.comment
+        if p.fresh and base[p.addr] != (1 << UCODE_BITS) - 1:
+            raise ValueError(f"patch at 0x{p.addr:03X} ({p.comment}) must take a blank word, "
+                             f"not {base[p.addr]:010X}")
     for p in PATCHES:
         old = words[p.addr]
         if p.word is not None:

@@ -4132,4 +4132,136 @@ always @(posedge clk)
                  $time, {addr, 2'b00}, be, dout, CS, EIP, EFLAGS[17]);
 // synthesis translate_on
 
+// synthesis translate_off
+//=============================================================================
+// P2i Lab: check of the private #GP(vector*8+2) prologue (study ip-1), "P2I V86INT"
+//=============================================================================
+// A software INT n / INT 3 / INTO whose gate check fails (8C1's TST_DES_INT_SW matches no term)
+// goes from 8C0 to the private words AA0-AB7 (scripts/ucode_optimize.py) instead of 8BA-8BC,
+// 8BD-8A3 and 8B0. Simulation only; every message starts with "P2I V86INT".
+//  (lar)   Every PTGEN 2Eh (copy_stack_dpl) word with PROTUN <- IRF2 (891, 92B, AAE) executes
+//          right after a LAR word (890, 92A, AAD): copy_stack_dpl must take the access rights
+//          the LAR has just put in IND (the defect of the earlier swint-3 draft).
+//  (flow)  AA0 executes right after 8C1; AA1, AA2 and AA4-AB7 right after the word before them;
+//          AA3 right after AA2 when AA1's protection verdict did not redirect, and never when it
+//          did; 8B1 right after AB7: no fault, interrupt or other redirect inside the block.
+//  (pre)   The conditions that made the dropped words inert: at AA3 a software INT
+//          (interrupt_hw = 0: 878's JEXTFT), TMP_TR[1:0] = 0 (865's AND -4), no_fault_flag =
+//          rep_fault_flag = 0 (874's JNOFLT, 89C's JREP), every operand-size copy 32-bit (877's
+//          and 8A1's BITS32, 89D's BITSDE), PE = 1; at AAD flags_backup_active (890's JNFLGB);
+//          at AAF tss_access_flag = 0 (JTSSAF not taken: its taken case leaves another SIGMA).
+//  (state) At 8B1 after AB7, what 8BD-8A3 and 8B0 leave there: TMPE = (TMP_TR AND -4) OR 2,
+//          TMPF = {TMPE[15:0], TMPF[15:0] of AA3}, TMPB = TMPC = TMPD = SIGMA = 13, EFLAGS =
+//          (FLAGSB of AAF AND 77FD5h) OR 10002h, EIP = TMPeIP (its low word when CS.D = 0),
+//          ESP = TMPeSP, PROTUN = IND of AAE, no CPL transition pending, error_code_flag,
+//          interrupt_hw and fault_combine_active set, tss_access_flag clear, every operand-size
+//          copy 32-bit.
+// Its registers load on executed words only (uc_exec) and clear on the reset, and it compares
+// only on words of the block, on 8B1 right after AB7 and on PTGEN 2Eh words, none of which runs
+// in the first cycles: the testbench's register writes just after the reset (one time unit after
+// the releasing edge) cannot reach a compare.
+localparam logic [11:0] P2I_V86INT_P0  = 12'hAA0;
+localparam logic [11:0] P2I_V86INT_P1  = 12'hAA1;
+localparam logic [11:0] P2I_V86INT_P2  = 12'hAA2;
+localparam logic [11:0] P2I_V86INT_Q1  = 12'hAA3;
+localparam logic [11:0] P2I_V86INT_Q11 = 12'hAAD;
+localparam logic [11:0] P2I_V86INT_Q12 = 12'hAAE;
+localparam logic [11:0] P2I_V86INT_Q13 = 12'hAAF;
+localparam logic [11:0] P2I_V86INT_Q20 = 12'hAB6;
+localparam logic [11:0] P2I_V86INT_Q21 = 12'hAB7;
+reg        p2i_v86int_last_v;           // a word has executed since the reset
+reg [11:0] p2i_v86int_last;             // the address of the last executed word
+reg        p2i_v86int_last_lar;         // that word's bus field was LAR
+reg        p2i_v86int_redir;            // AA1's protection verdict redirected
+reg [31:0] p2i_v86int_tr, p2i_v86int_tmpf, p2i_v86int_fb, p2i_v86int_ind;
+wire       p2i_v86int_sz32 = (op_size == 2'd2) && (srcreg_size == 2'd2) &&
+                             (op_size_src == 2'd2) && (op_size_du == 2'd2) &&
+                             (op_size_dw == 2'd2) && (srcreg_size_src == 2'd2) &&
+                             (op_size_sh == 2'd2) && (op_size_rd == 2'd2);
+wire [31:0] p2i_v86int_err = (p2i_v86int_tr & 32'hFFFF_FFFC) | 32'h0000_0002;
+wire [31:0] p2i_v86int_efl = (p2i_v86int_fb & 32'h0007_7FD5) | 32'h0001_0002;
+wire [31:0] p2i_v86int_eip = D ? TMPeIP : {16'h0, TMPeIP[15:0]};
+wire        p2i_v86int_after = p2i_v86int_last_v && (p2i_v86int_last == P2I_V86INT_Q21);
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_v86int_last_v   <= 1'b0;
+        p2i_v86int_last     <= 12'h000;
+        p2i_v86int_last_lar <= 1'b0;
+        p2i_v86int_redir    <= 1'b0;
+    end else if (uc_exec) begin
+        // (lar)
+        if ((uc_aluop == ALUJMP_PTGEN) && (uc_alu_src == 6'h2E) && (uc_source == SRC_IRF2) &&
+            (uc_dest == DEST_PROTUN) && !(p2i_v86int_last_v && p2i_v86int_last_lar))
+            $fatal(1, "P2I V86INT LAR: the PTGEN 2Eh word at %03x does not follow a LAR word (last word %03x)",
+                   uc_addr, p2i_v86int_last);
+        // (flow)
+        if ((uc_addr == P2I_V86INT_P0) && !(p2i_v86int_last_v && (p2i_v86int_last == 12'h8C1)))
+            $fatal(1, "P2I V86INT FLOW: aa0 after %03x, not after 8c1", p2i_v86int_last);
+        if ((uc_addr > P2I_V86INT_P0) && (uc_addr <= P2I_V86INT_Q21) && (uc_addr != P2I_V86INT_Q1) &&
+            !(p2i_v86int_last_v && (p2i_v86int_last == uc_addr - 12'd1)))
+            $fatal(1, "P2I V86INT FLOW: %03x after %03x", uc_addr, p2i_v86int_last);
+        if ((uc_addr == P2I_V86INT_Q1) &&
+            !(p2i_v86int_last_v && (p2i_v86int_last == P2I_V86INT_P2) && !p2i_v86int_redir))
+            $fatal(1, "P2I V86INT FLOW: aa3 after %03x (aa1's verdict redirected: %b)",
+                   p2i_v86int_last, p2i_v86int_redir);
+        if (p2i_v86int_last_v && (p2i_v86int_last == P2I_V86INT_P2) && !p2i_v86int_redir &&
+            (uc_addr != P2I_V86INT_Q1))
+            $fatal(1, "P2I V86INT FLOW: %03x after aa2 without a verdict", uc_addr);
+        if (p2i_v86int_last_v && (p2i_v86int_last >= P2I_V86INT_P0) &&
+            (p2i_v86int_last <= P2I_V86INT_Q20) && (p2i_v86int_last != P2I_V86INT_P2) &&
+            (uc_addr != p2i_v86int_last + 12'd1))
+            $fatal(1, "P2I V86INT FLOW: %03x after %03x", uc_addr, p2i_v86int_last);
+        if (p2i_v86int_after && (uc_addr != 12'h8B1))
+            $fatal(1, "P2I V86INT FLOW: %03x after ab7, not 8b1", uc_addr);
+        // (pre)
+        if (uc_addr == P2I_V86INT_Q1) begin
+            if (event_control_inst.interrupt_hw || event_control_inst.no_fault_flag ||
+                event_control_inst.rep_fault_flag || (SLCTR[1:0] != 2'b00) ||
+                !p2i_v86int_sz32 || !pe)
+                $fatal(1, "P2I V86INT PRE: at aa3 interrupt_hw %b no_fault %b rep_fault %b TMP_TR %08x 32-bit sizes %b PE %b",
+                       event_control_inst.interrupt_hw, event_control_inst.no_fault_flag,
+                       event_control_inst.rep_fault_flag, SLCTR, p2i_v86int_sz32, pe);
+            p2i_v86int_tr   <= SLCTR;
+            p2i_v86int_tmpf <= data_unit_inst.tmpf;
+        end
+        if ((uc_addr == P2I_V86INT_Q11) && !flags_backup_active)
+            $fatal(1, "P2I V86INT PRE: at aad the flags backup is not active (890's JNFLGB would jump)");
+        if (uc_addr == P2I_V86INT_Q12)
+            p2i_v86int_ind <= IND;
+        if (uc_addr == P2I_V86INT_Q13) begin
+            if (tss_access_flag)
+                $fatal(1, "P2I V86INT PRE: at aaf the TSS access flag is set (JTSSAF taken)");
+            p2i_v86int_fb <= data_unit_inst.flags_backup;
+        end
+        if (uc_addr == P2I_V86INT_P1)
+            p2i_v86int_redir <= prot_redirect_taken;
+        // (state)
+        if (p2i_v86int_after && (uc_addr == 12'h8B1) &&
+            ((data_unit_inst.tmpe !== p2i_v86int_err) ||
+             (data_unit_inst.tmpf !== {p2i_v86int_err[15:0], p2i_v86int_tmpf[15:0]}) ||
+             (data_unit_inst.tmpb !== 32'd13) || (data_unit_inst.tmpc !== 32'd13) ||
+             (data_unit_inst.tmpd !== 32'd13) || (SIGMA !== 32'd13)))
+            $fatal(1, "P2I V86INT STATE: at 8b1 TMPE %08x (%08x) TMPF %08x (%08x) TMPB %08x TMPC %08x TMPD %08x SIGMA %08x (13)",
+                   data_unit_inst.tmpe, p2i_v86int_err, data_unit_inst.tmpf,
+                   {p2i_v86int_err[15:0], p2i_v86int_tmpf[15:0]}, data_unit_inst.tmpb,
+                   data_unit_inst.tmpc, data_unit_inst.tmpd, SIGMA);
+        if (p2i_v86int_after && (uc_addr == 12'h8B1) &&
+            ((EFLAGS !== p2i_v86int_efl) || (EIP !== p2i_v86int_eip) || (ESP !== TMPeSP) ||
+             (PROTUN !== p2i_v86int_ind) || prot_transition.active))
+            $fatal(1, "P2I V86INT STATE: at 8b1 EFLAGS %08x (%08x) EIP %08x (%08x) ESP %08x (%08x) PROTUN %08x (%08x) transition %b",
+                   EFLAGS, p2i_v86int_efl, EIP, p2i_v86int_eip, ESP, TMPeSP, PROTUN,
+                   p2i_v86int_ind, prot_transition.active);
+        if (p2i_v86int_after && (uc_addr == 12'h8B1) &&
+            (!event_control_inst.error_code_flag || !event_control_inst.interrupt_hw ||
+             !event_control_inst.fault_combine_active || tss_access_flag || !p2i_v86int_sz32))
+            $fatal(1, "P2I V86INT STATE: at 8b1 error_code_flag %b interrupt_hw %b fault_combine %b tss_access %b 32-bit sizes %b",
+                   event_control_inst.error_code_flag, event_control_inst.interrupt_hw,
+                   event_control_inst.fault_combine_active, tss_access_flag, p2i_v86int_sz32);
+        p2i_v86int_last     <= uc_addr;
+        p2i_v86int_last_v   <= 1'b1;
+        p2i_v86int_last_lar <= (uc_buscode == BUSOP_LAR);
+    end
+end
+// synthesis translate_on
+
 endmodule
