@@ -492,6 +492,86 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab: the SHIFT2 carry flag's next value as one AND-OR of the barrel taps (timing study
+// 5, fwd5-shflags). The old statements picked one of last_out_msb, last_out_lsb, shifted[0],
+// shifted_sign, low_sign, eq_width_cf or 0 by instr_is_shxd, shift_right, operation, overflow
+// and eq_width, after the data_size taps: Quartus built tap -> mux -> mux -> flop, three LUTs
+// after the barrel. Here the selects (flops, or one LUT of flops for data_size) are spread over
+// the taps: cf_g1 = the msb taps, cf_g2 = the sign taps, cf_g3 = bit 0, last_out_lsb and the
+// overflow term; at most one select term is 1 and the taps' data_size terms are exclusive, so
+// flags_cf_next is the old value for every input. Checked below ("P2I SHFLAGS MISMATCH").
+wire cf_ds0   = (data_size == 2'd0);
+wire cf_ds1   = (data_size == 2'd1);
+wire cf_ds2   = !cf_ds0 && !cf_ds1;     // the old taps' "else" (data_size 2, and 3)
+wire cf_shl   = (operation == SHL) || (operation == SAL);
+wire cf_t_msb = instr_is_shxd ? !shift_right :
+                ((cf_shl && !overflow) || (operation == RCL));
+wire cf_t_lsb = instr_is_shxd ?  shift_right :
+                ((((operation == SHR) || (operation == SAR)) && !overflow) || (operation == RCR));
+wire cf_t_s0  = !instr_is_shxd && (operation == ROL);
+wire cf_t_sg  = !instr_is_shxd && (operation == ROR);
+wire cf_c     = !instr_is_shxd && overflow &&
+                (((cf_shl || (operation == SHR)) && eq_width && eq_width_cf) ||
+                 ((operation == SAR) && low_sign));
+`Z486_KEEP_NODE wire cf_g1 = (cf_t_msb && cf_ds0 && shifted[8]) ||
+                             (cf_t_msb && cf_ds1 && shifted[16]) ||
+                             (cf_t_msb && cf_ds2 && shifted[32]);
+`Z486_KEEP_NODE wire cf_g2 = (cf_t_sg && cf_ds0 && shifted[7]) ||
+                             (cf_t_sg && cf_ds1 && shifted[15]) ||
+                             (cf_t_sg && cf_ds2 && shifted[31]);
+`Z486_KEEP_NODE wire cf_g3 = (cf_t_s0 && shifted[0]) || (cf_t_lsb && last_out_lsb) || cf_c;
+wire flags_cf_next = cf_g1 || cf_g2 || cf_g3;
+
+// synthesis translate_off
+// P2i Lab: check of the flags_cf rewrite ("P2I SHFLAGS MISMATCH"). p2i_shflags_old is the old
+// always_ff's flags_cf statements (each flags_cf write made a blocking write of
+// p2i_shflags_old), kept here only. Every edge whose selects are known (always so in
+// a 2-state simulator): (1) flags_cf_next equals it (a combinational identity on the current signals, in
+// every cycle, so testbench writes and uninitialised registers cannot upset it); (2) at most one
+// select term is 1; (3) flags_cf equals the old next state computed on the previous edge from
+// the real state (enable ? p2i_shflags_old : flags_cf), which also covers the always_ff
+// statement and its branch.
+logic p2i_shflags_old;
+always_comb begin
+    if (instr_is_shxd) begin
+        p2i_shflags_old = shift_right ? last_out_lsb : last_out_msb;
+    end else begin
+        case (operation)
+            SHL,
+            SAL: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_msb;
+            RCL: p2i_shflags_old = last_out_msb;
+            SHR: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_lsb;
+            SAR: p2i_shflags_old = overflow ? low_sign : last_out_lsb;
+            RCR: p2i_shflags_old = last_out_lsb;
+            ROL: p2i_shflags_old = shifted[0];
+            ROR: p2i_shflags_old = shifted_sign;
+            default: p2i_shflags_old = 1'b0;
+        endcase
+    end
+end
+wire  p2i_shflags_en = reset_n && exec && is_shift2 && count_nonzero;   // the always_ff's enable
+wire  p2i_shflags_known = (^{instr_is_shxd, shift_right, operation, overflow, eq_width,
+                              data_size} !== 1'bx);
+logic p2i_shflags_exp = 1'b0;
+logic p2i_shflags_exp_v = 1'b0;
+always @(posedge clk) begin
+    if (p2i_shflags_known && (flags_cf_next !== p2i_shflags_old))
+        $fatal(1, "P2I SHFLAGS MISMATCH: next new=%b old=%b (shxd=%b right=%b op=%0d ovf=%b eqw=%b eqcf=%b ds=%0d)",
+               flags_cf_next, p2i_shflags_old, instr_is_shxd, shift_right, operation, overflow,
+               eq_width, eq_width_cf, data_size);
+    if (p2i_shflags_known && !$onehot0({cf_t_msb, cf_t_lsb, cf_t_s0, cf_t_sg, cf_c}))
+        $fatal(1, "P2I SHFLAGS MISMATCH: select terms not exclusive: msb=%b lsb=%b s0=%b sg=%b c=%b (shxd=%b right=%b op=%0d ovf=%b)",
+               cf_t_msb, cf_t_lsb, cf_t_s0, cf_t_sg, cf_c, instr_is_shxd, shift_right,
+               operation, overflow);
+    if (p2i_shflags_exp_v && (flags_cf !== p2i_shflags_exp))
+        $fatal(1, "P2I SHFLAGS MISMATCH: register flags_cf=%b, old next state=%b",
+               flags_cf, p2i_shflags_exp);
+    p2i_shflags_exp <= p2i_shflags_en ? p2i_shflags_old : flags_cf;
+    p2i_shflags_exp_v <= (^{reset_n, exec, is_shift2, count_nonzero} !== 1'bx) &&
+                         (!p2i_shflags_en || p2i_shflags_known);
+end
+// synthesis translate_on
+
 // SHIFT2 flags retire one cycle after the barrel operation. This keeps the
 // barrel output out of the architectural flag-write path.
 always_ff @(posedge clk) begin
@@ -503,8 +583,8 @@ always_ff @(posedge clk) begin
             flags_value_r <= result;
             flags_we_zsp <= set_zsp;
             flags_we_of <= 1'b0;
+            flags_cf <= flags_cf_next;  // P2i Lab: the old per-operation selects, as one AND-OR (above)
             if (instr_is_shxd) begin
-                flags_cf <= shift_right ? last_out_lsb : last_out_msb;
                 if (count_raw_r == 5'd1) begin
                     flags_we_of <= 1'b1;
                     flags_of <= shift_right ?
@@ -512,17 +592,6 @@ always_ff @(posedge clk) begin
                         (count1_shifted_sign ^ count1_last_out_msb);
                 end
             end else begin
-                case (operation)
-                    SHL,
-                    SAL: flags_cf <= overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_msb;
-                    RCL: flags_cf <= last_out_msb;
-                    SHR: flags_cf <= overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_lsb;
-                    SAR: flags_cf <= overflow ? low_sign : last_out_lsb;
-                    RCR: flags_cf <= last_out_lsb;
-                    ROL: flags_cf <= shifted[0];
-                    ROR: flags_cf <= shifted_sign;
-                    default: flags_cf <= 1'b0;
-                endcase
                 if (count_raw_r == 5'd1) begin
                     case (operation)
                         SHL: begin
