@@ -55,6 +55,15 @@ module prefetch
 
     input             spec_req,
     input      [31:0] spec_linear,
+    // P2i Lab (study 7, fe7-spec3): spec_linear == spec_cmp_cs + (spec_cmp_ret ? spec_cmp_rsb :
+    // spec_cmp_d32 ? spec_cmp_el + spec_cmp_disp : {16'h0, (spec_cmp_el + spec_cmp_disp)[15:0]});
+    // all registers except spec_cmp_disp, the late displacement
+    input      [31:0] spec_cmp_cs,
+    input      [31:0] spec_cmp_el,
+    input      [31:0] spec_cmp_disp,
+    input      [31:0] spec_cmp_rsb,
+    input             spec_cmp_d32,
+    input             spec_cmp_ret,
     input             spec_owner,    // the currently-executing instruction is the
                                      // one that requested the buffered/in-flight
                                      // spec fetch: its taken-flush address equals
@@ -292,21 +301,124 @@ final
 assign ifetch_fault_code = pf_fault_code_r;
 assign ifetch_fault_addr = pf_fault_addr_r;
 
+// P2i Lab (study 7, fe7-spec3): spec_linear[31:4] == a without a carry chain after the late
+// displacement d. With n = cs + el - 16a (registers only): T[31:4] == a <=> (T - 16a) mod 2^32 < 16,
+// and (n + d)[31:4] == 0 <=> the carry out of n[3:0] + d[3:0] is n4 ^ d4 and, for j = 5..31,
+// (n[j-1] | d[j-1]) == (n[j] ^ d[j]). 16-bit form: the same low test (j <= 15); then the carry
+// out of bit 15 is cl = n15 | d15, and the high half is zero iff n0[31:16] == c - cl with
+// n0 = cs + el[15:0] - 16a and c = the carry of el[15:0] + d[15:0]. RET: (cs + rsb)[31:4] == a.
+function automatic logic spec_line_eq(input logic [27:0] a, input logic [31:0] cs,
+                                      input logic [31:0] el, input logic [31:0] d,
+                                      input logic c16, input logic [27:0] rlin,
+                                      input logic d32, input logic ret);
+    logic [31:0] n, n0;
+    logic [4:0]  lo;
+    logic        low, hi32, cl, hi16;
+    begin
+        n    = cs + el - {a, 4'b0000};
+        n0   = cs + {16'h0000, el[15:0]} - {a, 4'b0000};
+        lo   = {1'b0, n[3:0]} + {1'b0, d[3:0]};
+        low  = (lo[4] == (n[4] ^ d[4]));
+        for (int j = 5; j < 16; j++) low = low && ((n[j-1] | d[j-1]) == (n[j] ^ d[j]));
+        hi32 = 1'b1;
+        for (int j = 16; j < 32; j++) hi32 = hi32 && ((n[j-1] | d[j-1]) == (n[j] ^ d[j]));
+        cl   = n[15] | d[15];
+        hi16 = (cl == c16) ? (n0[31:16] == 16'h0000)
+             : cl          ? (n0[31:16] == 16'hFFFF) : (n0[31:16] == 16'h0001);
+        spec_line_eq = ret ? (rlin == a) : (low && (d32 ? hi32 : hi16));
+    end
+endfunction
+wire [16:0] spec_cmp_zc   = {1'b0, spec_cmp_el[15:0]} + {1'b0, spec_cmp_disp[15:0]};
+wire [31:0] spec_cmp_rlin = spec_cmp_cs + spec_cmp_rsb;   // registers only
+`Z486_KEEP_NODE wire spec_addr_eq   = spec_line_eq(spec_addr, spec_cmp_cs, spec_cmp_el,
+                                                   spec_cmp_disp, spec_cmp_zc[16],
+                                                   spec_cmp_rlin[31:4], spec_cmp_d32, spec_cmp_ret);
+`Z486_KEEP_NODE wire spec_b_addr_eq = spec_line_eq(spec_b_addr, spec_cmp_cs, spec_cmp_el,
+                                                   spec_cmp_disp, spec_cmp_zc[16],
+                                                   spec_cmp_rlin[31:4], spec_cmp_d32, spec_cmp_ret);
+
 wire spec_match_now = spec_req && spec_valid && !spec_poison && !spec_inflight &&
-                      (spec_addr == spec_linear[31:4]);
+                      spec_addr_eq;
 // A request that hits the victim entry swaps it into the active buffer
 // instead of fetching. Skip the swap in a cycle with any store or global
 // kill, so a stale victim line can never become active.
 wire spec_b_match = spec_req && !spec_match_now && spec_b_valid &&
                     !spec_inflight && !spec_pend &&
                     !spec_store_valid && !spec_global_kill &&
-                    (spec_b_addr == spec_linear[31:4]);
+                    spec_b_addr_eq;
 // A request for the line already in flight (an older branch's target in the
 // same line) re-owns that fetch, as spec_match_now re-owns a buffered line.
 wire spec_inflight_match = spec_req && spec_inflight && !spec_poison && !spec_pend &&
-                           (spec_addr == spec_linear[31:4]);
+                           spec_addr_eq;
 // P2i Lab: the active line moves to the victim this cycle (the miss branch of the request
 // block below, with the same terms as its enables).
+// synthesis translate_off
+// P2i Lab: check of edit_b7_spec3 (study 7, fe7-spec3), "P2I SPECCMP MISMATCH": (a) at time 0,
+// random and directed vectors against the plain compare; (b) every edge: the operand contract and
+// the two nodes against the old compares on spec_linear. The vectors come from a private
+// xorshift generator: $urandom here would move the simulator's random state, from which the
+// bench draws its fuzzed interrupts (+fuzz_irq_period), and change their cycles.
+function automatic logic [31:0] p2i_xs32(input logic [31:0] x);
+    logic [31:0] y;
+    begin
+        y = x ^ (x << 13);
+        y = y ^ (y >> 17);
+        p2i_xs32 = y ^ (y << 5);
+    end
+endfunction
+initial begin : p2i_speccmp_selftest
+    logic [31:0] cs, el, d, rsb, s, t, rs;
+    logic [27:0] a;
+    logic [16:0] zc;
+    logic [31:0] rl;
+    logic        d32, ret;
+    int          mode, k;
+    rs = 32'h2486_D466;
+    for (k = 0; k < 400000; k++) begin
+        rs = p2i_xs32(rs); cs = rs;
+        rs = p2i_xs32(rs); el = rs;
+        rs = p2i_xs32(rs); d = rs;
+        rs = p2i_xs32(rs); rsb = rs;
+        rs = p2i_xs32(rs); d32 = rs[0]; ret = (rs[3:1] == 3'd0); mode = int'(rs[6:4]);
+        rs = p2i_xs32(rs);
+        if (mode == 1) el[31:16] = 16'h0000;
+        if (mode == 2) el[15:0] = 16'hFFFF - {11'd0, rs[4:0]};
+        if (mode == 3) d = {{24{d[7]}}, d[7:0]};
+        if (mode == 4) begin el[15:0] = {11'd0, rs[4:0]}; d = -{26'd0, rs[10:5]}; end
+        if (mode == 5) cs = 32'hFFFF_FFFF - {26'd0, rs[10:5]};
+        if (mode == 6) cs[3:0] = 4'h0;
+        s = el + d;
+        t = cs + (ret ? rsb : (d32 ? s : {16'h0, s[15:0]}));
+        rs = p2i_xs32(rs);
+        case (rs[1:0])
+            2'd0: a = rs[31:4];
+            2'd1: a = t[31:4];
+            2'd2: a = t[31:4] + 28'd1;
+            default: a = t[31:4] ^ (28'd1 << (rs[31:27] % 28));
+        endcase
+        zc = {1'b0, el[15:0]} + {1'b0, d[15:0]};
+        rl = cs + rsb;
+        if (spec_line_eq(a, cs, el, d, zc[16], rl[31:4], d32, ret) !== (t[31:4] == a))
+            $fatal(1, "P2I SPECCMP MISMATCH: self-test a %07h cs %08h el %08h d %08h rsb %08h d32 %b ret %b",
+                   a, cs, el, d, rsb, d32, ret);
+    end
+end
+always @(posedge clk) begin
+    if (reset_n && !$isunknown({spec_cmp_cs, spec_cmp_el, spec_cmp_disp, spec_cmp_d32,
+                                 spec_cmp_ret, spec_addr, spec_b_addr}) &&
+        (!spec_cmp_ret || !$isunknown(spec_cmp_rsb))) begin
+        if (spec_linear !== spec_cmp_cs + (spec_cmp_ret ? spec_cmp_rsb : spec_cmp_d32
+                                           ? spec_cmp_el + spec_cmp_disp
+                                           : {16'h0, 16'(spec_cmp_el + spec_cmp_disp)}))
+            $fatal(1, "P2I SPECCMP MISMATCH: operands lin %08h cs %08h el %08h d %08h ret %b d32 %b",
+                   spec_linear, spec_cmp_cs, spec_cmp_el, spec_cmp_disp, spec_cmp_ret, spec_cmp_d32);
+        if ((spec_addr_eq !== (spec_addr == spec_linear[31:4])) ||
+            (spec_b_addr_eq !== (spec_b_addr == spec_linear[31:4])))
+            $fatal(1, "P2I SPECCMP MISMATCH: compare a %07h b %07h lin %08h eq %b %b",
+                   spec_addr, spec_b_addr, spec_linear, spec_addr_eq, spec_b_addr_eq);
+    end
+end
+// synthesis translate_on
 wire spec_b_move = spec_req && !q_flush && !spec_match_now && !spec_inflight_match &&
                    !spec_b_match && spec_valid && !spec_poison && !spec_inflight;
 wire spec_want   = ((spec_req && !spec_match_now && !spec_b_match && !spec_inflight_match) ||

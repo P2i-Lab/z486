@@ -641,6 +641,10 @@ wire       jcc_fold_active;            // not-taken Jcc occupies reclaimed slot
 // These nets feed module ports before their generating logic appears below.
 // Declare them here so XSim cannot create disconnected implicit one-bit nets.
 wire [31:0] spec_target_lin;
+// P2i Lab (study 7, fe7-spec3): the operands of the prefetch's line compares (registers except
+// spec_cmp_disp); spec_target_lin = CS_base + (ret ? rsb : (d32 ? el + disp : (el + disp)[15:0]))
+wire [31:0] spec_cmp_cs, spec_cmp_el, spec_cmp_disp, spec_cmp_rsb;
+wire        spec_cmp_d32, spec_cmp_ret;
 wire        pf_spec_req;
 reg         pf_spec_owner_r;
 wire        pf_spec_store;
@@ -1062,6 +1066,12 @@ prefetch prefetch_inst (
     // z486 speculative branch-target line
     .spec_req(pf_spec_req),
     .spec_linear(spec_target_lin),
+    .spec_cmp_cs(spec_cmp_cs),
+    .spec_cmp_el(spec_cmp_el),
+    .spec_cmp_disp(spec_cmp_disp),
+    .spec_cmp_rsb(spec_cmp_rsb),
+    .spec_cmp_d32(spec_cmp_d32),
+    .spec_cmp_ret(spec_cmp_ret),
     .spec_owner(pf_spec_owner_r),
     .spec_store_valid(pf_spec_store),
     .spec_store_linear(pf_spec_store_linear),
@@ -1279,6 +1289,13 @@ always_ff @(posedge clk) begin
         ret_pred_r <= rsb[rsb_top_r];
 end
 assign spec_target_lin = CS_base + (d2_ret_pred ? rsb[rsb_top_r] : spec_target_eip);
+// P2i Lab (study 7, fe7-spec3): spec_target_sum = EIP + (length + disp) = (EIP + length) + disp
+assign spec_cmp_cs   = CS_base;
+assign spec_cmp_el   = EIP + {27'd0, i_bus.length};
+assign spec_cmp_disp = spec_disp;
+assign spec_cmp_rsb  = rsb[rsb_top_r];
+assign spec_cmp_d32  = i_bus.data32;
+assign spec_cmp_ret  = d2_ret_pred;
 // A relative branch in D2 requests its target line; an EIP write cancels the request.
 wire        eip_write_now = branch_ustep_redirect || ret_redirect ||
                             (uc_exec && ((uc_dest == DEST_EIP) || (uc_dest == DEST_eIP) ||
