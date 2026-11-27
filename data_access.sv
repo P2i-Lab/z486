@@ -79,7 +79,10 @@ module data_access
     input  logic                    vm,
     input  logic                    seg_gp_fault,
     input  logic                    ss_flat32,
-    input  logic                    ss_direct16,   // P2i Lab: 16-bit stack, pointer away from its ends
+    // P2i Lab: 16-bit stack, pointer away from its ends (z486.sv's ss_direct16), in two parts:
+    // every term but the ESP compare, and the compare (the candidate takes it at its last LUT)
+    input  logic                    ss_direct16_pre,
+    input  logic                    ss16_room_esp,
     input  logic [5:0]              seg_readable,     // per segment: a read needs no microcode check
     // Data unit: load writeback and operands
     input  logic [31:0]             forwarded_esp,
@@ -1091,15 +1094,20 @@ wire d2_vipt_moffs = !i_bus.has_0f && i_bus.has_moffs &&
 // executes for its ESP write (its read is suppressed); like moffs, the
 // address reaches IND on the token's launch edge, so only a flat 32-bit SS
 // takes this path. POP ESP keeps the ROM path.
-assign d2_vipt_pop = !i_bus.has_0f && (i_bus.opcode[7:3] == 5'b01011) &&
-                   (i_bus.opcode[2:0] != 3'd4) && i_bus.stack_op &&
-                   ((pe && ss_flat32) || ss_direct16);
+// P2i Lab: the opcode parts named, for the candidate below (timing study 5, stk5-1); z486.sv's
+// ss_direct16 rebuilt from its two parts.
+wire ss_direct16 = ss_direct16_pre && ss16_room_esp;
+wire d2_flat_ss32 = pe && ss_flat32;
+wire d2_stk_pop = !i_bus.has_0f && (i_bus.opcode[7:3] == 5'b01011) &&
+                  (i_bus.opcode[2:0] != 3'd4) && i_bus.stack_op;
+wire d2_stk_ret = !i_bus.has_0f && ((i_bus.opcode == 8'hC3) || (i_bus.opcode == 8'hC2)) &&
+                  i_bus.stack_op;
+assign d2_vipt_pop = d2_stk_pop && (d2_flat_ss32 || ss_direct16);
 // A 32-bit near RET is a direct load of its target: on writeback the load
 // port writes ESP (ESP + 4 + imm16) and the target redirects the front end,
 // as the hardware branch uStep does; its ROM words do not execute.
-wire d2_flat_ss32 = pe && ss_flat32;
-assign d2_vipt_ret = !i_bus.has_0f && ((i_bus.opcode == 8'hC3) || (i_bus.opcode == 8'hC2)) &&
-                     i_bus.stack_op && ((i_bus.data32 && d2_flat_ss32) || ss_direct16);
+// (P2i Lab: d2_flat_ss32 and d2_stk_ret are above.)
+assign d2_vipt_ret = d2_stk_ret && ((i_bus.data32 && d2_flat_ss32) || ss_direct16);
 // P2i Lab: on a 16-bit stack SP wraps at 16 bits and the upper half of ESP stays; a 16-bit
 // RET pops a word.
 wire [15:0] d2_ret_sp16 = forwarded_esp[15:0] + (i_bus.data32 ? 16'd4 : 16'd2) +
@@ -1111,13 +1119,51 @@ assign d2_ret_esp = d2_flat_ss32
 // A direct access skips the microcode's segment check; one whose segment is
 // not readable (a null selector) takes the ROM path, which faults.
 wire d2_seg_readable = !pe || vm || (i_bus.mem_seg < 4'd6 && seg_readable[i_bus.mem_seg[2:0]]);
-assign d2_vipt_candidate = d2_seg_readable && !hardwired_off &&
-                           (i_bus.rep_lock == PREFIX_NOREPLOCK) &&
-                           (((d2_vipt_plain_mov || d2_vipt_movx || d2_vipt_alu) &&
-                             i_bus.has_modrm && (i_bus.modrm[7:6] != 2'b11) &&
-                             !i_bus.has_moffs && !i_bus.stack_op) ||
-                            d2_vipt_moffs || d2_vipt_pop || d2_vipt_ret) &&
-                           !single_step;
+// P2i Lab: the same function with the 16-bit stack forms split off (timing study 5, stk5-1, with
+// its review's fixes). With D = ss_direct16 = ss_direct16_pre && ss16_room_esp,
+// d2_vipt_pop || d2_vipt_ret = (pop && flat) || (ret && data32 && flat) || ((pop || ret) && D), so
+// the old S && K && N && Q && (F || M || pop' || ret') is S && (x0 || (y0 && ss16_room_esp)) with
+// x0 = KNQ && (F || M || pop && flat || ret && data32 && flat), y0 = KNQ && (pop || ret) &&
+// ss_direct16_pre. Neither needs ESP and both are kept nodes, so the ESP compare and
+// d2_seg_readable meet them at the last LUT. Checked below ("P2I STKSS MISMATCH (cand)").
+wire d2_cand_ok = !hardwired_off && (i_bus.rep_lock == PREFIX_NOREPLOCK) && !single_step;
+`Z486_KEEP_NODE wire d2_cand_x0 = d2_cand_ok &&
+                                  (((d2_vipt_plain_mov || d2_vipt_movx || d2_vipt_alu) &&
+                                    i_bus.has_modrm && (i_bus.modrm[7:6] != 2'b11) &&
+                                    !i_bus.has_moffs && !i_bus.stack_op) ||
+                                   d2_vipt_moffs || (d2_stk_pop && d2_flat_ss32) ||
+                                   (d2_stk_ret && i_bus.data32 && d2_flat_ss32));
+`Z486_KEEP_NODE wire d2_cand_y0 = d2_cand_ok && (d2_stk_pop || d2_stk_ret) && ss_direct16_pre;
+assign d2_vipt_candidate = d2_seg_readable && (d2_cand_x0 || (d2_cand_y0 && ss16_room_esp));
+// synthesis translate_off
+// P2i Lab: check of stk5-1 here ("P2I STKSS MISMATCH (cand)"), every edge with reset_n high:
+// d2_vipt_candidate, d2_vipt_pop and d2_vipt_ret must equal the base's expressions, verbatim, on
+// the same inputs, with ss_direct16 written out as ss_direct16_pre && ss16_room_esp (z486.sv's
+// (room) and (direct16) parts tie that to the base's ss_direct16, its (flat) part ties
+// ss_flat32 / ds_flat to the base's ANDs of desc_cache).
+wire p2i_stkc_pop_old = !i_bus.has_0f && (i_bus.opcode[7:3] == 5'b01011) &&
+                        (i_bus.opcode[2:0] != 3'd4) && i_bus.stack_op &&
+                        ((pe && ss_flat32) || (ss_direct16_pre && ss16_room_esp));
+wire p2i_stkc_ret_old = !i_bus.has_0f && ((i_bus.opcode == 8'hC3) || (i_bus.opcode == 8'hC2)) &&
+                        i_bus.stack_op &&
+                        ((i_bus.data32 && (pe && ss_flat32)) || (ss_direct16_pre && ss16_room_esp));
+wire p2i_stkc_cand_old = d2_seg_readable && !hardwired_off &&
+                         (i_bus.rep_lock == PREFIX_NOREPLOCK) &&
+                         (((d2_vipt_plain_mov || d2_vipt_movx || d2_vipt_alu) &&
+                           i_bus.has_modrm && (i_bus.modrm[7:6] != 2'b11) &&
+                           !i_bus.has_moffs && !i_bus.stack_op) ||
+                          d2_vipt_moffs || p2i_stkc_pop_old || p2i_stkc_ret_old) &&
+                         !single_step;
+always @(posedge clk)
+    if (reset_n && (^{p2i_stkc_cand_old, p2i_stkc_pop_old, p2i_stkc_ret_old} !== 1'bx) &&
+        ({d2_vipt_candidate, d2_vipt_pop, d2_vipt_ret} !==
+         {p2i_stkc_cand_old, p2i_stkc_pop_old, p2i_stkc_ret_old}))
+        $fatal(1, "P2I STKSS MISMATCH (cand): candidate %0d old %0d, pop %0d old %0d, ret %0d old %0d (op %02x 0f %0d stack %0d d32 %0d pe %0d flat %0d pre %0d room %0d x0 %0d y0 %0d hwoff %0d step %0d)",
+               d2_vipt_candidate, p2i_stkc_cand_old, d2_vipt_pop, p2i_stkc_pop_old,
+               d2_vipt_ret, p2i_stkc_ret_old, i_bus.opcode, i_bus.has_0f, i_bus.stack_op,
+               i_bus.data32, pe, ss_flat32, ss_direct16_pre, ss16_room_esp, d2_cand_x0,
+               d2_cand_y0, hardwired_off, single_step);
+// synthesis translate_on
 // A direct load or RMW waits while an older microcode read resolves or misses:
 // its own miss must not reach paging (and OPR_R) ahead of the older read.
 // P2i Lab: behind a write uop the load waits in D2. Issued on that edge, its probe would be

@@ -37,6 +37,10 @@ module segmentation_unit
     // registered with desc_cache[SS] (z486.sv: the 16-bit stack room check)
     output logic       ss_room_tv,
     output logic [15:0] ss_room_t,
+    // P2i Lab: the flat flags of desc_cache[SS] / desc_cache[DS], registered with them (z486.sv,
+    // data_access.sv: the direct POP / RET of a flat 32-bit SS and MOV AL/eAX,moffs of a flat DS)
+    output logic       ss_flat32,
+    output logic       ds_flat,
     output logic [31:0] idt_base,
     output logic [19:0] idt_limit,
     output logic [31:0] gdt_base,
@@ -692,6 +696,114 @@ always_ff @(posedge clk) begin
     else
         {ss_room_tv, ss_room_t} <= (au_exec && !au_instr_issue && ss_room_wr) ? ss_room_wr_thr
                                                                               : ss_room_hold;
+end
+
+//=============================================================================
+// P2i Lab: the flat flags of the SS and DS entries (timing study 5, stk5-2)
+//=============================================================================
+// data_access.sv's direct POP / RET on a flat 32-bit SS and MOV AL/eAX,moffs on a flat DS read
+//     ss_flat32 = G && D_B && &limit && (seg_type[3] || !seg_type[2])   of desc_cache[SS]
+//     ds_flat   = G && &limit && (seg_type[3] || !seg_type[2])          of desc_cache[DS]
+// (page-granular, 4 GB limit, not expand-down). Both are registers, loaded on every edge with the
+// flag of the value desc_cache[2] / [3] takes on that edge, as ss_room_t above. The writers of
+// G / D_B / limit / seg_type (the desc_cache block) are the reset and, under au_exec &&
+// !au_instr_issue, SAR (G, D_B, seg_type), SLIM (limit), SDEH (G, D_B, limit[19:16]) and DESC (the
+// whole entry) aimed at the entry by effective_target, and SDES (seg_type) and SDEL (null selector:
+// the null descriptor, G = 0; else limit[15:0]) with desc_write_seg = the entry (desc_index(t) is 2
+// only for SEG_SS, 3 only for SEG_DS). SBRM, SBAS, SLIM_TABLE and the DPL transitions touch none of
+// these fields. Each writer's flag takes the fields it leaves from the entry and the late select
+// comes last; with no write, the flag of the entry itself (the register's own value in hardware;
+// it also takes up a testbench write to desc_cache[2] / [3] one edge later). Checked in z486.sv
+// ("P2I STKSS MISMATCH (flat)").
+function automatic logic flat_ss_f(input g, input db, input [19:0] lim, input [3:0] ty);
+    flat_ss_f = g && db && (&lim) && (ty[3] || !ty[2]);
+endfunction
+function automatic logic flat_ds_f(input g, input [19:0] lim, input [3:0] dty);
+    flat_ds_f = g && (&lim) && (dty[3] || !dty[2]);
+endfunction
+
+seg_desc_t   ds_flat_rst;               // the DS entry's reset value (as in the desc_cache block)
+`ifdef VERILATOR
+assign ds_flat_rst = seg_init_ds;
+`else
+assign ds_flat_rst = seg_desc_real_mode(16'h0000);
+`endif
+wire         ssf_hold = flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, desc_cache[2].limit,
+                                  desc_cache[2].seg_type);
+wire         dsf_hold = flat_ds_f(desc_cache[3].G, desc_cache[3].limit, desc_cache[3].seg_type);
+logic        ssf_wr, dsf_wr;            // the microcode word writes those fields of [2] / [3]
+logic        ssf_val, dsf_val;          // the flag of the value it writes
+always_comb begin
+    ssf_wr = 1'b0;
+    ssf_val = ssf_hold;
+    dsf_wr = 1'b0;
+    dsf_val = dsf_hold;
+    case (exec_seg_cmd)
+        SEG_CMD_SAR: begin              // G, D_B, seg_type
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_val = flat_ss_f(exec_seg_data[7], exec_seg_data[6], desc_cache[2].limit,
+                                exec_seg_data[11:8]);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_val = flat_ds_f(exec_seg_data[7], desc_cache[3].limit, exec_seg_data[11:8]);
+        end
+        SEG_CMD_SLIM: begin             // limit
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_val = flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, exec_seg_data[19:0],
+                                desc_cache[2].seg_type);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_val = flat_ds_f(desc_cache[3].G, exec_seg_data[19:0], desc_cache[3].seg_type);
+        end
+        SEG_CMD_SDEH: begin             // G, D_B and limit[19:16]
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_val = flat_ss_f(exec_seg_data[23], exec_seg_data[22],
+                                {exec_seg_data[19:16], desc_cache[2].limit[15:0]},
+                                desc_cache[2].seg_type);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_val = flat_ds_f(exec_seg_data[23],
+                                {exec_seg_data[19:16], desc_cache[3].limit[15:0]},
+                                desc_cache[3].seg_type);
+        end
+        SEG_CMD_SDES: begin             // seg_type
+            ssf_wr = (desc_write_seg == SEG_SS);
+            ssf_val = flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, desc_cache[2].limit,
+                                exec_seg_data[27:24]);
+            dsf_wr = (desc_write_seg == SEG_DS);
+            dsf_val = flat_ds_f(desc_cache[3].G, desc_cache[3].limit, exec_seg_data[27:24]);
+        end
+        SEG_CMD_SDEL: begin             // null selector: the null descriptor (G = 0, D_B = 0,
+                                        // limit FFFFFh, type 0); else limit[15:0]
+            ssf_wr = (desc_write_seg == SEG_SS);
+            ssf_val = (slctr[15:2] == 14'b0)
+                    ? flat_ss_f(1'b0, 1'b0, 20'hFFFFF, 4'h0)
+                    : flat_ss_f(desc_cache[2].G, desc_cache[2].D_B,
+                                {desc_cache[2].limit[19:16], exec_seg_data[15:0]},
+                                desc_cache[2].seg_type);
+            dsf_wr = (desc_write_seg == SEG_DS);
+            dsf_val = (slctr[15:2] == 14'b0)
+                    ? flat_ds_f(1'b0, 20'hFFFFF, 4'h0)
+                    : flat_ds_f(desc_cache[3].G,
+                                {desc_cache[3].limit[19:16], exec_seg_data[15:0]},
+                                desc_cache[3].seg_type);
+        end
+        SEG_CMD_DESC: begin             // the whole descriptor
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_val = flat_ss_f(ss_room_desc.G, ss_room_desc.D_B, ss_room_desc.limit,
+                                ss_room_desc.seg_type);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_val = flat_ds_f(ss_room_desc.G, ss_room_desc.limit, ss_room_desc.seg_type);
+        end
+        default: ;
+    endcase
+end
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        ss_flat32 <= flat_ss_f(ss_room_rst.G, ss_room_rst.D_B, ss_room_rst.limit,
+                               ss_room_rst.seg_type);
+        ds_flat   <= flat_ds_f(ds_flat_rst.G, ds_flat_rst.limit, ds_flat_rst.seg_type);
+    end else begin
+        ss_flat32 <= (au_exec && !au_instr_issue && ssf_wr) ? ssf_val : ssf_hold;
+        ds_flat   <= (au_exec && !au_instr_issue && dsf_wr) ? dsf_val : dsf_hold;
+    end
 end
 
 always_ff @(posedge clk) begin

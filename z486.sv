@@ -298,10 +298,18 @@ wire [19:0] gdt_limit;
 wire [31:0] CS_base = desc_cache[SEG_CS].base;
 // Flat segments (page-granular, 4 GB limit, not expand-down): no contained
 // access can violate their limit, so direct loads skip the limit check.
-wire ds_flat   = desc_cache[SEG_DS].G && (&desc_cache[SEG_DS].limit) &&
-                 (desc_cache[SEG_DS].seg_type[3] || !desc_cache[SEG_DS].seg_type[2]);
-wire ss_flat32 = desc_cache[SEG_SS].G && desc_cache[SEG_SS].D_B && (&desc_cache[SEG_SS].limit) &&
-                 (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]);
+// P2i Lab: both flags are registers of the segmentation unit, loaded on every edge with the flag
+// of the value desc_cache[DS] / desc_cache[SS] takes on that edge (timing study 5, stk5-2), so the
+// direct-load candidate no longer waits for a 24- / 21-input AND after desc_cache. The old ANDs
+// remain for the check below ss_direct16 ("P2I STKSS MISMATCH (flat)").
+wire ds_flat;
+wire ss_flat32;
+// synthesis translate_off
+wire ds_flat_ref   = desc_cache[SEG_DS].G && (&desc_cache[SEG_DS].limit) &&
+                     (desc_cache[SEG_DS].seg_type[3] || !desc_cache[SEG_DS].seg_type[2]);
+wire ss_flat32_ref = desc_cache[SEG_SS].G && desc_cache[SEG_SS].D_B && (&desc_cache[SEG_SS].limit) &&
+                     (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]);
+// synthesis translate_on
 // Segments a direct load may read without the microcode's segment check:
 // data, or readable code (a null selector loads type 0 with S=0, which an
 // access must #GP). Indexed as desc_cache: ES CS SS DS FS GS.
@@ -1548,7 +1556,22 @@ wire        esp_dly_push = dly_esp_fwd && recipe_state.hardwired &&
 // "ESP[15:0] >= 16 and ESP[15:0] + 16 <= L" is "|ESP[15:4] and L >= 16 and ESP[15:0] <= L - 16"
 // (17-bit arithmetic, no overflow). The segmentation unit keeps {L >= 16, L - 16} of
 // desc_cache[SS] in a register written with its G / limit: no adder after ESP.
-wire        ss_room16 = (|ESP[15:4]) && ss_room_tv_r && (ESP[15:0] <= ss_room_t_r);
+// P2i Lab: the ESP part alone (timing study 5, stk5-1): ss16_room_esp = (|ESP[15:4]) &&
+// (ESP[15:0] <= ss_room_t_r), the compare written as the lexicographic order of the high and low
+// bytes (for 16-bit values x <= T is hi(x) < hi(T), or hi(x) == hi(T) and lo(x) <= lo(T)).
+// data_access takes it as the last input of the direct-load candidate (through d2_cand_y0, which
+// needs i_bus.stack_op, as ss_direct16 does: the SSROOM start-up rule below still holds);
+// ss_room16 keeps the base's value for the SSROOM check.
+wire        ss16_hi_lt    = (ESP[15:8] < ss_room_t_r[15:8]);
+wire        ss16_hi_eq    = (ESP[15:8] == ss_room_t_r[15:8]);
+wire        ss16_lo_le    = (ESP[7:0] <= ss_room_t_r[7:0]);
+wire        ss16_room_esp = (|ESP[15:4]) && (ss16_hi_lt || (ss16_hi_eq && ss16_lo_le));
+wire        ss_room16 = ss_room_tv_r && ss16_room_esp;
+// synthesis translate_off
+// P2i Lab: the base's compare, for the "P2I STKSS MISMATCH (room)" check at the head of the
+// SSROOM block below.
+wire        ss16_room_esp_ref = (|ESP[15:4]) && (ESP[15:0] <= ss_room_t_r);
+// synthesis translate_on
 // synthesis translate_off
 // The old expressions. From the second edge after reset (the protected-mode bench and the
 // snapshot restore write desc_cache[SS] right after reset; the register takes it up one edge
@@ -1567,6 +1590,12 @@ wire        ss_room16_old = (ESP[15:0] >= 16'd16) &&
 wire [16:0] ss_room_thr_old = {(ss_lim16 >= 16'd16), ss_lim16 - 16'd16};
 int p2i_ssroom_n = 0;
 always @(posedge clk) begin
+    // P2i Lab: stk5-1's compare (timing study 5), placed first in this block so that a wrong
+    // compare reports STKSS before the room check below (which sees it through ss_room16). Both
+    // sides are functions of the same registers: every edge with reset_n high, no start-up rule.
+    if (reset_n && (^{ESP[15:0], ss_room_t_r} !== 1'bx) && (ss16_room_esp !== ss16_room_esp_ref))
+        $fatal(1, "P2I STKSS MISMATCH (room): room %0d old %0d (SP=%04x T=%04x)",
+               ss16_room_esp, ss16_room_esp_ref, ESP[15:0], ss_room_t_r);
     if (!reset_n)
         p2i_ssroom_n <= 0;
     else if (p2i_ssroom_n < 2)
@@ -1580,10 +1609,60 @@ always @(posedge clk) begin
                ss_room16, ss_room16_old, ESP[15:0], ss_lim16, ss_room_tv_r, ss_room_t_r);
 end
 // synthesis translate_on
-wire        ss_direct16 = !desc_cache[SEG_SS].D_B &&
-                          (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
-                          ss_room16 && (!dly_esp_fwd || esp_dly_push) &&
-                          !shc_esp_fwd && !vipt_esp_fwd;
+// P2i Lab: ss_direct16 in two parts (timing study 5, stk5-1): ss_direct16_pre holds every term
+// but the ESP compare (desc_cache[SS], ss_room_tv_r and the registered forward descriptors) and
+// ss16_room_esp is the compare. data_access takes both, so that the compare meets the direct-load
+// candidate at its last LUT instead of three LUTs before it.
+wire        ss_direct16_pre = !desc_cache[SEG_SS].D_B &&
+                              (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
+                              ss_room_tv_r && (!dly_esp_fwd || esp_dly_push) &&
+                              !shc_esp_fwd && !vipt_esp_fwd;
+wire        ss_direct16 = ss_direct16_pre && ss16_room_esp;   // the base's value (for the checks)
+// synthesis translate_off
+// P2i Lab: checks of stk5-1 and stk5-2 in this file (TAG STKSS; the (room) part is the first
+// statement of the SSROOM block above).
+// "P2I STKSS MISMATCH (direct16)", every edge with reset_n high (both sides are combinational
+// functions of the same registers): ss_direct16 must equal the base's expression, verbatim.
+// "P2I STKSS MISMATCH (flat)", once an edge with reset_n low has been seen: from the third edge
+// after the last reset, {ss_flat32, ds_flat} (registers of the segmentation unit) must equal the
+// old ANDs of desc_cache[SS] / [DS]. On the first two edges they may differ (the protected-mode
+// bench releases reset on a clock edge and writes desc_cache just after it, as the snapshot
+// restore does; the registers take it up one edge
+// later) only while i_bus.stack_op, i_bus.has_moffs, d2_resident and i_issue are 0: ss_flat32
+// reaches registers only through terms qualified by i_bus.stack_op and through d2_ret_esp (taken
+// only under vipt_issue_load, i.e. i_issue), ds_flat only through d2_vipt_moffs (qualified by
+// i_bus.has_moffs). i_bus is D2's skel.entry, never loaded before the first reset ends;
+// d2_resident = pb_valid is cleared by the reset and i_issue needs it. (A harness that writes
+// desc_cache[2] / [3] in the middle of a run must also write seg_unit.ss_flat32 / ds_flat, as it
+// must ss_room_tv / ss_room_t.)
+wire ss_direct16_ref = !desc_cache[SEG_SS].D_B &&
+                       (desc_cache[SEG_SS].seg_type[3] || !desc_cache[SEG_SS].seg_type[2]) &&
+                       ((|ESP[15:4]) && ss_room_tv_r && (ESP[15:0] <= ss_room_t_r)) &&
+                       (!dly_esp_fwd || esp_dly_push) &&
+                       !shc_esp_fwd && !vipt_esp_fwd;
+logic p2i_stk_seen = 1'b0;      // an edge with reset_n low has been seen
+int   p2i_stk_n = 0;            // edges with reset_n high since the last one (counts to 2)
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_stk_seen <= 1'b1;
+        p2i_stk_n <= 0;
+    end else if (p2i_stk_n < 2)
+        p2i_stk_n <= p2i_stk_n + 1;
+    if (reset_n && (^ss_direct16_ref !== 1'bx) && (ss_direct16 !== ss_direct16_ref))
+        $fatal(1, "P2I STKSS MISMATCH (direct16): ss_direct16 %0d old %0d (pre %0d room %0d SP=%04x T=%04x tv=%0d D_B=%0d type=%h dly=%0d push=%0d shc=%0d vipt=%0d)",
+               ss_direct16, ss_direct16_ref, ss_direct16_pre, ss16_room_esp, ESP[15:0],
+               ss_room_t_r, ss_room_tv_r, desc_cache[SEG_SS].D_B, desc_cache[SEG_SS].seg_type,
+               dly_esp_fwd, esp_dly_push, shc_esp_fwd, vipt_esp_fwd);
+    if (reset_n && p2i_stk_seen && (^{ss_flat32_ref, ds_flat_ref} !== 1'bx) &&
+        ({ss_flat32, ds_flat} !== {ss_flat32_ref, ds_flat_ref}) &&
+        ((p2i_stk_n >= 2) || i_bus.stack_op || i_bus.has_moffs || d2_resident || i_issue))
+        $fatal(1, "P2I STKSS MISMATCH (flat): ss_flat32 %0d old %0d, ds_flat %0d old %0d (edge %0d after reset, stack_op %0d moffs %0d resident %0d issue %0d; SS G=%0d D_B=%0d limit=%05x type=%h; DS G=%0d limit=%05x type=%h)",
+               ss_flat32, ss_flat32_ref, ds_flat, ds_flat_ref, p2i_stk_n, i_bus.stack_op,
+               i_bus.has_moffs, d2_resident, i_issue, desc_cache[SEG_SS].G,
+               desc_cache[SEG_SS].D_B, desc_cache[SEG_SS].limit, desc_cache[SEG_SS].seg_type,
+               desc_cache[SEG_DS].G, desc_cache[SEG_DS].limit, desc_cache[SEG_DS].seg_type);
+end
+// synthesis translate_on
 
 // Base/index selectors latched as the instruction enters D2.
 // The instruction entering the skeleton, for the port-B dead-slot decision.
@@ -1786,6 +1865,8 @@ segmentation_unit seg_unit (
     .desc_cache       (desc_cache),
     .ss_room_tv       (ss_room_tv_r),
     .ss_room_t        (ss_room_t_r),
+    .ss_flat32        (ss_flat32),      // P2i Lab: registered flat flags (stk5-2)
+    .ds_flat          (ds_flat),
     .idt_base         (idt_base),
     .idt_limit        (idt_limit),
     .gdt_base         (gdt_base),
@@ -2359,7 +2440,8 @@ data_access data_access_inst (
     .vm(vm),
     .seg_gp_fault(seg_gp_fault),
     .ss_flat32(ss_flat32),
-    .ss_direct16(ss_direct16),
+    .ss_direct16_pre(ss_direct16_pre),   // P2i Lab: ss_direct16 in two parts (stk5-1)
+    .ss16_room_esp(ss16_room_esp),
     .seg_readable(seg_readable),
     // Data unit: load writeback and operands
     .forwarded_esp(forwarded_esp),
