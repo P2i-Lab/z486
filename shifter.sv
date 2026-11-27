@@ -2,6 +2,7 @@
 // Barrel Shifter
 // Microcode-driven shifts and rotates, from SHIFT1 setup to SHIFT2 flags
 //
+`include "z486_platform.svh"
 module shifter
     import z486_pkg::*;
 (
@@ -110,24 +111,31 @@ always_ff @(posedge clk) begin
         shift2_operand_r <= capture_value;
 end
 
+// P2i Lab (timing study 5, fwd5-shop): the source operand without its GPR term. The old
+// case's DSTREG entry (class 4'd2: gpr_dst_shift_size) is selected by src_is_gpr at the last
+// level of high_word / low_word below; src_other is the old case with that entry removed (class
+// 2 falls to the default), so source_value = src_is_gpr ? gpr_dst_shift_size : src_other is the
+// old value for every class and captured. Checked in simulation ("P2I SHOP MISMATCH").
+wire src_is_gpr = !use_captured_source && (source_class == 4'd2);
+logic [31:0] src_other;
 always_comb begin
     if (use_captured_source) begin
-        source_value = shift2_operand_r;
+        src_other = shift2_operand_r;
     end else begin
         case (source_class)
-            4'd1:    source_value = sigma;
+            4'd1:    src_other = sigma;
             // The only DSTREG source sites are BITTST, whose operand width is
             // the same width already selected for the shifter ALU operand.
-            4'd2:    source_value = gpr_dst_shift_size;
-            4'd4:    source_value = immediate;
-            4'd5:    source_value = tmpb;
-            4'd6:    source_value = tmpc;
-            4'd7:    source_value = tmpd;
-            4'd8:    source_value = tmpe;
-            4'd9:    source_value = opr_r;
-            4'd10:   source_value = countr;
-            4'd11:   source_value = 32'hffff_ffff;
-            default: source_value = 32'd0;
+            // P2i Lab: 4'd2 (DSTREG: gpr_dst_shift_size) is src_is_gpr (fwd5-shop).
+            4'd4:    src_other = immediate;
+            4'd5:    src_other = tmpb;
+            4'd6:    src_other = tmpc;
+            4'd7:    src_other = tmpd;
+            4'd8:    src_other = tmpe;
+            4'd9:    src_other = opr_r;
+            4'd10:   src_other = countr;
+            4'd11:   src_other = 32'hffff_ffff;
+            default: src_other = 32'd0;
         endcase
     end
 end
@@ -151,32 +159,154 @@ always @(posedge clk)
         $fatal(1, "BITTST DSTREG source/ALU width mismatch");
 // synthesis translate_on
 
+// P2i Lab (fwd5-shop): the ALU operand without its two GPR terms: alu_other is the old alu_value
+// case with DSTREG and SRCREG removed (they fall to the default); alu_is_gpr / alu_is_src select
+// the forwarded reads at the last level instead. Every other entry is unchanged.
+wire alu_is_gpr = (alu_source == ALUSRC_DSTREG) || (alu_source == ALUSRC_SRCREG);
+wire alu_is_src = (alu_source == ALUSRC_SRCREG);
+logic [31:0] alu_other;
 always_comb begin
     case (alu_source)
-        ALUSRC_CONST_0:      alu_value = 32'd0;
-        ALUSRC_TMPC:         alu_value = tmpc;
-        ALUSRC_TMPD:         alu_value = tmpd;
-        ALUSRC_TMPB:         alu_value = tmpb;
-        ALUSRC_DSTREG:       alu_value = gpr_dst_shift_size;
-        ALUSRC_SRCREG:       alu_value = gpr_src_shift_size;
-        ALUSRC_ECX:          alu_value = ecx;
-        ALUSRC_IMM:          alu_value = immediate;
-        ALUSRC_BITS_V:       alu_value = data_size == 2'd0 ? 32'd7 :
+        ALUSRC_CONST_0:      alu_other = 32'd0;
+        ALUSRC_TMPC:         alu_other = tmpc;
+        ALUSRC_TMPD:         alu_other = tmpd;
+        ALUSRC_TMPB:         alu_other = tmpb;
+        // P2i Lab: DSTREG / SRCREG are alu_is_gpr / alu_is_src (fwd5-shop).
+        ALUSRC_ECX:          alu_other = ecx;
+        ALUSRC_IMM:          alu_other = immediate;
+        ALUSRC_BITS_V:       alu_other = data_size == 2'd0 ? 32'd7 :
                                          data_size == 2'd2 ? 32'd31 : 32'd15;
-        ALUSRC_CONST_1:      alu_value = 32'd1;
-        ALUSRC_CONST_3:      alu_value = 32'd3;
-        ALUSRC_CONST_7:      alu_value = 32'd7;
-        ALUSRC_CONST_1FF:    alu_value = 32'h0000_01ff;
-        ALUSRC_CONST_4000:   alu_value = 32'h0000_4000;
-        ALUSRC_CONST_F0000:  alu_value = 32'h000f_0000;
-        ALUSRC_MASK16:       alu_value = 32'h0000_ffff;
-        ALUSRC_CONST_FFFF0000: alu_value = 32'hffff_0000;
-        default:             alu_value = 32'd0;
+        ALUSRC_CONST_1:      alu_other = 32'd1;
+        ALUSRC_CONST_3:      alu_other = 32'd3;
+        ALUSRC_CONST_7:      alu_other = 32'd7;
+        ALUSRC_CONST_1FF:    alu_other = 32'h0000_01ff;
+        ALUSRC_CONST_4000:   alu_other = 32'h0000_4000;
+        ALUSRC_CONST_F0000:  alu_other = 32'h000f_0000;
+        ALUSRC_MASK16:       alu_other = 32'h0000_ffff;
+        ALUSRC_CONST_FFFF0000: alu_other = 32'hffff_0000;
+        default:             alu_other = 32'd0;
     endcase
 end
 
-wire [31:0] high_word = swap ? alu_value : source_value;
-wire [31:0] low_word  = swap ? source_value : alu_value;
+// P2i Lab (fwd5-shop): high_word = swap ? alu_value : source_value and low_word = swap ?
+// source_value : alu_value, with the swap folded into the selects so that the forwarded GPR
+// reads (the late inputs) meet one LUT before the shift_input packing. The non-GPR candidates
+// are pre-selected by swap in two kept nodes; a GPR pick overrides them at the last level:
+//   swap = 1: high = the ALU operand (GPR if alu_is_gpr: SRCREG if alu_is_src, else DSTREG),
+//             low  = the source operand (GPR = DSTREG if src_is_gpr);
+//   swap = 0: high = the source operand, low = the ALU operand.
+// Every select is a flop (swap, captured, source_class, alu_source).
+`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_other;
+`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_other : alu_other;
+wire hi_gpr = swap ? alu_is_gpr : src_is_gpr;
+wire hi_src = swap && alu_is_src;
+wire lo_gpr = swap ? src_is_gpr : alu_is_gpr;
+wire lo_src = !swap && alu_is_src;
+wire [31:0] high_word = hi_gpr ? (hi_src ? gpr_src_shift_size : gpr_dst_shift_size) : pre_hi;
+wire [31:0] low_word  = lo_gpr ? (lo_src ? gpr_src_shift_size : gpr_dst_shift_size) : pre_lo;
+// P2i Lab: the two operands as before. alu_value feeds bit_test_cf; source_value has no other
+// reader now (high_word / low_word select directly) and stays for the check and for debugging.
+assign alu_value    = alu_is_gpr ? (alu_is_src ? gpr_src_shift_size : gpr_dst_shift_size) : alu_other;
+assign source_value = src_is_gpr ? gpr_dst_shift_size : src_other;
+
+// synthesis translate_off
+// P2i Lab: check of fwd5-shop ("P2I SHOP MISMATCH"). p2i_shop_sv_ref / p2i_shop_av_ref are the
+// old source_value and alu_value always_comb blocks (base shifter.sv:113-133 and 154-176, only
+// the target renamed), p2i_shop_hi_ref / p2i_shop_lo_ref the old high_word / low_word lines.
+// Both forms are combinational functions of the same current signals (no state): compared on
+// every clock edge, in or out of reset, with no start-up phase, so testbench writes after reset
+// and uninitialised registers cannot upset the compare. The X guard matters only in a 4-state
+// simulator (swap and the ROM output fields have no reset; Verilator is 2-state). The case codes
+// the proof uses (DSTREG and SRCREG distinct from each other and from the other 15 items) are
+// asserted at time 0. Coverage, printed by a final block (only on benches whose main calls
+// final()): edges on which the high / low word took a GPR read while the two reads differed.
+logic [31:0] p2i_shop_sv_ref;
+logic [31:0] p2i_shop_av_ref;
+always_comb begin
+    if (use_captured_source) begin
+        p2i_shop_sv_ref = shift2_operand_r;
+    end else begin
+        case (source_class)
+            4'd1:    p2i_shop_sv_ref = sigma;
+            // The only DSTREG source sites are BITTST, whose operand width is
+            // the same width already selected for the shifter ALU operand.
+            4'd2:    p2i_shop_sv_ref = gpr_dst_shift_size;
+            4'd4:    p2i_shop_sv_ref = immediate;
+            4'd5:    p2i_shop_sv_ref = tmpb;
+            4'd6:    p2i_shop_sv_ref = tmpc;
+            4'd7:    p2i_shop_sv_ref = tmpd;
+            4'd8:    p2i_shop_sv_ref = tmpe;
+            4'd9:    p2i_shop_sv_ref = opr_r;
+            4'd10:   p2i_shop_sv_ref = countr;
+            4'd11:   p2i_shop_sv_ref = 32'hffff_ffff;
+            default: p2i_shop_sv_ref = 32'd0;
+        endcase
+    end
+end
+always_comb begin
+    case (alu_source)
+        ALUSRC_CONST_0:      p2i_shop_av_ref = 32'd0;
+        ALUSRC_TMPC:         p2i_shop_av_ref = tmpc;
+        ALUSRC_TMPD:         p2i_shop_av_ref = tmpd;
+        ALUSRC_TMPB:         p2i_shop_av_ref = tmpb;
+        ALUSRC_DSTREG:       p2i_shop_av_ref = gpr_dst_shift_size;
+        ALUSRC_SRCREG:       p2i_shop_av_ref = gpr_src_shift_size;
+        ALUSRC_ECX:          p2i_shop_av_ref = ecx;
+        ALUSRC_IMM:          p2i_shop_av_ref = immediate;
+        ALUSRC_BITS_V:       p2i_shop_av_ref = data_size == 2'd0 ? 32'd7 :
+                                               data_size == 2'd2 ? 32'd31 : 32'd15;
+        ALUSRC_CONST_1:      p2i_shop_av_ref = 32'd1;
+        ALUSRC_CONST_3:      p2i_shop_av_ref = 32'd3;
+        ALUSRC_CONST_7:      p2i_shop_av_ref = 32'd7;
+        ALUSRC_CONST_1FF:    p2i_shop_av_ref = 32'h0000_01ff;
+        ALUSRC_CONST_4000:   p2i_shop_av_ref = 32'h0000_4000;
+        ALUSRC_CONST_F0000:  p2i_shop_av_ref = 32'h000f_0000;
+        ALUSRC_MASK16:       p2i_shop_av_ref = 32'h0000_ffff;
+        ALUSRC_CONST_FFFF0000: p2i_shop_av_ref = 32'hffff_0000;
+        default:             p2i_shop_av_ref = 32'd0;
+    endcase
+end
+wire [31:0] p2i_shop_hi_ref = swap ? p2i_shop_av_ref : p2i_shop_sv_ref;
+wire [31:0] p2i_shop_lo_ref = swap ? p2i_shop_sv_ref : p2i_shop_av_ref;
+function automatic logic p2i_shop_other_code(input logic [5:0] c);   // one of the other 15 items
+    p2i_shop_other_code = (c == ALUSRC_CONST_0) || (c == ALUSRC_TMPC) || (c == ALUSRC_TMPD) ||
+                          (c == ALUSRC_TMPB) || (c == ALUSRC_ECX) || (c == ALUSRC_IMM) ||
+                          (c == ALUSRC_BITS_V) || (c == ALUSRC_CONST_1) || (c == ALUSRC_CONST_3) ||
+                          (c == ALUSRC_CONST_7) || (c == ALUSRC_CONST_1FF) ||
+                          (c == ALUSRC_CONST_4000) || (c == ALUSRC_CONST_F0000) ||
+                          (c == ALUSRC_MASK16) || (c == ALUSRC_CONST_FFFF0000);
+endfunction
+initial
+    if ((ALUSRC_DSTREG == ALUSRC_SRCREG) || p2i_shop_other_code(ALUSRC_DSTREG) ||
+        p2i_shop_other_code(ALUSRC_SRCREG))
+        $fatal(1, "P2I SHOP MISMATCH: ALUSRC_DSTREG (%02x) / ALUSRC_SRCREG (%02x) share a code with another shifter ALU source",
+               ALUSRC_DSTREG, ALUSRC_SRCREG);
+always @(posedge clk)
+    if (!$isunknown({swap, use_captured_source, source_class, alu_source}) &&
+        ((high_word !== p2i_shop_hi_ref) || (low_word !== p2i_shop_lo_ref) ||
+         (alu_value !== p2i_shop_av_ref) || (source_value !== p2i_shop_sv_ref)))
+        $fatal(1, "P2I SHOP MISMATCH: swap=%0d captured=%0d class=%0d alusrc=%02x high=%08x ref=%08x low=%08x ref=%08x alu=%08x ref=%08x src=%08x ref=%08x",
+               swap, use_captured_source, source_class, alu_source,
+               high_word, p2i_shop_hi_ref, low_word, p2i_shop_lo_ref,
+               alu_value, p2i_shop_av_ref, source_value, p2i_shop_sv_ref);
+longint p2i_shop_edges = 0, p2i_shop_hd = 0, p2i_shop_hs = 0, p2i_shop_ld = 0, p2i_shop_ls = 0;
+always @(posedge clk) begin
+    p2i_shop_edges <= p2i_shop_edges + 1;
+    if (gpr_dst_shift_size != gpr_src_shift_size) begin
+        if (hi_gpr && !hi_src)
+            p2i_shop_hd <= p2i_shop_hd + 1;
+        if (hi_gpr && hi_src)
+            p2i_shop_hs <= p2i_shop_hs + 1;
+        if (lo_gpr && !lo_src)
+            p2i_shop_ld <= p2i_shop_ld + 1;
+        if (lo_gpr && lo_src)
+            p2i_shop_ls <= p2i_shop_ls + 1;
+    end
+end
+final $display("[shifter] shop coverage: %0d edges; with the two GPR reads different: high word DSTREG %0d, SRCREG %0d; low word DSTREG %0d, SRCREG %0d",
+               p2i_shop_edges, p2i_shop_hd, p2i_shop_hs, p2i_shop_ld, p2i_shop_ls);
+// synthesis translate_on
+
 // A 16-bit SHLD/SHRD count of 17..31 shifts the 48-bit pattern dest:src:src
 // (SHLD) or src:src:dest (SHRD) on the 386/486, so bits shifted past the
 // source come from the source again (checked against 386 SingleStepTests).
