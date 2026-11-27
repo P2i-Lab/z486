@@ -49,6 +49,9 @@ module prefetch
     // Control
     input             pf_suspend,    // external suspend (e.g. page fault handler active)
     input             halt_speculative, // decode queue holds a taken JMP/CALL: stop fetching past it
+    // P2i Lab: a CALL / JMP r/m (FF /2-/5) has issued and not yet flushed: its fall-through is
+    // never executed, so no sequential fetch past it either (a register, z486.sv ind_xfer_r)
+    input             halt_ind_xfer,
 
     input             spec_req,
     input      [31:0] spec_linear,
@@ -245,9 +248,44 @@ wire [4:0] pf_words_after_ack =
     {1'b0, pf_word_count} + (good_ack ? {2'b00, fetch_write_words} : 5'd0);
 wire pf_has_line_space = (pf_words_after_ack <= 5'd4);
 
+// P2i Lab: halt_ind_xfer holds the sequential fetch as halt_speculative does (seed_now with it).
+// The fetch at the flush (pf_can_fetch_after_flush) and the queued redirect are not held: the
+// target of the CALL / JMP r/m is fetched as before.
 wire pf_can_fetch = pf_has_line_space && !pf_suspended && !pf_suspend &&
-                    !q_flush && !pf_inflight && !halt_speculative;
+                    !q_flush && !pf_inflight && !halt_speculative && !halt_ind_xfer;
 wire pf_can_fetch_after_flush = q_flush && !pf_suspend && !pf_inflight;
+// synthesis translate_off
+// P2i Lab: +p2i_nopf_stats prints at the end the cycles in which halt_ind_xfer alone held a
+// sequential fetch, the flushes, and the queued redirects (a non-target fetch in flight at the
+// flush: the target request waits for it) among all flushes and among those of an instruction
+// with halt_ind_xfer set. base7 has no such counters: count its queued redirects with +pf_evt
+// ("PF flush" lines with specinfl=0 pfinfl=1 ack=0).
+bit     P2I_NOPF_STATS;
+initial P2I_NOPF_STATS = $test$plusargs("p2i_nopf_stats");
+longint p2i_nopf_held = 0, p2i_nopf_flushes = 0, p2i_nopf_queued = 0;
+longint p2i_nopf_ff_flushes = 0, p2i_nopf_ff_queued = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (pf_has_line_space && !pf_suspended && !pf_suspend && !q_flush && !pf_inflight &&
+            !halt_speculative && halt_ind_xfer)
+            p2i_nopf_held <= p2i_nopf_held + 1;
+        if (q_flush) begin
+            p2i_nopf_flushes <= p2i_nopf_flushes + 1;
+            if (pf_inflight && !pf_ack_edge && !spec_inflight)
+                p2i_nopf_queued <= p2i_nopf_queued + 1;
+            if (halt_ind_xfer) begin
+                p2i_nopf_ff_flushes <= p2i_nopf_ff_flushes + 1;
+                if (pf_inflight && !pf_ack_edge && !spec_inflight)
+                    p2i_nopf_ff_queued <= p2i_nopf_ff_queued + 1;
+            end
+        end
+    end
+final
+    if (P2I_NOPF_STATS)
+        $display("[P2I NOPF] sequential fetches held %0d cycles; flushes %0d, queued redirects %0d; flushes of FF /2-/5 %0d, queued %0d",
+                 p2i_nopf_held, p2i_nopf_flushes, p2i_nopf_queued, p2i_nopf_ff_flushes,
+                 p2i_nopf_ff_queued);
+// synthesis translate_on
 
 // Fetches may run ahead of execution, so a sequential prefetch fault is not an
 // exception until decode actually needs bytes from the faulted line.

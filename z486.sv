@@ -998,6 +998,24 @@ memory #(
     .inta(inta)
 );
 
+// P2i Lab: no sequential prefetch between the issue of a CALL / JMP r/m (FF /2 near CALL, /3 far
+// CALL, /4 near JMP, /5 far JMP; register and memory forms, any prefix but 0F) and its flush
+// (study cj-6). Such an instruction always ends in a PREF (its own, or the handler's after a
+// fault or exception, the #UD of the mod-3 far forms and of LOCK included) before anything after
+// it can issue, so its fall-through is never executed; a sequential fetch launched for it is
+// wasted, and one still in flight at the PREF makes the target fetch wait (a queued redirect).
+// The flag is set at the issue and cleared at the flush, at a fault or an interrupt entry, and by
+// the issue of any other instruction. A register: it reaches pf_can_fetch with no logic depth
+// (decq_has_jmp_call does the same for JMP / CALL rel from D1 and D2).
+reg        ind_xfer_r;
+wire       ind_xfer_issue = !i_bus.has_0f && (i_bus.opcode == 8'hFF) &&
+                            ((i_bus.modrm[5:4] == 2'b01) || (i_bus.modrm[5:4] == 2'b10));
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n)                                     ind_xfer_r <= 1'b0;
+    else if (q_flush || any_fault || interrupt_entry) ind_xfer_r <= 1'b0;
+    else if (i_issue)                                 ind_xfer_r <= ind_xfer_issue;
+end
+
 // Prefetch Unit: 16-byte circular buffer
 prefetch prefetch_inst (
     .clk(clk),
@@ -1039,6 +1057,7 @@ prefetch prefetch_inst (
     // Control
     .pf_suspend(page_fault),
     .halt_speculative(decq_has_jmp_call),
+    .halt_ind_xfer(ind_xfer_r),    // P2i Lab: CALL / JMP r/m issued, not yet flushed
 
     // z486 speculative branch-target line
     .spec_req(pf_spec_req),
@@ -1152,6 +1171,61 @@ always @(posedge clk) begin
         p2i_smc_b_line  <= p2i_smc_bn_line;
         p2i_smc_a_mem   <= p2i_smc_an_mem;
         p2i_smc_b_mem   <= p2i_smc_bn_mem;
+    end
+end
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab: "P2I NOPF" check of ind_xfer_r, every clock edge with reset_n high. (a) The flag is set
+// only while the current instruction (i, latched at its issue) is FF /2-/5 without 0F; (e) every
+// issue of one sets it; (b) the next instruction never issues with it set and (c) it is never set
+// with no microcode running: the instruction ended with its flush, a fault or an interrupt entry
+// (otherwise the prefetch would stay held and the next bytes might never come); (d) no
+// sequential request while it is set: pf_req_toggle, the prefetch's output, does not change at an
+// edge whose cycle had the flag, no flush and no target-line launch (spec_launch); (f) a flush with
+// the paging port free and no suspend launches its fetch at that edge (the target fetch is never
+// held). The registers below are written only from the core's own signals and cleared while
+// reset_n is low; every test is a combinational or one-edge identity on registers the testbench
+// does not write, so its writes one time unit after the reset release cannot upset it.
+wire p2i_nopf_cur = !i.has_0f && (i.opcode == 8'hFF) &&
+                    (i.modrm[5:3] >= 3'd2) && (i.modrm[5:3] <= 3'd5);
+wire p2i_nopf_d2  = !i_bus.has_0f && (i_bus.opcode == 8'hFF) &&
+                    (i_bus.modrm[5:3] >= 3'd2) && (i_bus.modrm[5:3] <= 3'd5);
+reg  p2i_nopf_exp_r = 1'b0;     // an FF /2-/5 issued at the last edge, with no flush, fault, interrupt
+reg  p2i_nopf_seq_r = 1'b0;     // the last cycle had the flag, no flush, no target-line launch
+reg  p2i_nopf_flfree_r = 1'b0;  // the last cycle flushed with the port free and no suspend
+reg  p2i_nopf_req_r = 1'b0;     // pf_req_toggle before the last edge
+always @(posedge clk) begin
+    p2i_nopf_exp_r    <= reset_n && (i_issue === 1'b1) && (p2i_nopf_d2 === 1'b1) &&
+                         (q_flush === 1'b0) && (any_fault === 1'b0) && (interrupt_entry === 1'b0);
+    p2i_nopf_seq_r    <= reset_n && (ind_xfer_r === 1'b1) && (q_flush === 1'b0) &&
+                         (prefetch_inst.spec_launch === 1'b0);
+    p2i_nopf_flfree_r <= reset_n && (q_flush === 1'b1) && (page_fault === 1'b0) &&
+                         (pf_req_toggle === pf_ack_toggle);
+    p2i_nopf_req_r    <= pf_req_toggle;
+    if (!reset_n) begin
+        p2i_nopf_exp_r    <= 1'b0;
+        p2i_nopf_seq_r    <= 1'b0;
+        p2i_nopf_flfree_r <= 1'b0;
+    end else begin
+        if ((ind_xfer_r === 1'b1) && (p2i_nopf_cur !== 1'b1))
+            $fatal(1, "P2I NOPF MISMATCH: (a) flag set while the instruction is %s%02x /%0d (EIP %08x uc %03x)",
+                   i.has_0f ? "0F " : "", i.opcode, i.modrm[5:3], EIP, uc_addr);
+        if (p2i_nopf_exp_r && (ind_xfer_r !== 1'b1))
+            $fatal(1, "P2I NOPF MISMATCH: (e) FF /%0d issued without setting the flag (EIP %08x)",
+                   i.modrm[5:3], EIP);
+        if ((ind_xfer_r === 1'b1) && (i_issue === 1'b1))
+            $fatal(1, "P2I NOPF MISMATCH: (b) %02x issues while the flag of FF /%0d is set: it ended without a flush (EIP %08x uc %03x)",
+                   i_bus.opcode, i.modrm[5:3], EIP, uc_addr);
+        if ((ind_xfer_r === 1'b1) && (uc_active !== 1'b1))
+            $fatal(1, "P2I NOPF MISMATCH: (c) FF /%0d finished without a flush, no microcode running (EIP %08x)",
+                   i.modrm[5:3], EIP);
+        if (p2i_nopf_seq_r && (pf_req_toggle !== p2i_nopf_req_r))
+            $fatal(1, "P2I NOPF MISMATCH: (d) sequential fetch %08x requested while FF /%0d held the prefetch (EIP %08x uc %03x)",
+                   pf_linear_addr, i.modrm[5:3], EIP, uc_addr);
+        if (p2i_nopf_flfree_r && (pf_req_toggle === p2i_nopf_req_r))
+            $fatal(1, "P2I NOPF MISMATCH: (f) no fetch launched at a flush with the port free (EIP %08x uc %03x)",
+                   EIP, uc_addr);
     end
 end
 // synthesis translate_on
