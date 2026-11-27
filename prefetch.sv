@@ -133,11 +133,92 @@ assign q_full = (pf_word_count == 4'd8);
 // write pointer (a skeleton handoff advances it past literal bytes that are
 // still being fetched), so derive it as pop-relative lead vs the buffered
 // byte count and clamp at zero.
-wire [3:0] k1p_lead_words = k1p_word - pf_rptr;
-wire [6:0] k1p_lead = {1'b0, k1p_lead_words, 2'b00} + {5'b00000, k1p_boff} -
-                     {5'b00000, pf_byte_offset};
-wire [7:0] k1q_avail_s = {2'b00, pf_byte_count} - {1'b0, k1p_lead};
-assign k1q_avail = k1q_avail_s[7] ? 6'd0 : k1q_avail_s[5:0];
+// P2i Lab: the same value from the three pointers directly, without the three serial carry
+// chains (k1p_word - pf_rptr, the lead in bytes, the buffered count minus the lead). With
+// r = pf_rptr, w = pf_wptr, ob = pf_byte_offset, k = k1p_word, kb = k1p_boff (words mod 16),
+// the old value is 0 when (w - r) mod 16 <= (k - r) mod 16 (D1 at or beyond the write
+// pointer, an empty queue included) or when D1 sits behind the pop cursor in its word
+// (k == r, kb < ob); otherwise it is 4 * ((w - k) mod 16) - kb = {(w - k - [kb != 0]) mod 16,
+// (-kb) mod 4}. (w - r) mod 16 < (k - r) mod 16 is the cyclic order of w and k seen from r, a
+// 3-input function of the plain compares w < r, k < r and w < k; equality is w == k. Exact
+// for every value of the five fields (no invariant): the AVAIL check below tests all 2^16 of
+// them at time 0 through this same function, and k1q_avail against the old lines every cycle.
+function automatic [5:0] d1_avail(input logic [3:0] pop_w,  // r: pop cursor word
+                                  input logic [3:0] wr_w,   // w: write pointer
+                                  input logic [1:0] pop_b,  // ob: pop cursor byte offset
+                                  input logic [3:0] d1_w,   // k: D1 cursor word
+                                  input logic [1:0] d1_b);  // kb: D1 cursor byte offset
+    logic       b, wltr, kltr, wltk, lt, zero;
+    logic [3:0] magp;
+    begin
+        b    = (d1_b != 2'd0);
+        magp = wr_w - d1_w - {3'b000, b};
+        wltr = (wr_w < pop_w);
+        kltr = (d1_w < pop_w);
+        wltk = (wr_w < d1_w);
+        lt   = wltr ? (kltr && wltk) : (kltr || wltk);  // (w - r) mod 16 < (k - r) mod 16
+        zero = lt || (wr_w == d1_w) || ((d1_w == pop_w) && (d1_b < pop_b));
+        d1_avail = zero ? 6'd0 : {magp, 2'd0 - d1_b};
+    end
+endfunction
+assign k1q_avail = d1_avail(pf_rptr, pf_wptr, pf_byte_offset, k1p_word, k1p_boff);
+// synthesis translate_off
+// P2i Lab: AVAIL check. The old lines, kept here only (renamed), and the same old formula as a
+// function of the five fields (pf_byte_count written out) for the exhaustive self-test.
+wire [3:0] p2i_avail_lead_words = k1p_word - pf_rptr;
+wire [6:0] p2i_avail_lead = {1'b0, p2i_avail_lead_words, 2'b00} + {5'b00000, k1p_boff} -
+                            {5'b00000, pf_byte_offset};
+wire [7:0] p2i_avail_s = {2'b00, pf_byte_count} - {1'b0, p2i_avail_lead};
+wire [5:0] p2i_avail_old_live = p2i_avail_s[7] ? 6'd0 : p2i_avail_s[5:0];
+function automatic [5:0] p2i_avail_old(input logic [3:0] o_r, input logic [3:0] o_w,
+                                       input logic [1:0] o_ob, input logic [3:0] o_k,
+                                       input logic [1:0] o_kb);
+    logic [3:0] wc, lw;
+    logic [5:0] pbc;
+    logic [6:0] ld;
+    logic [7:0] sd;
+    begin
+        wc  = o_w - o_r;
+        pbc = (wc == 4'd0) ? 6'd0 : ({2'b00, wc} << 2) - {4'b0000, o_ob};
+        lw  = o_k - o_r;
+        ld  = {1'b0, lw, 2'b00} + {5'b00000, o_kb} - {5'b00000, o_ob};
+        sd  = {2'b00, pbc} - {1'b0, ld};
+        p2i_avail_old = sd[7] ? 6'd0 : sd[5:0];
+    end
+endfunction
+// (a) Time 0: d1_avail, the function the RTL calls, against the old formula over every
+//     (r, w, ob, k, kb), reachable or not. No state: it needs no reset and no testbench.
+initial begin : p2i_avail_selftest
+    for (int ir = 0; ir < 16; ir++)
+        for (int iw = 0; iw < 16; iw++)
+            for (int ik = 0; ik < 16; ik++)
+                for (int iob = 0; iob < 4; iob++)
+                    for (int ikb = 0; ikb < 4; ikb++)
+                        if (d1_avail(4'(ir), 4'(iw), 2'(iob), 4'(ik), 2'(ikb)) !==
+                            p2i_avail_old(4'(ir), 4'(iw), 2'(iob), 4'(ik), 2'(ikb)))
+                            $fatal(1, "P2I AVAIL MISMATCH: self-test r %0d w %0d ob %0d k %0d kb %0d new %0d old %0d",
+                                   ir, iw, iob, ik, ikb,
+                                   d1_avail(4'(ir), 4'(iw), 2'(iob), 4'(ik), 2'(ikb)),
+                                   p2i_avail_old(4'(ir), 4'(iw), 2'(iob), 4'(ik), 2'(ikb)));
+end
+// (b) every clock edge out of reset: the RTL output (the call and its arguments included)
+//     against the old lines on the live registers; (c) the self-test's reference function
+//     against the same old lines. Combinational identities on the current registers: no
+//     start-up delay, testbench writes cannot upset them. The X guard only matters to a
+//     4-state simulator.
+always @(posedge clk)
+    if (reset_n && (^{pf_rptr, pf_wptr, pf_byte_offset, k1p_word, k1p_boff} !== 1'bx)) begin
+        if (k1q_avail !== p2i_avail_old_live)
+            $fatal(1, "P2I AVAIL MISMATCH: avail %0d old %0d (rptr %0d.%0d wptr %0d d1 %0d.%0d)",
+                   k1q_avail, p2i_avail_old_live, pf_rptr, pf_byte_offset, pf_wptr,
+                   k1p_word, k1p_boff);
+        if (p2i_avail_old(pf_rptr, pf_wptr, pf_byte_offset, k1p_word, k1p_boff) !==
+            p2i_avail_old_live)
+            $fatal(1, "P2I AVAIL MISMATCH: self-test reference %0d, old lines %0d (rptr %0d.%0d wptr %0d d1 %0d.%0d)",
+                   p2i_avail_old(pf_rptr, pf_wptr, pf_byte_offset, k1p_word, k1p_boff),
+                   p2i_avail_old_live, pf_rptr, pf_byte_offset, pf_wptr, k1p_word, k1p_boff);
+    end
+// synthesis translate_on
 
 // D2 literal window: pop_cursor + k2p_off, over REGISTERED queue words.
 wire [5:0] k2p_sum  = {4'b0000, pf_byte_offset} + {1'b0, k2p_off};
