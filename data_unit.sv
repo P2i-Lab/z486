@@ -334,7 +334,10 @@ always_ff @(posedge clk)
                     ((load_wb_valid && !load_wb_is_alu) ? (8'h01 << load_wb_widx) : 8'h00)))
         $fatal(1, "LOAD WB FORWARD MASK MISMATCH: %b", load_wb_fwd_mask);
 // synthesis translate_on
-wire [7:0] pend_mem_mask   = recipe_memory_write.valid ? recipe_memory_dst_onehot : 8'h00;
+// P2i Lab (timing study 8, memfwd): recipe_memory_write.valid ? recipe_memory_dst_onehot : 0,
+// as a register of its own (written beside them, after the deferred recipe commits below).
+logic [7:0] pend_mem_mask_r;
+wire [7:0] pend_mem_mask   = pend_mem_mask_r;
 wire [7:0] pend_shift_mask = recipe_shift_write.valid ? (8'h01 << recipe_shift_widx) : 8'h00;
 wire [7:0] pend_dly_mask   = dly_gpr_forward.valid ? (8'h01 << dly_gpr_forward.dst) : 8'h00;
 
@@ -1025,6 +1028,28 @@ always_ff @(posedge clk) begin
         end
     end
 end
+
+// P2i Lab (timing study 8, memfwd): pend_mem_mask_r, with the reset and the enable of
+// recipe_memory_write.valid and recipe_memory_dst_onehot above: valid takes cond && !cancel and
+// onehot its new value whenever cond holds, so their AND is (cond && !cancel) ? new onehot : 0
+// after each enabled edge and holds otherwise. The forwarding selects of gpr_ex_view then start
+// at a flop, as pend_load_mask's do. Check MEMFWD below.
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        pend_mem_mask_r <= 8'd0;
+    else if (pipeline_advance)
+        pend_mem_mask_r <= (recipe_rni && exec && instr_start && !recipe_commit_cancel &&
+                            (recipe_state.commit_sel == RECIPE_COMMIT_MEM))
+                           ? (8'b1 << ((op_size == 2'd0) ? {1'b0, dst_reg_sel_r[1:0]} : dst_reg_sel_r)) : 8'h00;
+end
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (^{recipe_memory_write.valid, recipe_memory_dst_onehot} !== 1'bx) &&
+        (pend_mem_mask_r !== (recipe_memory_write.valid ? recipe_memory_dst_onehot : 8'h00)))
+        $fatal(1, "P2I MEMFWD MISMATCH: register %b, old %b (valid %b onehot %b)",
+               pend_mem_mask_r, recipe_memory_write.valid ? recipe_memory_dst_onehot : 8'h00,
+               recipe_memory_write.valid, recipe_memory_dst_onehot);
+// synthesis translate_on
 
 // synthesis translate_off
 always_ff @(posedge clk) begin
