@@ -399,13 +399,21 @@ assign bit_test_cf = alu_value[count[4:0]];
 // out of the flag flops. A private copy, not SIGMA: an instruction issued
 // into the shift's dead slot (a PUSH's ESP update) may write SIGMA on the
 // same edge. shift1_size is the operand size captured by the SHIFT1 setup.
+// P2i Lab (timing study 8, fvraw): flags_value_r holds the raw barrel (shifted[31:0]) and
+// fv_ovf_r / fv_fill_r the overflow and its fill, written together: the old register's value is
+// fv_ovf_r ? {32{fv_fill_r}} : flags_value_r (result's overflow select, moved after the flop).
+// An all-equal value has even parity in its low byte, is zero at any width iff the fill is 0, and
+// has the fill as its sign. Check FVRAW below.
 logic [31:0] flags_value_r;
-assign flags_pf = ~^flags_value_r[7:0];
-assign flags_zf = shift1_size == 2'd0 ? flags_value_r[7:0] == 8'd0 :
-                  shift1_size == 2'd1 ? flags_value_r[15:0] == 16'd0 :
-                                             flags_value_r[31:0] == 32'd0;
-assign flags_sf = shift1_size == 2'd0 ? flags_value_r[7] :
-                  shift1_size == 2'd1 ? flags_value_r[15] : flags_value_r[31];
+logic        fv_ovf_r, fv_fill_r;
+wire fv_zf_raw = shift1_size == 2'd0 ? flags_value_r[7:0] == 8'd0 :
+                 shift1_size == 2'd1 ? flags_value_r[15:0] == 16'd0 :
+                                            flags_value_r[31:0] == 32'd0;
+wire fv_sf_raw = shift1_size == 2'd0 ? flags_value_r[7] :
+                 shift1_size == 2'd1 ? flags_value_r[15] : flags_value_r[31];
+assign flags_pf = fv_ovf_r ? 1'b1 : ~^flags_value_r[7:0];
+assign flags_zf = fv_ovf_r ? !fv_fill_r : fv_zf_raw;
+assign flags_sf = fv_ovf_r ? fv_fill_r : fv_sf_raw;
 
 always_comb begin
     setup_result = alu_dst;
@@ -586,6 +594,33 @@ always @(posedge clk) begin
 end
 // synthesis translate_on
 
+// synthesis translate_off
+// P2i Lab: FVRAW check (fvraw). p2i_fv_old is the old register (result, on the same enable). From
+// its first write on, every edge: the old value must be fv_ovf_r ? {32{fv_fill_r}} :
+// flags_value_r, and the three flags the old formulas on it.
+logic [31:0] p2i_fv_old;
+logic        p2i_fv_on = 1'b0;
+wire  [31:0] p2i_fv_val = fv_ovf_r ? {32{fv_fill_r}} : flags_value_r;
+wire         p2i_fv_pf = ~^p2i_fv_old[7:0];
+wire         p2i_fv_zf = shift1_size == 2'd0 ? p2i_fv_old[7:0] == 8'd0 :
+                         shift1_size == 2'd1 ? p2i_fv_old[15:0] == 16'd0 :
+                                                    p2i_fv_old[31:0] == 32'd0;
+wire         p2i_fv_sf = shift1_size == 2'd0 ? p2i_fv_old[7] :
+                         shift1_size == 2'd1 ? p2i_fv_old[15] : p2i_fv_old[31];
+always @(posedge clk) begin
+    if (p2i_fv_on && (^{p2i_fv_old, shift1_size} !== 1'bx) &&
+        ((p2i_fv_val !== p2i_fv_old) || (flags_pf !== p2i_fv_pf) || (flags_zf !== p2i_fv_zf) ||
+         (flags_sf !== p2i_fv_sf)))
+        $fatal(1, "P2I FVRAW MISMATCH: value %08x old %08x (raw %08x ovf %b fill %b) flags p%b z%b s%b old p%b z%b s%b",
+               p2i_fv_val, p2i_fv_old, flags_value_r, fv_ovf_r, fv_fill_r, flags_pf, flags_zf,
+               flags_sf, p2i_fv_pf, p2i_fv_zf, p2i_fv_sf);
+    if (reset_n && exec && is_shift2 && count_nonzero) begin
+        p2i_fv_old <= result;
+        p2i_fv_on <= 1'b1;
+    end
+end
+// synthesis translate_on
+
 // SHIFT2 flags retire one cycle after the barrel operation. This keeps the
 // barrel output out of the architectural flag-write path.
 always_ff @(posedge clk) begin
@@ -594,7 +629,9 @@ always_ff @(posedge clk) begin
     end else begin
         flags_commit <= exec && is_shift2 && count_nonzero;
         if (exec && is_shift2 && count_nonzero) begin
-            flags_value_r <= result;
+            flags_value_r <= shifted[31:0];     // P2i Lab (fvraw): the raw barrel, and
+            fv_ovf_r <= overflow;               //   the overflow select's inputs
+            fv_fill_r <= is_sar && low_sign;
             flags_we_zsp <= set_zsp;
             flags_we_of <= 1'b0;
             flags_cf <= flags_cf_next;  // P2i Lab: the old per-operation selects, as one AND-OR (above)
