@@ -1188,10 +1188,15 @@ wire sg_md8   = (aluop == ALUJMP_IMUL3)  || (aluop == ALUJMP_IMUL4)  ||
                 (aluop == ALUJMP_PREDIV) || (aluop == ALUJMP_IDIV1)  ||
                 (aluop == ALUJMP_IDIV2)  || (aluop == ALUJMP_DIV7);
 wire sg_sel_case = (shift_sigma_sel != 2'd1) && (shift_sigma_sel != 2'd2);
+logic [31:0] sh_barrel;      // P2i Lab (sgovf): the shifter's raw barrel, overflow flop and fill
+logic        sh_ovf, sh_fill;
 wire sg_stack = instr_start && stack_op;
 wire sg_k1 = (shift_sigma_sel == 2'd2) || (sg_sel_case && sg_alu17);  // ALU or barrel
 wire sg_k0 = (shift_sigma_sel == 2'd1) || (sg_sel_case && sg_alu17);  // ALU or SHIFT1 setup
-`Z486_KEEP_NODE wire sg_s1 = !sg_stack && !gate_detect && !ldf_sigma && sg_k1;
+// P2i Lab (timing study 8, sgovf): the barrel select bit without an overflowing shift, whose
+// fill comes through sg_other (select 2), so sigma_d takes the raw barrel. sg_we keeps sg_k1.
+wire sg_k1b = ((shift_sigma_sel == 2'd2) && !sh_ovf) || (sg_sel_case && sg_alu17);
+`Z486_KEEP_NODE wire sg_s1 = !sg_stack && !gate_detect && !ldf_sigma && sg_k1b;
 `Z486_KEEP_NODE wire sg_s0 = !sg_stack && !gate_detect && !ldf_sigma && sg_k0;
 wire [31:0] sg_stack_delta = stack_data32 ? 32'd4 : 32'd2;
 wire [15:0] sg_new_sp = stack_dir ? forwarded_esp[15:0] + sg_stack_delta[15:0]
@@ -1206,9 +1211,24 @@ wire [31:0] sg_stack_value = stack32 ? (stack_dir ? forwarded_esp + sg_stack_del
 `Z486_KEEP_NODE wire [31:0] sg_other = ldf_sigma   ? tmpd :
                                        sg_stack    ? sg_stack_value :
                                        gate_detect ? {16'd0, tmpc[31:16]} :
+                                       (shift_sigma_sel == 2'd2) ? {32{sh_fill}} :  // P2i Lab (sgovf)
                                                      muldiv_sigma_value;
-wire [31:0] sigma_d = sg_s1 ? (sg_s0 ? alu_result : shift_result)
+wire [31:0] sigma_d = sg_s1 ? (sg_s0 ? alu_result : sh_barrel)
                             : (sg_s0 ? shift_setup_result : sg_other);
+// synthesis translate_off
+// P2i Lab: SGOVF check (sgovf), every clock edge out of reset with known selects: in the barrel
+// case (select 2 and none of ldf / stack / gate) sigma_d must be shift_result, and the raw
+// barrel must be shift_result when the shift does not overflow. Combinational identities.
+always @(posedge clk)
+    if (reset_n && (^{shift_sigma_sel, sg_stack, gate_detect, ldf_sigma, sh_ovf} !== 1'bx)) begin
+        if (!sg_stack && !gate_detect && !ldf_sigma && (shift_sigma_sel == 2'd2) &&
+            (sigma_d !== shift_result))
+            $fatal(1, "P2I SGOVF MISMATCH: barrel case sigma_d=%08x shift_result=%08x ovf=%0d fill=%0d",
+                   sigma_d, shift_result, sh_ovf, sh_fill);
+        if (!sh_ovf && (sh_barrel !== shift_result))
+            $fatal(1, "P2I SGOVF MISMATCH: raw barrel %08x shift_result %08x", sh_barrel, shift_result);
+    end
+// synthesis translate_on
 wire sg_we = ldf_sigma || sg_stack || gate_detect ||
              (exec && (sg_k1 || sg_k0 || (sg_sel_case && sg_md8 && muldiv_sigma_write)));
 
@@ -1872,6 +1892,9 @@ shifter shifter_inst (
     .countr(countr),
     .data_size(shift_data_size),
     .result(shift_result),
+    .result_barrel(sh_barrel),          // P2i Lab (sgovf)
+    .result_ovf(sh_ovf),
+    .result_fill(sh_fill),
     .setup_result(shift_setup_result),
     .bit_test_cf(shift_bit_test_cf),
     .count_nonzero(shift_count_nonzero),

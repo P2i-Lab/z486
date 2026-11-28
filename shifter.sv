@@ -45,6 +45,11 @@ module shifter
 
     output logic [1:0]  data_size,
     output logic [31:0] result,
+    // P2i Lab (timing study 8, sgovf): the raw barrel, the overflow flop and the overflowing fill,
+    // so that SIGMA's select takes the barrel before the overflow select (data_unit.sv)
+    output logic [31:0] result_barrel,
+    output logic        result_ovf,
+    output logic        result_fill,
     output logic [31:0] setup_result,       // SHIFT1 result consumed by data unit
     output logic        bit_test_cf,        // Direct BITTST operand tap (bypasses barrel)
     output logic        count_nonzero,      // Captured count enables SHIFT2 commit
@@ -380,6 +385,10 @@ always @(posedge clk)
 // synthesis translate_on
 
 assign result = overflow ? (is_sar ? sar_overflow_result : 32'd0) : shifted[31:0];
+// P2i Lab (sgovf): result = result_ovf ? {32{result_fill}} : result_barrel.
+assign result_barrel = shifted[31:0];
+assign result_ovf = overflow;
+assign result_fill = is_sar && low_sign;
 // Every BITTST site uses a right-count setup with swap clear.  Its carry is
 // therefore the selected low-word bit; do not route the full 64-bit barrel
 // result back into the architectural flag write path.
