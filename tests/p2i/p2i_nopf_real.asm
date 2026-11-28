@@ -8,9 +8,10 @@
 ; zero-extended); nothing sent to E4 depends on timing, so base7 and the changed core must send
 ; the same words. Cycle counts go to port 80h (not compared; the bench's counter is port FCh).
 ; Judged here (Intel486 PRM, CALL / JMP; 2.3 "prefetched instructions are discarded"; 12.2.3 self-
-; modifying code: a jump after the store; real-address mode #GP for an operand beyond FFFFh; #UD
-; for CALL / JMP FAR with a register operand and for LOCK with CALL / JMP; single-step trap after
-; each instruction that starts with TF set):
+; modifying code: a jump after the store; real-address mode #GP for an operand word beyond FFFFh,
+; while a far pointer's word wholly past FFFFh wraps to offset 0000h, as the real CPU does (cases
+; 603-606); #UD for CALL / JMP FAR with a register operand and for LOCK with CALL / JMP; single-
+; step trap after each instruction that starts with TF set):
 ;   1xx near CALL: case, return address seen - expected (0), bytes pushed, run count (1), SP after
 ;       - SP before (0), the high word of a 32-bit return address (0, or DEAD)
 ;   2xx near JMP: case, SP before - SP at the target (0), run count (1), SP after - before (0)
@@ -21,7 +22,8 @@
 ;   4xx #UD: case, count (1), saved IP - the instruction's first byte (0), SP at the fault - before
 ;   5xx INC / DEC / PUSH r/m (FF /0 /1 /6, no flag): case, result
 ;   6xx #GP: case, count (1), saved IP - instruction (0), SP at the fault - before (0), fallback
-;       runs (0)
+;       runs (0); the wrap cases 603 and 606: case, #GP count (0), runs through the wrapped
+;       pointer (1), runs through an unwrapped one (0)
 ;   7xx self-modifying code: case, the value the patched code produced
 ;   8xx single-step: each trapped IP (the handler), then the trap count and mismatches
 ;   9xx INTR sweep: interrupts taken, interrupted boundaries that were not valid (0)
@@ -30,10 +32,6 @@
 
 BITS 16
 org 0
-
-%ifndef NOPF_FARGP
-%define NOPF_FARGP 0            ; 1: also the far-pointer #GP cases 603-606 (see there)
-%endif
 
 STATUS_PORT equ 0xE0
 DATA_PORT   equ 0xE4
@@ -234,6 +232,26 @@ PERF_N      equ 100
 %%after:
     mov sp, [sp_before]
     call report_gp
+%endmacro
+
+; a far pointer at the segment end whose selector word wraps to offset 0000h: no #GP, the transfer
+; through the wrapped pointer reaches gp_nofault once (one statement, as GPCASE)
+%macro WRAPCASE 2+
+    mov word [case_id], %1
+    mov word [gp_count], 0
+    mov word [gp_nf], 0
+    mov word [gp_nw], 0
+    mov word [gp_resume], %%after
+    mov word [gp_rfar], %%after
+    mov [gp_rfar + 2], cs
+    mov word [gp_at], %%at
+    mov word [gp_ip], 0xDEAD
+    mov [sp_before], sp
+%%at:
+    %2
+%%after:
+    mov sp, [sp_before]
+    call report_wrap
 %endmacro
 
 ; self-modifying code 1: case, the target routine (its first instruction MOV AX, imm16 is
@@ -611,29 +629,42 @@ c508_ok:
     mov [fs:0], ah
     GPCASE 0x601, call [es:0xFFFF]
     GPCASE 0x602, jmp [es:0xFFFF]
-%if NOPF_FARGP
-    ; Cases 603-606 (a far pointer whose selector or high offset word lies past ES:FFFF) are
-    ; left out by default: z486 (6d658ed and before) reads that part at ES:0000 (the 16-bit
-    ; wrap of its second read) where a 486 raises #GP(0) (real-address mode: "any part of the
-    ; operand ... outside ... 0 to 0FFFFH"); the core then transfers through the wrapped pointer
-    ; and the program never ends. A pre-existing defect, not of nopf: assemble with
-    ; -DNOPF_FARGP=1 to run them (the failing test of that fix).
+    ; Cases 603-606: far pointers at the segment end, as the real CPU does them (SingleStepTests
+    ; 80386 real-mode data, each case's bytes, registers and RAM checked: with the pointer at
+    ; FFFEh, C4.MOO[909], C5.MOO[901], FF.3.MOO[598], FF.5.MOO[592], 0FB2.MOO[1890],
+    ; 0FB4.MOO[1874] and 0FB5.MOO[1882] load the selector from offset 0000h, the 16-bit wrap of
+    ; the second read, without a fault; with the pointer at FFFDh, the selector word across
+    ; FFFFh, C4.MOO[1567], FF.3.MOO[1988], FF.5.MOO[1986] and 62.MOO[168] raise #GP). The
+    ; manual's "any part of the operand" rule holds for each word, as for the stack.
+    ; Wrap cases: ES:0000 holds CS (the transfer reaches gp_nofault) and FS:0, the selector a read
+    ; at ES:10000h would find, CS + 1 (it would reach gp_nowrap). #GP cases: every read that did
+    ; not fault, wrapped or not, would reach gp_nofault.
+    mov [es:0], cs
+    mov ax, cs
+    inc ax
+    mov [fs:0], ax
     mov word [es:0xFFFE], gp_nofault
-    mov [fs:0], cs
-    GPCASE 0x603, call far [es:0xFFFE]
+    WRAPCASE 0x603, call far [es:0xFFFE]
     mov word [es:0xFFFD], gp_nofault
     mov ax, cs
     mov [es:0xFFFF], al
     mov [fs:0], ah
+    mov [es:0], ah
     GPCASE 0x604, jmp far [es:0xFFFD]
+    ; a near CALL through a dword at FFFDh: one operand across FFFFh
     mov word [es:0xFFFD], gp_nofault
     mov byte [es:0xFFFF], 0
     mov byte [fs:0], 0
+    mov byte [es:0], 0
     GPCASE 0x605, call dword [es:0xFFFD]
+    ; m16:32 at FFFCh: the offset dword fits, the selector at 10000h wraps to ES:0000 (the rule of
+    ; the 16-bit cases; the data has no case of this form)
     mov dword [es:0xFFFC], gp_nofault
-    mov [fs:0], cs
-    GPCASE 0x606, jmp far dword [es:0xFFFC]
-%endif
+    mov [es:0], cs
+    mov ax, cs
+    inc ax
+    mov [fs:0], ax
+    WRAPCASE 0x606, jmp far dword [es:0xFFFC]
     mov ax, cs
     mov es, ax
     xor ax, ax
@@ -1047,6 +1078,24 @@ rg_ok:
     pop ax
     ret
 
+report_wrap:
+    push ax
+    EMIT [case_id]
+    EMIT [gp_count]
+    EMIT [gp_nf]
+    EMIT [gp_nw]
+    cmp word [gp_count], 0
+    jne rw_bad
+    cmp word [gp_nf], 1
+    jne rw_bad
+    cmp word [gp_nw], 0
+    je rw_ok
+rw_bad:
+    call note_bad
+rw_ok:
+    pop ax
+    ret
+
 ; ---------------------------------------------------------------- handlers
 ud_handler:                         ; INT 6: record, skip the instruction
     push bp
@@ -1078,9 +1127,13 @@ gp_handler:                         ; INT 0Dh: record, resume at [gp_resume]
     pop bp
     iret
 
-gp_nofault:                         ; reached only if a read beyond FFFFh did not fault
-    inc word [gp_nf]
-    jmp [gp_resume]
+gp_nofault:                         ; reached through a pointer read without a fault: a
+    inc word [gp_nf]                ; #GP that did not happen (601, 602, 604, 605), or the
+    jmp [gp_resume]                 ; wrapped far pointer of 603 / 606
+    times 16 - ($ - gp_nofault) db 0x90
+gp_nowrap:                          ; = (CS + 1):gp_nofault, reached through the selector a read
+    inc word [gp_nw]                ; at seg:10000h (no 16-bit wrap) would find in 603 / 606
+    jmp far [gp_rfar]
 
 TF_N equ 19
 db_handler:                         ; INT 1 (single-step): send the trapped IP, compare
@@ -1435,6 +1488,8 @@ ud_ip:      dw 0
 ud_sp:      dw 0
 gp_count:   dw 0
 gp_nf:      dw 0
+gp_nw:      dw 0
+gp_rfar:    dw 0, 0
 gp_resume:  dw 0
 gp_at:      dw 0
 gp_ip:      dw 0

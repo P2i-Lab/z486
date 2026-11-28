@@ -1,5 +1,10 @@
 ; P2i Lab: operands in several parts that reach the end of a 64 KB segment, 16-bit real-mode
-; code. On a 386 or a 486 any part of an operand beyond offset FFFFh raises interrupt 13.
+; code. The real CPU (SingleStepTests 80386 real-mode data) raises interrupt 13 for a word or
+; dword operand that runs past offset FFFFh (every word operand at DS:FFFFh in 03.MOO, 3B.MOO,
+; 01.MOO...), but reads a far pointer's or a BOUND pair's second word that lies wholly past
+; FFFFh at offset 0000h, without a fault (C4.MOO[909], C5.MOO[901], 62.MOO[1725]): case 1 takes
+; no interrupt there, and case 7 takes interrupt 5 or none, from the bound read at 0000h. The
+; data has no x87 operand (cases 3 to 6).
 ; The data port E4 gets one word per case: the case number, then 1 if interrupt 13 was raised
 ; (2 for interrupt 5).
 ;   1  LES BX, [FFFEh]        (offset word at FFFEh, selector word at 10000h)
