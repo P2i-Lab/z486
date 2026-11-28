@@ -630,14 +630,29 @@ wire [3:0] pre_sumh  = {2'b00, k1p_boff} + k1p_pre_hadv;
 wire [3:0] pre_word1 = k1p_word + {2'b00, pre_sum1[3:2]};
 wire [3:0] pre_wordh = k1p_word + {2'b00, pre_sumh[3:2]};
 wire [3:0] pre_words = k1p_word + seed_delta;
-logic [3:0] k1p_preread_word;
-logic [1:0] k1p_preread_boff;
-always_comb begin
-    k1p_preread_word = seed_now ? pre_words : k1p_pre_one ? pre_word1 :
-                       k1p_pre_hand ? pre_wordh : k1p_word;
-    k1p_preread_boff = seed_now ? pf_fetch_addr[1:0] : k1p_pre_one ? pre_sum1[1:0] :
-                       k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
-end
+// P2i Lab (timing study 8, posdup): two kept copies of the position's final select: the main
+// one for the 64-bit windows, a private one (rom_pre_*) for the ROM-byte selects of grpsrc (q0,
+// q1, r0, r1 and the fill tests), so that the main copy's large net is not on their path. Both
+// kept, so that Quartus does not fold one into the other. Check POSDUP below.
+`Z486_KEEP_NODE wire [3:0] k1p_preread_word = seed_now ? pre_words : k1p_pre_one ? pre_word1 :
+                                              k1p_pre_hand ? pre_wordh : k1p_word;
+`Z486_KEEP_NODE wire [1:0] k1p_preread_boff = seed_now ? pf_fetch_addr[1:0] :
+                                              k1p_pre_one ? pre_sum1[1:0] :
+                                              k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+`Z486_KEEP_NODE wire [3:0] rom_pre_word = seed_now ? pre_words : k1p_pre_one ? pre_word1 :
+                                          k1p_pre_hand ? pre_wordh : k1p_word;
+`Z486_KEEP_NODE wire [1:0] rom_pre_boff = seed_now ? pf_fetch_addr[1:0] :
+                                          k1p_pre_one ? pre_sum1[1:0] :
+                                          k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+// synthesis translate_off
+// P2i Lab: POSDUP check (posdup), every clock edge out of reset: the two copies are equal.
+always @(posedge clk)
+    if (reset_n && (^{k1p_preread_word, k1p_preread_boff} !== 1'bx) &&
+        ({rom_pre_word, rom_pre_boff} !== {k1p_preread_word, k1p_preread_boff}))
+        $fatal(1, "P2I POSDUP MISMATCH: rom %0d.%0d main %0d.%0d (seed %b one %b hand %b)",
+               rom_pre_word, rom_pre_boff, k1p_preread_word, k1p_preread_boff, seed_now,
+               k1p_pre_one, k1p_pre_hand);
+// synthesis translate_on
 // synthesis translate_off
 // P2i Lab: PRESEL check (presel), every clock edge out of reset: the decoder's three cases must
 // give k1p_preread_adv, a seed must have a zero advance, and the position must be the old adder
@@ -676,7 +691,7 @@ always @(posedge clk)
 // group ROM reads the two sources of byte 0 at two addresses (decoder.sv, group_rom_fill_r).
 // Bytes 2-7 keep the window over queue_nf. The check GRPSRC (below) compares bytes 0-1 and the
 // ModR/M bits with the old window on every edge.
-wire [4:0] pre_p0 = {k1p_preread_word[2:0], k1p_preread_boff};
+wire [4:0] pre_p0 = {rom_pre_word[2:0], rom_pre_boff};   // P2i Lab (posdup): the private copy
 wire [4:0] pre_p1 = pre_p0 + 5'd1;
 logic [255:0] pq_flat;
 always_comb for (int k = 0; k < 8; k++) pq_flat[32*k +: 32] = prefetch_queue[k];
