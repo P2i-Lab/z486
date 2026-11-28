@@ -905,7 +905,8 @@ localparam ALUSRC_EDI = 6'h07;
 localparam ALUSRC_IMM8 = 6'h08;       // Sign-extended 8-bit immediate
 localparam ALUSRC_IMM = 6'h09;        // Full immediate
 localparam ALUSRC_CONST_47FD7 = 6'h0E; // P2i Lab: 0x47FD7, PUSHF's EFLAGS image mask (FFFCFFFF and 77FD7)
-localparam ALUSRC_CONST_1FFFF = 6'h0A; // P2i Lab: 0x1FFFF, the real-mode IRET's EFLAGS mask
+localparam ALUSRC_CONST_5FFFF = 6'h0A; // P2i Lab: 0x5FFFF, the real-mode / V86 IRETD's EFLAGS mask
+                                         // (bits 0-16 and AC; VM never: a 486 loads AC)
 localparam ALUSRC_TMPB = 6'h0B;
 localparam ALUSRC_TMPC = 6'h0C;
 localparam ALUSRC_TMPD = 6'h0D;

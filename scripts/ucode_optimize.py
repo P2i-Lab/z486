@@ -353,8 +353,10 @@ PATCHES = [
 
     # P2i Lab: the real-mode / V86 IRET formed its EFLAGS mask 0001FFFFh from MASK16 in three
     # ALU words (80F PASS2, 810 ADD, 811 OR) and a move (812). The mask is now an ALU source
-    # constant (ALUSRC_CONST_1FFFF): a DLY for the FLAGS read, the AND, the jump to the far
+    # constant (ALUSRC_CONST_5FFFF): a DLY for the FLAGS read, the AND, the jump to the far
     # tail with FLAGS <- SIGMA in its delay slot. 814-815 are no longer reached.
+    # P2i Lab, 28 November: the constant is 0005FFFFh, so that an IRETD loads AC (bit 18) as a
+    # 486 does (the 386's 0001FFFFh dropped it); VM (bit 17) is still never loaded here.
     #
     # P2i Lab, 25 November: the PREF four words before the end, so that the target issues in
     # the RNI delay slot instead of two cycles after it (the queue refill is hidden). The jump
@@ -365,7 +367,7 @@ PATCHES = [
           copy_from=0x2ED),
     Patch(0xA91, "IRET (real mode): IND = the new IP", copy_from=0x2F0),
     Patch(0xA92, "IRET (real mode): eIP, PREF", copy_from=0x2F1),
-    Patch(0xA93, "IRET (real mode): SIGMA = OPR_R AND 0001FFFFh", copy_from=0x813,
+    Patch(0xA93, "IRET (real mode): SIGMA = OPR_R AND 0005FFFFh (AC kept)", copy_from=0x813,
           fields=dict(alusrc=0x0A)),
     Patch(0xA94, "IRET (real mode): FLAGS <- SIGMA", copy_from=0x815),
     Patch(0xA95, "IRET (real mode): CS <- COUNTR, RNI", copy_from=0x2F3, fields=dict(src=0x14)),

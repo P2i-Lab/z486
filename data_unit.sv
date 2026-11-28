@@ -600,7 +600,7 @@ function automatic logic [31:0] read_alu_source(input logic [5:0] field);
         ALUSRC_CONST_NEG2: read_alu_source = 32'hffff_fffe;
         ALUSRC_CONST_NEG4: read_alu_source = 32'hffff_fffc;
         ALUSRC_MASK16: read_alu_source = 32'h0000_ffff;
-        ALUSRC_CONST_1FFFF: read_alu_source = 32'h0001_ffff;
+        ALUSRC_CONST_5FFFF: read_alu_source = 32'h0005_ffff;   // P2i Lab: the IRETD mask with AC
         ALUSRC_CONST_47FD7: read_alu_source = 32'h0004_7fd7;
         ALUSRC_CONST_0: read_alu_source = 32'd0;
         // P2i Lab: op_size_rd, z486.sv's copy of op_size for this read (equal every cycle)
