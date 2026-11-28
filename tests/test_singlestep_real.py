@@ -300,6 +300,7 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
     is_pushfd = cpu_mode == '486' and opcode == 0x9C and data32
     is_popfd = cpu_mode == '486' and opcode == 0x9D and data32
     is_popad = cpu_mode == '486' and opcode == 0x61 and data32
+    is_iretd = cpu_mode == '486' and opcode == 0xCF and data32   # P2i Lab
     reads = 0
     if nbytes:
         reads = (len(nbytes) + 3) // 4  # Round up to 32-bit reads
@@ -334,6 +335,15 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
                 if VERBOSE:
                     print(f"Skipping stack pop test (expects segment limit fault)")
                 return True, [], "SKIP: stack pop segment limit fault"
+        # P2i Lab: an instruction that ends at offset FFFFh exactly: the CPU raises #GP at the
+        # next fetch (the HLT at 10000h, IP 0000h pushed). This single-step bench does not limit
+        # that fetch; tests/p2i/p2i_code_limit covers the core's check on the protected-mode
+        # bench.
+        if (nbytes and nbytes[-1] == 0xF4 and
+                (init_regs.get('eip', 0) & 0xFFFF) + len(nbytes) - 1 == 0x10000):
+            if VERBOSE:
+                print("Skipping a test whose instruction ends at FFFFh (next fetch past the code limit)")
+            return True, [], "SKIP: next fetch past the code limit"
 
     ram = init.get('ram', [])
     memhex = write_memhex(ram)
@@ -434,8 +444,13 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
     ok = True
     errors = []
 
+    # P2i Lab: what IN reads comes from the capture rig's I/O space (port 1Fh read 7FFFFFFFh
+    # there, FFFFFFFFh on this bench): not a CPU result
+    in_port_read = opcode in (0xE4, 0xE5, 0xEC, 0xED)
     for reg, expected_val in final_regs.items():
         reg = reg.lower()
+        if reg == 'eax' and in_port_read:
+            continue
         got_val = result_regs.get(reg)
 
         if got_val is None:
@@ -474,6 +489,17 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
                              for offset in range(4))
                 expected_val = (expected_val & ~0x00040000) | (popped & 0x00040000)
 
+        # P2i Lab: the same for a real-mode IRETD, which loads AC on a 486 too: its EFLAGS image
+        # is the third dword, each byte at its own 16-bit stack offset (the pops wrap at FFFFh).
+        if reg == 'eflags' and is_iretd:
+            ss16 = init_regs.get('ss', 0) << 4
+            sp16 = init_regs.get('esp', 0) & 0xFFFF
+            init_mem = dict(init.get('ram', []))
+            addrs = [ss16 + ((sp16 + 8 + k) & 0xFFFF) for k in range(4)]
+            if all(a in init_mem for a in addrs):
+                popped = sum(init_mem[a] << (8 * k) for k, a in enumerate(addrs))
+                expected_val = (expected_val & ~0x00040000) | (popped & 0x00040000)
+
         # The 386 captures' POPAD on the real-mode (16-bit) stack loads ESP's
         # high word from the popped ESP slot; the i486 PRM discards that slot,
         # so only SP advances.
@@ -487,6 +513,11 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
             mask_val = final_mask[reg]
             expected_val = apply_mask(expected_val, mask_val)
             got_val = apply_mask(got_val, mask_val)
+
+        # P2i Lab: EFLAGS bits 19-31 are reserved on a 486; the 386 captures carry them set.
+        if reg == 'eflags':
+            expected_val &= 0x0007FFFF
+            got_val &= 0x0007FFFF
 
         # For MUL/IMUL, SF/ZF/AF/PF are undefined - mask them out for eflags comparison
         # MUL/IMUL opcodes: F6/5, F7/5 (one-op), 0F AF (two-op), 69/6B (three-op)
@@ -511,6 +542,16 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
             if is_mul_imul:
                 # Mask out SF(7), ZF(6), AF(4), PF(2) - these are undefined
                 undef_mask = 0xFFFFFF2B  # ~(0x80 | 0x40 | 0x10 | 0x04)
+                expected_val = expected_val & undef_mask
+                got_val = got_val & undef_mask
+                if mask_val is None:
+                    mask_val = undef_mask
+                else:
+                    mask_val = mask_val & undef_mask
+
+            # P2i Lab: AAM 0 raises the divide error, its arithmetic flags undefined then
+            if (idx + 1 < len(nbytes) and nbytes[idx] == 0xD4 and nbytes[idx + 1] == 0):
+                undef_mask = 0xFFFFF72A  # ~(OF | SF | ZF | AF | PF | CF)
                 expected_val = expected_val & undef_mask
                 got_val = got_val & undef_mask
                 if mask_val is None:
@@ -664,10 +705,11 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
             idx += 1
         if idx < len(nbytes):
             opcode = nbytes[idx]
-            if opcode in (0xF6, 0xF7) and idx + 1 < len(nbytes):
+            if opcode in (0xF6, 0xF7, 0xD4) and idx + 1 < len(nbytes):
                 modrm = nbytes[idx + 1]
                 reg_field = (modrm >> 3) & 7
-                if reg_field in (6, 7):  # DIV=6, IDIV=7
+                # DIV=6, IDIV=7; P2i Lab: AAM 0 (D4 00) raises the divide error too
+                if (opcode != 0xD4 and reg_field in (6, 7)) or (opcode == 0xD4 and modrm == 0):
                     init_cs = init_regs.get('cs', 0)
                     expected_cs = final_regs.get('cs', init_cs)
                     if init_cs != expected_cs:
@@ -690,7 +732,8 @@ def run_test(test, global_mask, cpu_mode='486', notrace=False):
 
         # The 386 reference PUSHFD image has AC clear. A 486 stores the live
         # AC bit in byte 2 of the pushed dword.
-        if is_pushfd:
+        # P2i Lab: only when PUSHFD ran (LOCK PUSHFD raises #UD: that byte is the frame's CS)
+        if is_pushfd and final_regs.get('cs', init_regs.get('cs', 0)) == init_regs.get('cs', 0):
             final_esp = final_regs.get('esp', init_regs.get('esp', 0))
             ac_addr = ((init_regs.get('ss', 0) << 4) +
                        (final_esp & 0xFFFF) + 2) & 0xFFFFFFFF
