@@ -117,6 +117,9 @@ end
 // 2 falls to the default), so source_value = src_is_gpr ? gpr_dst_shift_size : src_other is the
 // old value for every class and captured. Checked in simulation ("P2I SHOP MISMATCH").
 wire src_is_gpr = !use_captured_source && (source_class == 4'd2);
+// P2i Lab (timing study 8, shopr): class 9 (OPR_R) leaves the case too and is picked by src_is_opr
+// in the swap select below (src_mem_other).
+wire src_is_opr = !use_captured_source && (source_class == 4'd9);
 logic [31:0] src_other;
 always_comb begin
     if (use_captured_source) begin
@@ -132,7 +135,7 @@ always_comb begin
             4'd6:    src_other = tmpc;
             4'd7:    src_other = tmpd;
             4'd8:    src_other = tmpe;
-            4'd9:    src_other = opr_r;
+            // P2i Lab: 4'd9 (OPR_R) is src_is_opr (shopr).
             4'd10:   src_other = countr;
             4'd11:   src_other = 32'hffff_ffff;
             default: src_other = 32'd0;
@@ -196,8 +199,10 @@ end
 //             low  = the source operand (GPR = DSTREG if src_is_gpr);
 //   swap = 0: high = the source operand, low = the ALU operand.
 // Every select is a flop (swap, captured, source_class, alu_source).
-`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_other;
-`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_other : alu_other;
+// P2i Lab (shopr): the memory operand joins at this level, in the same LUT as the swap select.
+wire [31:0] src_mem_other = src_is_opr ? opr_r : src_other;
+`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_mem_other;
+`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_mem_other : alu_other;
 wire hi_gpr = swap ? alu_is_gpr : src_is_gpr;
 wire hi_src = swap && alu_is_src;
 wire lo_gpr = swap ? src_is_gpr : alu_is_gpr;
@@ -207,7 +212,7 @@ wire [31:0] low_word  = lo_gpr ? (lo_src ? gpr_src_shift_size : gpr_dst_shift_si
 // P2i Lab: the two operands as before. alu_value feeds bit_test_cf; source_value has no other
 // reader now (high_word / low_word select directly) and stays for the check and for debugging.
 assign alu_value    = alu_is_gpr ? (alu_is_src ? gpr_src_shift_size : gpr_dst_shift_size) : alu_other;
-assign source_value = src_is_gpr ? gpr_dst_shift_size : src_other;
+assign source_value = src_is_gpr ? gpr_dst_shift_size : src_mem_other;
 
 // synthesis translate_off
 // P2i Lab: check of fwd5-shop ("P2I SHOP MISMATCH"). p2i_shop_sv_ref / p2i_shop_av_ref are the
