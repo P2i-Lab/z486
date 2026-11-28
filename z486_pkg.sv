@@ -1054,6 +1054,10 @@ localparam BUSOP_IND_PLUS_ALU = 6'h26; // IN=+ - IND = alu_dst + alu_src
 
 // Prefetch control
 localparam BUSOP_PREF = 6'h1C;        // PREF - Flush queue and restart prefetch at IND
+// P2i Lab: CALL r/m and JMP r/m (memory) restart at the target their read returned, with no
+// IND <- target word. No memory access and no IND operation: ucode_rom.sv predecodes it as
+// neither; the microsequencer predecodes it beside PREF (uc_ctl_pref, uc_ctl_pref_opr).
+localparam BUSOP_PREF_OPR = 6'h3B;    // PREF_OPR - Flush queue, restart prefetch at CS:OPR_R
 localparam BUSOP_IN_PLUS_D = 6'h1D;   // IN+D - IND += IND_DELTA (PUSHA/PUSHAD loop)
 
 // Segment operations

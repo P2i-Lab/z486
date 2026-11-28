@@ -454,21 +454,35 @@ PATCHES = [
           copy_from=0x8B0, fields=dict(src=0x0C), fresh=True),
 
     # P2i Lab: CALL r/m (memory): the target is requested before the push. 07C reads it and
-    # jumps to A70; its delay slot 07D latches the return address and commits the read.
-    # ESP and EIP are written after the store, as before.
+    # jumps to A70; its delay slot 07D is the 80386's word (IND = SS:ESP - size, SIGMA too,
+    # with the DLY that commits the read: a pure DLY, IND_PLUS_ALU is no bus operation).
+    # A70 latches the return address in OPR_W and restarts the prefetch at CS:OPR_R
+    # (PREF_OPR, bus 3Bh: no IND <- target word); its free cycle lets the sidecar preread the
+    # stack page, so the store posts in its own cycle. ESP and EIP are written after the
+    # store, as before. A75-A76 are no longer used.
     Patch(0x07C, "CALL [m]: RD the target, jump to A70",
           fields=dict(src=0x29, alusrc=0x30, aluop=0x71)),
-    Patch(0x07D, "CALL [m]: OPR_W <- EIP, DLY (the read commits) in the delay slot",
-          copy_from=0x07E, fields=dict(bus=0x3F, sub=0)),
-    Patch(0xA70, "CALL [m]: IND <- the target", copy_from=0x080),
-    Patch(0xA71, "CALL [m]: PREF", copy_from=0x7ED),
-    Patch(0xA72, "CALL [m]: IND = ESP - size (stack), SIGMA too", copy_from=0x07D),
-    Patch(0xA73, "CALL [m]: the store of the return address",
+    Patch(0xA70, "CALL [m]: OPR_W <- EIP, PREF_OPR (restart at CS:target)",
+          copy_from=0x07E, fields=dict(bus=0x3B)),
+    Patch(0xA71, "CALL [m]: the store of the return address",
           copy_from=0x07E, fields=dict(dst=0x7F, src=0x3F)),
-    Patch(0xA74, "CALL [m]: eSP <- SIGMA behind the DLY for the store (07F without its jump)",
+    Patch(0xA72, "CALL [m]: eSP <- SIGMA behind the DLY for the store (07F without its jump)",
           copy_from=0x07F, fields=dict(aluop=0x7F, alusrc=0x3F)),
-    Patch(0xA75, "CALL [m]: eIP <- the target, RNI", copy_from=0x068, fields=dict(src=0x2D)),
-    Patch(0xA76, "CALL [m]: the delay slot", copy_from=0x069),
+    Patch(0xA73, "CALL [m]: eIP <- the target, RNI", copy_from=0x068, fields=dict(src=0x2D)),
+    Patch(0xA74, "CALL [m]: the delay slot", copy_from=0x069),
+
+    # P2i Lab: JMP r/m (memory): 06F reads the target and jumps to A78; its delay slot 070 is
+    # the DLY that commits the read (070 without its JMP to the shared tail). A78 restarts
+    # the prefetch at CS:OPR_R (PREF_OPR), A79 writes eIP with RNI, A7A is the delay slot.
+    # 071 is no longer reached; 06B 06C 068 069 stay for their other callers.
+    Patch(0x06F, "JMP [m]: RD the target, jump to A78",
+          fields=dict(src=0x29, alusrc=0x38, aluop=0x71)),
+    Patch(0x070, "JMP [m]: DLY (the read commits) in the delay slot",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0xA78, "JMP [m]: PREF_OPR (restart at CS:target)", copy_from=0x7ED,
+          fields=dict(bus=0x3B)),
+    Patch(0xA79, "JMP [m]: eIP <- the target, RNI", copy_from=0x068, fields=dict(src=0x2D)),
+    Patch(0xA7A, "JMP [m]: the delay slot", copy_from=0x069),
 
     # P2i Lab: POP ES / POP DS in real mode, entered by the decoder when CR0.PE is clear:
     # 0A7-0AB without the jump to the protected-mode routine (0A8).

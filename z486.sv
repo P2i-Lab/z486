@@ -364,6 +364,7 @@ wire       pf_full;
 wire       q_flush;                 // Flush queue (branch/jump) - combinational for i.immediate gating
 wire       pe_mode_toggle_now;      // CR0.PE changed this cycle: re-decode next bytes in new mode
 wire       uc_ctl_pref;             // Previous-cycle predecode: current uop is BUSOP_PREF
+wire       uc_ctl_pref_opr;         // P2i Lab: the current uop is BUSOP_PREF_OPR (restart at CS:OPR_R)
 wire       early_redirect;
 
 // CR0.PE bit of the value being written.
@@ -3224,9 +3225,18 @@ wire        early_call_redirect = i_first && uc_exec && br_is_call_rel &&
                                   (is_dword || !call16_off_sim) && !early_redirected;
 wire [31:0] br_call_target = is_dword ? br_target : {16'h0, br_target[15:0]};
 wire [31:0] pf_branch_addr = CS_base + ea_reg;
+// P2i Lab: PREF_OPR (CALL r/m, JMP r/m with a memory operand) restarts at CS:OPR_R, the target
+// its read returned, masked to the operand size as the DESCOD <- OPR_R word it replaces masked
+// IND (address_unit.sv: INDOP_SRC with INDDEST_DESCOD). Its own adder from registers (the CS
+// descriptor cache, OPR_R, op_size_dw), kept as a node, and selected by the registered
+// uc_ctl_pref_opr as the lowest-priority leaf, where only microcode PREF flushes land: the
+// CS_base + IND leaf and the late selects above are unchanged.
+wire [31:0] pf_opr_ip   = is_dword ? OPR_R : {16'h0, OPR_R[15:0]};
+`Z486_KEEP_NODE wire [31:0] pf_opr_addr = CS_base + pf_opr_ip;
 wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_target_r) :
                              early_call_redirect ? (CS_base + br_call_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base + EIP) :
+                             uc_ctl_pref_opr     ? pf_opr_addr :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
 `ifdef Z486_DEBUG_BRANCH_TARGET
@@ -3344,7 +3354,8 @@ microsequencer microsequencer_inst (
     .uc_ind_ctrl(uc_ind_ctrl),
     .uc_fpu_f8(uc_fpu_f8),
     .uc_force_word(uc_force_word),
-    .uc_ctl_pref(uc_ctl_pref)
+    .uc_ctl_pref(uc_ctl_pref),
+    .uc_ctl_pref_opr(uc_ctl_pref_opr)
 );
 
 // synthesis translate_off
@@ -3504,6 +3515,102 @@ always_ff @(posedge clk) begin
         end
     end
 end
+
+// synthesis translate_off
+// P2i Lab: check of callm (CALL [m] / JMP [m] restart the prefetch at CS:OPR_R, bus code
+// PREF_OPR, where base7 wrote IND <- OPR_R and flushed at CS:IND), "P2I CALLM MISMATCH". Every
+// edge with reset_n high; the state below is cleared by reset, and the bench's register writes
+// just after reset touch none of uc, the predecode registers, OPR_R or this state:
+// (1) the registered predecodes equal the executing word's bus field (they load together, on
+//     rom_q_ce; checked when the word executes, so no ROM-register power-up value matters);
+// (2) an executing PREF_OPR word (not in a suppressed slot, no early redirect owned) flushes,
+//     no other flush source is active, the flush address is CS_base + OPR_R masked to the
+//     operand size (what DESCOD <- OPR_R, INDOP_SRC, and a PREF at CS:IND gave), and the read
+//     that wrote OPR_R is over (q_flush would cancel a pending one);
+// (3) the instruction's next eIP word writes EIP = that offset (the prefetch restarts where
+//     EIP goes) before any issue; a fault or an interrupt entry drops the expectation.
+// Counters, printed by a final block where the bench's main calls final(): microcode PREF and
+// PREF_OPR flushes, and how many of each queued behind an in-flight sequential fetch
+// (pf_redirect_queued on the next edge: the exposure of the study's cj-6).
+logic        p2i_callm_pend;
+logic [31:0] p2i_callm_ofs;
+logic [1:0]  p2i_callm_kind;                 // the last edge's microcode flush: 1 PREF, 2 PREF_OPR
+longint      p2i_callm_n_pref = 0;
+longint      p2i_callm_q_pref = 0;
+longint      p2i_callm_n_opr = 0;
+longint      p2i_callm_q_opr = 0;
+wire         p2i_callm_bus_opr  = (uc[5:0] == BUSOP_PREF_OPR);
+wire         p2i_callm_bus_pref = (uc[5:0] == BUSOP_PREF);
+wire         p2i_callm_uflush   = uc_exec && uc_ctl_pref && !uc_pref_suppress_prev &&
+                                  !early_redirected;
+wire         p2i_callm_opr_exec = uc_exec && p2i_callm_bus_opr && !uc_pref_suppress_prev &&
+                                  !early_redirected;
+wire [31:0]  p2i_callm_ref_ofs  = is_dword ? OPR_R : {16'h0, OPR_R[15:0]};
+wire [31:0]  p2i_callm_eip_new  = is_dword ? eip_source_value : {16'h0, eip_source_value[15:0]};
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_callm_pend <= 1'b0;
+        p2i_callm_ofs <= 32'd0;
+        p2i_callm_kind <= 2'd0;
+    end else begin
+        if (uc_exec && !$isunknown(uc[5:0]) &&
+            ((uc_ctl_pref_opr !== p2i_callm_bus_opr) ||
+             (uc_ctl_pref !== (p2i_callm_bus_pref || p2i_callm_bus_opr))))
+            $fatal(1, "P2I CALLM MISMATCH: predecode pref %b pref_opr %b, bus field %02x (uc_addr %03x)",
+                   uc_ctl_pref, uc_ctl_pref_opr, uc[5:0], uc_addr);
+        if (p2i_callm_opr_exec) begin
+            if (!q_flush)
+                $fatal(1, "P2I CALLM MISMATCH: a PREF_OPR word executed without a flush (uc_addr %03x)",
+                       uc_addr);
+            if (branch_ustep_redirect || ret_redirect || early_call_redirect ||
+                pe_mode_toggle_now || dbg_mode_flush)
+                $fatal(1, "P2I CALLM MISMATCH: another flush source beside PREF_OPR (branch %b ret %b call %b pe %b dr7 %b)",
+                       branch_ustep_redirect, ret_redirect, early_call_redirect,
+                       pe_mode_toggle_now, dbg_mode_flush);
+            if (pf_flush_addr !== (CS_base + p2i_callm_ref_ofs))
+                $fatal(1, "P2I CALLM MISMATCH: flush address %08x, CS:OPR_R %08x (CS base %08x OPR_R %08x dword %b uc_addr %03x)",
+                       pf_flush_addr, CS_base + p2i_callm_ref_ofs, CS_base, OPR_R, is_dword,
+                       uc_addr);
+            if (data_access_inst.ucrd_valid_r || data_access_inst.ucrd_held_r ||
+                data_access_inst.ucrd_fill_wait_r || ucrd_slow_req_r || ucrd_slow_wait_r)
+                $fatal(1, "P2I CALLM MISMATCH: PREF_OPR while a microcode read is pending (token %b held %b fill %b slow %b/%b, uc_addr %03x)",
+                       data_access_inst.ucrd_valid_r, data_access_inst.ucrd_held_r,
+                       data_access_inst.ucrd_fill_wait_r, ucrd_slow_req_r, ucrd_slow_wait_r,
+                       uc_addr);
+        end
+        if (any_fault || interrupt_entry) begin
+            p2i_callm_pend <= 1'b0;
+        end else if (p2i_callm_opr_exec) begin
+            if (p2i_callm_pend)
+                $fatal(1, "P2I CALLM MISMATCH: a second PREF_OPR before the eIP word (uc_addr %03x)",
+                       uc_addr);
+            p2i_callm_pend <= 1'b1;
+            p2i_callm_ofs <= p2i_callm_ref_ofs;
+        end else if (p2i_callm_pend && uc_exec && (uc_dest == DEST_eIP)) begin
+            if (p2i_callm_eip_new !== p2i_callm_ofs)
+                $fatal(1, "P2I CALLM MISMATCH: the eIP word writes %08x, the prefetch restarted at offset %08x (uc_addr %03x)",
+                       p2i_callm_eip_new, p2i_callm_ofs, uc_addr);
+            p2i_callm_pend <= 1'b0;
+        end else if (p2i_callm_pend && i_issue) begin
+            $fatal(1, "P2I CALLM MISMATCH: an issue before the eIP word of a PREF_OPR instruction (EIP %08x)",
+                   EIP);
+        end
+        if (p2i_callm_kind == 2'd1) begin
+            p2i_callm_n_pref <= p2i_callm_n_pref + 1;
+            if (pf_redirect_queued)
+                p2i_callm_q_pref <= p2i_callm_q_pref + 1;
+        end else if (p2i_callm_kind == 2'd2) begin
+            p2i_callm_n_opr <= p2i_callm_n_opr + 1;
+            if (pf_redirect_queued)
+                p2i_callm_q_opr <= p2i_callm_q_opr + 1;
+        end
+        p2i_callm_kind <= !(q_flush && p2i_callm_uflush) ? 2'd0 :
+                          p2i_callm_bus_opr ? 2'd2 : 2'd1;
+    end
+end
+final $display("[z486] callm: microcode PREF flushes %0d (%0d queued behind a fetch), PREF_OPR flushes %0d (%0d queued)",
+               p2i_callm_n_pref, p2i_callm_q_pref, p2i_callm_n_opr, p2i_callm_q_opr);
+// synthesis translate_on
 
 // op_size (Operand Size) and srcreg_size
 // srcreg_size differs from op_size for MOVZX/MOVSX (source smaller than dest)

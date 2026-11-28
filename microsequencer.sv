@@ -92,7 +92,8 @@ module microsequencer
     output logic [8:0]  uc_ind_ctrl,
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
-    output logic        uc_ctl_pref
+    output logic        uc_ctl_pref,
+    output logic        uc_ctl_pref_opr       // P2i Lab: the current uop is BUSOP_PREF_OPR
 );
 
 logic        pb_valid_r;           // port B holds the skeleton's first word
@@ -366,6 +367,7 @@ always_ff @(posedge clk) begin
         jump_taken_prev <= 1'b0;
         pref_suppress_prev <= 1'b0;
         uc_ctl_pref <= 1'b0;
+        uc_ctl_pref_opr <= 1'b0;
         uc_force_word <= 1'b0;
     end else begin
         uaddr <= uaddr_next;
@@ -377,7 +379,11 @@ always_ff @(posedge clk) begin
             // The m80 store tail executes after a dword-stride loop, but its
             // immutable `wr W` word writes only the final two bytes.
             uc_force_word <= uc_addr_mem == UADDR_FPU_STORE_TAIL;
-            uc_ctl_pref <= (rom_q_early[5:0] == BUSOP_PREF);
+            // P2i Lab: PREF_OPR (CALL / JMP r/m) flushes as PREF does; its own bit selects
+            // the restart address CS:OPR_R (z486.sv pf_other_addr).
+            uc_ctl_pref <= (rom_q_early[5:0] == BUSOP_PREF) ||
+                           (rom_q_early[5:0] == BUSOP_PREF_OPR);
+            uc_ctl_pref_opr <= (rom_q_early[5:0] == BUSOP_PREF_OPR);
         end
 
         if (i_rni_delay && !stall && !page_fault)
