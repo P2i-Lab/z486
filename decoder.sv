@@ -185,13 +185,30 @@ always_comb begin
     end
 end
 
-wire [9:0] entry_rom_addr = {k1q_early[7:0],
+// P2i Lab (timing study 8, entrom): the opcode byte from grpsrc's byte-0 sources with the fill
+// pick last. k1q_early[7:0] = q_flush ? k1q_flush_next[7:0] : (f0 ? r0 : q0) = (!q_flush && f0)
+// ? r0 : (q_flush ? fl0 : q0), here a kept node of its own instead of the 64-bit window select
+// that Quartus shares with k1q_next_iss (placed for k1q_r). Check ENTROM below.
+wire entry_rom_use_r = !q_flush && k1q_pre_b0_f;
+`Z486_KEEP_NODE wire [7:0] entry_rom_b0 = entry_rom_use_r ? k1q_pre_b0_r :
+                                          q_flush ? k1q_early_fl[7:0] : k1q_pre_b0_q;
+wire [9:0] entry_rom_addr = {entry_rom_b0,
                              prefix_rep_early, prefix_0f_early};
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom [0:1023];
 initial $readmemh("pla_entry_rom.hex", entry_rom);
 reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_q;
 always_ff @(posedge clk)
     entry_rom_q <= entry_rom[entry_rom_addr];
+// synthesis translate_off
+// P2i Lab: ENTROM check (entrom), every clock edge out of reset: the entry ROM's opcode byte must
+// be the old one, k1q_early[7:0]. A combinational identity on the current signals.
+always @(posedge clk)
+    if (reset_n && (^{q_flush, k1q_pre_b0_f, k1q_early[7:0], entry_rom_b0} !== 1'bx) &&
+        (entry_rom_b0 !== k1q_early[7:0]))
+        $fatal(1, "P2I ENTROM MISMATCH: byte %02x old %02x (flush %b fill %b r %02x q %02x fl %02x)",
+               entry_rom_b0, k1q_early[7:0], q_flush, k1q_pre_b0_f, k1q_pre_b0_r,
+               k1q_pre_b0_q, k1q_early_fl[7:0]);
+// synthesis translate_on
 
 // The second-level group entries are preread the same way, from the
 // predicted opcode's group row (as in 16-bit protected mode, which keeps every
