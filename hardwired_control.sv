@@ -253,7 +253,10 @@ function automatic logic [7:0] pb_read_mask(input dec_entry_t e);
         else
             op_byte = !o[0];
         src_read = e.has_0f
-            ? ((o == 8'hA4) || (o == 8'hA5) || (o == 8'hAC) || (o == 8'hAD))
+            ? ((o == 8'hA4) || (o == 8'hA5) || (o == 8'hAC) || (o == 8'hAD) ||
+               // P2i Lab: UMOV (0F 10-13) reads its source as the MOV family: 0F 10 / 11
+               // always (the reg field), 0F 12 / 13 when mod = 11 (the r/m register)
+               ((o[7:2] == 6'b000100) && (!o[1] || (e.modrm[7:6] == 2'b11))))
             : (((o[7:6] == 2'b00) && !o[2] && !(o[1] && (e.modrm[7:6] != 2'b11))) ||
                (o == 8'h84) || (o == 8'h85) ||
                (o == 8'h88) || (o == 8'h89) || (o == 8'hA2) || (o == 8'hA3) ||
