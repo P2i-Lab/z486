@@ -1120,9 +1120,11 @@ always_ff @(posedge clk) begin
             // store has cleared DLY. The loop can then bypass its redundant
             // COUNTR->eCX word without exposing a decremented count on a
             // faulting store.
+            // P2i Lab: REPNE STOS too (rep_lock 1x: F2 or F3), which runs as REP STOS: with
+            // F3 only, a REPNE STOS whose later element faulted kept the count it started with.
             if (!instr.has_0f &&
                 ((instr.opcode == 8'hAA) || (instr.opcode == 8'hAB)) &&
-                (instr.rep_lock == PREFIX_REP) &&
+                instr.rep_lock[1] &&
                 (dest == DEST_eDI) && (source_field == SRC_SIGMA))
                 write_gpr(3'd1, countr, instr.addr32 ? 2'd2 : 2'd1);
 

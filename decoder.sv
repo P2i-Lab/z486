@@ -95,6 +95,7 @@ logic        prefix_0f;
 logic        prefix_rep;
 logic [3:0]  prefix_count;
 logic [1:0]  prefix_rep_lock;
+logic        prefix_lock;        // P2i Lab: F0 seen, whatever REP / REPNE came after it
 logic [2:0]  prefix_seg;
 reg         code32_r;     // Local CS.D copy; frontend flush hides its one-cycle update latency.
 reg         skel_v;       // D2 holds an instruction
@@ -412,6 +413,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         prefix_rep <= 1'b0;
         prefix_count <= 4'd0;
         prefix_rep_lock <= PREFIX_NOREPLOCK;
+        prefix_lock <= 1'b0;
         prefix_seg <= PREFIX_NOSEG;
     end else if (q_flush) begin
         code32_r <= D;
@@ -422,6 +424,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         prefix_rep <= 1'b0;
         prefix_count <= 4'd0;
         prefix_rep_lock <= PREFIX_NOREPLOCK;
+        prefix_lock <= 1'b0;
         prefix_seg <= PREFIX_NOSEG;
     end else begin
         code32_r <= D;
@@ -433,7 +436,10 @@ always_ff @(posedge clk or negedge reset_n) begin
                 unique case (opcode)
                     8'h66: prefix_66 <= 1'b1;
                     8'h67: prefix_67 <= 1'b1;
-                    8'hf0: prefix_rep_lock <= PREFIX_LOCK;
+                    8'hf0: begin
+                        prefix_rep_lock <= PREFIX_LOCK;
+                        prefix_lock <= 1'b1;
+                    end
                     8'hf2: begin
                         prefix_rep_lock <= PREFIX_REPNE;
                         prefix_rep <= 1'b1;
@@ -457,6 +463,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             prefix_rep <= 1'b0;
             prefix_count <= 4'd0;
             prefix_rep_lock <= PREFIX_NOREPLOCK;
+            prefix_lock <= 1'b0;
             prefix_seg <= PREFIX_NOSEG;
         end
 
@@ -832,8 +839,10 @@ task automatic build_struct_work(
         group_dec = pla_group_lookup({data32, opcode, pe_enable, prefix_0f});
         entry_group = group_dec[6] && has_modrm;
         entry_final = entry_group ? group_rom_sel : entry_first;
-        invalid_lock = check_lock_invalid(prefix_rep_lock, prefix_0f, opcode,
-                                          has_modrm, modrm);
+        // P2i Lab: LOCK is tested on its own bit: a REP / REPNE after it took the shared field
+        // (LOCK REPE CMPSB ran where a CPU raises #UD)
+        invalid_lock = check_lock_invalid(prefix_lock ? PREFIX_LOCK : PREFIX_NOREPLOCK,
+                                          prefix_0f, opcode, has_modrm, modrm);
         instr_bswap = prefix_0f && (opcode[7:3] == 5'b11001);
         // Other 486 additions with optimizer-owned entries.
         instr_xadd = prefix_0f && (opcode[7:1] == 7'b1100000);
