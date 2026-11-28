@@ -1906,6 +1906,12 @@ shifter shifter_inst (
     .gpr_src_op_size(read_gpr_load_forwarded(src_reg_sel_r, op_size)),
     .gpr_dst_shift_size(shvw_dst),       // P2i Lab (shvw)
     .gpr_src_shift_size(shvw_src),
+    .gpr_src_lo(shvw_src_lo),           // P2i Lab (shpack): the views behind them
+    .gpr_src_hi(shvw_src_hi),
+    .gpr_dst_lo(shvw_dst_lo),
+    .gpr_dst_hi(shvw_dst_hi),
+    .shpk_r2s(src_reg_sel_r[2]),
+    .shpk_r2d(dst_reg_sel_r[2]),
     .immediate(instr.immediate),
     .ecx(read_gpr_load_forwarded(3'd1, 2'd2)),
     .sigma(sigma),
