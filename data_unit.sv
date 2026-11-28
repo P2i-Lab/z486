@@ -1793,6 +1793,48 @@ alu alu_inst (
     .zsp_update(alu_zsp_update)
 );
 
+// P2i Lab (timing study 8, shvw): the shifter's two forwarded GPR reads from the per-register EX
+// views. A view is the register with the plain-load write-back and the ROM-load merge applied by
+// its own mask bits, so no indexed mask select stands in front of the data: the two 4:1 halves
+// (registers 0-3 and 4-7) are selected by the register's bits 1:0 (flops), and one LUT per bit
+// takes the half by bit 2 and formats to the size (a byte is AL..BL or AH..BH: both in the low
+// half, bit 2 picks bits 15:8). read_gpr_load_forwarded(r, s) = format(s, gpr_ex_view[s == 0 ?
+// {0, r[1:0]} : r]), which is this. Checked below ("P2I SHVW MISMATCH").
+`Z486_KEEP_NODE wire [31:0] shvw_dst_lo = gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_dst_hi = gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_src_lo = gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_src_hi = gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}];
+function automatic logic [31:0] shvw_format(input logic [31:0] lo, input logic [31:0] hi,
+                                            input logic r2, input logic [1:0] s);
+    if (s == 2'd0)
+        shvw_format = {24'd0, r2 ? lo[15:8] : lo[7:0]};
+    else if (s == 2'd1)
+        shvw_format = {16'd0, r2 ? hi[15:0] : lo[15:0]};
+    else
+        shvw_format = r2 ? hi : lo;
+endfunction
+wire [31:0] shvw_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], shift_data_size);
+wire [31:0] shvw_src = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], shift_data_size);
+// synthesis translate_off
+longint p2i_shvw_n = 0, p2i_shvw_byte_hi = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if ((shvw_dst !== read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size)) ||
+            (shvw_src !== read_gpr_load_forwarded(src_reg_sel_r, shift_data_size)))
+            $fatal(1, "P2I SHVW MISMATCH: dst r%0d %08x old %08x, src r%0d %08x old %08x, size %0d",
+                   dst_reg_sel_r, shvw_dst, read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size),
+                   src_reg_sel_r, shvw_src, read_gpr_load_forwarded(src_reg_sel_r, shift_data_size),
+                   shift_data_size);
+        if (shift_exec) begin
+            p2i_shvw_n <= p2i_shvw_n + 1;
+            if ((shift_data_size == 2'd0) && (dst_reg_sel_r[2] || src_reg_sel_r[2]))
+                p2i_shvw_byte_hi <= p2i_shvw_byte_hi + 1;
+        end
+    end
+final $display("[data_unit] shvw coverage: %0d shift words, %0d with a byte read of AH..BH selected",
+               p2i_shvw_n, p2i_shvw_byte_hi);
+// synthesis translate_on
+
 shifter shifter_inst (
     .clk(clk),
     .reset_n(reset_n),
@@ -1817,8 +1859,8 @@ shifter shifter_inst (
     .alu_dst(alu_dst),
     .alu_src(alu_src),
     .gpr_src_op_size(read_gpr_load_forwarded(src_reg_sel_r, op_size)),
-    .gpr_dst_shift_size(read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size)),
-    .gpr_src_shift_size(read_gpr_load_forwarded(src_reg_sel_r, shift_data_size)),
+    .gpr_dst_shift_size(shvw_dst),       // P2i Lab (shvw)
+    .gpr_src_shift_size(shvw_src),
     .immediate(instr.immediate),
     .ecx(read_gpr_load_forwarded(3'd1, 2'd2)),
     .sigma(sigma),
