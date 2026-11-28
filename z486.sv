@@ -348,8 +348,12 @@ wire [31:0] latched_pf_addr;  // Latched faulting linear address (for LPCR micro
 // Frontend interconnect.
 wire [63:0] k1q;                 // registered raw window at the prefetcher's D1 cursor
 wire [63:0] k1q_early;           // speculative next D1 window for entry ROM
-wire [15:0] k1q_early_nf;        // P2i Lab: its no-flush view, bytes 0-1 (group ROM port A)
 wire [15:0] k1q_early_fl;        // P2i Lab: its flush view, bytes 0-1 (group ROM port B)
+// P2i Lab (timing study 8, grpsrc): the no-flush view's opcode byte by source and the ModR/M
+// address bits, for the decoder's group ROM ports A / A2
+wire [7:0]  k1q_pre_b0_q, k1q_pre_b0_r;
+wire        k1q_pre_b0_f;
+wire [3:0]  k1q_pre_lo;
 wire [5:0]  k1q_avail;               // bytes fetched beyond the D1 cursor
 wire [3:0]  k1p_adv;                 // D1 cursor advance this cycle (a prefix, or
                                     //   the instruction rest at handoff, 0-11)
@@ -1028,8 +1032,11 @@ prefetch prefetch_inst (
     // Queue output to decoder
     .k1q(k1q),
     .k1q_early(k1q_early),
-    .k1q_early_nf(k1q_early_nf),
     .k1q_early_fl(k1q_early_fl),
+    .k1q_pre_b0_q(k1q_pre_b0_q),  // P2i Lab (grpsrc)
+    .k1q_pre_b0_r(k1q_pre_b0_r),
+    .k1q_pre_b0_f(k1q_pre_b0_f),
+    .k1q_pre_lo(k1q_pre_lo),
     .k1q_avail(k1q_avail),
     .k1p_adv(k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),
@@ -1375,8 +1382,11 @@ decoder decoder_inst (
     // Prefetch queue interface (two-cursor protocol)
     .k1q     (k1q),
     .k1q_early(k1q_early),
-    .k1q_early_nf(k1q_early_nf),
     .k1q_early_fl(k1q_early_fl),
+    .k1q_pre_b0_q(k1q_pre_b0_q),  // P2i Lab (grpsrc)
+    .k1q_pre_b0_r(k1q_pre_b0_r),
+    .k1q_pre_b0_f(k1q_pre_b0_f),
+    .k1q_pre_lo(k1q_pre_lo),
     .k1q_avail   (k1q_avail),
     .k1p_adv     (k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),

@@ -12,8 +12,13 @@ module prefetch
     // Queue read interface to the decoder (two cursors, one pop point)
     output     [63:0] k1q,        // registered raw window at the D1 cursor
     output     [63:0] k1q_early,  // speculative window for synchronous entry ROM
-    output     [15:0] k1q_early_nf,  // P2i Lab: its no-flush view (group ROM port A)
     output     [15:0] k1q_early_fl,  // P2i Lab: its flush view (group ROM port B)
+    // P2i Lab (timing study 8, grpsrc): the no-flush view's opcode byte by source, for the
+    // decoder's group ROM ports A / A2 (see k1q_preread_nf below)
+    output     [7:0]  k1q_pre_b0_q,   // from the registered queue
+    output     [7:0]  k1q_pre_b0_r,   // from this cycle's fill line
+    output            k1q_pre_b0_f,   // the fill writes its slot this cycle
+    output     [3:0]  k1q_pre_lo,     // the ModR/M address bits {byte1[5:3], byte1[7:6] != 3}
     output     [5:0]  k1q_avail,      // bytes fetched beyond the D1 cursor
     input      [3:0]  k1p_adv,        // D1 cursor advance this cycle (0-11: a
                                      //   prefix, or the instruction rest at handoff)
@@ -619,12 +624,38 @@ always_comb begin
     end
 end
 
-wire [63:0] k1q_preread_nf = d1_window(queue_nf, k1p_preread_word, k1p_preread_boff);
+// P2i Lab (timing study 8, grpsrc): bytes 0-1 of the no-flush preread window by source. Byte k
+// of d1_window(queue_nf, w, b) is queue_nf's byte at position p + k (p = {w[2:0], b}, mod 32),
+// and by queue_nf's definition above that byte is this cycle's fill byte pf_rdata[8 (p+k)[3:0]
+// +: 8] when the fill writes its slot (good_ack, (p+k)[4] == pf_wptr[2], (p+k)[3:2] >=
+// pf_fetch_word_start), else the registered prefetch_queue byte. The fill line thus reaches
+// bytes 0-1 through a 16:1 select instead of queue_nf and the 32:1 window, and the decoder's
+// group ROM reads the two sources of byte 0 at two addresses (decoder.sv, group_rom_fill_r).
+// Bytes 2-7 keep the window over queue_nf. The check GRPSRC (below) compares bytes 0-1 and the
+// ModR/M bits with the old window on every edge.
+wire [4:0] pre_p0 = {k1p_preread_word[2:0], k1p_preread_boff};
+wire [4:0] pre_p1 = pre_p0 + 5'd1;
+logic [255:0] pq_flat;
+always_comb for (int k = 0; k < 8; k++) pq_flat[32*k +: 32] = prefetch_queue[k];
+`Z486_KEEP_NODE wire [7:0] pre_b0_q = pq_flat[{pre_p0, 3'b000} +: 8];
+`Z486_KEEP_NODE wire [7:0] pre_b0_r = pf_rdata[{pre_p0[3:0], 3'b000} +: 8];
+`Z486_KEEP_NODE wire [7:0] pre_b1_q = pq_flat[{pre_p1, 3'b000} +: 8];
+`Z486_KEEP_NODE wire [7:0] pre_b1_r = pf_rdata[{pre_p1[3:0], 3'b000} +: 8];
+wire pre_b0_f = good_ack && (pre_p0[4] == pf_wptr[2]) && (pre_p0[3:2] >= pf_fetch_word_start);
+wire pre_b1_f = good_ack && (pre_p1[4] == pf_wptr[2]) && (pre_p1[3:2] >= pf_fetch_word_start);
+wire [63:0] k1q_preread_win = d1_window(queue_nf, k1p_preread_word, k1p_preread_boff);
+wire [63:0] k1q_preread_nf = {k1q_preread_win[63:16],
+                              pre_b1_f ? pre_b1_r : pre_b1_q,
+                              pre_b0_f ? pre_b0_r : pre_b0_q};
+assign k1q_pre_b0_q = pre_b0_q;
+assign k1q_pre_b0_r = pre_b0_r;
+assign k1q_pre_b0_f = pre_b0_f;
+assign k1q_pre_lo = pre_b1_f ? {pre_b1_r[5:3], (pre_b1_r[7:6] != 2'b11)}
+                             : {pre_b1_q[5:3], (pre_b1_q[7:6] != 2'b11)};
 wire [63:0] k1q_preread_next = q_flush ? k1q_flush_next : k1q_preread_nf;
 assign k1q_early = k1q_preread_next;
-// P2i Lab: the two views before the q_flush select, for the decoder's two group ROM ports
+// P2i Lab: the flush view before the q_flush select, for the decoder's group ROM port B
 // (opcode and ModR/M bytes only).
-assign k1q_early_nf = k1q_preread_nf[15:0];
 assign k1q_early_fl = k1q_flush_next[15:0];
 
 // q_flush gives both cursor views the same redirected origin. Otherwise the
@@ -689,6 +720,15 @@ wire [63:0] k1q_early_reference = d1_window(queue_next_packed, ref_preread_word,
 // read until the refill, so only that case may differ.
 wire k1q_window_dont_care = q_flush && !spec_flush_hit;
 always_ff @(posedge clk) begin
+    // P2i Lab: GRPSRC check (grpsrc), every clock edge out of reset, first in this block: bytes
+    // 0-1 of the no-flush preread window by source and the group ROM ModR/M bits must be the old
+    // window's over queue_nf. A combinational identity on the current signals.
+    if (reset_n && (^{k1q_preread_win[15:0], k1q_preread_nf[15:0], k1q_pre_lo} !== 1'bx) &&
+        ((k1q_preread_nf[15:0] !== k1q_preread_win[15:0]) ||
+         (k1q_pre_lo !== {k1q_preread_win[13:11], (k1q_preread_win[15:14] != 2'b11)})))
+        $fatal(1, "P2I GRPSRC MISMATCH: bytes %h old %h lo %h (p %0d f %b%b ack %b wptr %0d start %0d)",
+               k1q_preread_nf[15:0], k1q_preread_win[15:0], k1q_pre_lo, pre_p0,
+               pre_b0_f, pre_b1_f, good_ack, pf_wptr, pf_fetch_word_start);
     // P2i Lab: K1QEQ check, every clock edge out of reset, first in this block so that a
     // broken select is reported before the window reference sees it. Both are combinational
     // identities on the current signals (no start-up delay; testbench writes cannot upset
