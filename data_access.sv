@@ -78,6 +78,8 @@ module data_access
     input  logic                    pe,
     input  logic                    vm,
     input  logic                    seg_gp_fault,
+    input  logic                    seg_limit_fault_any, // P2i Lab: the presented word's limit check
+    input  logic                    seg_stack_fault,     //   and its segment is SS
     input  logic                    ss_flat32,
     // P2i Lab: 16-bit stack, pointer away from its ends (z486.sv's ss_direct16), in two parts:
     // every term but the ESP compare, and the compare (the candidate takes it at its last LUT)
@@ -164,7 +166,9 @@ module data_access
     output logic                    vipt_load_exec_block,
     output hardwired_load_token_t   vipt_load_replay_r,
     output logic                    vipt_load_slow_busy,
-    output logic                    vipt_load_slow_wait_r
+    output logic                    vipt_load_slow_wait_r,
+    output logic                    vipt_seg_fault,      // P2i Lab: a dropped direct load's #GP / #SS
+    output logic                    vipt_seg_ss          //   on SS
 );
 
 wire        vipt_load_ex_hit;
@@ -185,8 +189,12 @@ wire       vipt_load_fill_done = vipt_load_fill_wait_r && dcache_vipt_fill_resp_
 assign     ret_redirect = vipt_load_wb_valid_r && vipt_load_wb_ret_r;
 reg [31:0] vipt_load_wb_data_r;
 reg        vipt_load_overlap_r;        // Plain-load successor owns EX while load completes
+// P2i Lab: vipt_seg_fault_r, the cycle in which the segment fault of a direct load dropped past
+// its limit is raised (vipt_ex_limit_fault below), keeps the slow path's interlock.
+reg        vipt_seg_fault_r;
+reg        vipt_seg_ss_r;
 assign vipt_load_slow_busy = vipt_load_slow_req_r || vipt_load_slow_wait_r ||
-                             vipt_load_fill_wait_r;
+                             vipt_load_fill_wait_r || vipt_seg_fault_r;
 wire       vipt_load_busy = vipt_load_ex_r.valid || vipt_load_replay_r.valid ||
                             vipt_load_slow_busy || vipt_load_wb_valid_r;
 wire       vipt_load_retire;
@@ -353,6 +361,24 @@ assign vipt_load_ex_hit = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                           vipt_translation_ok &&
                           !vipt_tlb_is_vga_mem &&
                           dcache_vipt_hit_core;
+// P2i Lab: a direct load past its segment's limit. Its token holds the segment check off
+// (vipt_load_exec_block -> mem_op_eligible, the check's enable, is 0) and no other cycle made
+// it, so z486 read past the limit without a fault: a word or dword across FFFFh in real or V86
+// mode, any access past a protected-mode segment's limit (p2i_dlim_rm, p2i_dlim_pm). In a
+// token's EX cycle no younger instruction has issued yet (one issues at the end of an EX cycle
+// at the earliest, and none while a token waits in the replay slot), so the segmentation unit is
+// presented the instruction's own blocked read word with the load's offset (IND), size, segment
+// and limit, all loaded at its issue: seg_limit_fault_any is the check the microcode path makes
+// for that word. On a violation the token is dropped (no write-back, no slow request, no fill,
+// no replay), and vipt_seg_fault_r raises the fault in the next cycle as the slow path's page
+// fault does: z486.sv takes the restart EIP from vipt_load_slow_r (captured from the token at
+// the end of its EX cycle) and the vector from vipt_seg_ss_r, and the slow-path interlock holds
+// the instruction's word and any younger direct load issued at the end of the EX cycle until
+// the fault flushes them. A POP or a RET reads inside its stack's limit by construction.
+wire vipt_ex_limit_fault = vipt_load_ex_r.valid && !vipt_load_ex_r.is_ret &&
+                           !vipt_load_ex_r.restore_esp && seg_limit_fault_any;
+assign vipt_seg_fault = vipt_seg_fault_r;
+assign vipt_seg_ss = vipt_seg_ss_r;
 // Capture the destination operand from every registered EX token,
 // independently of translation, segmentation, and cache outcome. Plain loads
 // use it for byte/word merge forwarding; M3 uses it as the private ALU
@@ -468,7 +494,7 @@ assign ucrd_hit = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem &&
 assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
 // A plain or ALU direct load, or a microcode read, may fill straight from its
 // probe on a miss; RET, RMW and x87 reads keep the paging path.
-assign dcache_vipt_resolve_fill = !vipt_load_slow_busy &&
+assign dcache_vipt_resolve_fill = !vipt_load_slow_busy && !vipt_ex_limit_fault &&
     ((vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
       vipt_load_ex_contained && !vipt_load_ex_r.is_ret &&
       !rd_fast_valid_r && !ucrd_valid_r) ||
@@ -503,9 +529,15 @@ always_ff @(posedge clk) begin
         vipt_load_wb_is_alu_r <= 1'b0;
         vipt_load_wb_alu_op_r <= 5'd0;
         vipt_load_overlap_r <= 1'b0;
+        vipt_seg_fault_r <= 1'b0;
+        vipt_seg_ss_r <= 1'b0;
     end else begin
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
+        // P2i Lab: the fault of a token dropped in its EX cycle, raised in the next one (and then
+        // cleared with the flush below)
+        vipt_seg_fault_r <= vipt_ex_limit_fault && !wb_fault;
+        vipt_seg_ss_r <= seg_stack_fault;
 
         if (vipt_load_wb_valid_r)
             vipt_load_overlap_r <= 1'b0;
@@ -548,7 +580,8 @@ always_ff @(posedge clk) begin
             vipt_load_replay_r.valid <= 1'b0;
         end
 
-        if (vipt_load_ex_r.valid) begin
+        // P2i Lab: a token past its segment's limit is dropped (vipt_ex_limit_fault)
+        if (vipt_load_ex_r.valid && !vipt_ex_limit_fault) begin
             if (!vipt_load_ex_probed_r) begin
                 if (ex_reprobe && dcache_vipt_probe_direct_accepted) begin
                     vipt_load_ex_r.valid <= 1'b1;
@@ -665,6 +698,7 @@ always_ff @(posedge clk) begin
         if (q_flush || any_fault || interrupt_entry) begin
             vipt_load_ex_r.valid <= 1'b0;
             vipt_load_replay_r.valid <= 1'b0;
+            vipt_seg_fault_r <= 1'b0;
             vipt_load_slow_req_r <= 1'b0;
             vipt_load_slow_wait_r <= 1'b0;
             vipt_load_fill_wait_r <= 1'b0;
@@ -716,7 +750,8 @@ end
 wire p2i_wbtok_hit_old = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                          vipt_load_ex_contained && vipt_translation_ok &&
                          !vipt_tlb_is_vga_mem && !seg_gp_fault && dcache_vipt_resolve_hit;
-wire p2i_wbtok_ex_set_old = p2i_wbtok_hit_old && !any_fault;   // the old line 544
+// P2i Lab (dlim): a token dropped past its segment's limit sets no write-back token
+wire p2i_wbtok_ex_set_old = p2i_wbtok_hit_old && !any_fault && !vipt_ex_limit_fault;   // the old line 544
 wire p2i_wbtok_slow_set = vipt_load_slow_wait_r && !mem_servicing;
 logic        p2i_wbtok_on = 1'b0;
 logic        p2i_wbv_ref = 1'b0;

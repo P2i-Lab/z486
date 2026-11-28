@@ -2033,6 +2033,9 @@ wire [1:0] gp_access_adj = x87_direct_mem_req ? 2'd3 : uc_probe_byte ? 2'd0 : uc
                            (srcreg_size == 2'd0) ? 2'd0 : (srcreg_size == 2'd2) ? 2'd3 : 2'd1;
 
 wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
+// P2i Lab (dlim): the limit check of the presented word with check_en aside, and the segment
+// fault of a direct load dropped past its limit (data_access), with its vector
+wire        seg_limit_fault_any, vipt_seg_fault, vipt_seg_ss;
 prot_transition_t prot_transition;
 
 segmentation_unit seg_unit (
@@ -2101,6 +2104,7 @@ segmentation_unit seg_unit (
     .eff_mask_exec    (eff_mask_exec),
     .seg_fault        (seg_gp_fault),
     .is_stack_fault   (ss_segment_fault),
+    .limit_fault_any  (seg_limit_fault_any),
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     .au_instr_issue(i_issue),
     .au_instr(i_bus),
@@ -2372,8 +2376,9 @@ always @(posedge clk)
                issue_start, i_bus.length, cs_limit_eff, issue_code_limit, issue_code_limit_old);
 // synthesis translate_on
 wire        code_limit_fault = uc_active && i_first && i_code_limit_r;
+// P2i Lab (dlim): vipt_seg_fault, the segment fault of a direct load dropped past its limit
 assign gp_fault_trigger = (seg_gp_fault && !rd_fast_valid_r) ||
-                          invlpg_priv_fault || code_limit_fault;
+                          invlpg_priv_fault || code_limit_fault || vipt_seg_fault;
 
 // Deferred GPR commits cancel on any_fault_issue only: a divide overflow fires
 // deep inside DIV's microcode, never while a load or hardwired recipe commits.
@@ -2390,7 +2395,8 @@ assign any_fault = any_fault_issue || div_overflow;
 // load's write-back token in data_access: in every cycle in which that token can be set a load
 // token holds the segment check off (vipt_load_exec_block -> mem_op_eligible = check_en = 0),
 // so seg_gp_fault = 0 and any_fault = wb_fault there ("P2I WBTOK MISMATCH" in data_access).
-wire   wb_fault = page_fault || invlpg_priv_fault || code_limit_fault || div_overflow;
+wire   wb_fault = page_fault || invlpg_priv_fault || code_limit_fault || div_overflow ||
+                  vipt_seg_fault;   // P2i Lab (dlim): raised in no token cycle of its own load
 // Registered any_fault is used for deferred SIGMA/TMPeSP writes.
 always_ff @(posedge clk) any_fault_r <= any_fault;
 wire [2:0]  data_fault_code;
@@ -2642,6 +2648,8 @@ data_access data_access_inst (
     .pe(pe),
     .vm(vm),
     .seg_gp_fault(seg_gp_fault),
+    .seg_limit_fault_any(seg_limit_fault_any),
+    .seg_stack_fault(ss_segment_fault),
     .ss_flat32(ss_flat32),
     .ss_direct16_pre(ss_direct16_pre),   // P2i Lab: ss_direct16 in two parts (stk5-1)
     .ss16_room_esp(ss16_room_esp),
@@ -2728,7 +2736,9 @@ data_access data_access_inst (
     .vipt_load_exec_block(vipt_load_exec_block),
     .vipt_load_replay_r(vipt_load_replay_r),
     .vipt_load_slow_busy(vipt_load_slow_busy),
-    .vipt_load_slow_wait_r(vipt_load_slow_wait_r)
+    .vipt_load_slow_wait_r(vipt_load_slow_wait_r),
+    .vipt_seg_fault(vipt_seg_fault),
+    .vipt_seg_ss(vipt_seg_ss)
 );
 
 // synthesis translate_off
@@ -2890,7 +2900,7 @@ always_ff @(posedge clk) begin
         ss_fault_r <= 1'b0;
     end else begin
         gp_fault_r <= gp_fault_trigger;
-        ss_fault_r <= ss_segment_fault;
+        ss_fault_r <= vipt_seg_fault ? vipt_seg_ss : ss_segment_fault;
     end
 end
 
@@ -3856,6 +3866,10 @@ always_ff @(posedge clk) begin
         // ESP it started with, even if a younger instruction since issued.
         if (vipt_load_slow_r.restore_esp)
             TMPeSP <= vipt_load_slow_r.esp_restore;
+    end else if (vipt_seg_fault) begin
+        // P2i Lab (dlim): a direct load dropped past its segment's limit restarts at its own
+        // EIP, even when a younger direct load issued at the end of its EX cycle
+        TMPeIP <= vipt_load_slow_r.restart_eip;
     end
     else if (ifetch_page_fault) begin
         // A cross-page instruction can fault before i_issue captures its restart

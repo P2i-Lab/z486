@@ -81,6 +81,7 @@ module segmentation_unit
     output             eff_mask_exec,      // Pending mask excluding issue-only INIT_SEG
     output             seg_fault,          // Segment limit/protection fault
     output             is_stack_fault,     // Fault is on SS (→ #SS not #GP)
+    output             limit_fault_any,    // P2i Lab: the limit part of seg_fault, check_en aside
 
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     input  logic au_instr_issue,
@@ -321,6 +322,9 @@ wire read_fault = pe && !vm && !is_write && !seg_readable && !is_dtable;
 assign seg_fault = check_en && is_mem_op &&
                    (seg_sel != SEG_IO) &&
                    (rm_limit_fault || pm_limit_fault || write_fault || read_fault);
+// P2i Lab: the limit part of seg_fault for the presented memory word, whether or not the check
+// is enabled in this cycle: data_access's check of a direct load, whose token holds it off.
+assign limit_fault_any = is_mem_op && (seg_sel != SEG_IO) && (rm_limit_fault || pm_limit_fault);
 
 function automatic [31:0] seg_base_for(input [3:0] sel, input dsw);
     case (sel)
