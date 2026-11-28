@@ -25,6 +25,11 @@ module prefetch
     input      [3:0]  k1p_preread_adv,// structural advance independent of D2 availability
     input             k1p_hold_req,   // P2i Lab: D1 hands off structurally into an occupied D2
                                      //   (decoder, no i_issue in it)
+    // P2i Lab (timing study 8, presel): k1p_preread_adv's three cases (decoder): 1 if
+    // k1p_pre_one, else k1p_pre_hadv if k1p_pre_hand, else 0
+    input             k1p_pre_one,
+    input             k1p_pre_hand,
+    input      [3:0]  k1p_pre_hadv,
     input             i_issue,        // P2i Lab: D2 issues: the last select of the D1 window
     output     [31:0] k2q,       // 4 bytes at pop_cursor + k2p_off
     output     [5:0]  k2q_avail,     // bytes fetched beyond that point
@@ -613,16 +618,54 @@ wire [63:0] k1q_flush_next = d1_window(queue_fl, {2'b00, spec_off[3:2]}, spec_of
 // Run the entry-table cursor from structural decode alone. If the real D1
 // cursor is held by D2, the decoder keeps the prior table output; therefore
 // this address never needs issue, VIPT, paging, or execution readiness.
+// P2i Lab (timing study 8, presel): the position for each case of the advance, the decoder's
+// decisions selecting last. k1p_preread_adv = one ? 1 : hand ? hadv : 0, so with sum =
+// {2'b00, k1p_boff} + adv the old position is one ? sum1 : hand ? sumh : (k1p_word, k1p_boff),
+// since a zero advance gives sum = k1p_boff <= 3. A seed (seed_now) needs an empty queue
+// (pf_wptr == pf_rptr), where d1_avail is 0 for every cursor: no prefix or 0F byte is consumed
+// (k1q_avail >= 1) and no structure is ready (k1q_avail >= struct_len, 1 or 2), so the advance
+// is 0 and the seed position is k1p_word + seed_delta. Check PRESEL below (the old adder form).
+wire [3:0] pre_sum1  = {2'b00, k1p_boff} + 4'd1;
+wire [3:0] pre_sumh  = {2'b00, k1p_boff} + k1p_pre_hadv;
+wire [3:0] pre_word1 = k1p_word + {2'b00, pre_sum1[3:2]};
+wire [3:0] pre_wordh = k1p_word + {2'b00, pre_sumh[3:2]};
+wire [3:0] pre_words = k1p_word + seed_delta;
 logic [3:0] k1p_preread_word;
 logic [1:0] k1p_preread_boff;
 always_comb begin
-    k1p_preread_word = k1p_word + {2'b00, k1p_preread_sum[3:2]};
-    k1p_preread_boff = k1p_preread_sum[1:0];
+    k1p_preread_word = seed_now ? pre_words : k1p_pre_one ? pre_word1 :
+                       k1p_pre_hand ? pre_wordh : k1p_word;
+    k1p_preread_boff = seed_now ? pf_fetch_addr[1:0] : k1p_pre_one ? pre_sum1[1:0] :
+                       k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+end
+// synthesis translate_off
+// P2i Lab: PRESEL check (presel), every clock edge out of reset: the decoder's three cases must
+// give k1p_preread_adv, a seed must have a zero advance, and the position must be the old adder
+// form's. Combinational identities on the current signals.
+logic [3:0] p2i_preread_word_old;
+logic [1:0] p2i_preread_boff_old;
+always_comb begin
+    p2i_preread_word_old = k1p_word + {2'b00, k1p_preread_sum[3:2]};
+    p2i_preread_boff_old = k1p_preread_sum[1:0];
     if (seed_now) begin
-        k1p_preread_word = k1p_preread_word + seed_delta;
-        k1p_preread_boff = pf_fetch_addr[1:0];
+        p2i_preread_word_old = p2i_preread_word_old + seed_delta;
+        p2i_preread_boff_old = pf_fetch_addr[1:0];
     end
 end
+always @(posedge clk)
+    if (reset_n && (^{k1p_word, k1p_boff, k1p_preread_adv, k1p_pre_one, k1p_pre_hand,
+                      k1p_pre_hadv, seed_now, seed_delta, pf_fetch_addr[1:0]} !== 1'bx)) begin
+        if (k1p_preread_adv !== (k1p_pre_one ? 4'd1 : k1p_pre_hand ? k1p_pre_hadv : 4'd0))
+            $fatal(1, "P2I PRESEL MISMATCH: decoder cases adv %0d one %b hand %b hadv %0d",
+                   k1p_preread_adv, k1p_pre_one, k1p_pre_hand, k1p_pre_hadv);
+        if (seed_now && (k1p_preread_adv != 4'd0))
+            $fatal(1, "P2I PRESEL MISMATCH: seed with advance %0d", k1p_preread_adv);
+        if ({k1p_preread_word, k1p_preread_boff} !== {p2i_preread_word_old, p2i_preread_boff_old})
+            $fatal(1, "P2I PRESEL MISMATCH: position %0d.%0d old %0d.%0d (one %b hand %b hadv %0d seed %b)",
+                   k1p_preread_word, k1p_preread_boff, p2i_preread_word_old,
+                   p2i_preread_boff_old, k1p_pre_one, k1p_pre_hand, k1p_pre_hadv, seed_now);
+    end
+// synthesis translate_on
 
 // P2i Lab (timing study 8, grpsrc): bytes 0-1 of the no-flush preread window by source. Byte k
 // of d1_window(queue_nf, w, b) is queue_nf's byte at position p + k (p = {w[2:0], b}, mod 32),

@@ -359,6 +359,8 @@ wire [3:0]  k1p_adv;                 // D1 cursor advance this cycle (a prefix, 
                                     //   the instruction rest at handoff, 0-11)
 wire [3:0]  k1p_preread_adv;         // structural advance without D2 backpressure
 wire        k1p_hold_req;            // P2i Lab: D1 hands off into an occupied D2 (no i_issue in it)
+wire        k1p_pre_one, k1p_pre_hand;   // P2i Lab (presel): k1p_preread_adv's three cases
+wire [3:0]  k1p_pre_hadv;
 wire [31:0] k2q;                // D2 literal window at pop_cursor + k2p_off
 wire [5:0]  k2q_avail;              // bytes fetched beyond that point
 wire [4:0]  dec_lit_off;            // literal offset from the pop cursor
@@ -1041,6 +1043,9 @@ prefetch prefetch_inst (
     .k1p_adv(k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),
     .k1p_hold_req(k1p_hold_req),  // P2i Lab
+    .k1p_pre_one(k1p_pre_one),    // P2i Lab (presel)
+    .k1p_pre_hand(k1p_pre_hand),
+    .k1p_pre_hadv(k1p_pre_hadv),
     .i_issue(i_issue),            // P2i Lab: the last select of the D1 window
     .k2q(k2q),
     .k2q_avail(k2q_avail),
@@ -1391,6 +1396,9 @@ decoder decoder_inst (
     .k1p_adv     (k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),
     .k1p_hold_req(k1p_hold_req),  // P2i Lab: to the prefetch's D1 window select
+    .k1p_pre_one(k1p_pre_one),    // P2i Lab (presel): to the prefetch's preread position
+    .k1p_pre_hand(k1p_pre_hand),
+    .k1p_pre_hadv(k1p_pre_hadv),
     .k2q    (k2q),
     .k2q_avail  (k2q_avail),
     .k2p_off    (dec_lit_off),

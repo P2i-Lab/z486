@@ -27,6 +27,11 @@ module decoder
     output              k1p_hold_req,   // P2i Lab: D1 hands off structurally into an occupied
                                         //   D2 (no i_issue in it): the two advances are
                                         //   equal exactly when !k1p_hold_req || i_issue
+    // P2i Lab (timing study 8, presel): k1p_preread_adv's three cases, for the prefetch's
+    // preread position: 1 (k1p_pre_one), else handoff_adv (k1p_pre_hand), else 0
+    output              k1p_pre_one,
+    output              k1p_pre_hand,
+    output       [3:0]  k1p_pre_hadv,
     input        [31:0] k2q,            // 4 bytes at pop_cursor + k2p_off
     input        [5:0]  k2q_avail,      // bytes fetched beyond that point
     output       [4:0]  k2p_off,        // literal offset from the pop cursor
@@ -404,6 +409,10 @@ assign k1p_adv = (consume_prefix || consume_0f) ? 4'd1 :
 assign k1p_preread_adv = (consume_prefix || consume_0f) ? 4'd1 :
                         d1_preread_handoff ? handoff_adv[3:0] :
                         4'd0;
+// P2i Lab (presel): its three cases (the prefetch forms the position for each and selects last)
+assign k1p_pre_one = consume_prefix || consume_0f;
+assign k1p_pre_hand = d1_preread_handoff;
+assign k1p_pre_hadv = handoff_adv[3:0];
 // P2i Lab: D1 hands off structurally (no prefix or 0F byte, struct ready) while D2 is
 // occupied, with a non-zero advance. Then k1p_preread_adv = handoff_adv[3:0], and k1p_adv is
 // that only if D2 issues (d1_slot_ready = !skel_v || i_issue), else 0. In every other case the
