@@ -391,6 +391,10 @@ end
 // the mux adds no late control to the ROM-output registers.
 wire [39:0] q_mem = q_sel_b ? q_mem_b : q_mem_a;
 reg  [50:0] q_r;
+// P2i Lab (timing study 8, ucpre): the x87 F8 predecode as a kept node, so that the late q_ce (the
+// microsequencer's advance, through the dead-slot select) reaches q_fpu_f8_r through its enable or
+// one LUT instead of being folded into the predecode's LUTs. Check UCPRE below.
+`Z486_KEEP_NODE wire fpu_f8_next = fpu_f8_predecode(q_mem[36:0]);
 
 always_ff @(posedge clk) begin
     if (q_ce) begin
@@ -410,7 +414,7 @@ always_ff @(posedge clk) begin
         q_dly_source_r <= dly_source_predecode(q_mem[23:18]);
         q_mem_ctrl_r <= mem_ctrl_predecode(q_mem[36:0]);
         q_ind_ctrl_r <= ind_ctrl_predecode(q_mem[36:0]);
-        q_fpu_f8_r <= fpu_f8_predecode(q_mem[36:0]);
+        q_fpu_f8_r <= fpu_f8_next;              // P2i Lab (ucpre)
     end
 end
 
@@ -447,6 +451,11 @@ always_ff @(posedge clk)
     if ((^q[36:0] !== 1'bx) &&
         (q_shift_sigma_sel !== shift_sigma_predecode(q[17:11])))
         $fatal(1, "SHIFT SIGMA PREDECODE MISMATCH");
+// P2i Lab: UCPRE check (ucpre): the F8 predecode register is the predecode of the registered word.
+always_ff @(posedge clk)
+    if ((^q[36:0] !== 1'bx) && (q_fpu_f8 !== fpu_f8_predecode(q[36:0])))
+        $fatal(1, "P2I UCPRE MISMATCH: q_fpu_f8 %b, predecode of q %b (q %h)", q_fpu_f8,
+               fpu_f8_predecode(q[36:0]), q[36:0]);
 always_ff @(posedge clk)
     if ((^q[36:0] !== 1'bx) &&
         (q_alu_op_sel !== alu_op_predecode(q[17:11])))
