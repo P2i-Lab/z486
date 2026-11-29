@@ -278,7 +278,23 @@ wire [32:0] base_diff = {1'b0, seg_limit_r} - {1'b0, eff_offset};
 wire start_out_of_bounds = base_diff[32];
 // access_size encoding (0=byte,1=word,3=dword) == bytes-1, so check remaining < access_size
 wire [31:0] diff_res = base_diff[31:0];
-wire size_fault = (diff_res[31:3] == 29'd0) && (diff_res[2:0] < access_size);
+// P2i Lab (timing study 8, limcmp): diff_res < access_size (diff_res[31:3] == 0 && diff_res[2:0] <
+// access_size) is (diff == 0 && s > 0) || (diff == 1 && s > 1) || (diff == 2 && s > 2), and diff == k
+// is eff_offset == seg_limit_r - k (mod 2^32): three equality compares, the limit's two decrements
+// being carry chains from its register (ready before the offset), so the fault no longer waits for
+// the subtractor's sum bits; the subtractor stays for start_out_of_bounds. Check LIMCMP below.
+wire [31:0] lim_m1 = seg_limit_r - 32'd1;
+wire [31:0] lim_m2 = seg_limit_r - 32'd2;
+wire size_fault = ((access_size != 2'd0) && (eff_offset == seg_limit_r)) ||
+                  ((access_size[1]) && (eff_offset == lim_m1)) ||
+                    ((access_size == 2'd3) && (eff_offset == lim_m2));
+// synthesis translate_off
+wire p2i_size_fault_old = (diff_res[31:3] == 29'd0) && (diff_res[2:0] < access_size);
+always @(posedge clk)
+    if ((^{seg_limit_r, eff_offset, access_size} !== 1'bx) && (size_fault !== p2i_size_fault_old))
+        $fatal(1, "P2I LIMCMP MISMATCH: size fault %b old %b (limit %08x offset %08x size %0d)",
+               size_fault, p2i_size_fault_old, seg_limit_r, eff_offset, access_size);
+// synthesis translate_on
 // Expand-down data segments allow offsets limit+1 .. 0xFFFF (B=0) or
 // 0xFFFFFFFF (B=1); the access faults if it starts at or below the limit or
 // its last byte passes the upper bound.
