@@ -1193,6 +1193,31 @@ wire cf_c     = !instr_is_shxd && overflow &&
 `Z486_KEEP_NODE wire cf_g3 = (cf_t_s0 && shifted[0]) || (cf_t_lsb && last_out_lsb) || cf_c;
 wire flags_cf_next = cf_g1 || cf_g2 || cf_g3;
 
+// P2i Lab (timing study 8, flraw): CF and OF formed after their flops from registered barrel taps
+// (as fvraw does for the Z / S / P value), so that no LUT follows the barrel before a flop. CF: the
+// taps, last_out_lsb, the one-hot select terms and cf_c, registered on every SHIFT2 edge with a
+// nonzero count (E, the old flags_cf's only write): flags_cf is flags_cf_next on those values. OF:
+// on the old flags_of's writes, of_mode_r records the case (10 ROL, 01 RCL, 00 a count of one) and
+// of_early_r the count-of-one value; ROL / RCL also record the taps and data_size. Checks: SHFLAGS
+// (3) for CF, FLRAW for OF.
+logic [6:0] fl_cf_tap_r;     // {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15], shifted[7], shifted[0]}
+logic       fl_cf_lsb_r;     // last_out_lsb
+logic [7:0] fl_cf_sel_r;     // {msb by ds2, ds1, ds0, sign by ds2, ds1, ds0, bit 0, last_out_lsb}
+logic       fl_cf_c_r;       // cf_c
+assign flags_cf = (fl_cf_sel_r[7] && fl_cf_tap_r[6]) || (fl_cf_sel_r[6] && fl_cf_tap_r[5]) ||
+                  (fl_cf_sel_r[5] && fl_cf_tap_r[4]) || (fl_cf_sel_r[4] && fl_cf_tap_r[3]) ||
+                  (fl_cf_sel_r[3] && fl_cf_tap_r[2]) || (fl_cf_sel_r[2] && fl_cf_tap_r[1]) ||
+                  (fl_cf_sel_r[1] && fl_cf_tap_r[0]) || (fl_cf_sel_r[0] && fl_cf_lsb_r) || fl_cf_c_r;
+logic [1:0] fl_of_mode_r;    // 10 ROL, 01 RCL, 00 a count-of-one case
+logic       fl_of_early_r;   // the count-of-one value
+logic [6:0] fl_of_tap_r;     // ROL / RCL: the same seven taps as fl_cf_tap_r
+logic [1:0] fl_of_ds_r;      // ROL / RCL: data_size
+wire fl_of_sign = (fl_of_ds_r == 2'd0) ? fl_of_tap_r[1] : (fl_of_ds_r == 2'd1) ? fl_of_tap_r[2] : fl_of_tap_r[3];
+wire fl_of_lom  = (fl_of_ds_r == 2'd0) ? fl_of_tap_r[4] : (fl_of_ds_r == 2'd1) ? fl_of_tap_r[5] : fl_of_tap_r[6];
+wire fl_of_b0   = fl_of_tap_r[0];
+assign flags_of = fl_of_mode_r[1] ? (fl_of_sign ^ fl_of_b0) :
+                  fl_of_mode_r[0] ? (fl_of_sign ^ fl_of_lom) : fl_of_early_r;
+
 // synthesis translate_off
 // P2i Lab: check of the flags_cf rewrite ("P2I SHFLAGS MISMATCH"). p2i_shflags_old is the old
 // always_ff's flags_cf statements (each flags_cf write made a blocking write of
@@ -1270,6 +1295,39 @@ always @(posedge clk) begin
 end
 // synthesis translate_on
 
+// synthesis translate_off
+// P2i Lab: FLRAW check (flraw). p2i_fl_of_old is the old flags_of register, written by the old
+// statements on the same edges. From its first write on, every edge: flags_of must equal it.
+logic p2i_fl_of_old;
+logic p2i_fl_of_on = 1'b0;
+always @(posedge clk) begin
+    if (p2i_fl_of_on && (flags_of !== p2i_fl_of_old))
+        $fatal(1, "P2I FLRAW MISMATCH: flags_of %b, old register %b (mode %b early %b taps %b ds %0d)",
+               flags_of, p2i_fl_of_old, fl_of_mode_r, fl_of_early_r, fl_of_tap_r, fl_of_ds_r);
+    if (reset_n && exec && is_shift2 && count_nonzero) begin
+        if (instr_is_shxd) begin
+            if (count_raw_r == 5'd1) begin
+                p2i_fl_of_old <= shift_right ? (count1_shifted_sign ^ count1_shifted_next_sign) :
+                                               (count1_shifted_sign ^ count1_last_out_msb);
+                p2i_fl_of_on <= 1'b1;
+            end
+        end else begin
+            if (count_raw_r == 5'd1)
+                case (operation)
+                    SHL: begin p2i_fl_of_old <= count1_shifted_sign ^ count1_last_out_msb; p2i_fl_of_on <= 1'b1; end
+                    SHR: begin p2i_fl_of_old <= low_sign; p2i_fl_of_on <= 1'b1; end
+                    SAR: begin p2i_fl_of_old <= 1'b0; p2i_fl_of_on <= 1'b1; end
+                    ROR,
+                    RCR: begin p2i_fl_of_old <= count1_shifted_sign ^ count1_shifted_next_sign; p2i_fl_of_on <= 1'b1; end
+                    default: ;
+                endcase
+            if (operation == ROL) begin p2i_fl_of_old <= shifted_sign ^ shifted[0]; p2i_fl_of_on <= 1'b1; end
+            if (operation == RCL) begin p2i_fl_of_old <= shifted_sign ^ last_out_msb; p2i_fl_of_on <= 1'b1; end
+        end
+    end
+end
+// synthesis translate_on
+
 // SHIFT2 flags retire one cycle after the barrel operation. This keeps the
 // barrel output out of the architectural flag-write path.
 always_ff @(posedge clk) begin
@@ -1283,11 +1341,18 @@ always_ff @(posedge clk) begin
             fv_fill_r <= is_sar && low_sign;
             flags_we_zsp <= set_zsp;
             flags_we_of <= 1'b0;
-            flags_cf <= flags_cf_next;  // P2i Lab: the old per-operation selects, as one AND-OR (above)
+            // P2i Lab (flraw): flags_cf_next's inputs (flags_cf is formed after these flops)
+            fl_cf_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15], shifted[7], shifted[0]};
+            fl_cf_lsb_r <= last_out_lsb;
+            fl_cf_sel_r <= {cf_t_msb && cf_ds2, cf_t_msb && cf_ds1, cf_t_msb && cf_ds0,
+                            cf_t_sg && cf_ds2, cf_t_sg && cf_ds1, cf_t_sg && cf_ds0, cf_t_s0, cf_t_lsb};
+            fl_cf_c_r <= cf_c;
+            // P2i Lab (flraw): the old flags_of writes, recorded (flags_of is formed after these flops)
             if (instr_is_shxd) begin
                 if (count_raw_r == 5'd1) begin
                     flags_we_of <= 1'b1;
-                    flags_of <= shift_right ?
+                    fl_of_mode_r <= 2'b00;
+                    fl_of_early_r <= shift_right ?
                         (count1_shifted_sign ^ count1_shifted_next_sign) :
                         (count1_shifted_sign ^ count1_last_out_msb);
                 end
@@ -1296,33 +1361,43 @@ always_ff @(posedge clk) begin
                     case (operation)
                         SHL: begin
                             flags_we_of <= 1'b1;
-                            flags_of <= count1_shifted_sign ^
-                                        count1_last_out_msb;
+                            fl_of_mode_r <= 2'b00;
+                            fl_of_early_r <= count1_shifted_sign ^
+                                             count1_last_out_msb;
                         end
                         SHR: begin
                             flags_we_of <= 1'b1;
-                            flags_of <= low_sign;
+                            fl_of_mode_r <= 2'b00;
+                            fl_of_early_r <= low_sign;
                         end
                         SAR: begin
                             flags_we_of <= 1'b1;
-                            flags_of <= 1'b0;
+                            fl_of_mode_r <= 2'b00;
+                            fl_of_early_r <= 1'b0;
                         end
                         ROR,
                         RCR: begin
                             flags_we_of <= 1'b1;
-                            flags_of <= count1_shifted_sign ^
-                                        count1_shifted_next_sign;
+                            fl_of_mode_r <= 2'b00;
+                            fl_of_early_r <= count1_shifted_sign ^
+                                             count1_shifted_next_sign;
                         end
                         default: ;
                     endcase
                 end
                 if (operation == ROL) begin
                     flags_we_of <= 1'b1;
-                    flags_of <= shifted_sign ^ shifted[0];
+                    fl_of_mode_r <= 2'b10;
+                    fl_of_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15],
+                                    shifted[7], shifted[0]};
+                    fl_of_ds_r <= data_size;
                 end
                 if (operation == RCL) begin
                     flags_we_of <= 1'b1;
-                    flags_of <= shifted_sign ^ last_out_msb;
+                    fl_of_mode_r <= 2'b01;
+                    fl_of_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15],
+                                    shifted[7], shifted[0]};
+                    fl_of_ds_r <= data_size;
                 end
             end
         end
