@@ -378,19 +378,35 @@ assign vipt_load_ex_hit = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
 // P2i Lab: a direct load past its segment's limit. Its token holds the segment check off
 // (vipt_load_exec_block -> mem_op_eligible, the check's enable, is 0) and no other cycle made
 // it, so z486 read past the limit without a fault: a word or dword across FFFFh in real or V86
-// mode, any access past a protected-mode segment's limit (p2i_dlim_rm, p2i_dlim_pm). In a
-// token's EX cycle no younger instruction has issued yet (one issues at the end of an EX cycle
-// at the earliest, and none while a token waits in the replay slot), so the segmentation unit is
-// presented the instruction's own blocked read word with the load's offset (IND), size, segment
-// and limit, all loaded at its issue: seg_limit_fault_any is the check the microcode path makes
-// for that word. On a violation the token is dropped (no write-back, no slow request, no fill,
-// no replay), and vipt_seg_fault_r raises the fault in the next cycle as the slow path's page
-// fault does: z486.sv takes the restart EIP from vipt_load_slow_r (captured from the token at
-// the end of its EX cycle) and the vector from vipt_seg_ss_r, and the slow-path interlock holds
-// the instruction's word and any younger direct load issued at the end of the EX cycle until
-// the fault flushes them. A POP or a RET reads inside its stack's limit by construction.
+// mode, any access past a protected-mode segment's limit (p2i_dlim_rm, p2i_dlim_pm). In the
+// cycle after a token's issue no younger instruction has issued yet (one issues at the end of
+// that cycle at the earliest, and none while a token waits in the replay slot), so the
+// segmentation unit is presented the instruction's own blocked read word with the load's offset
+// (IND), size, segment and limit, all loaded at its issue: seg_limit_fault_any is the check the
+// microcode path makes for that word. That cycle is the token's EX cycle (vipt_ex_live_r) or,
+// when the older token in EX missed, its first cycle in the replay slot (vipt_rp_live_r): there
+// the check is captured (vipt_rp_lflt_r, and vipt_rp_lss_r: its segment is SS) and carried into
+// EX with the token (vipt_ex_lflt_r, vipt_ex_lss_r), whose EX cycle comes when the instruction's
+// later words are presented (P2i Lab, dlim2: so z486 read past the limit behind a direct load
+// that missed, with the L1 off or a line not in the cache: p2i_dlim_rm_off, p2i_dlim_pm_off,
+// p2i_dlim_cold). A token re-probed from EX, or moved from EX to the replay slot, passed its
+// check in its first EX cycle. On a violation the token is dropped (no write-back, no slow
+// request, no fill, no replay), and vipt_seg_fault_r raises the fault in the next cycle as the
+// slow path's page fault does: z486.sv takes the restart EIP from vipt_load_slow_r (captured
+// from the token at the end of its EX cycle) and the vector from vipt_seg_ss_r, and the
+// slow-path interlock holds the instruction's word and any younger direct load issued at the end
+// of the EX cycle until the fault flushes them. A token from the replay slot faults once the
+// older load has written its register, as the instruction order wants. A POP or a RET reads
+// inside its stack's limit by construction. Check "P2I DLIM2" below.
+reg        vipt_ex_live_r;             // the EX token was issued on the last edge
+reg        vipt_ex_lflt_r;             // else its limit check, captured in that cycle
+reg        vipt_ex_lss_r;              //   and that its segment is SS
+reg        vipt_rp_live_r;             // the replay token was issued on the last edge
+reg        vipt_rp_lflt_r;             // its limit check, captured in its first cycle
+reg        vipt_rp_lss_r;
 wire vipt_ex_limit_fault = vipt_load_ex_r.valid && !vipt_load_ex_r.is_ret &&
-                           !vipt_load_ex_r.restore_esp && seg_limit_fault_any;
+                           !vipt_load_ex_r.restore_esp &&
+                           (vipt_ex_live_r ? seg_limit_fault_any : vipt_ex_lflt_r);
 assign vipt_seg_fault = vipt_seg_fault_r;
 assign vipt_seg_ss = vipt_seg_ss_r;
 // Capture the destination operand from every registered EX token,
@@ -546,6 +562,12 @@ always_ff @(posedge clk) begin
         vipt_load_overlap_r <= 1'b0;
         vipt_seg_fault_r <= 1'b0;
         vipt_seg_ss_r <= 1'b0;
+        vipt_ex_live_r <= 1'b0;                // P2i Lab (dlim2)
+        vipt_ex_lflt_r <= 1'b0;
+        vipt_ex_lss_r <= 1'b0;
+        vipt_rp_live_r <= 1'b0;
+        vipt_rp_lflt_r <= 1'b0;
+        vipt_rp_lss_r <= 1'b0;
     end else begin
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
@@ -553,7 +575,15 @@ always_ff @(posedge clk) begin
         // P2i Lab: the fault of a token dropped in its EX cycle, raised in the next one (and then
         // cleared with the flush below)
         vipt_seg_fault_r <= vipt_ex_limit_fault && !wb_fault;
-        vipt_seg_ss_r <= seg_stack_fault;
+        vipt_seg_ss_r <= vipt_ex_live_r ? seg_stack_fault : vipt_ex_lss_r;
+        // P2i Lab (dlim2): the cycle after a token's issue (set below), and the check of a token
+        // issued into the replay slot, captured in it
+        vipt_ex_live_r <= 1'b0;
+        vipt_rp_live_r <= 1'b0;
+        if (vipt_rp_live_r) begin
+            vipt_rp_lflt_r <= seg_limit_fault_any;
+            vipt_rp_lss_r <= seg_stack_fault;
+        end
 
         if (vipt_load_wb_valid_r)
             vipt_load_overlap_r <= 1'b0;
@@ -594,16 +624,21 @@ always_ff @(posedge clk) begin
             vipt_load_ex_r <= vipt_load_replay_r;
             vipt_load_ex_probed_r <= 1'b1;
             vipt_load_replay_r.valid <= 1'b0;
+            vipt_ex_lflt_r <= vipt_rp_lflt_r;      // P2i Lab (dlim2)
+            vipt_ex_lss_r <= vipt_rp_lss_r;
         end
 
         // P2i Lab: a token past its segment's limit is dropped (vipt_ex_limit_fault)
         if (vipt_load_ex_r.valid && !vipt_ex_limit_fault) begin
             if (!vipt_load_ex_probed_r) begin
+                // P2i Lab (dlim2): the token passed its limit check in this, its first, cycle
                 if (ex_reprobe && dcache_vipt_probe_direct_accepted) begin
                     vipt_load_ex_r.valid <= 1'b1;
                     vipt_load_ex_probed_r <= 1'b1;
+                    vipt_ex_lflt_r <= 1'b0;
                 end else begin
                     vipt_load_replay_r <= vipt_load_ex_r;
+                    vipt_rp_lflt_r <= 1'b0;
                 end
             end else if (vipt_load_ex_hit && !wb_fault) begin  // P2i Lab: = !any_fault here
                 vipt_load_wb_valid_r <= 1'b1;
@@ -635,6 +670,7 @@ always_ff @(posedge clk) begin
         if (vipt_issue_load) begin
             if (vipt_load_ex_r.valid && !vipt_load_ex_hit) begin
                 vipt_load_replay_r.valid <= 1'b1;
+                vipt_rp_live_r <= 1'b1;            // P2i Lab (dlim2)
                 vipt_load_replay_r.linear_addr <= issue_load_linear;
                 vipt_load_replay_r.restart_eip <= EIP;
                 vipt_load_replay_r.dst <= d2_vipt_dst;
@@ -651,6 +687,7 @@ always_ff @(posedge clk) begin
                 vipt_load_replay_r.ret_esp <= d2_ret_esp;
             end else begin
                 vipt_load_ex_r.valid <= 1'b1;
+                vipt_ex_live_r <= 1'b1;            // P2i Lab (dlim2)
                 vipt_load_ex_probed_r <= dcache_vipt_probe_accepted &&
                                           !vipt_issue_store_wait;
                 vipt_load_ex_r.linear_addr <= issue_load_linear;
@@ -745,6 +782,16 @@ always_ff @(posedge clk) begin
     if (reset_n && vipt_issue_load && vipt_load_ex_r.valid &&
         !vipt_load_ex_hit && vipt_load_replay_r.valid)
         $fatal(1, "VIPT replay token overflow");
+    // P2i Lab (dlim2): a token's limit check is the one made in the cycle after its issue: a token
+    // issued into the replay slot is alone there in that cycle (the older token's miss holds the
+    // slow path, so it cannot replay yet, and the EX slot is empty), and an EX token that has not
+    // probed is in that cycle ("P2I DLIM2")
+    if (reset_n && vipt_rp_live_r && vipt_load_replay_r.valid &&
+        (vipt_replay_try || vipt_load_ex_r.valid))
+        $fatal(1, "P2I DLIM2: a replay token's first cycle has replay try %0d, EX token %0d",
+               vipt_replay_try, vipt_load_ex_r.valid);
+    if (reset_n && vipt_load_ex_r.valid && !vipt_load_ex_probed_r && !vipt_ex_live_r)
+        $fatal(1, "P2I DLIM2: an unprobed EX token past the cycle after its issue");
     if (reset_n && vipt_load_wb_valid_r &&
         (vipt_load_wb_dst_onehot_r !== (8'h01 << vipt_load_wb_norm_dst)))
         $fatal(1, "VIPT WB destination mask mismatch");
