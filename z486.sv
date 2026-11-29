@@ -2895,6 +2895,7 @@ paging_unit paging_inst (
     .dcache_rdata       (dcache_rdata),
     // P2i Lab: dcache_rdata's pieces (the same nets bus_unit selects from), for OPR_R
     .dcache_rd_sink     (dcache_rd_sink),
+    .x87_sink_en        ((ENABLE_X87 != 0) && x87_off),   // P2i Lab (sinkloc)
     .dcache_rd_x87      (x87_read_complete),
     .dcache_rdata_x87   (x87_rdata),
     .dcache_rdata_normal(dcache_rdata_normal),

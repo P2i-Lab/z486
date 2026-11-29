@@ -120,6 +120,7 @@ module paging_unit
     // P2i Lab: dcache_rdata's pieces (bus_unit: dcache_rdata = dcache_rd_sink ? FFFFFFFF :
     // dcache_rd_x87 ? dcache_rdata_x87 : dcache_rdata_normal), for the OPR_R write-back
     input               dcache_rd_sink,       // 486SX sink cycle (x87 off): reads all ones
+    input               x87_sink_en,          // P2i Lab (sinkloc): ENABLE_X87 && x87_off (z486)
     input               dcache_rd_x87,        // x87 port read completes (x87_read_complete)
     input        [31:0] dcache_rdata_x87,     // x87 port read data
     input        [31:0] dcache_rdata_normal,  // cache / external read data
@@ -705,7 +706,19 @@ wire [31:0] opr_pl_x87  = opr_r_placed(32'h0, dcache_rdata_x87,
                                        opr_phys_low_r, opr_offset_r, opr_bytes_r);
 wire [31:0] opr_pl_ones = opr_r_placed(32'h0, 32'hFFFF_FFFF,
                                        opr_phys_low_r, opr_offset_r, opr_bytes_r);
-wire [31:0] opr_rd_word = dcache_rd_sink ? opr_pl_ones :
+// P2i Lab (timing study 8, sinkloc): bus_unit's x87_sink = ENABLE_X87 && x87_off &&
+// dcache_req_valid && dcache_req_is_x87, whose last two terms are this unit's own outputs (memory.sv
+// passes them unchanged), formed here so that the late early_present (through dcache_req_valid /
+// dcache_req_is_x87) no longer makes the round trip through the memory unit before the OPR_R
+// write-back. Check SINKLOC below.
+wire opr_sink = x87_sink_en && dcache_req_valid && dcache_req_is_x87;
+// synthesis translate_off
+always @(posedge clk)
+    if ((^{opr_sink, dcache_rd_sink} !== 1'bx) && (opr_sink !== dcache_rd_sink))
+        $fatal(1, "P2I SINKLOC MISMATCH: local sink %b, dcache_rd_sink %b (valid %b x87 %b en %b)",
+               opr_sink, dcache_rd_sink, dcache_req_valid, dcache_req_is_x87, x87_sink_en);
+// synthesis translate_on
+wire [31:0] opr_rd_word = opr_sink ? opr_pl_ones :
                           dcache_rd_x87  ? opr_pl_x87 : opr_pl_norm;
 
 // synthesis translate_off
