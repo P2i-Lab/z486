@@ -134,6 +134,7 @@ module paging_unit
     input       [127:0] icache_rdata,         // Icache read line
 
     output reg   [31:0] OPR_R,
+    output       [31:0] OPR_R_DU,          // P2i Lab (regdup): its preserved copy for the data unit
 
     output reg          page_fault,        // Page fault occurred (mem/IO requests only)
     output reg   [2:0]  fault_code,        // Error code for page fault
@@ -141,6 +142,11 @@ module paging_unit
 );
 
 reg                 rd_ind_active;     // BUSOP_RD_IND active (internal; demoted from output)
+// P2i Lab (timing study 8, regdup): a preserved copy of OPR_R written with it at its three sites
+// (reset, the byte-masked read completion, the RD_FAST commit), read only by the data unit, so that
+// the fitter can place it there. Check OPRDUP below.
+`Z486_KEEP reg [31:0] opr_r_du;
+assign OPR_R_DU = opr_r_du;
 
 // Control register bits
 wire pg_enable = cr0[31];   // PG - Paging enable
@@ -162,6 +168,17 @@ assign pf_ack_toggle = pf_ack_toggle_r ^ pf_ack_bypass;
 assign pf_rdata = icache_rdata;
 
 wire pf_pending  = (pf_req_toggle != pf_ack_toggle_r);
+
+// synthesis translate_off
+// P2i Lab: OPRDUP check (regdup): from the first reset on, the copy equals OPR_R on every edge.
+logic p2i_oprdup_on = 1'b0;
+always @(posedge clk) begin
+    if (!reset_n)
+        p2i_oprdup_on <= 1'b1;
+    if (p2i_oprdup_on && reset_n && (opr_r_du !== OPR_R))
+        $fatal(1, "P2I OPRDUP MISMATCH: copy %08x OPR_R %08x", opr_r_du, OPR_R);
+end
+// synthesis translate_on
 
 //=============================================================================
 // TLB Interface
@@ -879,6 +896,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         walk_request <= 1'b0;
         walk_biu_pending <= 1'b0;
         OPR_R <= 32'h0;
+        opr_r_du <= 32'h0;                // P2i Lab (regdup)
         opr_offset_r <= 2'b0;
         opr_bytes_r <= 2'b0;
         opr_is_write_r <= 1'b0;
@@ -956,6 +974,11 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (opr_wr_mask[1]) OPR_R[15:8]  <= opr_rd_word[15:8];
             if (opr_wr_mask[2]) OPR_R[23:16] <= opr_rd_word[23:16];
             if (opr_wr_mask[3]) OPR_R[31:24] <= opr_rd_word[31:24];
+            // P2i Lab (regdup): the copy, in the same bytes
+            if (opr_wr_mask[0]) opr_r_du[7:0]   <= opr_rd_word[7:0];
+            if (opr_wr_mask[1]) opr_r_du[15:8]  <= opr_rd_word[15:8];
+            if (opr_wr_mask[2]) opr_r_du[23:16] <= opr_rd_word[23:16];
+            if (opr_wr_mask[3]) opr_r_du[31:24] <= opr_rd_word[31:24];
             // synthesis translate_off
             if (TRACE_MEM_EN)
                 $display("PG MEM RD done: din=%08x phys_low=%0d offset=%0d bytes=%0d",
@@ -965,8 +988,10 @@ always_ff @(posedge clk or negedge reset_n) begin
 
         // RD_FAST commits on the ending edge of its own uStep. The following
         // ordinary microinstruction therefore reads normal registered OPR_R.
-        if (fast_opr_commit)
+        if (fast_opr_commit) begin
             OPR_R <= fast_opr_data;
+            opr_r_du <= fast_opr_data;        // P2i Lab (regdup)
+        end
 
         if (dcache_req_complete) begin
             // Clear fast_path_pending and ack mem toggle for non-crossing fast path

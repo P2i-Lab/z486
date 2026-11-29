@@ -102,6 +102,7 @@ module data_access
     output logic [31:0]             vipt_load_wb_data,
     output logic [7:0]              vipt_load_wb_dst_onehot_r,
     output logic [7:0]              vipt_load_wb_fwd_mask_r,   // forwarded GPR (not an M3 ALU load)
+    output logic [7:0]              vipt_load_wb_fwd_mask_du,  // P2i Lab (regdup): its preserved copy (data unit)
     output logic [2:0]              vipt_load_wb_dst_r,
     output logic                    vipt_load_wb_is_alu_r,
     output logic [1:0]              vipt_load_wb_size_r,
@@ -173,6 +174,19 @@ module data_access
 
 wire        vipt_load_ex_hit;
 reg        vipt_load_wb_ret_r;         // the retiring load is a RET
+// P2i Lab (timing study 8, regdup): a preserved copy of vipt_load_wb_fwd_mask_r written with it at
+// its six sites, read only by the data unit, so that the fitter can place it there. Check WBMDUP.
+`Z486_KEEP logic [7:0] wbm_du;
+assign vipt_load_wb_fwd_mask_du = wbm_du;
+// synthesis translate_off
+logic p2i_wbmdup_on = 1'b0;
+always @(posedge clk) begin
+    if (!reset_n)
+        p2i_wbmdup_on <= 1'b1;
+    if (p2i_wbmdup_on && reset_n && (wbm_du !== vipt_load_wb_fwd_mask_r))
+        $fatal(1, "P2I WBMDUP MISMATCH: copy %b mask %b", wbm_du, vipt_load_wb_fwd_mask_r);
+end
+// synthesis translate_on
 wire [31:0] d2_ret_esp;                // the RET's ESP after its pop (and imm16)
 wire       d2_vipt_alu;                // ALU register,memory via registered VIPT data
 wire       d2_vipt_older_store;         // Current EX uop must enter paging before a younger load
@@ -525,6 +539,7 @@ always_ff @(posedge clk) begin
         vipt_load_wb_dst_r <= 3'd0;
         vipt_load_wb_dst_onehot_r <= 8'd0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
+        wbm_du <= 8'd0;                        // P2i Lab (regdup)
         vipt_load_wb_size_r <= 2'd2;
         vipt_load_wb_is_alu_r <= 1'b0;
         vipt_load_wb_alu_op_r <= 5'd0;
@@ -534,6 +549,7 @@ always_ff @(posedge clk) begin
     end else begin
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
+        wbm_du <= 8'd0;                        // P2i Lab (regdup)
         // P2i Lab: the fault of a token dropped in its EX cycle, raised in the next one (and then
         // cleared with the flush below)
         vipt_seg_fault_r <= vipt_ex_limit_fault && !wb_fault;
@@ -604,6 +620,7 @@ always_ff @(posedge clk) begin
                 vipt_load_wb_dst_r <= vipt_load_ex_r.dst;
                 vipt_load_wb_dst_onehot_r <= vipt_load_ex_r.dst_onehot;
                 vipt_load_wb_fwd_mask_r <= vipt_load_ex_r.is_alu ? 8'd0 : vipt_load_ex_r.dst_onehot;
+                wbm_du <= vipt_load_ex_r.is_alu ? 8'd0 : vipt_load_ex_r.dst_onehot;   // P2i Lab (regdup)
                 vipt_load_wb_size_r <= vipt_load_ex_r.write_size;
                 vipt_load_wb_is_alu_r <= vipt_load_ex_r.is_alu;
                 vipt_load_wb_alu_op_r <= vipt_load_ex_r.alu_op;
@@ -671,6 +688,7 @@ always_ff @(posedge clk) begin
             vipt_load_wb_dst_r <= vipt_load_slow_r.dst;
             vipt_load_wb_dst_onehot_r <= vipt_load_slow_r.dst_onehot;
             vipt_load_wb_fwd_mask_r <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            wbm_du <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;   // P2i Lab (regdup)
             vipt_load_wb_size_r <= vipt_load_slow_r.write_size;
             vipt_load_wb_is_alu_r <= vipt_load_slow_r.is_alu;
             vipt_load_wb_alu_op_r <= vipt_load_slow_r.alu_op;
@@ -690,6 +708,7 @@ always_ff @(posedge clk) begin
             vipt_load_wb_dst_r <= vipt_load_slow_r.dst;
             vipt_load_wb_dst_onehot_r <= vipt_load_slow_r.dst_onehot;
             vipt_load_wb_fwd_mask_r <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            wbm_du <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;   // P2i Lab (regdup)
             vipt_load_wb_size_r <= vipt_load_slow_r.write_size;
             vipt_load_wb_is_alu_r <= vipt_load_slow_r.is_alu;
             vipt_load_wb_alu_op_r <= vipt_load_slow_r.alu_op;
@@ -712,6 +731,7 @@ always_ff @(posedge clk) begin
         if (q_flush || wb_fault || interrupt_entry) begin
             vipt_load_wb_valid_r <= 1'b0;
             vipt_load_wb_fwd_mask_r <= 8'd0;
+            wbm_du <= 8'd0;                    // P2i Lab (regdup)
         end
     end
 end

@@ -111,6 +111,7 @@ wire [31:0] SIGMA;                  // ALU result
 wire [31:0] FLAGSB;                 // FLAGS backup for INT
 
 wire [31:0] OPR_R;                  // Read operand register, owned by the paging unit
+wire [31:0] OPR_R_DU;               // P2i Lab (regdup): its preserved copy, for the data unit
 wire [31:0] OPR_W;                  // Bus operation data registers
 wire [31:0] IND;                    // Internal address register
 wire [31:0] IND_DELTA;              // Signed microcode address stride
@@ -231,6 +232,7 @@ wire [4:0]   vipt_load_wb_alu_op_r;
 wire [31:0]  vipt_load_wb_data;
 wire [7:0]   vipt_load_wb_dst_onehot_r;
 wire [7:0]   vipt_load_wb_fwd_mask_r;
+wire [7:0]   vipt_load_wb_fwd_mask_du;   // P2i Lab (regdup): its preserved copy, for the data unit
 wire [2:0]   vipt_load_wb_dst_r;
 wire         vipt_load_wb_is_alu_r;
 wire [1:0]   vipt_load_wb_size_r;
@@ -2688,6 +2690,7 @@ data_access data_access_inst (
     .vipt_load_wb_data(vipt_load_wb_data),
     .vipt_load_wb_dst_onehot_r(vipt_load_wb_dst_onehot_r),
     .vipt_load_wb_fwd_mask_r(vipt_load_wb_fwd_mask_r),
+    .vipt_load_wb_fwd_mask_du(vipt_load_wb_fwd_mask_du),   // P2i Lab (regdup)
     .vipt_load_wb_dst_r(vipt_load_wb_dst_r),
     .vipt_load_wb_is_alu_r(vipt_load_wb_is_alu_r),
     .vipt_load_wb_size_r(vipt_load_wb_size_r),
@@ -2905,6 +2908,7 @@ paging_unit paging_inst (
 
     // OPR_R
     .OPR_R              (OPR_R),
+    .OPR_R_DU           (OPR_R_DU),    // P2i Lab (regdup)
 
     // Status
     .page_fault         (data_page_fault),
@@ -4069,7 +4073,7 @@ data_unit data_unit_inst (
     .load_wb_size(vipt_load_wb_size_r),
     .load_wb_data(vipt_load_wb_data),
     .load_wb_is_alu(vipt_load_wb_is_alu_r),
-    .load_wb_fwd_mask(vipt_load_wb_fwd_mask_r),
+    .load_wb_fwd_mask(vipt_load_wb_fwd_mask_du),   // P2i Lab (regdup): the mask's copy
     .load_wb_alu_op(vipt_load_wb_alu_op_r),
     .load_alu_dst_capture(vipt_load_alu_dst_capture),
     .load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
@@ -4115,7 +4119,7 @@ data_unit data_unit_inst (
     .protection_source_low16_nonzero(protun_write_low16_nonzero),
     .cs_source_value(cs_source_value),
     // Cache and bus unit: memory operand in (R bus) and write data out
-    .opr_r(OPR_R),
+    .opr_r(OPR_R_DU),                 // P2i Lab (regdup): OPR_R's copy by the data unit
     .opr_w(OPR_W),
     .memory_write_source_value(memory_write_source_value),
     // Control registers and restart state read as microcode sources
