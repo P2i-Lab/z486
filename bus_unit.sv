@@ -84,7 +84,12 @@ module bus_unit
     output logic [31:0] dout,
     input  logic [31:0] din,
     input  logic resp_valid,
-    input  logic line_resp_valid
+    input  logic line_resp_valid,
+
+    // P2i Lab: an access around the L1 taken by the bus (bus486), registered
+    output logic bm_unc_v,
+    output logic bm_unc_wr,
+    output logic bm_unc_io
 );
 
 
@@ -135,6 +140,13 @@ logic        ext_io_r;
 logic        ext_inta_r;
 
 wire ext_direct_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DIRECT);
+
+// P2i Lab: an access around the L1 (video memory, I/O) taken by the bus, for bus486
+always_ff @(posedge clk) begin
+    bm_unc_v  <= reset_n && ext_direct_accept && !ext_inta_r;
+    bm_unc_wr <= ext_write_r;
+    bm_unc_io <= ext_io_r;
+end
 wire ext_dcache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DCACHE);
 wire ext_icache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE);
 wire direct_rd_resp_now = resp_valid &&

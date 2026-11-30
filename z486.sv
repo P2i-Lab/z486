@@ -473,6 +473,12 @@ wire [31:0] icache_req_phys_addr_raw;
 wire        icache_req_accepted;
 wire        icache_req_complete;
 wire [127:0] icache_rdata;
+// P2i Lab: the accesses for the 486 board model (bus486) and its waits for the pacer
+wire        bm_rd_v, bm_rd2_v, bm_wr_v, bm_code_v, bm_unc_v, bm_unc_wr, bm_unc_io;
+wire [27:0] bm_rd_line, bm_rd2_line, bm_code_line;
+wire signed [29:0] bm_chg;
+wire signed [29:0] pace_debt;
+wire signed [29:0] pace_pay;
 
 wire        x87_req_selected;
 wire        x87_req_accepted;
@@ -1006,7 +1012,18 @@ memory #(
     .io(io),
     .resp_valid(resp_valid),
     .line_resp_valid(line_resp_valid),
-    .inta(inta)
+    .inta(inta),
+    // P2i Lab: the accesses for the 486 board model (bus486, by the pacer)
+    .bm_rd_v(bm_rd_v),
+    .bm_rd_line(bm_rd_line),
+    .bm_rd2_v(bm_rd2_v),
+    .bm_rd2_line(bm_rd2_line),
+    .bm_wr_v(bm_wr_v),
+    .bm_code_v(bm_code_v),
+    .bm_code_line(bm_code_line),
+    .bm_unc_v(bm_unc_v),
+    .bm_unc_wr(bm_unc_wr),
+    .bm_unc_io(bm_unc_io)
 );
 
 // P2i Lab: no sequential prefetch between the issue of a CALL / JMP r/m (FF /2 near CALL, /3 far
@@ -4427,11 +4444,39 @@ pace486 pace (
     .fpu_over(pace_fpu_over),
     .fpu_credit(pace_fpu_credit),
     .fpu_extra(pace_fpu_extra),
+    .bus_chg(bm_chg),
+    .debt_o(pace_debt),
+    .pay_o(pace_pay),
     .on(pace_on),
     .hold(pace_hold),
     .release_ready(pace_release_ready),
     .str_rep(pace_str_rep),
     .rep_hold(pace_rep_hold)
+);
+
+// The bus of a 486 board (P2i Lab): with the pacer on, the waits a real board adds to the
+// Intel486 clock counts (bus486.sv). The core is at twice the bus at the 486DX2 rate.
+bus486 board (
+    .clk(clk),
+    .reset_n(reset_n),
+    .on(pace_on),
+    .dx2(pace_rate > 17'd77000),
+    .debt(pace_debt),
+    .pay(pace_pay),
+    .rd_v(bm_rd_v),
+    .rd_line(bm_rd_line),
+    .rd2_v(bm_rd2_v),
+    .rd2_line(bm_rd2_line),
+    .wr_v(bm_wr_v),
+    .code_v(bm_code_v),
+    .code_line(bm_code_line),
+    .unc_v(bm_unc_v),
+    .unc_wr(bm_unc_wr),
+    .unc_io(bm_unc_io),
+    // (simulation) its statistics when a bench program reports its end (OUT E0h, imm8)
+    .st_dump(i_issue && !i_bus.has_0f && (i_bus.opcode == 8'hE6) &&
+             (i_bus.immediate[7:0] == 8'hE0)),
+    .chg(bm_chg)
 );
 
 // A REP string instruction waits before each element while the pacer's debt is positive, as

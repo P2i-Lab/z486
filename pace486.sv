@@ -100,6 +100,12 @@ module pace486 #(
     output logic [20:0] fpu_credit,      // the credit, 1/65536 half clocks
     output logic [2:0]  fpu_extra,       // prefix bytes and index register of the x87 instruction
 
+    // the bus of a 486 board (bus486): its waits, charged like clocks; the debt and the
+    // payment it keeps its time with
+    input  logic signed [29:0] bus_chg,
+    output logic signed [29:0] debt_o,
+    output logic signed [29:0] pay_o,
+
     // to the core
     output logic        on,              // the pacer is on (the fixed-rate throttle is off)
     output logic        hold,            // keep the next instruction in D2
@@ -655,7 +661,10 @@ wire signed [11:0]  chg_c     = $signed({chg_r[10], chg_r}) + $signed({chgb_r[10
 wire signed [29:0]  take      = fpu_take_v ? $signed({9'd0, fpu_take}) : 30'sd0;
 wire signed [29:0]  over      = fpu_over_v ? $signed({9'd0, fpu_over}) : 30'sd0;
 // stage C: without and with the clock of an issue in this cycle
-wire signed [29:0]  sum_0     = debt - pay + $signed({chg_c[11], chg_c, 17'd0}) + take - over;
+wire signed [29:0]  sum_0     = debt - pay + $signed({chg_c[11], chg_c, 17'd0}) + take - over +
+                                bus_chg;
+assign              debt_o    = debt;
+assign              pay_o     = pay;
 wire signed [29:0]  sum_1     = sum_0 + ONE_CLOCK;
 function automatic logic signed [29:0] settle(input logic signed [29:0] s, input logic absorb);
     logic signed [29:0] f;
@@ -713,6 +722,7 @@ wire signed [31:0] hw_add = (issue ? 32'sd1 : 32'sd0) + 32'(chg_c);
 // per ROM word the number of instructions, their 486 clocks and the cycles from their issue
 // to the next one.
 longint st_cycles, st_units, st_instr, st_ints, st_iters, hw_units, st_mismatch;
+longint st_bus;                     // the waits of the 486 board (bus486), 1/65536 half clocks
 longint st_fpu_half, st_fpu_n;      // x87 instructions timed by the FPU: half clocks, count
 // called by z486.sv (simulation) when an x87 instruction ends
 task automatic st_fpu_add(input int half);
@@ -730,7 +740,7 @@ initial begin
     st_on = $test$plusargs("pace_stats");
     if (!$value$plusargs("pace_stats=%s", st_fn)) st_fn = "pace_stats.txt";
     st_cycles = 0; st_units = 0; st_instr = 0; st_ints = 0; st_iters = 0; st_have = 1'b0;
-    st_fpu_half = 0; st_fpu_n = 0; hw_units = 0; st_mismatch = 0; st_quiet = 0;
+    st_fpu_half = 0; st_fpu_n = 0; hw_units = 0; st_mismatch = 0; st_quiet = 0; st_bus = 0;
     for (int k = 0; k < 8192; k++) begin st_n[k] = 0; st_c[k] = 0; st_u[k] = 0; end
 end
 always_ff @(posedge clk) begin
@@ -748,6 +758,7 @@ always_ff @(posedge clk) begin
     end
     if (reset_n && st_on && on) begin
         st_cycles <= st_cycles + 1;
+        st_bus    <= st_bus + longint'(bus_chg);
         if (ev_int_done) st_ints  <= st_ints + 1;
         if (t_rep)       st_iters <= st_iters + 1;
         if (issue) begin
@@ -794,7 +805,7 @@ always_ff @(posedge clk) begin
                 s = s - n * longint'(rate);
             end
             s = s - longint'(pay) + (longint'(chg_c) <<< 17) + longint'(take) - longint'(over) +
-                (issue ? 64'sd131072 : 64'sd0);
+                longint'(bus_chg) + (issue ? 64'sd131072 : 64'sd0);
             if (s < fl) begin
                 if (k == 0 && st_have) st_l[st_idx] <= st_l[st_idx] + (fl - s);
                 s = fl;
@@ -819,9 +830,9 @@ always_ff @(posedge clk) begin
     if (st_dump) begin
         int fd;
         fd = $fopen(st_fn, "w");
-        $fdisplay(fd, "# cycles %0d clocks %0d instructions %0d interrupts %0d iterations %0d fpu_half %0d fpu_instr %0d mismatch %0d rate %0d",
+        $fdisplay(fd, "# cycles %0d clocks %0d instructions %0d interrupts %0d iterations %0d fpu_half %0d fpu_instr %0d mismatch %0d rate %0d bus_clocks %0d",
                   st_cycles, st_units, st_instr, st_ints, st_iters, st_fpu_half, st_fpu_n,
-                  st_mismatch, rate);
+                  st_mismatch, rate, st_bus / 131072);
         $fdisplay(fd, "# whatif_8 %0d whatif_16 %0d whatif_32 %0d whatif_64 %0d whatif_128 %0d whatif_256 %0d whatif_1024 %0d whatif_any %0d",
                   sh_hold[0], sh_hold[1], sh_hold[2], sh_hold[3], sh_hold[4], sh_hold[5],
                   sh_hold[6], sh_hold[7]);
@@ -836,9 +847,9 @@ always_ff @(posedge clk) begin
         $display("pace486 what-if: holds %0d %0d %0d %0d %0d %0d %0d %0d cycles (credit 8 16 32 64 128 256 1024 any)",
                  sh_hold[0], sh_hold[1], sh_hold[2], sh_hold[3], sh_hold[4], sh_hold[5],
                  sh_hold[6], sh_hold[7]);
-        $display("pace486: %0d cycles, %0d clocks of 486 (%0d instructions): %0.3f cycles per clock",
+        $display("pace486: %0d cycles, %0d clocks of 486 (%0d instructions): %0.3f cycles per clock; board waits %0d clocks",
                  st_cycles, st_units, st_instr,
-                 real'(st_cycles) / real'(st_units == 0 ? 1 : st_units));
+                 real'(st_cycles) / real'(st_units == 0 ? 1 : st_units), st_bus / 131072);
     end
 end
 // synthesis translate_on

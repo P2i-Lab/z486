@@ -99,7 +99,18 @@ module cache_unit
 
     // External coherence (snoop invalidation)
     input  logic [31:0] snoop_addr,
-    input  logic snoop_valid
+    input  logic snoop_valid,
+
+    // P2i Lab: the accesses, for the 486 board model (bus486), registered: a cacheable data
+    // read accepted, a direct load resolving, a cacheable write accepted, a code line
+    // accepted, with their physical line addresses
+    output logic        bm_rd_v,
+    output logic [27:0] bm_rd_line,
+    output logic        bm_rd2_v,
+    output logic [27:0] bm_rd2_line,
+    output logic        bm_wr_v,
+    output logic        bm_code_v,
+    output logic [27:0] bm_code_line
 );
 
 
@@ -212,6 +223,21 @@ wire [3:0] icache_write_patch_be = icache_write_snoop_pending
                                  : dcache_store_patch_be;
 
 assign fast_store_accepted = fast_store_valid && dcache_cpu_wr_ready;
+
+// P2i Lab: the accesses for bus486, as bus_unit accepts them (a store presented by WR_FAST
+// takes the L1 port first)
+always_ff @(posedge clk) begin
+    bm_rd_v      <= reset_n && normal_cache_req && !dcache_req_write && dcache_cpu_ready &&
+                    !fast_store_valid;
+    bm_rd_line   <= dcache_req_phys_addr[31:4];
+    bm_rd2_v     <= reset_n && dcache_vipt_resolve_valid && !dcache_vipt_is_device_mmio;
+    bm_rd2_line  <= dcache_vipt_resolve_phys_addr[31:4];
+    bm_wr_v      <= reset_n && (fast_store_accepted ||
+                                (normal_cache_req && dcache_req_write && dcache_cpu_wr_ready &&
+                                 !fast_store_valid));
+    bm_code_v    <= reset_n && icache_req_valid && icache_cpu_ready;
+    bm_code_line <= icache_req_phys_addr[31:4];
+end
 
 assign icache_req_accepted = icache_cpu_ready;
 assign icache_req_complete = icache_cpu_resp_valid;

@@ -99,7 +99,19 @@ module memory #(
     output             io,
     input              resp_valid,           // External read beat returned
     input              line_resp_valid,      // Complete aligned line returned
-    output             inta
+    output             inta,
+
+    // P2i Lab: the accesses, for the 486 board model (bus486), registered
+    output             bm_rd_v,              // a cacheable data read accepted
+    output     [27:0]  bm_rd_line,
+    output             bm_rd2_v,             // a direct load resolving
+    output     [27:0]  bm_rd2_line,
+    output             bm_wr_v,              // a cacheable write accepted
+    output             bm_code_v,            // a code line accepted
+    output     [27:0]  bm_code_line,
+    output             bm_unc_v,             // an access around the L1 (video memory, I/O)
+    output             bm_unc_wr,
+    output             bm_unc_io
 );
 
 wire [31:0] dcache_cpu_dout;
@@ -211,7 +223,15 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .line_din(line_din),
     // External coherence (snoop invalidation)
     .snoop_addr(snoop_addr),
-    .snoop_valid(snoop_valid)
+    .snoop_valid(snoop_valid),
+    // P2i Lab: the accesses for bus486
+    .bm_rd_v(bm_rd_v),
+    .bm_rd_line(bm_rd_line),
+    .bm_rd2_v(bm_rd2_v),
+    .bm_rd2_line(bm_rd2_line),
+    .bm_wr_v(bm_wr_v),
+    .bm_code_v(bm_code_v),
+    .bm_code_line(bm_code_line)
 );
 
 bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
@@ -285,6 +305,10 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dout(dout),
     .din(din),
     .resp_valid(resp_valid),
-    .line_resp_valid(line_resp_valid)
+    .line_resp_valid(line_resp_valid),
+    // P2i Lab: an access around the L1 taken by the bus, for bus486
+    .bm_unc_v(bm_unc_v),
+    .bm_unc_wr(bm_unc_wr),
+    .bm_unc_io(bm_unc_io)
 );
 endmodule
