@@ -343,11 +343,15 @@ wire skel_type = pb_b1_type(issue_instr, issue_recipe);
 // not x87 (its command goes to the FPU at issue), WAIT, HLT, BOUND, ARPL, undefined ones.
 logic b1m_off_sim = 1'b0;
 logic b1m_ld_off_sim = 1'b0;          // +p2i_b1m_ld_off: not behind loads (stage 2a)
-logic b1m_st_off_sim = 1'b0;          // +p2i_b1m_st_off: not behind stores and pushes (2b)
+// Stage 2b (behind stores and pushes) is OFF in the core: with it, Windows 95 stopped at
+// "Invalid VxD dynamic link call to device number 3, service B" (whole-system simulation of
+// the user's disk; on the MiSTer from z486fpu4a on); +p2i_b1m_st_off alone made it boot.
+// +p2i_b1m_st_on (simulation) turns it back on, to find the failing pair before a fix.
+logic b1m_st_off_sim = 1'b1;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_b1m_off")) b1m_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_b1m_ld_off")) b1m_ld_off_sim = 1'b1;
-initial if ($test$plusargs("p2i_b1m_st_off")) b1m_st_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_b1m_st_on")) b1m_st_off_sim = 1'b0;
 // synthesis translate_on
 function automatic logic pb_b1m_opcode(input dec_entry_t e);
     logic [7:0] o;
