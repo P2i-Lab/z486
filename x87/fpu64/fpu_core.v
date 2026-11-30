@@ -307,6 +307,8 @@ reg        e0, ei;                   // ST(0), ST(i) empty
 reg [5:0]  cvt_fl;                   // flags of the operand conversion (DE, IE)
 reg        fault;                    // stack fault of the current instruction
 reg        abort;                    // the instruction stops without result
+reg        st_ex;                    // FST m32 / m64 of an exact value: its image is in obuf, no
+                                     // fpu_arith (fst_x)
 reg        st_skip_r;
 reg [15:0] tw;                       // tag word computed for FSTENV / FSAVE
 reg [3:0]  tcount;
@@ -580,6 +582,37 @@ function [81:0] fcvt; input [79:0] ob; input f64; input quiet;
 endfunction
 wire [81:0] f_cv = fcvt(obuf, d_mfmt == MF_F64, d_cls == CLS_LOAD);
 
+// FST / FSTP m32 / m64 of a value that the format holds exactly, without fpu_arith (z486, P2i
+// Lab): the memory image straight from ST(0), as FLD m32 / m64 does the other way. Exact: a
+// zero, an infinity, or a normal value (integer bit set) with a normal exponent of the format
+// (m32: 3F81h-407Eh, m64: 3C01h-43FEh) and no significand bit below its precision (m32: bits
+// 39-0 zero, m64: bits 10-0 zero): fpu_arith stores these unrounded, with no flag and C1 = 0.
+// The rest (denormal or zero results of nonzero values, rounding, overflow, NaNs, unsupported
+// encodings) goes through fpu_arith. Result: { exact, image (bottom-aligned) }. The exponent
+// field, e - 3F80h (m32) or e - 3C00h (m64), is { e[14], e[6:0] } or { e[14], e[9:0] } for
+// those exponents, and these bits also give 0 for a zero and all ones for an infinity.
+function [64:0] fst_x; input [79:0] v; input f64;
+    reg [14:0] e;
+    reg [63:0] m;
+    reg        zero, inf, n32, n64;
+    begin
+        e    = v[78:64];
+        m    = v[63:0];
+        zero = (e == 15'd0) && (m == 64'd0);
+        inf  = (e == 15'h7FFF) && (m == 64'h8000000000000000);
+        // e in 3F81h-3FFFh or 4000h-407Eh; in 3C01h-3FFFh or 4000h-43FEh
+        n32  = m[63] && (m[39:0] == 40'd0) && (((e[14:7] == 8'h7F) && (e[6:0] != 7'h00)) ||
+                                              ((e[14:7] == 8'h80) && (e[6:0] != 7'h7F)));
+        n64  = m[63] && (m[10:0] == 11'd0) && (((e[14:10] == 5'h0F) && (e[9:0] != 10'h000)) ||
+                                              ((e[14:10] == 5'h10) && (e[9:0] != 10'h3FF)));
+        fst_x = f64 ? { zero || inf || n64, v[79], e[14], e[9:0], m[62:11] }
+                    : { zero || inf || n32, 32'd0, v[79], e[14], e[6:0], m[62:40] };
+    end
+endfunction
+// ST(0) as the register file gives it in S_RD0W: exact for its store to m32 / m64
+wire [64:0] st_x    = fst_x(ram_rd, d_mfmt == MF_F64);
+wire        st_x_ok = st_x[64] && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64));
+
 //------------------------------------------------------------------------------ 486 durations
 
 // duration and concurrent part of an instruction, in half 486 clocks (header): { conc, dur }
@@ -804,6 +837,7 @@ always @(posedge clk) begin
         a_start <= 1'b0;
         ram_we  <= 1'b0;
         st_skip_r <= 1'b0;
+        st_ex   <= 1'b0;
         i_spec  <= 1'b0;
         t_on    <= 1'b0;
         t_acc   <= 16'd0;
@@ -875,6 +909,7 @@ always @(posedge clk) begin
             cvt_fl     <= 6'd0;
             fault      <= 1'b0;
             abort      <= 1'b0;
+            st_ex      <= 1'b0;
             st_skip_r  <= 1'b0;
             // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
             t_on       <= (t_rate != 17'd0);
@@ -1065,6 +1100,10 @@ always @(posedge clk) begin
                 t_dur <= ((d_mfmt == MF_F32) ? 10'd54 : 10'd52) + { 6'd0, t_extra };
             if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top])
                 t_dur <= t_dur + { 2'd0, pi4_bits(ram_rd), 1'b0 };
+            // FST / FSTP m32, m64: the image of ST(0), stored when it is exact (st_ex below);
+            // otherwise the write-back puts the result of fpu_arith (or an indefinite) in its place
+            if ((d_cls == CLS_STORE) && i_mem && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64)))
+                obuf <= { 16'd0, st_x[63:0] };
             // ram_ra = ST(i)
             if (!(i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst || (d_cls == CLS_STORE)))
                 state <= S_RDIW;
@@ -1098,12 +1137,15 @@ always @(posedge clk) begin
                     end else if (!i_mem || d_mfmt == MF_F80) begin
                         state <= S_WB;                              // FST(P) ST(i), FSTP m80
                     end else begin
-                        // FST m32/m64, FIST; FBSTP rounds to a 64-bit integer first
+                        // FST m32/m64, FIST; FBSTP rounds to a 64-bit integer first. FST m32 /
+                        // m64 of an exact value: no fpu_arith, S_OPW writes the image back at
+                        // once (st_ex)
                         a_op    <= st_op;
                         a_rev   <= 1'b0;
                         a_pc    <= 2'd3;
                         a_dein  <= 1'b0;
-                        a_start <= 1'b1;
+                        a_start <= !st_x_ok;
+                        st_ex   <= st_x_ok;
                         state   <= S_OPW;
                     end
                 end
@@ -1370,10 +1412,11 @@ always @(posedge clk) begin
         end
 
         // S_OPW waits for fpu_arith and writes the results back in the cycle of its done (z and
-        // the flags are valid then, and held until the next start). A memory store started ahead
-        // of its destination check (i_spec) changes nothing before the CPU's go: it waits in
-        // S_WB with its result, or is dropped
-        S_OPW, S_WB: if ((state == S_OPW) && !a_done) begin
+        // the flags are valid then, and held until the next start); an exact FST m32 / m64
+        // (st_ex) has its result in obuf and does not wait. A memory store started ahead of its
+        // destination check (i_spec) changes nothing before the CPU's go: it waits in S_WB with
+        // its result, or is dropped
+        S_OPW, S_WB: if ((state == S_OPW) && !a_done && !st_ex) begin
             // fpu_arith works
         end else if (i_spec && !spec_go) begin
             if (state == S_OPW) state <= S_WB;
@@ -1515,6 +1558,10 @@ always @(posedge clk) begin
                             bcd_ph  <= 1'b0;
                             state   <= S_BCDST;
                         end
+                    end else if (st_ex) begin
+                        // FST m32 / m64 of an exact value: the image is in obuf; no flag, C1 = 0
+                        // (as fpu_arith gives it)
+                        cc[1] <= 1'b0;
                     end else begin
                         stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
                                (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
