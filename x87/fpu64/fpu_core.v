@@ -270,6 +270,21 @@ always @(*) begin
         endcase
 end
 
+// Dispatch at the command (z486, P2i Lab): the state that S_DEC would choose, from the command's
+// own decode. S_DEC only dispatches these classes, and reads ST(0) (ram_ra = top), which S_IDLE
+// does as well: their operand state follows the command at once, one cycle sooner (a memory
+// operand with 486 durations: see ld_ready). FNOP, FFREE, FINCSTP, FDECSTP and the control
+// instructions keep S_DEC (their work there, and s_fin from the new instruction's duration).
+reg [4:0] c_go;
+always @(*) begin
+    case (c_cls)
+    CLS_ARITH, CLS_CMP, CLS_LOAD:              c_go = c_mem ? S_LDIN : S_RD0W;
+    CLS_BINARY, CLS_STORE, CLS_XCH, CLS_UNARY: c_go = S_RD0W;
+    CLS_CONST:                                 c_go = S_WB;      // no register to read
+    default:                                   c_go = S_DEC;
+    endcase
+end
+
 reg [4:0]  state;
 reg [10:0] i_fop;
 reg        i_o32, i_pm;
@@ -337,6 +352,21 @@ always @(posedge clk) begin
     if (ram_we) regs[ram_wa] <= ram_wd;
     ram_rd <= regs[ram_ra];
 end
+// Write-to-read forwarding (z486, P2i Lab): an instruction taken in the first idle cycle after
+// the one before reads ST(0) in the cycle where the last register write of the one before lands
+// (S_IDLE goes straight to the operand states, below); the RAM's read-during-write is not defined
+// (M10K), so a read of the register written in the same cycle takes the written value. ram_ra is
+// the address of this very cycle, after the pops and pushes of the instruction before (top
+// changes in its last state, never in S_IDLE). Only that read can meet a write: the cycle in
+// which a write lands (S_MCF, S_MCE3, S_XCH2, S_XT3, S_EIN, S_FIN or S_IDLE) is followed by a
+// state that uses its read only for a command taken in S_IDLE; elsewhere this changes nothing.
+reg         fwd_hit;                 // the last read met a write to its register
+reg  [79:0] fwd_d;
+always @(posedge clk) begin
+    fwd_hit <= ram_we && (ram_wa == ram_ra);
+    fwd_d   <= ram_wd;
+end
+wire [79:0] ram_q = fwd_hit ? fwd_d : ram_rd;   // the register read (every use of ram_rd)
 
 //------------------------------------------------------------------------------ arithmetic unit
 
@@ -610,7 +640,7 @@ function [64:0] fst_x; input [79:0] v; input f64;
     end
 endfunction
 // ST(0) as the register file gives it in S_RD0W: exact for its store to m32 / m64
-wire [64:0] st_x    = fst_x(ram_rd, d_mfmt == MF_F64);
+wire [64:0] st_x    = fst_x(ram_q, d_mfmt == MF_F64);
 wire        st_x_ok = st_x[64] && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64));
 
 //------------------------------------------------------------------------------ 486 durations
@@ -789,7 +819,15 @@ assign hold      = busy && !(t_on && (m_off >= m_bytes) && t_free);
 // (after the release of the CPU: until then the overshoot is in t_over)
 assign late      = busy && t_on && t_rel && (t_half >= t_dur);
 assign aborted   = aborted_r;
-assign ld_ready  = (state == S_LDIN) || ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
+// With 486 durations, a memory operand is taken from the second cycle after the command on, as
+// when S_DEC came first (ld_first: the S_LDIN cycle right after the command, c_go): on the 80386
+// route of x87_control, ld_ready low keeps BUSY# active in that cycle, and the pacer's accounting
+// of an x87 instruction (pace486: the ESC that waits for BUSY#, then the FPU's hold) needs it:
+// without it a FILD m16 + FSTP ST loop ran at 29.03 486DX-33 clocks for 29.5 (p2i_x87_one).
+// At Fast (t_on = 0) the operand is taken at once.
+reg         ld_first;
+assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on)) ||
+                   ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
 wire   ld_take   = ld_valid && ld_ready;
 assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
                    ((state == S_EOUT) && (e_n >= unit_bytes));
@@ -855,11 +893,13 @@ always @(posedge clk) begin
         t_extra <= 4'd0;
         t_free_d <= 1'b0;
         t_done_d <= 1'b0;
+        ld_first <= 1'b0;
     end else begin
         a_start <= 1'b0;
         ram_we  <= 1'b0;
         t_take_v <= 1'b0;
         t_over_v <= 1'b0;
+        ld_first <= 1'b0;
         if (t_rel_now) begin
             t_rel    <= 1'b1;
             t_over   <= (t_free_d || t_ov_cpu[25:20] != 6'd0) ? 21'd0 : t_ov_cpu[20:0];
@@ -933,11 +973,15 @@ always @(posedge clk) begin
                     fds <= cmd_ds;
                 end
             end
-            state <= S_DEC;
+            // ram_ra = top: ST(0) is ready in the next state (S_RD0W), forwarded when the
+            // instruction before writes it in this cycle (fwd_hit)
+            state    <= c_go;
+            ld_first <= (c_go == S_LDIN);
         end
 
         S_DEC: begin
-            // ram_ra = top: ST(0) is ready in the next state
+            // ram_ra = top: ST(0) is ready in the next state. The classes that c_go dispatches
+            // at the command do not come here (their branches below are not used)
             case (d_cls)
             CLS_NOP: state <= s_fin;                  // FNOP
             // FPREM, FPREM1, FSCALE; FYL2X, FYL2XP1, FPATAN (microcode)
@@ -1008,7 +1052,7 @@ always @(posedge clk) begin
         S_FCVT: begin
             // FLD m32 / m64 / m80, or the m32 / m64 operand of an arithmetic or compare
             // instruction, without fpu_arith (a denormal goes there); ST(0) is ready
-            st0 <= ram_rd;
+            st0 <= ram_q;
             e0  <= empty[top];
             if (d_mfmt == MF_F80) begin
                 opb   <= obuf;                                      // FLD m80: as it is
@@ -1090,16 +1134,17 @@ always @(posedge clk) begin
         S_RD0: state <= S_RD0W;                                     // (unused) ram_ra = top
 
         S_RD0W: begin
-            st0 <= ram_rd;
+            // ST(0) (ram_q: forwarded when it was written in the command cycle)
+            st0 <= ram_q;
             e0  <= empty[top];
             if (i_ftst) opb <= 80'd0;                               // FTST compares with 0
             // 486 durations that depend on ST(0): FST / FSTP m32, m64 of a zero (notes 1, 2);
             // FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4 (note 7)
-            if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_rd) &&
+            if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_q) &&
                 (d_mfmt == MF_F32 || d_mfmt == MF_F64))
                 t_dur <= ((d_mfmt == MF_F32) ? 10'd54 : 10'd52) + { 6'd0, t_extra };
             if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top])
-                t_dur <= t_dur + { 2'd0, pi4_bits(ram_rd), 1'b0 };
+                t_dur <= t_dur + { 2'd0, pi4_bits(ram_q), 1'b0 };
             // FST / FSTP m32, m64: the image of ST(0), stored when it is exact (st_ex below);
             // otherwise the write-back puts the result of fpu_arith (or an indefinite) in its place
             if ((d_cls == CLS_STORE) && i_mem && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64)))
@@ -1170,11 +1215,11 @@ always @(posedge clk) begin
         end
 
         S_RDIW: begin
-            opb <= ram_rd;
+            opb <= ram_q;
             ei  <= empty[(d_cls == CLS_BINARY) ? p_st1 : p_sti];
             // FPREM, FPREM1: the quotient bits of the step
             if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1])
-                t_dur <= t_dur + { 1'b0, prem_half(st0, ram_rd, d_sub[0]) };
+                t_dur <= t_dur + { 1'b0, prem_half(st0, ram_q, d_sub[0]) };
             // FLD ST(i), FXCH: nothing to run; FPREM ... FPATAN: S_EXEC
             if (d_cls == CLS_LOAD || d_cls == CLS_XCH) state <= S_WB;
             else if (d_cls == CLS_BINARY) state <= S_EXEC;
@@ -1295,12 +1340,12 @@ always @(posedge clk) begin
 
         S_MCA: begin
             // A ready (st0); B read (ram_ra = u_pb) when the micro-instruction uses it
-            st0   <= ram_rd;
+            st0   <= ram_q;
             state <= u_oneop ? S_MCX : S_MCB;
         end
 
         S_MCB: begin
-            opb   <= ram_rd;
+            opb   <= ram_q;
             state <= S_MCX;
         end
 
@@ -1390,14 +1435,14 @@ always @(posedge clk) begin
                 cc[1] <= mc1;
                 case (uw[2:0])
                 3'd0: begin                             // ST(0) = T7
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_rd;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_q;
                 end
                 3'd1: begin                             // ST(1) = T7, pop
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= ram_rd;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= ram_q;
                     empty[top] <= 1'b1; top <= top + 3'd1;
                 end
                 3'd2, 3'd3: begin                       // ST(0) = T7, push T6
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_rd;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_q;
                     state  <= S_MCE3;
                 end
                 default: ;                              // nothing written (C2 = 1, F2XM1 out of range)
@@ -1407,7 +1452,7 @@ always @(posedge clk) begin
 
         S_MCE3: begin
             top    <= p_m1;
-            ram_we <= 1'b1; ram_wa <= { 5'd0, p_m1 }; ram_wd <= ram_rd; empty[p_m1] <= 1'b0;
+            ram_we <= 1'b1; ram_wa <= { 5'd0, p_m1 }; ram_wd <= ram_q; empty[p_m1] <= 1'b0;
             state  <= s_fin;
         end
 
@@ -1790,7 +1835,7 @@ always @(posedge clk) begin
 
         S_TAGS: begin
             // read register tcount (ram_ra), its tag one cycle later
-            if (tcount != 4'd0) tw[(tcount - 4'd1) * 2 +: 2] <= tag_of(ram_rd, empty[tcount - 4'd1]);
+            if (tcount != 4'd0) tw[(tcount - 4'd1) * 2 +: 2] <= tag_of(ram_q, empty[tcount - 4'd1]);
             tcount <= tcount + 4'd1;
             if (tcount == 4'd8) begin
                 e_k <= 7'd0;
@@ -1806,7 +1851,7 @@ always @(posedge clk) begin
 
         S_EOUT: begin : eout
             // one image byte per cycle into e_buf; units leave through st_* (unit_bytes).
-            // A register is read in two cycles (ram_ra = top + e_r, then ram_rd into opb).
+            // A register is read in two cycles (ram_ra = top + e_r, then ram_q into opb).
             if (st_ack && st_valid) begin
                 e_buf <= e_buf >> { unit_bytes, 3'b000 };
                 e_n   <= e_n - unit_bytes;
@@ -1818,7 +1863,7 @@ always @(posedge clk) begin
                     e_k <= e_k + 7'd1;
                 end else if (!e_have) begin
                     if (e_fetch) begin
-                        opb     <= ram_rd;
+                        opb     <= ram_q;
                         e_have  <= 1'b1;
                         e_fetch <= 1'b0;
                     end else e_fetch <= 1'b1;
