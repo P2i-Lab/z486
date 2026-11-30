@@ -769,6 +769,8 @@ wire   st_take   = (state == S_STOUT) && st_ack && (m_off < m_bytes);
 // fpu_arith operation of an arithmetic instruction (reg field)
 wire [4:0] arith_op = (d_sub[2:1] == 2'b00) ? (d_sub[0] ? A_MUL : A_ADD) :
                       (d_sub[2:1] == 2'b10) ? A_SUB : A_DIV;
+// ...of an arithmetic or compare instruction
+wire [4:0] ac_op = (d_cls == CLS_CMP) ? ((d_sub == 4'd1) ? A_UCMP : A_CMP) : arith_op;
 // memory operand to extended: conversion op
 wire [4:0] cvt_op = (d_mfmt == MF_F32) ? A_FROMF32 : (d_mfmt == MF_F64) ? A_FROMF64 : A_FROMI;
 // store conversion op
@@ -980,7 +982,24 @@ always @(posedge clk) begin
             else begin
                 opb    <= f_cv[79:0];
                 cvt_fl <= { 5'd0, f_cv[80] };                       // IE: FLD of a signaling NaN
-                state  <= (d_cls == CLS_LOAD) ? S_WB : S_EXEC;
+                if (d_cls == CLS_LOAD) state <= S_WB;
+                else begin
+                    // arithmetic, compare: S_EXEC's work, here (fpu_arith reads st0 and opb,
+                    // written in this cycle, in the next one with a_start); not a denormal:
+                    // no DE to pass on
+                    a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+                    if (empty[top]) begin
+                        fault <= 1'b1;                              // stack underflow
+                        state <= S_WB;
+                    end else begin
+                        a_op    <= ac_op;
+                        a_rev   <= d_rev;
+                        a_pc    <= pcf;
+                        a_dein  <= 1'b0;
+                        a_start <= 1'b1;
+                        state   <= S_OPW;
+                    end
+                end
             end
         end
 
@@ -1047,8 +1066,65 @@ always @(posedge clk) begin
             if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top])
                 t_dur <= t_dur + { 2'd0, pi4_bits(ram_rd), 1'b0 };
             // ram_ra = ST(i)
-            state <= (i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst ||
-                      (d_cls == CLS_STORE)) ? S_EXEC : S_RDIW;
+            if (!(i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst || (d_cls == CLS_STORE)))
+                state <= S_RDIW;
+            else if ((d_cls == CLS_UNARY) && (d_sub >= 4'd5))
+                state <= S_EXEC;                                    // FXTRACT, microcode
+            else begin
+                // S_EXEC's work, here (fpu_arith reads st0 and opb, written in this cycle, in the
+                // next one with a_start); ST(0) empty: empty[top] (e0 from the next cycle)
+                a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+                case (d_cls)
+                CLS_ARITH, CLS_CMP: begin
+                    // a memory operand (integer, or a denormal m32 / m64), or FTST
+                    if (empty[top]) begin
+                        fault <= 1'b1;                              // stack underflow
+                        state <= S_WB;
+                    end else begin
+                        // a memory operand that was a denormal (m32 / m64): DE by the rules of
+                        // fpu_arith (none with a NaN, an invalid operand or a division by zero)
+                        a_op    <= ac_op;
+                        a_rev   <= d_rev;
+                        a_pc    <= pcf;
+                        a_dein  <= i_mem && cvt_fl[1];
+                        a_start <= 1'b1;
+                        state   <= S_OPW;
+                    end
+                end
+                CLS_STORE: begin
+                    if (empty[top] && !i_fstp1) begin
+                        fault <= 1'b1;
+                        state <= S_WB;
+                    end else if (!i_mem || d_mfmt == MF_F80) begin
+                        state <= S_WB;                              // FST(P) ST(i), FSTP m80
+                    end else begin
+                        // FST m32/m64, FIST; FBSTP rounds to a 64-bit integer first
+                        a_op    <= st_op;
+                        a_rev   <= 1'b0;
+                        a_pc    <= 2'd3;
+                        a_dein  <= 1'b0;
+                        a_start <= 1'b1;
+                        state   <= S_OPW;
+                    end
+                end
+                CLS_UNARY: begin
+                    // FCHS, FABS, FXAM, FSQRT, FRNDINT
+                    ovf_f <= 1'b0;
+                    if (empty[top] && d_sub != 4'd2) begin
+                        fault <= 1'b1;
+                        state <= S_WB;
+                    end else if (d_sub == 4'd3 || d_sub == 4'd4) begin
+                        a_op    <= (d_sub == 4'd3) ? A_SQRT : A_RNDINT;
+                        a_rev   <= 1'b0;
+                        a_pc    <= pcf;
+                        a_dein  <= 1'b0;
+                        a_start <= 1'b1;
+                        state   <= S_OPW;
+                    end else state <= S_WB;                         // FCHS, FABS, FXAM
+                end
+                default: state <= S_WB;                             // FILD, FBLD, FLD of a denormal
+                endcase
+            end
         end
 
         S_RDIW: begin
@@ -1057,10 +1133,29 @@ always @(posedge clk) begin
             // FPREM, FPREM1: the quotient bits of the step
             if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1])
                 t_dur <= t_dur + { 1'b0, prem_half(st0, ram_rd, d_sub[0]) };
-            // FLD ST(i), FXCH: nothing to run
-            state <= (d_cls == CLS_LOAD || d_cls == CLS_XCH) ? S_WB : S_EXEC;
+            // FLD ST(i), FXCH: nothing to run; FPREM ... FPATAN: S_EXEC
+            if (d_cls == CLS_LOAD || d_cls == CLS_XCH) state <= S_WB;
+            else if (d_cls == CLS_BINARY) state <= S_EXEC;
+            else begin
+                // arithmetic, compare with ST(i): S_EXEC's work, here (fpu_arith reads opb,
+                // written in this cycle, in the next one with a_start)
+                a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+                if (e0 || empty[p_sti]) begin
+                    fault <= 1'b1;                                  // stack underflow
+                    state <= S_WB;
+                end else begin
+                    a_op    <= ac_op;
+                    a_rev   <= d_rev;
+                    a_pc    <= pcf;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
+                end
+            end
         end
 
+        // FPREM, FPREM1, FSCALE, FXTRACT and the microcode instructions (the others do this
+        // state's work in their operand state: S_FCVT, S_RD0W, S_RDIW)
         S_EXEC: begin
             a_cvt  <= 1'b0;
             a_zx   <= 1'b0;
@@ -1087,41 +1182,7 @@ always @(posedge clk) begin
                     state   <= S_OPW;
                 end
             end
-            CLS_ARITH, CLS_CMP: begin
-                if (e0 || (!i_mem && !i_ftst && ei)) begin
-                    // stack underflow
-                    fault <= 1'b1;
-                    state <= S_WB;
-                end else begin
-                    // a memory operand that was a denormal (m32 / m64): DE by the rules of
-                    // fpu_arith (none with a NaN, an invalid operand or a division by zero)
-                    a_op    <= (d_cls == CLS_CMP) ? ((d_sub == 4'd1) ? A_UCMP : A_CMP) : arith_op;
-                    a_rev   <= d_rev;
-                    a_pc    <= pcf;
-                    a_dein  <= i_mem && cvt_fl[1];
-                    a_start <= 1'b1;
-                    state   <= S_OPW;
-                end
-            end
-            CLS_LOAD, CLS_CONST: state <= S_WB;
-            CLS_STORE: begin
-                if (e0 && !i_fstp1) begin
-                    fault <= 1'b1;
-                    state <= S_WB;
-                end else if (!i_mem || d_mfmt == MF_F80) begin
-                    state <= S_WB;
-                end else begin
-                    // FST m32/m64, FIST; FBSTP rounds to a 64-bit integer first
-                    a_op    <= st_op;
-                    a_rev   <= 1'b0;
-                    a_pc    <= 2'd3;
-                    a_dein  <= 1'b0;
-                    a_start <= 1'b1;
-                    state   <= S_OPW;
-                end
-            end
-            CLS_XCH: state <= S_WB;
-            default: begin // CLS_UNARY
+            default: begin // CLS_UNARY: FXTRACT, F2XM1, FSIN, FCOS, FSINCOS, FPTAN
                 ovf_f <= 1'b0;
                 if (e0 && d_sub != 4'd2) begin
                     fault <= 1'b1;
@@ -1140,13 +1201,6 @@ always @(posedge clk) begin
                         a_start <= 1'b1;
                         state   <= S_OPW;
                     end
-                end else if (d_sub == 4'd3 || d_sub == 4'd4) begin
-                    a_op    <= (d_sub == 4'd3) ? A_SQRT : A_RNDINT;
-                    a_rev   <= 1'b0;
-                    a_pc    <= pcf;
-                    a_dein  <= 1'b0;
-                    a_start <= 1'b1;
-                    state   <= S_OPW;
                 end else if (d_sub >= 4'd5) begin
                     // F2XM1, FSIN, FCOS, FSINCOS, FPTAN: microcode; FSINCOS and FPTAN push
                     // (the stack checks first, then the operand range: a real x87)
@@ -1315,12 +1369,15 @@ always @(posedge clk) begin
             state  <= s_fin;
         end
 
-        S_OPW: if (a_done) state <= S_WB;
-
-        // a memory store started ahead of its destination check (i_spec) changes nothing before
-        // the CPU's go: it waits here with its result, or is dropped
-        S_WB: if (i_spec && !spec_go) begin
-            if (xfer_cancel) state <= S_IDLE;
+        // S_OPW waits for fpu_arith and writes the results back in the cycle of its done (z and
+        // the flags are valid then, and held until the next start). A memory store started ahead
+        // of its destination check (i_spec) changes nothing before the CPU's go: it waits in
+        // S_WB with its result, or is dropped
+        S_OPW, S_WB: if ((state == S_OPW) && !a_done) begin
+            // fpu_arith works
+        end else if (i_spec && !spec_go) begin
+            if (state == S_OPW) state <= S_WB;
+            else if (xfer_cancel) state <= S_IDLE;
         end else begin
             case (d_cls)
             CLS_ARITH: begin : wb_arith
@@ -1667,11 +1724,12 @@ always @(posedge clk) begin
 
         S_STOUT: begin
             // send obuf in units (shifted above); then pop (FSTP, FISTP, FBSTP) unless the
-            // store stopped
+            // store stopped, in the cycle the last unit is taken (a cancel first)
             if (xfer_cancel && (m_off < m_bytes)) begin
                 st_skip_r <= 1'b0;
                 state <= S_IDLE;
-            end else if (m_off >= m_bytes) begin
+            end else if ((m_off >= m_bytes) || (st_ack && (m_off + { 4'd0, unit_bytes } >= m_bytes))) begin
+                if (m_off < m_bytes) m_off <= m_off + { 4'd0, unit_bytes };     // the last unit
                 if (!abort && (d_cls == CLS_STORE) && (d_pops != 2'd0)) begin
                     empty[top] <= 1'b1;
                     top <= top + 3'd1;
