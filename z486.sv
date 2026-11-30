@@ -601,6 +601,7 @@ logic      cache_off_sim = 1'b0;
 // program would only lose its state. A build without the FPU behaves as the
 // switch does (a 486SX: ESC instructions do nothing, FNSTSW stores nothing).
 logic      x87_off_sim = 1'b0;
+logic      pace_x87_native = 1'b0;   // simulation: +pace_x87_native (the pacer section)
 reg        x87_off;
 assign x87_ferr = !x87_off && !x87_error_n;
 always_ff @(posedge clk)
@@ -4252,7 +4253,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
-    .t_rate(x87_off ? 17'd0 : pace_rate),
+    .t_rate((x87_off || pace_x87_native) ? 17'd0 : pace_rate),
     .t_credit(pace_fpu_credit),
     .t_extra(pace_fpu_extra),
     .t_take(pace_fpu_take),
@@ -4309,6 +4310,8 @@ localparam [31:0] PACE_RATE_DX33 = (32'd13107200 + PACE_DIV / 32'd2) / PACE_DIV;
 localparam [31:0] PACE_RATE_DX2  = (32'd26214400 + PACE_DIV / 32'd2) / PACE_DIV;
 
 // Simulation: +pace_rate=N sets any rate, +pace_observe counts without holding the CPU.
+// P2i Lab: +pace_x87_native gives the x87 no 486 durations (its own speed, as at Fast) while the
+// pacer counts: with +pace_observe, the statistics of the Fast setting.
 logic [16:0] pace_rate_sim = 17'd0;
 logic        pace_observe  = 1'b0;
 // P2i Lab, simulation: +pace_sw_at=C +pace_sw_rate=R: C cycles after the start the rate becomes
@@ -4336,6 +4339,7 @@ initial begin
     int unsigned pace_rate_arg;
     if ($value$plusargs("pace_rate=%d", pace_rate_arg)) pace_rate_sim = pace_rate_arg[16:0];
     pace_observe = $test$plusargs("pace_observe");
+    pace_x87_native = $test$plusargs("pace_x87_native");
 end
 // synthesis translate_on
 
