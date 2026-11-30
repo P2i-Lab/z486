@@ -20,7 +20,8 @@
 //
 // Operations (op):
 //   add, sub       alignment, 68-bit add, normalization
-//   mul            64 x 64 bits in 4 passes of 64 x 16 bits
+//   mul            64 x 64 bits in 4 passes of 64 x 16 bits (fewer when the low 16-bit
+//                  chunks of the multiplier are zero: m32 operands, short constants)
 //   div, sqrt      one quotient / root bit per cycle (65 cycles), exact remainder
 //   round to int   FRNDINT: integer rounding, then normalization (second pass)
 //   to integer     FIST m16/m32/m64: rounded with RC, range checked
@@ -234,10 +235,11 @@ reg [67:0] R;                     // div/sqrt remainder; rounded value after S_R
 reg [64:0] Q;                     // quotient / root bits
 reg [79:0] acc;                   // multiplication accumulator (product bits 127:48 at the end)
 reg [63:0] mul_a;                 // multiplicand, loaded on entering S_MUL (DSP input registers)
-reg [15:0] chunk_r;               // 16 multiplier bits for the DSP products
+reg [15:0] chunk_r;               // 16 multiplier bits for the DSP products (the first chunk is
+                                  // loaded on entering S_MUL)
 reg [42:0] p0_r, p1_r;            // significand bits 26:0 and 53:27 x chunk_r
 reg [25:0] p2_r;                  // significand bits 63:54 x chunk_r
-reg [79:0] pp_r;                  // 64 x 16 partial product
+reg        mul_v;                 // p0_r..p2_r hold the products of a chunk (S_MUL after its first cycle)
 reg        mul_stk;               // OR of the product bits shifted out of the accumulator
 reg        norm_y;                // the left shifter works on Y (S_NORMB)
 reg [3:0]  lz_r;                  // counted left shift (leading zeros of bits 66:52)
@@ -391,14 +393,24 @@ wire [3:0]  lsh_amt  = lsh_top0 ? 4'd15 : lz_r;
 wire [67:0] lsh_out  = lsh_in << lsh_amt;
 wire [3:0]  lsh_cnt  = lzc15(lsh_in[66:52]);
 
-// multiplier: significand x 16 bits of the multiplier, as three DSP products
-wire [15:0] mul_chunk = (count[1:0] == 2'd0) ? Y[18:3] :
-                        (count[1:0] == 2'd1) ? Y[34:19] :
-                        (count[1:0] == 2'd2) ? Y[50:35] : Y[66:51];
+// multiplier: significand x 16 bits of the multiplier, as three DSP products. The multiplier's
+// significand Y[66:3] is read in chunks of 16 bits, chunk k = Y[16k+18:16k+3] (the guard bits
+// Y[2:0] are zero and not read). Low chunks that are zero add nothing (the accumulator starts at
+// 0 and stays 0, nothing reaches the sticky bit): the passes start at the lowest non-zero chunk
+// mul_k0 (Y is normal on entering S_MUL: chunk 3 holds its integer bit)
+wire [1:0]  mul_k0    = (Y[50:3] == 48'd0) ? 2'd3 : (Y[34:3] == 32'd0) ? 2'd2 :
+                        (Y[18:3] == 16'd0) ? 2'd1 : 2'd0;
+// the chunk loaded into chunk_r: the first one on entering S_MUL, then the next one
+wire [1:0]  mul_ci    = (state == S_MUL) ? (count[1:0] + 2'd1) : mul_k0;
+wire [15:0] mul_chunk = (mul_ci == 2'd0) ? Y[18:3] :
+                        (mul_ci == 2'd1) ? Y[34:19] :
+                        (mul_ci == 2'd2) ? Y[50:35] : Y[66:51];
 wire [42:0] mul_p0 = mul_a[26:0]  * chunk_r;
 wire [42:0] mul_p1 = mul_a[53:27] * chunk_r;
 wire [25:0] mul_p2 = mul_a[63:54] * chunk_r;
-wire [79:0] mul_pp = { 37'd0, p0_r } + { 10'd0, p1_r, 27'd0 } + { p2_r, 54'd0 };
+// accumulation: (acc >> 16) + the 64 x 16 partial product in one three-input add (the products
+// of significand bits 26:0 and 63:54, at bits 42:0 and 79:54, do not overlap)
+wire [79:0] mul_acc = { 16'd0, acc[79:16] } + { p2_r, 11'd0, p0_r } + { 10'd0, p1_r, 27'd0 };
 
 // FIST range: positive up to 2^(n-1) - 1, negative up to 2^(n-1)
 wire [63:0] toi_m = X[66:3];
@@ -641,7 +653,17 @@ always @(posedge clk) begin
                         state <= S_OUT;
                     end else begin
                         r_exp <= ea_eff + eb_eff - 18'sh3FFE;
-                        state <= S_NORMA;
+                        if (X[66] && Y[66]) begin
+                            // both significands normal: the multiplier starts at once (as from
+                            // S_NORMA, which would change nothing)
+                            mul_a   <= X[66:3];
+                            chunk_r <= mul_chunk;
+                            acc     <= 80'd0;
+                            mul_stk <= 1'b0;
+                            mul_v   <= 1'b0;
+                            count   <= { 5'd0, mul_k0 };
+                            state   <= S_MUL;
+                        end else state <= S_NORMA;
                     end
                 end
                 OP_DIV: begin
@@ -664,6 +686,19 @@ always @(posedge clk) begin
                         r_exp <= 18'sd0;
                         X     <= 68'd0;
                         state <= S_OUT;
+                    end else if (X[66] && Y[66]) begin
+                        // both significands normal: the setup of S_DIVSET at once (add_r[68] is
+                        // X >= Y here as there); quotient in [1, 2): 2 x dividend when the
+                        // dividend is the smaller
+                        if (add_r[68]) begin
+                            R     <= X;
+                            r_exp <= ea_eff - eb_eff + 18'sh3FFF;
+                        end else begin
+                            R     <= { X[66:0], 1'b0 };
+                            r_exp <= ea_eff - eb_eff + 18'sh3FFE;
+                        end
+                        count <= 7'd0;
+                        state <= S_DIV;
                     end else begin
                         r_exp <= ea_eff - eb_eff + 18'sh3FFF;
                         state <= S_NORMA;
@@ -680,6 +715,15 @@ always @(posedge clk) begin
                         X     <= { 1'b0, SIG_QNAN, 3'b000 };
                         f_ie  <= 1'b1;
                         state <= S_OUT;
+                    end else if (X[66]) begin
+                        // normal significand: the setup of S_SQRTSET at once. Root exponent
+                        // ((e - 3FFFh) >>> 1) + 3FFFh = (e + 3FFFh) >>> 1 for the biased e; the
+                        // radicand is sig for an odd e (even true exponent), else 2 x sig
+                        r_exp <= (ea_eff + 18'sh3FFF) >>> 1;
+                        if (ea_eff[0]) X <= { 1'b0, X[67:1] };
+                        R     <= 68'd0;
+                        count <= 7'd0;
+                        state <= S_SQRT;
                     end else begin
                         r_exp <= ea_eff;
                         state <= S_NORMA;
@@ -831,9 +875,11 @@ always @(posedge clk) begin
                     state  <= S_NORMB;
                 end else if (r_op == OP_MUL) begin
                     mul_a   <= X[66:3];
+                    chunk_r <= mul_chunk;
                     acc     <= 80'd0;
                     mul_stk <= 1'b0;
-                    count   <= 7'd0;
+                    mul_v   <= 1'b0;
+                    count   <= { 5'd0, mul_k0 };
                     state   <= S_MUL;
                 end else if (op_prem) state <= S_PREMSET;
                 else state <= S_DIVSET;
@@ -852,9 +898,11 @@ always @(posedge clk) begin
                 norm_y <= 1'b0;
                 if (r_op == OP_MUL) begin
                     mul_a   <= X[66:3];
+                    chunk_r <= mul_chunk;
                     acc     <= 80'd0;
                     mul_stk <= 1'b0;
-                    count   <= 7'd0;
+                    mul_v   <= 1'b0;
+                    count   <= { 5'd0, mul_k0 };
                     state   <= S_MUL;
                 end else if (op_prem) state <= S_PREMSET;
                 else state <= S_DIVSET;
@@ -872,19 +920,20 @@ always @(posedge clk) begin
         end
 
         S_MUL: begin
-            // pipeline: count c loads multiplier bits 16c+15:16c (c <= 3), the DSP products of
-            // the previous chunk, their sum, and accumulates the sum before (c >= 3)
+            // pipeline: count c (mul_k0 to 4) registers the DSP products of chunk c (in chunk_r,
+            // loaded the cycle before), loads chunk c + 1, and from the second cycle accumulates
+            // the products of chunk c - 1
             chunk_r <= mul_chunk;
             p0_r    <= mul_p0;
             p1_r    <= mul_p1;
             p2_r    <= mul_p2;
-            pp_r    <= mul_pp;
-            if (count >= 7'd3) begin
-                acc     <= { 16'd0, acc[79:16] } + pp_r;
+            mul_v   <= 1'b1;
+            if (mul_v) begin
+                acc     <= mul_acc;
                 mul_stk <= mul_stk | (acc[15:0] != 16'd0);
             end
             count <= count + 7'd1;
-            if (count == 7'd6) state <= S_MUL_END;
+            if (count == 7'd4) state <= S_MUL_END;
         end
 
         S_MUL_END: begin
