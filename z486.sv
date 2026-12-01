@@ -4253,6 +4253,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
+    .int_pending(interrupt_pending),
     .t_rate((x87_off || pace_x87_native) ? 17'd0 : pace_rate),
     .t_credit(pace_fpu_credit),
     .t_extra(pace_fpu_extra),
@@ -4268,6 +4269,106 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .error_n(x87_error_n),
     .debug_state(dbg_x87_state)
 );
+
+// synthesis translate_off
+// P2i Lab (simulation, +x87_fb_stats): the ESC instructions by class, counted at their issue,
+// then at their first word (the overlay's decision word) as direct or as a fallback to the
+// 80386 routine, with the cause seen at the issue: pp the bridge holds a posted write, dp a
+// direct register command waits for the bridge, ss the store engine is busy, er CR0.EM / TS,
+// no FPU or an error pending, nq not queue-safe (an exception unmasked, or the FPU busy for a
+// register form), ot none of these (a cancel between the issue and the first word, or a direct
+// m32 load released before its first word ran: that word is then its RNI word 9C6). nc: no
+// direct overlay at all (always the 80386 routine). Classes: reg (register forms, overlay
+// 9D1), fldst (FLD ST(i)), store (FST / FSTP / FIST / FISTP m32, m64, m80), fldcw, status
+// (FNSTSW AX, FNSTSW / FNSTCW m16), load (m32 / m64 / m80 loads and arithmetic), omem (other
+// memory forms), oreg (other register forms). Printed when a bench program reports its end
+// (OUT E0h, imm8).
+generate
+if (ENABLE_X87) begin : x87_fb_stats
+    localparam int NCLS = 8, NCAU = 7;
+    localparam int CA_PP = 0, CA_DP = 1, CA_SS = 2, CA_ER = 3, CA_NQ = 4, CA_OT = 5, CA_NC = 6;
+    longint n_issue [0:NCLS-1], n_taken [0:NCLS-1], n_fb [0:NCLS-1][0:NCAU-1];
+    longint n_hold = 0, n_hold_cyc = 0, n_hold_drop = 0;   // R13: register holds, cycles, withdrawn
+    bit     hold_d = 1'b0;
+    int     cls_r, cause_r;
+    bit     on;
+    wire    esc     = !i_bus.has_0f && (i_bus.opcode[7:3] == 5'b11011);
+    wire    is_reg  = (i_bus.modrm[7:6] == 2'b11);
+    wire    fldst   = is_reg && (i_bus.opcode == 8'hD9) && (i_bus.modrm[5:3] == 3'd0);
+    wire    status  = x87_fnstsw_ax || x87_fnst_m16;
+    wire    store   = !is_reg &&
+                      ((((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
+                        ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
+                       ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)));
+    wire    allowed = !CR0[3] && !CR0[2] && !x87_off;
+    wire    er      = !x87_error_n;
+    wire    pp      = x87.posted_pending;
+    wire    dp      = x87.dcmd_pending_r;
+    wire    ss      = (x87.st_state != 2'd0);
+    wire    qs      = x87.queue_safe;
+    int     cls, cause;
+    always_comb begin
+        cls = fldst ? 1 : status ? 4 : is_reg ? (x87_direct_candidate ? 0 : 7) :
+              store ? 2 : x87_fldcw ? 3 : x87_direct_candidate ? 5 : 6;
+        if (!x87_direct_candidate)                                    cause = CA_NC;
+        else if (!allowed || (er && (cls <= 3)))                      cause = CA_ER;
+        else if (((cls <= 1) && !(x87_busy_n || qs)) ||
+                 ((cls == 2 || cls == 3 || cls == 5) && !qs))         cause = CA_NQ;
+        else if ((cls <= 3) && pp)                                    cause = CA_PP;
+        else if ((cls <= 3) && dp)                                    cause = CA_DP;
+        else if ((cls == 2 || cls == 3) && ss)                        cause = CA_SS;
+        else                                                          cause = CA_OT;
+    end
+    initial begin
+        on = $test$plusargs("x87_fb_stats");
+        for (int c = 0; c < NCLS; c++) begin
+            n_issue[c] = 0; n_taken[c] = 0;
+            for (int k = 0; k < NCAU; k++) n_fb[c][k] = 0;
+        end
+    end
+    always @(posedge clk) begin
+        if (reset_n && on) begin
+            if (i_issue && esc) begin
+                n_issue[cls] <= n_issue[cls] + 1;
+                cls_r   <= cls;
+                cause_r <= cause;
+                if (!x87_direct_candidate) n_fb[cls][CA_NC] <= n_fb[cls][CA_NC] + 1;
+                if ((cause == CA_OT) && $test$plusargs("x87_fb_dbg") &&
+                    (gp_fault_trigger || page_fault || interrupt_entry || q_flush))
+                    $display("X87FBDBG issue with a cancel: class %0d op %02x modrm %02x (gp %b pf %b ie %b qf %b)",
+                             cls, i_bus.opcode, i_bus.modrm, gp_fault_trigger, page_fault,
+                             interrupt_entry, q_flush);
+            end
+            if (uc_exec && i_first && (i.ucode_action == RECIPE_ACTION_X87_OVERLAY) &&
+                (cause_r != CA_NC)) begin
+                if (x87_direct_taken) n_taken[cls_r] <= n_taken[cls_r] + 1;
+                else                  n_fb[cls_r][cause_r] <= n_fb[cls_r][cause_r] + 1;
+                // +x87_fb_dbg: each fallback with no cause seen at the issue
+                if (!x87_direct_taken && (cause_r == CA_OT) && $test$plusargs("x87_fb_dbg"))
+                    $display("X87FBDBG ot class %0d op %02x modrm %02x uc_addr %03x entry %03x fop %03x qflush %b",
+                             cls_r, i.opcode, i.modrm, uc_addr, i.entry_point, i.fop, q_flush);
+            end
+            hold_d <= x87.reg_hold;
+            if (x87.reg_hold)                      n_hold_cyc  <= n_hold_cyc + 1;
+            if (x87.reg_hold && !hold_d)           n_hold      <= n_hold + 1;
+            if (x87.reg_hold && (interrupt_pending || !x87.direct_allowed))
+                n_hold_drop <= n_hold_drop + 1;
+            if (i_issue && !i_bus.has_0f && (i_bus.opcode == 8'hE6) && (i_bus.immediate[7:0] == 8'hE0))
+                $display("X87HOLD holds %0d cycles %0d withdrawn %0d", n_hold, n_hold_cyc, n_hold_drop);
+            if (i_issue && !i_bus.has_0f && (i_bus.opcode == 8'hE6) && (i_bus.immediate[7:0] == 8'hE0))
+                for (int c = 0; c < NCLS; c++)
+                    if (n_issue[c] != 0)
+                        $display("X87FB %-5s issued %0d direct %0d | fallback pp %0d dp %0d ss %0d er %0d nq %0d ot %0d | nc %0d",
+                                 (c == 0) ? "reg" : (c == 1) ? "fldst" : (c == 2) ? "store" :
+                                 (c == 3) ? "fldcw" : (c == 4) ? "stat" : (c == 5) ? "load" :
+                                 (c == 6) ? "omem" : "oreg",
+                                 n_issue[c], n_taken[c], n_fb[c][CA_PP], n_fb[c][CA_DP], n_fb[c][CA_SS],
+                                 n_fb[c][CA_ER], n_fb[c][CA_NQ], n_fb[c][CA_OT], n_fb[c][CA_NC]);
+        end
+    end
+end
+endgenerate
+// synthesis translate_on
 
 
 //=============================================================================

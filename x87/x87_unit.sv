@@ -57,6 +57,7 @@ module x87_unit #(
     input  logic        cancel,             // Fault, interrupt, or frontend squash.
     input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
                                             // execution is abandoned (used by the fpu64 x87).
+    input  logic        int_pending,        // P2i Lab: an interrupt (INTR with IF, NMI) is pending.
 
     // P2i Lab: 486 durations of the fpu64 x87, with the pacer (pace486)
     input  logic [16:0] t_rate,
@@ -86,11 +87,20 @@ wire         direct_valid = direct_active && direct_data_valid_r;
 // Register forms: the FOP is posted to the bridge as a command write, in the
 // executing instruction's first cycle. Taken only when the 386 routine would
 // post it at once: CR0 allows x87 use, no unmasked exception is pending, the
-// x87 is idle or may queue one command, and the bridge is free (no posted or
-// direct command still waiting), so the bridge accepts it immediately.
+// x87 is idle or may queue one command.
+// P2i Lab (R13): at Fast (behind_ok, below) also while the bridge still holds a posted write
+// (the command of the instruction before, which waits for the FPU): every exception is masked
+// then (busy_n is low, so queue_safe), and the command waits in dcmd_pending_r. The
+// instruction's first word is held (reg_hold) until the bridge takes the command: the
+// instruction is over only once its command is in the bridge, where a fault or an interrupt no
+// longer drops it. An interrupt that comes during the hold takes the command back and lets the
+// instruction fall back to the 80386 routine, which waits for the FPU with interrupts sampled
+// (as before the hold).
 logic        direct_reg_r;         // The issued instruction took the register path.
 logic        dcmd_pending_r;       // ...and its command awaits bridge acceptance.
 logic        posted_pending;       // The bridge holds a posted write.
+logic        br_idle;              // The bridge holds no request: it takes the next one at once.
+wire         reg_hold = dcmd_pending_r && !br_idle;
 logic        br_accepted, br_complete;
 logic        br_read_complete;
 logic [31:0] br_rdata;
@@ -112,7 +122,11 @@ localparam   ST_SPEC = 1'b0;
 `endif
 logic        spec_pending_r;       // The store command waits for the direct queue.
 logic        st_gone_r;            // The store word was reached: the destination is checked.
-wire         spec_valid = ST_SPEC && spec_pending_r && !cancel;
+// P2i Lab (R13): not while the bridge holds a posted write of an older instruction (a command,
+// or the last operand word of one on the 80386 route): the direct queue goes first in
+// x87_control, and a queued command would there drop an operand still expected. The store is
+// taken at its issue with a posted write too; its command waits here, its store word waits.
+wire         spec_valid = ST_SPEC && spec_pending_r && !cancel && !posted_pending;
 wire         spec_go    = ST_SPEC && direct_st_r && (st_gone_r || st_cmd);
 wire         spec_drop  = ST_SPEC && direct_st_r && cancel;
 logic        st_unit_valid;        // x87_control: a result double word is ready.
@@ -124,7 +138,8 @@ logic        cw_sent_r;            // ...and its command is in the direct queue.
 // The read ends in the first cycle of the command word (the grace cycle of a DLY word):
 // OPR_R holds the operand from the cycle after.
 logic        ldcw_go_r;
-wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel;
+// (P2i Lab, R13: not while the bridge holds a posted write either, as spec_valid)
+wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel && !posted_pending;
 logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
 // P2i Lab: the second double word of an m64 store: a result read with no command.
 wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE);
@@ -183,7 +198,11 @@ assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != 
                     (direct_m64_hi && direct_last_word && !direct_release) ||
                     (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||
-                    (direct_cw_r && ldcw_word && !cw_sent_r);
+                    (direct_cw_r && ldcw_word && !cw_sent_r) ||
+                    // (R13: the ROM keeps the overlay's first word, which does nothing; if
+                    // the hold ends in a fallback, the RNI word after it is the delay slot
+                    // of the redirect to the 80386 routine, as in any fallback)
+                    reg_hold;
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
 
@@ -240,7 +259,7 @@ if (ENABLE_X87) begin : gen_x87
         .req_wdata(own_cmd ? {21'd0, direct_fop} : req_wdata),
         .req_accepted(br_accepted), .req_complete(br_complete),
         .req_read_complete(br_read_complete), .req_rdata(br_rdata),
-        .posted_pending(posted_pending),
+        .posted_pending(posted_pending), .idle(br_idle),
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
         .cmd_drop(cmd_drop),
         .word_in_valid(word_in_valid), .word_in_be(word_in_be),
@@ -320,6 +339,7 @@ end else begin : gen_no_x87
     assign br_rdata = 32'h0;
     assign br_complete = 1'b0;
     assign posted_pending = 1'b0;
+    assign br_idle = 1'b1;
     assign req_read_complete = 1'b0;
     assign req_rdata = 32'h0;
     assign busy_n = 1'b1;
@@ -346,6 +366,15 @@ wire direct_st_ok = queue_safe;
 `else
 wire direct_st_ok = busy_n || queue_safe;
 `endif
+
+// P2i Lab (R13): the direct paths behind a posted write (register forms held by reg_hold, stores,
+// FLDCW) only at Fast, the x87 without 486 durations (t_rate 0). With the 486 durations they
+// made chains of register forms faster than before and than a 486 (the FPU's credit, t_take /
+// t_over, already lets such chains run ahead): there the old rule stays, the bridge free or the
+// 80386 routine, and the 486 timing is the same as before.
+logic        fast_r;
+always_ff @(posedge clk) fast_r <= (t_rate == 17'd0);
+wire         behind_ok = ST_SPEC && fast_r;
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -392,6 +421,14 @@ always_ff @(posedge clk) begin
 
         if (dcmd_pending_r && br_accepted)
             dcmd_pending_r <= 1'b0;
+        // P2i Lab (R13): an interrupt during the hold: the command, not taken by the bridge,
+        // is withdrawn and the held first word falls back to the 80386 routine. The same when
+        // CR0 no longer allows the x87 (an LMSW / MOV CR0 just before, whose write came after
+        // the issue): the routine raises #NM.
+        if (reg_hold && (int_pending || !direct_allowed)) begin
+            dcmd_pending_r <= 1'b0;
+            direct_reg_r   <= 1'b0;
+        end
 
         case (st_state)
             ST_IDLE: if (st_cmd)        st_state <= (ST_SPEC || br_accepted) ? ST_READ : ST_CMD;
@@ -419,26 +456,33 @@ always_ff @(posedge clk) begin
             direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
                                  direct_allowed && DIRECT_M64_OK;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
+            // (R13: at Fast behind a posted write too: spec_valid waits for it. dcmd_pending_r is
+            // 0 at every issue then: a register form ends once the bridge has its command.)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
                                  direct_allowed && error_n && direct_st_ok &&
-                                 !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
+                                 (st_state == ST_IDLE);
             spec_pending_r      <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
                                  direct_allowed && error_n && direct_st_ok &&
-                                 !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
+                                 (st_state == ST_IDLE);
             st_gone_r           <= 1'b0;
             // FLDCW: only with every exception masked and no error (the queue then takes it)
+            // (R13: at Fast behind a posted write too: cw_valid waits for it)
             direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
                                  direct_allowed && error_n && queue_safe &&
-                                 !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
+                                 (st_state == ST_IDLE);
             cw_sent_r           <= 1'b0;
+            // (R13: at Fast behind a posted write too, held by reg_hold until the bridge takes it)
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe) &&
-                                 !posted_pending && !dcmd_pending_r;
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r));
             dcmd_pending_r      <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe) &&
-                                 !posted_pending && !dcmd_pending_r;
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r));
             direct_issued_r     <= 1'b0;
             direct_crossing_r   <= 1'b0;
             direct_data_valid_r <= 1'b0;
@@ -494,6 +538,18 @@ always_ff @(posedge clk) begin
         end
     end
 end
+
+// synthesis translate_off
+// P2i Lab (R13): no register command waits for the bridge at an issue (a register form ends
+// once the bridge has its command), and a hold waits only behind a posted write (no port cycle
+// of the 80386 route can be in the bridge then).
+always @(posedge clk) begin
+    if (reset_n && direct_launch && dcmd_pending_r)
+        $fatal(1, "x87_unit: an issue while a register command still waits for the bridge");
+    if (reset_n && reg_hold && !posted_pending)
+        $fatal(1, "x87_unit: a register command held behind a bridge request that is not a posted write");
+end
+// synthesis translate_on
 
 `ifdef Z486_COSIM
 // Co-simulation: the x87 has no command, transfer or result in flight, so its
