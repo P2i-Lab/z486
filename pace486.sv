@@ -86,18 +86,24 @@ module pace486 #(
     input  logic        ev_pf,           //   it is a page fault
     input  logic        ev_int_done,     // the delivery of an interrupt or exception ends
 
-    // the x87 (fpu_core 486 durations)
+    // the x87 (fpu_core 486 durations; the 486 timeline of x87 code: fpu_core.v header)
+    input  logic        fpu_on,          // the x87 has 486 durations
     input  logic        fpu_stall,       // the FPU holds the CPU
     input  logic        fpu_wait,        // an x87 instruction or FWAIT waits for the FPU
     input  logic        fpu_refund,      // the last cycle was counted during such a wait: give it back
     input  logic        fpu_late,        // the last cycle was left out after the wait: count it
     output logic        frozen,          // this cycle is not counted
-    input  logic        fpu_absorb,      // an x87 instruction waits for the FPU: credit absorbed
-    input  logic        fpu_take_v,      // the credit an x87 instruction took
-    input  logic [20:0] fpu_take,
+    input  logic        fpu_absorb,      // an x87 command waits for the FPU or is taken in this
+                                         // cycle: credit absorbed, no time counted
+    input  logic        fpu_pend,        // ...or waits behind an FPU late on its duration
+    input  logic        fpu_take_v,      // the cycle after an x87 command was taken: the same
+    input  logic [24:0] fpu_take,        // (the part of the credit its start took: not used)
     input  logic        fpu_over_v,      // the overshoot of an x87 instruction's release
-    input  logic [20:0] fpu_over,
-    output logic [20:0] fpu_credit,      // the credit, 1/65536 half clocks
+    input  logic [24:0] fpu_over,
+    input  logic [24:0] fpu_lim,         // the FPU's idle time t - E (0 while busy within a duration)
+    input  logic        fpu_lim_grow,    // ...growing in this cycle
+    input  logic        fpu_ecross,      // the FPU's duration ended in the cycle before
+    output logic [24:0] fpu_credit,      // the credit, 1/65536 half clocks
     output logic [2:0]  fpu_extra,       // prefix bytes and index register of the x87 instruction
 
     // the bus of a 486 board (bus486): its waits, charged like clocks; the debt and the
@@ -646,33 +652,107 @@ localparam logic signed [29:0] FLOOR     = -(30'(PACE_CREDIT) <<< 17);
 logic signed [29:0] debt;
 logic               block;      // debt > 0
 
-// the x87 times itself: while the FPU holds the CPU the debt is neither paid nor does credit
-// build, unless an integer count is being paid. An instruction that waits for the FPU (FWAIT,
-// an ESC behind a busy x87) pays its own clocks after the wait, never during it (fpu_wait).
-// fpu_wait follows the wait a cycle late: a cycle counted at its start is given back
-// (fpu_refund), the cycle left out at its end is counted (fpu_late).
-wire                freeze    = (fpu_stall && !block) || fpu_wait;
+// The x87 times itself (fpu_core.v header: the 486 timeline of x87 code). The debt is neither
+// paid nor does credit build while the FPU holds the CPU (fpu_stall), while WAIT or an ESC
+// instruction waits for a busy FPU (fpu_wait), and while an x87 command waits for the FPU or
+// starts (fpu_absorb: the command cycles; fpu_take_v: the cycle after the command is taken):
+// the FPU's 486 duration counts that time. R14: also when an integer count is to be paid (it
+// was paid during the hold before): the clocks of an instruction that issued after an x87
+// instruction, before its hold reached the CPU or while its command waited for the FPU, come
+// after that hold on a 486 (bench, 486DX-33 rate: 4 x FCHS + LOOP took 27.06 clocks for 31).
+// An instruction that waits for the FPU (FWAIT, an ESC behind a busy x87) pays its own clocks
+// after the wait, never during it (fpu_wait). fpu_wait follows the wait a cycle late: a cycle
+// counted at its start is given back (fpu_refund), the cycle left out at its end is counted
+// (fpu_late).
+wire                freeze    = fpu_stall || fpu_wait || fpu_absorb || fpu_take_v;
 assign              frozen    = freeze;
 wire signed [29:0]  rate_s    = $signed({13'd0, rate});
 wire signed [2:0]   pay_n     = $signed({2'b00, !freeze}) + $signed({2'b00, fpu_late}) - $signed({2'b00, fpu_refund});
 wire signed [29:0]  pay       = (pay_n == -3'sd1) ? -rate_s : (pay_n == 3'sd0) ? 30'sd0 :
                                 (pay_n == 3'sd1)  ? rate_s  : (rate_s <<< 1);
 wire signed [11:0]  chg_c     = $signed({chg_r[10], chg_r}) + $signed({chgb_r[10], chgb_r});
-wire signed [29:0]  take      = fpu_take_v ? $signed({9'd0, fpu_take}) : 30'sd0;
-wire signed [29:0]  over      = fpu_over_v ? $signed({9'd0, fpu_over}) : 30'sd0;
+wire                x_esc     = !x_0f && (x_opcode[7:3] == 5'b11011);
+wire                x_esc_cmd = x_esc && !is_fnstsw_ax && !is_fnst_m16;   // net count 0: +1, -1
+wire                x_sync    = (!x_0f && x_opcode == 8'h9B) || is_fnstsw_ax || is_fnst_m16;
+// The overshoot of an x87 instruction's release (fpu_core), or (R14) the part of the last cycle
+// past the end of an FPU duration that the CPU waited for in WAIT, a status read or an ESC
+// instruction (BUSY#, fpu_wait: frozen): the CPU is that far behind the 486's E when it goes on
+// (fpu_lim holds it in the cycle after; an overshoot in the same cycle is the same time).
+// Without it an ESC instruction whose command reaches the FPU after the wait started up to a
+// cycle after E (bench, 486DX2-66 rate: 4 x FMUL m32 + LOOP 44.21 clocks for 44).
+wire                frac_v    = fpu_ecross && fpu_wait && fpu_on && !fpu_over_v;
+wire signed [29:0]  over      = fpu_over_v ? $signed({5'd0, fpu_over}) :
+                                frac_v     ? $signed({5'd0, fpu_lim})  : 30'sd0;
 // stage C: without and with the clock of an issue in this cycle
-wire signed [29:0]  sum_0     = debt - pay + $signed({chg_c[11], chg_c, 17'd0}) + take - over +
-                                bus_chg;
+wire signed [29:0]  sum_0     = debt - pay + $signed({chg_c[11], chg_c, 17'd0}) - over + bus_chg;
 assign              debt_o    = debt;
 assign              pay_o     = pay;
 wire signed [29:0]  sum_1     = sum_0 + ONE_CLOCK;
-function automatic logic signed [29:0] settle(input logic signed [29:0] s, input logic absorb);
-    logic signed [29:0] f;
-    f      = (s < FLOOR) ? FLOOR : s;
-    settle = (absorb && f < 30'sd0) ? 30'sd0 : f;
-endfunction
-wire signed [29:0]  next_0    = settle(sum_0, fpu_absorb);
-wire signed [29:0]  next_1    = settle(sum_1, fpu_absorb);
+
+// R14: an x87 command pending (fpu_pend: presented to the FPU, waiting for it or taken in this
+// cycle, also behind an FPU that runs beyond a duration; and the cycle after it is taken): the
+// instructions that issue meanwhile (the CPU goes on once the bridge or the direct queue has
+// the command) come after that x87 instruction's start and hold on a 486. Their charges (issue
+// clock, counts, board waits) are kept apart in acc, so that the synchronization at the command
+// and the credit offered to its start see the debt of the x87 instruction alone.
+wire                fpu_win   = fpu_pend || fpu_take_v;
+logic signed [29:0] acc;        // the charges of the instructions issued in the window
+logic               acc_own;    // the instruction in execution issued in the window
+wire signed [29:0]  chg_now   = $signed({chg_c[11], chg_c, 17'd0}) + bus_chg;
+wire signed [29:0]  acc_0     = acc + (acc_own ? chg_now : 30'sd0);   // after this cycle, no issue
+always_ff @(posedge clk) begin
+    if (!reset_n || !on || !fpu_win) begin
+        acc     <= 30'sd0;
+        acc_own <= 1'b0;
+    end else begin
+        acc     <= issue ? acc_0 + ONE_CLOCK : acc_0;
+        if (issue) acc_own <= 1'b1;
+    end
+end
+
+// R14: the synchronizations with the FPU (fpu_core.v header) are floors of the debt:
+//   - an x87 command that waits for the FPU or is taken (fpu_absorb, fpu_take_v): the credit
+//     of the x87 instruction is absorbed (the time a 486 CPU waits for its FPU; the part of it
+//     by which the instruction starts earlier is in its duration, c_take): the debt is at
+//     least acc (and its own issue clock while it is charged without the static count that
+//     takes it back: pend_f);
+//   - FWAIT and the status reads that take no command (FNSTSW AX, FNSTSW m16, FNSTCW m16), from
+//     the cycle after the issue to the next issue: the clocks of the instruction charged so far
+//     (its issue clock, then its whole count) less the FPU's idle time at the end of the cycle,
+//     so that the credit kept is at most that idle time (the 486's max(tau, E)), and 0 credit
+//     while the FPU is busy within a duration (the CPU waits for E).
+// A floor never lowers the debt, so a floor and the charges or the overshoot of the same cycle
+// keep their order. The clock of an issue in this cycle comes after the floor (next_1; in a
+// window, acc has it too).
+logic               first_d;
+always_ff @(posedge clk) first_d <= reset_n && first;
+// An ESC instruction charges one clock at its issue and takes it back with its static count in
+// the second cycle after it (stage C): the debt has that clock from the issue to then (pend_c,
+// start of the cycle: the credit) or after this cycle (pend_f: the floor). In a window it is in
+// acc already.
+wire                pend_c    = x_esc_cmd && (first || first_d) && !acc_own;
+wire                pend_f    = x_esc_cmd && first && !acc_own;
+logic [7:0]         own_r;      // the whole count of the instruction (from the cycle after first)
+always_ff @(posedge clk) if (first) own_r <= static_full;
+wire signed [29:0]  own       = first ? ONE_CLOCK : $signed({5'd0, own_r, 17'd0});
+wire signed [29:0]  lim_e     = $signed({5'd0, fpu_lim}) + (fpu_lim_grow ? rate_s : 30'sd0);
+wire                fl_abs    = fpu_absorb || fpu_take_v;
+wire                fl_sync   = fpu_on && x_sync;
+wire signed [29:0]  fl_a      = acc_0 + (pend_f ? ONE_CLOCK : 30'sd0);
+wire signed [29:0]  fl_s      = own - lim_e;
+// The debt is the largest of the sum and the floors that apply (both floors are above FLOOR
+// while PACE_CREDIT is at least 128: fpu_lim stops at 128 clocks): the three comparisons run
+// side by side (the debt's next value is the pacer's longest path).
+// With an issue the floors and the sum all take its clock, so the same choice holds.
+wire                s_lt_a    = sum_0 < fl_a;
+wire                s_lt_s    = sum_0 < fl_s;
+wire                a_ge_s    = fl_a >= fl_s;
+wire                use_a     = fl_abs && s_lt_a && (!fl_sync || a_ge_s);
+wire                use_s     = fl_sync && s_lt_s && (!fl_abs || !a_ge_s);
+wire                fl_on     = fl_abs || fl_sync;     // (the what-if model)
+wire signed [29:0]  next_0    = use_a ? fl_a : use_s ? fl_s : (sum_0 < FLOOR) ? FLOOR : sum_0;
+wire signed [29:0]  next_1    = use_a ? fl_a + ONE_CLOCK : use_s ? fl_s + ONE_CLOCK :
+                                (sum_1 < FLOOR) ? FLOOR : sum_1;
 
 always_ff @(posedge clk) begin
     on <= reset_n && rate != 17'd0;
@@ -689,12 +769,19 @@ always_ff @(posedge clk) begin
     end
 end
 
-// The credit offered to the FPU: 8 clocks at most (16 half clocks, what fpu_core takes),
-// whatever PACE_CREDIT is.
-localparam logic signed [29:0] FPU_CREDIT_MAX = 30'sd1048576;
-wire signed [29:0] debt_neg = -debt;
-assign fpu_credit = !debt[29]                   ? 21'd0 :
-                    (debt_neg > FPU_CREDIT_MAX) ? FPU_CREDIT_MAX[20:0] : debt_neg[20:0];
+// The credit offered to the FPU: the credit of the x87 instruction alone (without acc and its
+// own pending issue clock), all of it (R14; 8 clocks at most before), 128 clocks at most
+// (fpu_core's t_idle stops there too). With the cycle that fpu_late counts in this cycle and
+// the one fpu_refund gives back (both belong to the cycle before: the first cycle of an FPU
+// late on its duration, frozen by the wait that follows a cycle late, is counted now), and the
+// overshoot that comes in this cycle (registered at the release in the cycle before): a
+// command taken in this cycle starts on that time.
+localparam logic signed [29:0] FPU_CREDIT_MAX = 30'sd16777216;
+wire signed [29:0] debt_neg  = acc + (pend_c ? ONE_CLOCK : 30'sd0) - debt + over +
+                               (fpu_late ? rate_s : 30'sd0) - (fpu_refund ? rate_s : 30'sd0);
+assign fpu_credit = (debt_neg <= 30'sd0)         ? 25'd0 :
+                    (debt_neg > FPU_CREDIT_MAX) ? FPU_CREDIT_MAX[24:0] : debt_neg[24:0];
+wire _unused_take = &{1'b0, fpu_take};
 assign hold       = block;
 assign rep_hold   = block;
 
@@ -796,7 +883,7 @@ end
 always_ff @(posedge clk) begin
     if (reset_n && st_on && on) begin
         for (int k = 0; k < SH_N; k++) begin
-            longint s, n, fl;
+            longint s, n, fl, fa, fv;
             s  = sh_debt[k];
             fl = -(sh_credit[k] <<< 17);
             if (issue && s > 0) begin
@@ -804,13 +891,20 @@ always_ff @(posedge clk) begin
                 sh_hold[k] <= sh_hold[k] + n;
                 s = s - n * longint'(rate);
             end
-            s = s - longint'(pay) + (longint'(chg_c) <<< 17) + longint'(take) - longint'(over) +
-                longint'(bus_chg) + (issue ? 64'sd131072 : 64'sd0);
+            s = s - longint'(pay) + (longint'(chg_c) <<< 17) - longint'(over) + longint'(bus_chg);
+            // (R14, as next_0 / next_1: the floors of the x87 synchronizations, then the clock of
+            // an issue, then the floor of the credit. A shadow pays its holds at each issue, so
+            // the charges kept in acc may be paid already (observe mode: the CPU runs on while a
+            // command waits, acc then grows over a whole x87 sequence): at a command the shadow
+            // only absorbs its credit, keeping the pending ESC clock.)
+            fa = pend_f ? 64'sd131072 : 64'sd0;
+            fv = (fl_abs && (!fl_sync || fa >= longint'(fl_s))) ? fa : longint'(fl_s);
+            if (fl_on && s < fv) s = fv;
+            s = s + (issue ? 64'sd131072 : 64'sd0);
             if (s < fl) begin
                 if (k == 0 && st_have) st_l[st_idx] <= st_l[st_idx] + (fl - s);
                 s = fl;
             end
-            if (fpu_absorb && s < 0) s = 0;
             sh_debt[k] <= s;
         end
     end

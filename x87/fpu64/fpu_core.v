@@ -97,16 +97,48 @@
 //   - the undocumented aliases as the instruction they alias, FNENI / FNDISI / FNSETPM and
 //     the reserved encodings as FNOP; the "Penalty if Cache Miss" column belongs to the CPU's
 //     memory timing.
-// With the integer pacer (execute_pace, P2i Lab): the instruction's prefix bytes and the index
-// register of its address (assumption 5) add their clocks to its duration (cmd_extra), and the
-// duration starts earlier than the command by the part of the pacer's credit (the time ao486
-// lost behind the 486 schedule, t_credit) that fell while the FPU was idle (t_idle), so that
-// back-to-back instructions follow each other as on a 486 although the pipeline needs a few
-// cycles between them; the pacer takes the same amount off its credit (t_take). The fraction of
-// a cycle by which the release of the CPU and the end of the duration overshoot (cycles are
-// whole) goes back to the pacer (t_over) and to t_idle; time that the FPU or the operand
-// transfer takes beyond the duration is never given back. An instruction is thus never shorter
-// than its 486 count from the end of the previous one.
+// With the integer pacer (pace486, P2i Lab): the instruction's prefix bytes and the index
+// register of its address (assumption 5) add their clocks to its duration (cmd_extra).
+//
+// The 486 timeline of x87 code (z486 R14), in 486 clocks on the 486's own schedule:
+//   - tau: where the CPU is (when its next instruction issues), E: when the FPU finishes its
+//     last instruction. An integer instruction of c clocks: tau += c (the FPU goes on: E stays).
+//   - an x87 instruction (duration N, its "Concurrent Execution" part C, hold H = N - C; table
+//     10.3): the FPU starts it at S = max(tau, E) (the CPU waits for a busy FPU: S - tau), the
+//     CPU is held until S + H, the FPU ends at E = S + N (the integer instructions after it run
+//     during its last C clocks; the next x87 instruction waits for E).
+//   - FWAIT, and FNSTSW AX / FNSTSW m16 / FNSTCW m16 (z486 reads the words without a command):
+//     tau = max(tau, E) + their own clocks.
+// In z486, wall time t: the pacer's debt D gives the CPU's place on that schedule, tau = t + D;
+// a credit unit (D < 0, 1/65536 half clock) is time the CPU is behind its 486 schedule. It is
+// created when the CPU takes longer than the 486 clocks of its instructions, and by the release
+// overshoot (t_over); it is consumed by catching up (instructions charged while the CPU runs
+// unheld), by the start of an x87 instruction (c_take, below), by a synchronization with the
+// FPU (absorbed: time a 486 CPU spends waiting for its FPU), and at the floor of the pacer.
+// This FPU keeps E on the wall-time axis, on the 486 schedule: an instruction's duration counts
+// from S in wall time, and t_idle is t - E while the FPU is idle (or late: busy beyond E).
+//   - command: S = max(tau, E) = t - min(credit, t_idle); the duration starts c_take =
+//     min(credit, t_idle) before the command (t_idle when the command waited for this FPU: the
+//     CPU was at E then). The CPU's credit beyond t_idle is time that 486 waited for its FPU:
+//     the pacer absorbs all of it at the command (t_take_v; no time counted from the command
+//     on), the FPU's hold (hold: the CPU held, the pacer frozen) covers S to S + H. The pacer
+//     keeps the clocks of the instructions that the CPU issued while the command waited apart
+//     (pace486 acc): they come after S + H, so neither absorbed nor offered to c_take.
+//   - release: the CPU goes on t_over after S + H (the cycle's fraction; the time an operand
+//     transfer or a result took beyond the hold; c_take - H when the credit covered the hold;
+//     for a store, held to its last unit, counted in the cycle after its end): the pacer gets
+//     it back as credit, the CPU is that far behind S + H.
+//   - FWAIT and the status reads: the pacer limits the credit to t_idle (t_lim; 0 while the FPU
+//     is busy within its duration, and the CPU waits for E with the pacer frozen). After any
+//     wait for BUSY# (FWAIT, a status read, an ESC instruction) the part of the cycle past E
+//     is given back (t_ecross).
+// The FPU computes faster than the 486 counts at the 486 rates (else the instruction is late:
+// the CPU waits for it with the pacer counting, and E stays the 486 end). An instruction is
+// thus never shorter than its 486 count from max(its issue, the end of the previous one).
+// Before R14 the pacer kept the credit beyond t_idle, FWAIT kept the credit, and t_idle and the
+// credit stopped at 8 clocks: on the bench at the 486DX2-66 rate a loop "FMUL ST,ST(1); FWAIT;
+// INC AX; LOOP" ran 22 clocks per pass for 26 (the credit of a slow stretch before it, about
+// 106 clocks, let every FMUL start 8 clocks before its command).
 // The transcendental instructions are abandoned for an interrupt (note 6: "The INT pin is
 // polled several times while this instruction is executing"; 486 manual 25.1: "can be
 // aborted at certain checkpoints during execution if an INTR is pending"): with abort_req,
@@ -136,6 +168,7 @@ module fpu_core (
 
     // memory operand
     input             ld_valid,       // a load unit (the low 2 or 4 bytes of ld_data)
+    input             ld_now,         // (P2i Lab) the units come from the direct queue: no transfer
     input      [31:0] ld_data,
     output            ld_ready,       // the FPU takes load units
     output            st_valid,       // a store unit is ready on st_data
@@ -153,12 +186,17 @@ module fpu_core (
     // 486 durations
     input      [16:0] t_rate,         // half 486 clocks per cycle x 65536 (65536 x 2 / K for K
                                       // cycles per 486 clock); 0: no 486 durations
-    input      [20:0] t_credit,       // time the CPU is behind the 486 schedule (the pacer's credit,
-                                      // 1/65536 half clocks, at most 16 half clocks)
-    output reg [20:0] t_take,         // the part of it the instruction took (with t_take_v, the
-    output reg        t_take_v,       // cycle after its command)
-    output reg [20:0] t_over,         // the time by which the CPU's release overshot the 486
-    output reg        t_over_v,       // duration (cycles are whole), for the pacer's credit
+    input      [24:0] t_credit,       // time the CPU is behind the 486 schedule (the pacer's credit,
+                                      // 1/65536 half clocks, at most 256 half clocks)
+    output reg [24:0] t_take,         // the part of it by which the instruction started earlier
+    output reg        t_take_v,       // a command taken with 486 durations (the cycle after it):
+                                      // the pacer absorbs its credit (header)
+    output reg [24:0] t_over,         // the time by which the CPU's release overshot the hold
+    output reg        t_over_v,       // part of the duration, for the pacer's credit
+    output     [24:0] t_lim,          // the credit the CPU may keep at an FWAIT or a status read
+    output            t_lim_grow,     // (t_idle), and it grows by t_rate in this cycle
+    output reg        t_ecross,       // the duration ended in the cycle before: t_lim is the part
+                                      // of that cycle past its end
     output            late,           // busy beyond the 486 duration of the instruction
     output            hold,           // the CPU waits for this instruction (low: idle, or only the
                                       // concurrent part is left)
@@ -777,28 +815,34 @@ reg  [7:0]  t_conc /*verilator public_flat_rd*/;   // its concurrent part
 reg         t_on;                    // 486 durations for this instruction
 reg         es_hold;                 // es when the instruction started
 reg         aborted_r;
-reg  [20:0] t_idle;                  // 486 time since the FPU became idle (saturates at 16 half clocks)
-wire [21:0] t_idle_sum = { 1'b0, t_idle } + { 5'd0, t_rate };
-// A command starts the instruction's 486 duration earlier by the pacer's credit (the CPU
-// behind the 486 schedule: ao486 lost the time between two instructions) for the part of it
-// that fell while the FPU was idle (time the FPU waited, not the CPU), at most the duration:
-// a 486 would have started the instruction then. The pacer takes the same amount off its
-// credit. Without the pacer (credit 0) or the 486 durations (t_rate 0): nothing.
-wire [20:0] c_dur21    = (c_dur[9:5] != 5'd0) ? 21'h1FFFFF : { c_dur[4:0], 16'd0 };
-wire [20:0] t_avail    = (t_credit < t_idle) ? t_credit : t_idle;
-wire [20:0] c_take     = (t_rate == 17'd0) ? 21'd0 : (t_avail < c_dur21) ? t_avail : c_dur21;
-wire [25:0] t_start    = { 5'd0, c_take } + { 9'd0, t_rate };
-// 486 time after this cycle, beyond the duration (the FPU idle next) and beyond its part
-// that holds the CPU (the CPU released this cycle), carried only when the duration ends in
-// this very cycle: the fraction of a cycle by which whole cycles overshoot it. Time that the
-// FPU or the operand transfer takes beyond the 486 duration is not carried (the next window
-// never starts before the FPU is really done).
+reg  [24:0] t_idle;                  // t - E while idle or late (saturates at 256 half clocks)
+wire [25:0] t_idle_sum = { 1'b0, t_idle } + { 9'd0, t_rate };
+localparam [24:0] T_SAT = 25'h1000000;   // 256 half clocks: the pacer's whole credit (128 clocks)
+// The command starts the instruction's duration c_take before itself (header): at
+// S = t - min(credit, t_idle), the 486's max(tau, E), or at E when the command waited for this
+// FPU while it was busy within its duration (t_waited: the CPU waited for E there, the pacer
+// absorbed its credit meanwhile; t_idle is then the fraction of the last cycle past E, and the
+// time it then ran beyond E when late: at the 486DX2-66 rate an FMUL m32 behind a late FILD
+// started 0.76 clock after E without it). Without the pacer (credit 0) or the 486 durations
+// (t_rate 0): nothing.
+reg         t_waited;
+wire [24:0] t_avail    = (t_credit < t_idle) ? t_credit : t_idle;
+wire [24:0] c_take     = (t_rate == 17'd0) ? 25'd0 : t_waited ? t_idle : t_avail;
+wire [25:0] t_start    = { 1'b0, c_take } + { 9'd0, t_rate };
+// 486 time after this cycle beyond the duration (the FPU idle next, or late: t_idle) and
+// beyond its part that holds the CPU (the release overshoot: t_over, whatever made the release
+// late: the fraction of the cycle, an operand transfer, a result, or c_take beyond the hold).
 wire [25:0] t_el       = { t_half_n, t_sum[15:0] };
 wire [25:0] t_ov_fpu   = t_el - { t_dur, 16'd0 };
 wire [25:0] t_ov_cpu   = t_el - { t_dur - { 2'd0, t_conc }, 16'd0 };
 wire        t_rel_now  = (state != S_IDLE) && t_on && !t_rel && (m_off >= m_bytes) && t_free;
 reg         t_rel;                   // the CPU released (hold fell) for this instruction
-reg         t_free_d, t_done_d;      // t_free, t_done in the previous cycle of the instruction
+reg         t_done_d;                // t_done in the previous cycle of the instruction
+// R14: an instruction that held the CPU to its end (a store: its last unit is taken in its last
+// cycle) releases it there: the overshoot is counted in the first idle cycle, from the time
+// after the last busy one (t_half, t_acc)
+wire        t_rel_end  = (state == S_IDLE) && t_done_d && t_on && !t_rel;
+wire [25:0] t_ov_end   = { t_half, t_acc } - { t_dur - { 2'd0, t_conc }, 16'd0 };
 reg  [3:0]  t_extra;                 // cmd_extra in half clocks
 // a cycle is up to two half clocks (t_rate has 17 bits: a 66 MHz 486 core on an 85 MHz clock)
 wire [17:0] t_sum    = { 2'b00, t_acc } + { 1'b0, t_rate };
@@ -819,14 +863,21 @@ assign hold      = busy && !(t_on && (m_off >= m_bytes) && t_free);
 // (after the release of the CPU: until then the overshoot is in t_over)
 assign late      = busy && t_on && t_rel && (t_half >= t_dur);
 assign aborted   = aborted_r;
+// for the pacer's synchronization at FWAIT and the status reads (header): t_idle, 0 while busy
+// within the duration; it grows in this cycle when idle (a command taken now ends it, a cycle
+// the pacer counts as the command's) or late
+assign t_lim      = t_idle;
+assign t_lim_grow = (state == S_IDLE) || (t_idle != 25'd0);
 // With 486 durations, a memory operand is taken from the second cycle after the command on, as
 // when S_DEC came first (ld_first: the S_LDIN cycle right after the command, c_go): on the 80386
 // route of x87_control, ld_ready low keeps BUSY# active in that cycle, and the pacer's accounting
 // of an x87 instruction (pace486: the ESC that waits for BUSY#, then the FPU's hold) needs it:
 // without it a FILD m16 + FSTP ST loop ran at 29.03 486DX-33 clocks for 29.5 (p2i_x87_one).
-// At Fast (t_on = 0) the operand is taken at once.
+// At Fast (t_on = 0) the operand is taken at once; R14: also the operand of a direct command
+// (ld_now: it comes with the command from x87_control's queue, no BUSY# is sampled for it;
+// the cycle made FLD m32 run beyond its 3 clocks at the 486DX2-66 rate).
 reg         ld_first;
-assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on)) ||
+assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on && !ld_now)) ||
                    ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
 wire   ld_take   = ld_valid && ld_ready;
 assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
@@ -884,15 +935,16 @@ always @(posedge clk) begin
         t_conc  <= 8'd0;
         es_hold <= 1'b0;
         aborted_r <= 1'b0;
-        t_idle  <= 21'd0;
-        t_take  <= 21'd0;
+        t_idle  <= 25'd0;
+        t_take  <= 25'd0;
         t_take_v <= 1'b0;
-        t_over  <= 21'd0;
+        t_over  <= 25'd0;
         t_over_v <= 1'b0;
         t_rel   <= 1'b0;
         t_extra <= 4'd0;
-        t_free_d <= 1'b0;
         t_done_d <= 1'b0;
+        t_waited <= 1'b0;
+        t_ecross <= 1'b0;
         ld_first <= 1'b0;
     end else begin
         a_start <= 1'b0;
@@ -902,23 +954,29 @@ always @(posedge clk) begin
         ld_first <= 1'b0;
         if (t_rel_now) begin
             t_rel    <= 1'b1;
-            t_over   <= (t_free_d || t_ov_cpu[25:20] != 6'd0) ? 21'd0 : t_ov_cpu[20:0];
+            t_over   <= (t_ov_cpu[25:24] != 2'd0) ? T_SAT : t_ov_cpu[24:0];
+            t_over_v <= 1'b1;
+        end else if (t_rel_end) begin
+            t_over   <= (t_ov_end[25:24] != 2'd0) ? T_SAT : t_ov_end[24:0];
             t_over_v <= 1'b1;
         end
-        t_free_d <= (state != S_IDLE) && t_free;
         t_done_d <= (state != S_IDLE) && t_done;
-        // time the FPU is idle (486 durations), for the credit of the next command. An
-        // instruction that this FPU has not finished at the end of its 486 duration counts as
-        // finished on the 486 schedule: the time it runs beyond is idle time too (z486, P2i Lab:
-        // with `late` the pacer counts it as a delay of the CPU, which the next instructions
-        // catch up, within the pacer's credit).
+        t_ecross <= (state != S_IDLE) && t_on && t_done && !t_done_d && t_rel;   // (else the overshoot counts it)
+        // a command waits for this FPU while it is busy within its duration (header: c_take), and
+        // still waits while the FPU runs beyond it (late): the 486 started it at E
+        t_waited <= cmd_valid && (state != S_IDLE) && t_on && (!t_done_d || t_waited);
+        // t - E (486 durations), for the start of the next command and the pacer's
+        // synchronizations. An instruction that this FPU has not finished at the end of its 486
+        // duration counts as finished on the 486 schedule: the time it runs beyond is idle time
+        // too (z486, P2i Lab: with `late` the pacer counts it as a delay of the CPU, which the
+        // next instructions catch up, within the pacer's credit).
         if (state != S_IDLE)
-            t_idle <= (!t_on || !t_done)          ? 21'd0 :
-                      (t_ov_fpu[25:20] != 6'd0)   ? 21'h100000 : t_ov_fpu[20:0];
+            t_idle <= (!t_on || !t_done)          ? 25'd0 :
+                      (t_ov_fpu[25:24] != 2'd0)   ? T_SAT : t_ov_fpu[24:0];
         else if (!cmd_valid)
-            t_idle <= (t_idle_sum >= 22'h100000) ? 21'h100000 : t_idle_sum[20:0];
+            t_idle <= (t_idle_sum[25:24] != 2'd0) ? T_SAT : t_idle_sum[24:0];
         else
-            t_idle <= 21'd0;
+            t_idle <= 25'd0;
         // 486 duration: half clocks since the command (the command cycle counts)
         if (state != S_IDLE) begin
             t_acc  <= t_sum[15:0];
@@ -956,7 +1014,7 @@ always @(posedge clk) begin
             t_acc      <= t_start[15:0];
             t_half     <= t_start[25:16];
             t_take     <= c_take;
-            t_take_v   <= (c_take != 21'd0);
+            t_take_v   <= (t_rate != 17'd0);
             t_rel      <= 1'b0;
             t_dur      <= c_dur[9:0] + { 6'd0, cmd_extra, 1'b0 };
             t_extra    <= { cmd_extra, 1'b0 };

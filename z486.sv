@@ -762,14 +762,18 @@ wire       stall_x87_direct;
 wire       stall_invlpg;
 wire       stall_pace;              // A REP string iteration waits for the 486 pacer
 wire [16:0] pace_rate;              // 486 pacer rate (0: off); the x87 durations use it too
-wire [20:0] pace_fpu_credit;
+wire [24:0] pace_fpu_credit;
 wire [2:0]  pace_fpu_extra;
-wire [20:0] pace_fpu_take;
+wire [24:0] pace_fpu_take;
 wire        pace_fpu_take_v;
-wire [20:0] pace_fpu_over;
+wire [24:0] pace_fpu_over;
 wire        pace_fpu_over_v;
+wire [24:0] pace_fpu_lim;           // the FPU's idle time (R14: FWAIT and status reads)
+wire        pace_fpu_lim_grow;
+wire        pace_fpu_ecross;        // R14: the duration of the x87 instruction ended in the cycle before
 wire        pace_fpu_hold;
 wire        pace_fpu_wait;
+wire        pace_fpu_pend;          // R14: an x87 command presented, also behind a late FPU
 wire        pace_fpu_late;          // the x87 instruction runs beyond its 486 duration
 assign stall = stall_mem || stall_wio || stall_x87_direct ||
                stall_invlpg || stall_fast_store || stall_rmw_probe || stall_pace;
@@ -4261,8 +4265,12 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .t_take_v(pace_fpu_take_v),
     .t_over(pace_fpu_over),
     .t_over_v(pace_fpu_over_v),
+    .t_lim(pace_fpu_lim),
+    .t_lim_grow(pace_fpu_lim_grow),
+    .t_ecross(pace_fpu_ecross),
     .t_hold(pace_fpu_hold),
     .t_wait(pace_fpu_wait),
+    .t_pend(pace_fpu_pend),
     .t_late(pace_fpu_late),
     .busy_n(x87_busy_n),
     .pereq(x87_pereq),
@@ -4482,8 +4490,10 @@ wire        pace_frozen;
 always_ff @(posedge clk) begin
     pace_x87_wait_r   <= reset_n && pace_x87_cond;
     pace_x87_refund_r <= reset_n && pace_x87_cond && !pace_frozen;
+    // (R14: not when that cycle is frozen anyway: the FPU's hold, an x87 command that waits or
+    // starts; the hold freezes the pacer whatever its debt)
     pace_x87_late_r   <= reset_n && !pace_x87_cond && pace_x87_wait_r &&
-                         !(pace_fpu_hold_r && !pace_hold);
+                         !pace_fpu_hold_r && !pace_fpu_wait && !pace_fpu_take_v;
 end
 reg         pace_fault_d;           // any_fault in the previous cycle: its first cycle starts a delivery
 always_ff @(posedge clk) pace_fault_d <= reset_n && any_fault;
@@ -4537,16 +4547,21 @@ pace486 pace (
     .ev_fault(any_fault && !pace_fault_d),
     .ev_pf(page_fault),
     .ev_int_done(pace_int_done),
+    .fpu_on(!(x87_off || pace_x87_native)),
     .fpu_stall(pace_fpu_hold_r || pace_x87_wait_r),
     .fpu_wait(pace_x87_wait_r),
     .fpu_refund(pace_x87_refund_r),
     .fpu_late(pace_x87_late_r),
     .frozen(pace_frozen),
     .fpu_absorb(pace_fpu_wait),
+    .fpu_pend(pace_fpu_pend),
     .fpu_take_v(pace_fpu_take_v),
     .fpu_take(pace_fpu_take),
     .fpu_over_v(pace_fpu_over_v),
     .fpu_over(pace_fpu_over),
+    .fpu_lim(pace_fpu_lim),
+    .fpu_lim_grow(pace_fpu_lim_grow),
+    .fpu_ecross(pace_fpu_ecross),
     .fpu_credit(pace_fpu_credit),
     .fpu_extra(pace_fpu_extra),
     .bus_chg(bm_chg),

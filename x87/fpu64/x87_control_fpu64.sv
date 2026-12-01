@@ -57,14 +57,18 @@ module x87_control (
                                                 // dropped there: not taken in this cycle.
 
     input  logic [16:0] t_rate,                 // 486 durations: half 486 clocks per cycle x 65536
-    input  logic [20:0] t_credit,               // The pacer's credit.
+    input  logic [24:0] t_credit,               // The pacer's credit.
     input  logic [2:0]  t_extra,                // Prefix and index clocks of the instruction.
-    output logic [20:0] t_take,                 // Credit taken by the command (with t_take_v).
+    output logic [24:0] t_take,                 // Credit taken by the command (with t_take_v).
     output logic        t_take_v,
-    output logic [20:0] t_over,                 // Overshoot of the release (with t_over_v).
+    output logic [24:0] t_over,                 // Overshoot of the release (with t_over_v).
     output logic        t_over_v,
+    output logic [24:0] t_lim,                  // The credit kept at FWAIT / a status read,
+    output logic        t_lim_grow,             //   and it grows in this cycle (fpu_core).
+    output logic        t_ecross,               //   ...the duration ended in the cycle before.
     output logic        t_hold,                 // The CPU waits for the instruction.
-    output logic        t_wait,                 // A command waits for the FPU.
+    output logic        t_wait,                 // A command waits for the FPU, or is taken now.
+    output logic        t_pend,                 // ...the same, also behind a late FPU.
     output logic        t_late,                 // The instruction runs beyond its 486 duration.
 
     input  logic        cmd_valid,              // CPU presents an x87 command.
@@ -166,6 +170,7 @@ logic [31:0] f_st_data;
 logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
 logic        f_ld_cancel;
+logic        f_ld_now;                  // R14: the operand units come from the direct queue (dfeed)
 logic        f_hold;
 logic        f_late;
 logic        core_cmd_direct;
@@ -182,11 +187,11 @@ fpu_core core (
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
-    .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
+    .ld_valid(f_ld_valid), .ld_now(f_ld_now), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
-    .t_over(t_over), .t_over_v(t_over_v),
+    .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
     .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
 );
 // Once the CPU is released, an instruction still running beyond its 486 duration delays it:
@@ -194,7 +199,15 @@ fpu_core core (
 // Not for an image load that the CPU abandoned before its first word (rx_left_alone): the FPU
 // keeps waiting for the image, the CPU must be free to run the handler and the instruction again.
 assign t_hold = f_hold && (t_rate != 17'd0) && !rx_left_alone;
-assign t_wait = (core_cmd_direct || cmd_valid) && !f_cmd_ready && !f_late;
+// P2i Lab (R14): a command presented to the FPU, waiting for it or taken in this cycle (the
+// cycle the duration of the instruction starts in): the pacer absorbs its credit (the 486 CPU
+// waits for its FPU, then the instruction starts: fpu_core header) and counts no time (the
+// integer instructions that the CPU runs meanwhile come after the instruction's hold on a 486).
+// Not while the FPU runs beyond the duration of the instruction before (late: the CPU's delay).
+// t_pend: such a command, late FPU or not: the pacer keeps the charges of the instructions
+// issued meanwhile apart (pace486 acc).
+assign t_pend = (core_cmd_direct || (cmd_valid && !cmd_drop)) && (t_rate != 17'd0);
+assign t_wait = t_pend && !f_late;
 assign t_late = f_late;
 
 // The command offered to the FPU: the queued direct command first.
@@ -315,6 +328,7 @@ wire       rx_pass       = rx_active && !dfeed && !rx_store_half;
 wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
 
 assign f_ld_valid    = dfeed || (rx_pass && word_in_valid);
+assign f_ld_now      = dfeed;
 assign f_ld_data     = dfeed   ? ((dfeed_ph == 2'd2) ? {16'h0, direct_tail_r} :
                                   (dfeed_ph == 2'd1) ? direct_hi_r : direct_m32_data_r) :
                        rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;

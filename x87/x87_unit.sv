@@ -61,14 +61,18 @@ module x87_unit #(
 
     // P2i Lab: 486 durations of the fpu64 x87, with the pacer (pace486)
     input  logic [16:0] t_rate,
-    input  logic [20:0] t_credit,
+    input  logic [24:0] t_credit,
     input  logic [2:0]  t_extra,
-    output logic [20:0] t_take,
+    output logic [24:0] t_take,
     output logic        t_take_v,
-    output logic [20:0] t_over,
+    output logic [24:0] t_over,
     output logic        t_over_v,
+    output logic [24:0] t_lim,
+    output logic        t_lim_grow,
+    output logic        t_ecross,
     output logic        t_hold,
     output logic        t_wait,
+    output logic        t_pend,
     output logic        t_late,
 
     output logic        busy_n,
@@ -88,7 +92,7 @@ wire         direct_valid = direct_active && direct_data_valid_r;
 // executing instruction's first cycle. Taken only when the 386 routine would
 // post it at once: CR0 allows x87 use, no unmasked exception is pending, the
 // x87 is idle or may queue one command.
-// P2i Lab (R13): at Fast (behind_ok, below) also while the bridge still holds a posted write
+// P2i Lab (R13, R14): (behind_ok, below) also while the bridge still holds a posted write
 // (the command of the instruction before, which waits for the FPU): every exception is masked
 // then (busy_n is low, so queue_safe), and the command waits in dcmd_pending_r. The
 // instruction's first word is held (reg_hold) until the bridge takes the command: the
@@ -276,7 +280,8 @@ if (ENABLE_X87) begin : gen_x87
         .cpu_abort(abort), .cmd_drop(cmd_drop),
         .t_rate(t_rate), .t_credit(t_credit), .t_extra(t_extra),
         .t_take(t_take), .t_take_v(t_take_v), .t_over(t_over), .t_over_v(t_over_v),
-        .t_hold(t_hold), .t_wait(t_wait), .t_late(t_late),
+        .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
+        .t_hold(t_hold), .t_wait(t_wait), .t_pend(t_pend), .t_late(t_late),
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
@@ -309,12 +314,16 @@ if (ENABLE_X87) begin : gen_x87
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
     assign sw_now = 16'h0;
-    assign t_take = 21'd0;
+    assign t_take = 25'd0;
     assign t_take_v = 1'b0;
-    assign t_over = 21'd0;
+    assign t_over = 25'd0;
     assign t_over_v = 1'b0;
+    assign t_lim = 25'd0;
+    assign t_lim_grow = 1'b0;
+    assign t_ecross = 1'b0;
     assign t_hold = 1'b0;
     assign t_wait = 1'b0;
+    assign t_pend = 1'b0;
     assign t_late = 1'b0;
 `endif
 end else begin : gen_no_x87
@@ -323,12 +332,16 @@ end else begin : gen_no_x87
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
     assign sw_now = 16'h0;
-    assign t_take = 21'd0;
+    assign t_take = 25'd0;
     assign t_take_v = 1'b0;
-    assign t_over = 21'd0;
+    assign t_over = 25'd0;
     assign t_over_v = 1'b0;
+    assign t_lim = 25'd0;
+    assign t_lim_grow = 1'b0;
+    assign t_ecross = 1'b0;
     assign t_hold = 1'b0;
     assign t_wait = 1'b0;
+    assign t_pend = 1'b0;
     assign t_late = 1'b0;
     assign req_accepted = 1'b0;
     assign req_complete = 1'b0;
@@ -368,13 +381,11 @@ wire direct_st_ok = busy_n || queue_safe;
 `endif
 
 // P2i Lab (R13): the direct paths behind a posted write (register forms held by reg_hold, stores,
-// FLDCW) only at Fast, the x87 without 486 durations (t_rate 0). With the 486 durations they
-// made chains of register forms faster than before and than a 486 (the FPU's credit, t_take /
-// t_over, already lets such chains run ahead): there the old rule stays, the bridge free or the
-// 80386 routine, and the 486 timing is the same as before.
-logic        fast_r;
-always_ff @(posedge clk) fast_r <= (t_rate == 17'd0);
-wire         behind_ok = ST_SPEC && fast_r;
+// FLDCW). R14: at every rate. (R13 kept them to Fast: with the 486 durations they made chains of
+// register forms faster than a 486, the pacer's credit leaking into the FPU's start; fpu_core
+// header. The pacer now absorbs the credit at each command and counts no time while a command
+// waits, so the instructions that run while a held command waits keep their 486 place.)
+wire         behind_ok = ST_SPEC;
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -456,7 +467,7 @@ always_ff @(posedge clk) begin
             direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
                                  direct_allowed && DIRECT_M64_OK;
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
-            // (R13: at Fast behind a posted write too: spec_valid waits for it. dcmd_pending_r is
+            // (R13: behind a posted write too: spec_valid waits for it. dcmd_pending_r is
             // 0 at every issue then: a register form ends once the bridge has its command.)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
@@ -470,13 +481,13 @@ always_ff @(posedge clk) begin
                                  (st_state == ST_IDLE);
             st_gone_r           <= 1'b0;
             // FLDCW: only with every exception masked and no error (the queue then takes it)
-            // (R13: at Fast behind a posted write too: cw_valid waits for it)
+            // (R13: behind a posted write too: cw_valid waits for it)
             direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
                                  direct_allowed && error_n && queue_safe &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
                                  (st_state == ST_IDLE);
             cw_sent_r           <= 1'b0;
-            // (R13: at Fast behind a posted write too, held by reg_hold until the bridge takes it)
+            // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
