@@ -440,6 +440,15 @@ wire spec_adopt        = spec_inflight && !spec_poison && !pf_ack_edge && spec_o
 wire spec_data_now     = spec_inflight && !spec_poison && pf_ack_edge && !pf_fault &&
                          spec_owner;
 wire spec_flush_hit    = q_flush && (spec_line_match || spec_data_now);
+// P2i Lab (fe8, pend-adopt): the flushing branch's own target request (spec_owner) is still
+// waiting for the port (spec_pend: a sequential fetch held the port in the branch's issue cycle),
+// so the fetch launched at this flush (pf_can_fetch_after_flush) reads that very line. Its fill
+// also loads the buffer, as the fill of an adopted spec fetch does, and the branch's next pass (a
+// loop) hits it: the taken back edge then costs the 486's 3 clocks instead of 5. Not with a store
+// or a snoop in the flush cycle (the read could race it); a later one kills the adoption
+// (spec_kill compares the new spec_addr).
+wire spec_pend_adopt   = spec_pend && spec_owner && !spec_inflight && !spec_flush_hit &&
+                         pf_can_fetch_after_flush && !spec_store_valid && !spec_global_kill;
 // synthesis translate_off
 // Ownership stands in for an address compare: prove it on every adopted flush.
 always @(posedge clk)
@@ -447,6 +456,9 @@ always @(posedge clk)
         ((spec_addr != pf_flush_addr[31:4]) || (spec_off != pf_flush_addr[3:0])))
         $fatal(1, "SPEC OWNER MISMATCH: line %07x off %x flush %08x",
                spec_addr, spec_off, pf_flush_addr);
+always @(posedge clk)
+    if (reset_n && spec_pend_adopt && (spec_pend_addr != pf_flush_addr))
+        $fatal(1, "SPEC PEND MISMATCH: pending %08x flush %08x", spec_pend_addr, pf_flush_addr);
 // synthesis translate_on
 // K1PJ (US5293592): the byte where code begins after a jump, returned with
 // the refilled line. The buffered target line supplies its latched offset.
@@ -566,8 +578,8 @@ reg PF_EVT = 1'b0;
 initial if ($test$plusargs("pf_evt")) PF_EVT = 1'b1;
 always @(posedge clk) if (PF_EVT) begin
     if (q_flush)
-        $display("%0t PF flush addr=%08x hit=%b adopt=%b datanow=%b specv=%b specinfl=%b pfinfl=%b ack=%b off=%h",
-                 $time, pf_flush_addr, spec_flush_hit, spec_adopt, spec_data_now,
+        $display("%0t PF flush addr=%08x hit=%b adopt=%b padopt=%b datanow=%b specv=%b specinfl=%b pfinfl=%b ack=%b off=%h",
+                 $time, pf_flush_addr, spec_flush_hit, spec_adopt, spec_pend_adopt, spec_data_now,
                  spec_valid, spec_inflight, pf_inflight, pf_ack_edge, spec_off);
     if (fill_commit)
         $display("%0t PF fill wptr=%h ws=%h data0=%08x (fetch=%08x)",
@@ -892,6 +904,13 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (spec_adopt || (spec_inflight && pf_ack_edge))
                 spec_inflight <= 1'b0;
             spec_adopted_r <= spec_adopt;
+            if (spec_pend_adopt) begin
+                // The fetch launched below is the pending target request: buffer its line.
+                spec_addr      <= spec_pend_addr[31:4];
+                spec_off       <= spec_pend_addr[3:0];
+                spec_valid     <= 1'b0;
+                spec_adopted_r <= 1'b1;
+            end
             if (spec_data_now) begin
                 // Ack in the flush cycle itself: seed consumed it; buffer too.
                 spec_line  <= pf_rdata;
