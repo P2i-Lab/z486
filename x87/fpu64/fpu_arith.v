@@ -316,6 +316,17 @@ initial begin
     if ($value$plusargs("p2i_r17_break=%d", r17_bv)) r17_break_sim = r17_bv[2:0];
 end
 // synthesis translate_on
+// R18 (P2i Lab, simulation switches): +p2i_r18_off, the multiplication as before R18 (a cycle
+// count 4 in S_MUL for the last chunk); +p2i_r18_break, a broken version for the checks
+// (S_MUL_END leaves out the sticky bits of its own add)
+reg r18_off_sim = 1'b0;
+reg r18_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_r18_off")) r18_off_sim = 1'b1;
+    if ($test$plusargs("p2i_r18_break")) r18_break_sim = 1'b1;
+end
+// synthesis translate_on
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -476,6 +487,9 @@ wire [25:0] mul_p2 = mul_a[63:54] * chunk_r;
 // accumulation: (acc >> 16) + the 64 x 16 partial product in one three-input add (the products
 // of significand bits 26:0 and 63:54, at bits 42:0 and 79:54, do not overlap)
 wire [79:0] mul_acc = { 16'd0, acc[79:16] } + { p2_r, 11'd0, p0_r } + { 10'd0, p1_r, 27'd0 };
+// R18 (P2i Lab): the sticky bits of S_MUL_END, which adds the last chunk (+p2i_r18_break: without
+// the bits that add shifts out)
+wire        me_stk  = mul_stk || (!r18_break_sim && (acc[15:0] != 16'd0));
 
 // FIST range: positive up to 2^(n-1) - 1, negative up to 2^(n-1)
 wire [63:0] toi_m = X[66:3];
@@ -1043,9 +1057,10 @@ always @(posedge clk) begin
         end
 
         S_MUL: begin
-            // pipeline: count c (mul_k0 to 4) registers the DSP products of chunk c (in chunk_r,
+            // pipeline: count c (mul_k0 to 3) registers the DSP products of chunk c (in chunk_r,
             // loaded the cycle before), loads chunk c + 1, and from the second cycle accumulates
-            // the products of chunk c - 1
+            // the products of chunk c - 1; S_MUL_END adds the products of chunk 3 (R18). As
+            // before R18 (+p2i_r18_off): one more cycle, count 4, accumulates chunk 3
             chunk_r <= mul_chunk;
             p0_r    <= mul_p0;
             p1_r    <= mul_p1;
@@ -1056,15 +1071,24 @@ always @(posedge clk) begin
                 mul_stk <= mul_stk | (acc[15:0] != 16'd0);
             end
             count <= count + 7'd1;
-            if (count == 7'd4) state <= S_MUL_END;
+            if (count == (r18_off_sim ? 7'd4 : 7'd3)) state <= S_MUL_END;
         end
 
         S_MUL_END: begin
-            // acc = product bits 127:48
-            if (acc[79]) begin
-                X <= { 1'b0, acc[79:16], acc[15], (acc[14:0] != 15'd0) || mul_stk, 1'b0 };
+            if (r18_off_sim) begin
+                // acc = product bits 127:48
+                if (acc[79]) begin
+                    X <= { 1'b0, acc[79:16], acc[15], (acc[14:0] != 15'd0) || mul_stk, 1'b0 };
+                end else begin
+                    X     <= { 1'b0, acc[78:15], acc[14], (acc[13:0] != 14'd0) || mul_stk, 1'b0 };
+                    r_exp <= r_exp - 18'sd1;
+                end
+            end else if (mul_acc[79]) begin
+                // R18 (P2i Lab): mul_acc = product bits 127:48 (acc + the products of chunk 3),
+                // me_stk = the sticky bits so far with those that this last add shifts out
+                X <= { 1'b0, mul_acc[79:16], mul_acc[15], (mul_acc[14:0] != 15'd0) || me_stk, 1'b0 };
             end else begin
-                X     <= { 1'b0, acc[78:15], acc[14], (acc[13:0] != 14'd0) || mul_stk, 1'b0 };
+                X     <= { 1'b0, mul_acc[78:15], mul_acc[14], (mul_acc[13:0] != 14'd0) || me_stk, 1'b0 };
                 r_exp <= r_exp - 18'sd1;
             end
             state <= S_RND1;
