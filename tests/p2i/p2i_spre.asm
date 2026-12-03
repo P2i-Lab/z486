@@ -41344,6 +41344,15586 @@ start:
     add esi, 4
     dec ecx
     jnz .c57_p3_cmp
+; case 58 (deferred byte lane), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c58_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c58_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c58_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c58_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 928
+    mov dx, DATA_PORT
+    out dx, eax
+.c58_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c58_p0_cmp
+; case 58 (deferred byte lane), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c58_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c58_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c58_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c58_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 929
+    mov dx, DATA_PORT
+    out dx, eax
+.c58_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c58_p1_cmp
+; case 58 (deferred byte lane), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c58_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c58_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c58_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c58_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 930
+    mov dx, DATA_PORT
+    out dx, eax
+.c58_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c58_p2_cmp
+; case 58 (deferred byte lane), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c58_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c58_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c58_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c58_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c58_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 931
+    mov dx, DATA_PORT
+    out dx, eax
+.c58_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c58_p3_cmp
+; case 59 (deferred word lane), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+2], ax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c59_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+2], ax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c59_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c59_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c59_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 944
+    mov dx, DATA_PORT
+    out dx, eax
+.c59_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c59_p0_cmp
+; case 59 (deferred word lane), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+2], ax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c59_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+2], ax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c59_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c59_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c59_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 945
+    mov dx, DATA_PORT
+    out dx, eax
+.c59_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c59_p1_cmp
+; case 59 (deferred word lane), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+2], ax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c59_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+2], ax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c59_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c59_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c59_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 946
+    mov dx, DATA_PORT
+    out dx, eax
+.c59_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c59_p2_cmp
+; case 59 (deferred word lane), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+2], ax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c59_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+2], ax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c59_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c59_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c59_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c59_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 947
+    mov dx, DATA_PORT
+    out dx, eax
+.c59_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c59_p3_cmp
+; case 60 (deferred byte of dword), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c60_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c60_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c60_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c60_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 960
+    mov dx, DATA_PORT
+    out dx, eax
+.c60_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c60_p0_cmp
+; case 60 (deferred byte of dword), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c60_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c60_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c60_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c60_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 961
+    mov dx, DATA_PORT
+    out dx, eax
+.c60_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c60_p1_cmp
+; case 60 (deferred byte of dword), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c60_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c60_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c60_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c60_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 962
+    mov dx, DATA_PORT
+    out dx, eax
+.c60_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c60_p2_cmp
+; case 60 (deferred byte of dword), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c60_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov cl, [edi+3]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c60_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c60_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c60_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c60_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 963
+    mov dx, DATA_PORT
+    out dx, eax
+.c60_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c60_p3_cmp
+; case 61 (deferred other, then stored), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c61_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c61_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c61_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c61_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 976
+    mov dx, DATA_PORT
+    out dx, eax
+.c61_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c61_p0_cmp
+; case 61 (deferred other, then stored), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c61_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c61_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c61_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c61_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 977
+    mov dx, DATA_PORT
+    out dx, eax
+.c61_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c61_p1_cmp
+; case 61 (deferred other, then stored), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c61_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c61_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c61_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c61_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 978
+    mov dx, DATA_PORT
+    out dx, eax
+.c61_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c61_p2_cmp
+; case 61 (deferred other, then stored), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c61_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+1], al
+    nop
+    nop
+    mov ebx, [edi+8]
+    mov ecx, [edi+4]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c61_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c61_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c61_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c61_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 979
+    mov dx, DATA_PORT
+    out dx, eax
+.c61_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c61_p3_cmp
+; case 62 (store, three loads), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c62_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c62_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c62_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c62_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 992
+    mov dx, DATA_PORT
+    out dx, eax
+.c62_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c62_p0_cmp
+; case 62 (store, three loads), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c62_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c62_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c62_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c62_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 993
+    mov dx, DATA_PORT
+    out dx, eax
+.c62_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c62_p1_cmp
+; case 62 (store, three loads), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c62_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c62_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c62_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c62_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 994
+    mov dx, DATA_PORT
+    out dx, eax
+.c62_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c62_p2_cmp
+; case 62 (store, three loads), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c62_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [edi]
+    mov edx, [edi+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c62_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c62_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c62_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c62_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 995
+    mov dx, DATA_PORT
+    out dx, eax
+.c62_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c62_p3_cmp
+; case 63 (store, four loads), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+4], eax
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c63_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+4], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c63_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c63_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c63_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1008
+    mov dx, DATA_PORT
+    out dx, eax
+.c63_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c63_p0_cmp
+; case 63 (store, four loads), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+4], eax
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c63_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+4], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c63_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c63_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c63_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1009
+    mov dx, DATA_PORT
+    out dx, eax
+.c63_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c63_p1_cmp
+; case 63 (store, four loads), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+4], eax
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c63_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+4], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c63_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c63_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c63_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1010
+    mov dx, DATA_PORT
+    out dx, eax
+.c63_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c63_p2_cmp
+; case 63 (store, four loads), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+4], eax
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c63_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+4], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [edi+4]
+    mov edx, [edi+8]
+    mov eax, [edi+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c63_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c63_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c63_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c63_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1011
+    mov dx, DATA_PORT
+    out dx, eax
+.c63_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c63_p3_cmp
+; case 64 (load load add store loop), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ecx, 4
+    .c64_p0_fast_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    dec ecx
+    jnz .c64_p0_fast_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c64_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ecx, 4
+    .c64_p0_ref_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    nop
+    nop
+    dec ecx
+    jnz .c64_p0_ref_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c64_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c64_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c64_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1024
+    mov dx, DATA_PORT
+    out dx, eax
+.c64_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c64_p0_cmp
+; case 64 (load load add store loop), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ecx, 4
+    .c64_p1_fast_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    dec ecx
+    jnz .c64_p1_fast_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c64_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ecx, 4
+    .c64_p1_ref_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    nop
+    nop
+    dec ecx
+    jnz .c64_p1_ref_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c64_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c64_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c64_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1025
+    mov dx, DATA_PORT
+    out dx, eax
+.c64_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c64_p1_cmp
+; case 64 (load load add store loop), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ecx, 4
+    .c64_p2_fast_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    dec ecx
+    jnz .c64_p2_fast_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c64_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ecx, 4
+    .c64_p2_ref_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    nop
+    nop
+    dec ecx
+    jnz .c64_p2_ref_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c64_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c64_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c64_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1026
+    mov dx, DATA_PORT
+    out dx, eax
+.c64_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c64_p2_cmp
+; case 64 (load load add store loop), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ecx, 4
+    .c64_p3_fast_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    dec ecx
+    jnz .c64_p3_fast_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c64_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ecx, 4
+    .c64_p3_ref_l: mov eax, [esi+ecx*4]
+    mov edx, [esi+ecx*4+4]
+    add eax, edx
+    mov [edi+ecx*4], eax
+    nop
+    nop
+    dec ecx
+    jnz .c64_p3_ref_l
+    mov ebx, [edi+4]
+    mov edx, [edi+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c64_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c64_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c64_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c64_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1027
+    mov dx, DATA_PORT
+    out dx, eax
+.c64_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c64_p3_cmp
+; case 65 (store, load, alu same), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c65_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c65_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c65_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c65_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1040
+    mov dx, DATA_PORT
+    out dx, eax
+.c65_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c65_p0_cmp
+; case 65 (store, load, alu same), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c65_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c65_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c65_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c65_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1041
+    mov dx, DATA_PORT
+    out dx, eax
+.c65_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c65_p1_cmp
+; case 65 (store, load, alu same), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c65_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c65_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c65_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c65_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1042
+    mov dx, DATA_PORT
+    out dx, eax
+.c65_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c65_p2_cmp
+; case 65 (store, load, alu same), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c65_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c65_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c65_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c65_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c65_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1043
+    mov dx, DATA_PORT
+    out dx, eax
+.c65_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c65_p3_cmp
+; case 66 (store, load, rmw), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c66_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c66_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c66_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c66_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1056
+    mov dx, DATA_PORT
+    out dx, eax
+.c66_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c66_p0_cmp
+; case 66 (store, load, rmw), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c66_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c66_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c66_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c66_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1057
+    mov dx, DATA_PORT
+    out dx, eax
+.c66_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c66_p1_cmp
+; case 66 (store, load, rmw), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c66_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c66_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c66_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c66_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1058
+    mov dx, DATA_PORT
+    out dx, eax
+.c66_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c66_p2_cmp
+; case 66 (store, load, rmw), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c66_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add [edi], ecx
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c66_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c66_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c66_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c66_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1059
+    mov dx, DATA_PORT
+    out dx, eax
+.c66_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c66_p3_cmp
+; case 67 (store, load, fld), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+8], eax
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c67_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi+8], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c67_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c67_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c67_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1072
+    mov dx, DATA_PORT
+    out dx, eax
+.c67_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c67_p0_cmp
+; case 67 (store, load, fld), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+8], eax
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c67_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi+8], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c67_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c67_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c67_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1073
+    mov dx, DATA_PORT
+    out dx, eax
+.c67_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c67_p1_cmp
+; case 67 (store, load, fld), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+8], eax
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c67_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi+8], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c67_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c67_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c67_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1074
+    mov dx, DATA_PORT
+    out dx, eax
+.c67_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c67_p2_cmp
+; case 67 (store, load, fld), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+8], eax
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c67_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi+8], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    fld dword [edi+8]
+    fistp dword [edi+12]
+    mov ecx, [edi+12]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c67_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c67_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c67_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c67_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1075
+    mov dx, DATA_PORT
+    out dx, eax
+.c67_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c67_p3_cmp
+; case 68 (store, load, lodsd), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c68_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    nop
+    nop
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c68_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c68_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c68_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1088
+    mov dx, DATA_PORT
+    out dx, eax
+.c68_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c68_p0_cmp
+; case 68 (store, load, lodsd), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c68_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    nop
+    nop
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c68_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c68_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c68_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1089
+    mov dx, DATA_PORT
+    out dx, eax
+.c68_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c68_p1_cmp
+; case 68 (store, load, lodsd), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c68_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    nop
+    nop
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c68_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c68_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c68_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1090
+    mov dx, DATA_PORT
+    out dx, eax
+.c68_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c68_p2_cmp
+; case 68 (store, load, lodsd), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c68_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov esi, edi
+    mov [edi], ecx
+    nop
+    nop
+    mov ebx, [edi+4]
+    lodsd
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c68_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c68_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c68_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c68_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1091
+    mov dx, DATA_PORT
+    out dx, eax
+.c68_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c68_p3_cmp
+; case 69 (store, load, pop), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    push ecx
+    mov [edi], eax
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c69_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    push ecx
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c69_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c69_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c69_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1104
+    mov dx, DATA_PORT
+    out dx, eax
+.c69_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c69_p0_cmp
+; case 69 (store, load, pop), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    push ecx
+    mov [edi], eax
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c69_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    push ecx
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c69_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c69_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c69_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1105
+    mov dx, DATA_PORT
+    out dx, eax
+.c69_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c69_p1_cmp
+; case 69 (store, load, pop), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    push ecx
+    mov [edi], eax
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c69_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    push ecx
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c69_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c69_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c69_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1106
+    mov dx, DATA_PORT
+    out dx, eax
+.c69_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c69_p2_cmp
+; case 69 (store, load, pop), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    push ecx
+    mov [edi], eax
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c69_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    push ecx
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    pop edx
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c69_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c69_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c69_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c69_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1107
+    mov dx, DATA_PORT
+    out dx, eax
+.c69_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c69_p3_cmp
+; case 70 (store, load, cmp m), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c70_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c70_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c70_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c70_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1120
+    mov dx, DATA_PORT
+    out dx, eax
+.c70_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c70_p0_cmp
+; case 70 (store, load, cmp m), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c70_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c70_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c70_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c70_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1121
+    mov dx, DATA_PORT
+    out dx, eax
+.c70_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c70_p1_cmp
+; case 70 (store, load, cmp m), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c70_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c70_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c70_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c70_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1122
+    mov dx, DATA_PORT
+    out dx, eax
+.c70_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c70_p2_cmp
+; case 70 (store, load, cmp m), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c70_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    cmp [edi], ecx
+    setz dl
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c70_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c70_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c70_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c70_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1123
+    mov dx, DATA_PORT
+    out dx, eax
+.c70_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c70_p3_cmp
+; case 71 (beside miss, deferred hit), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72E00], 0xC0D00000
+    mov dword [0x72E04], 0xC0D04444
+    mov dword [0x72E08], 0xC0D08888
+    mov dword [0x72E0C], 0xC0D0CCCC
+    mov dword [0x72E10], 0xC0D11110
+    mov dword [0x72E14], 0xC0D15554
+    mov dword [0x72E18], 0xC0D19998
+    mov dword [0x72E1C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x72E00
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c71_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72E40], 0xC0D00000
+    mov dword [0x72E44], 0xC0D04444
+    mov dword [0x72E48], 0xC0D08888
+    mov dword [0x72E4C], 0xC0D0CCCC
+    mov dword [0x72E50], 0xC0D11110
+    mov dword [0x72E54], 0xC0D15554
+    mov dword [0x72E58], 0xC0D19998
+    mov dword [0x72E5C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x72E40
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c71_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c71_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c71_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1136
+    mov dx, DATA_PORT
+    out dx, eax
+.c71_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c71_p0_cmp
+; case 71 (beside miss, deferred hit), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72E80], 0xC0D00001
+    mov dword [0x72E84], 0xC0D04445
+    mov dword [0x72E88], 0xC0D08889
+    mov dword [0x72E8C], 0xC0D0CCCD
+    mov dword [0x72E90], 0xC0D11111
+    mov dword [0x72E94], 0xC0D15555
+    mov dword [0x72E98], 0xC0D19999
+    mov dword [0x72E9C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x72E80
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c71_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72EC0], 0xC0D00001
+    mov dword [0x72EC4], 0xC0D04445
+    mov dword [0x72EC8], 0xC0D08889
+    mov dword [0x72ECC], 0xC0D0CCCD
+    mov dword [0x72ED0], 0xC0D11111
+    mov dword [0x72ED4], 0xC0D15555
+    mov dword [0x72ED8], 0xC0D19999
+    mov dword [0x72EDC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x72EC0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c71_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c71_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c71_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1137
+    mov dx, DATA_PORT
+    out dx, eax
+.c71_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c71_p1_cmp
+; case 71 (beside miss, deferred hit), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72F00], 0xC0D00002
+    mov dword [0x72F04], 0xC0D04446
+    mov dword [0x72F08], 0xC0D0888A
+    mov dword [0x72F0C], 0xC0D0CCCE
+    mov dword [0x72F10], 0xC0D11112
+    mov dword [0x72F14], 0xC0D15556
+    mov dword [0x72F18], 0xC0D1999A
+    mov dword [0x72F1C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x72F00
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c71_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72F40], 0xC0D00002
+    mov dword [0x72F44], 0xC0D04446
+    mov dword [0x72F48], 0xC0D0888A
+    mov dword [0x72F4C], 0xC0D0CCCE
+    mov dword [0x72F50], 0xC0D11112
+    mov dword [0x72F54], 0xC0D15556
+    mov dword [0x72F58], 0xC0D1999A
+    mov dword [0x72F5C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x72F40
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c71_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c71_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c71_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1138
+    mov dx, DATA_PORT
+    out dx, eax
+.c71_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c71_p2_cmp
+; case 71 (beside miss, deferred hit), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72F80], 0xC0D00003
+    mov dword [0x72F84], 0xC0D04447
+    mov dword [0x72F88], 0xC0D0888B
+    mov dword [0x72F8C], 0xC0D0CCCF
+    mov dword [0x72F90], 0xC0D11113
+    mov dword [0x72F94], 0xC0D15557
+    mov dword [0x72F98], 0xC0D1999B
+    mov dword [0x72F9C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x72F80
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c71_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x72FC0], 0xC0D00003
+    mov dword [0x72FC4], 0xC0D04447
+    mov dword [0x72FC8], 0xC0D0888B
+    mov dword [0x72FCC], 0xC0D0CCCF
+    mov dword [0x72FD0], 0xC0D11113
+    mov dword [0x72FD4], 0xC0D15557
+    mov dword [0x72FD8], 0xC0D1999B
+    mov dword [0x72FDC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x72FC0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c71_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c71_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c71_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c71_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1139
+    mov dx, DATA_PORT
+    out dx, eax
+.c71_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c71_p3_cmp
+; case 72 (beside miss, deferred same line), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73000], 0xC0D00000
+    mov dword [0x73004], 0xC0D04444
+    mov dword [0x73008], 0xC0D08888
+    mov dword [0x7300C], 0xC0D0CCCC
+    mov dword [0x73010], 0xC0D11110
+    mov dword [0x73014], 0xC0D15554
+    mov dword [0x73018], 0xC0D19998
+    mov dword [0x7301C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73000
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c72_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73040], 0xC0D00000
+    mov dword [0x73044], 0xC0D04444
+    mov dword [0x73048], 0xC0D08888
+    mov dword [0x7304C], 0xC0D0CCCC
+    mov dword [0x73050], 0xC0D11110
+    mov dword [0x73054], 0xC0D15554
+    mov dword [0x73058], 0xC0D19998
+    mov dword [0x7305C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73040
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c72_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c72_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c72_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1152
+    mov dx, DATA_PORT
+    out dx, eax
+.c72_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c72_p0_cmp
+; case 72 (beside miss, deferred same line), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73080], 0xC0D00001
+    mov dword [0x73084], 0xC0D04445
+    mov dword [0x73088], 0xC0D08889
+    mov dword [0x7308C], 0xC0D0CCCD
+    mov dword [0x73090], 0xC0D11111
+    mov dword [0x73094], 0xC0D15555
+    mov dword [0x73098], 0xC0D19999
+    mov dword [0x7309C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73080
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c72_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x730C0], 0xC0D00001
+    mov dword [0x730C4], 0xC0D04445
+    mov dword [0x730C8], 0xC0D08889
+    mov dword [0x730CC], 0xC0D0CCCD
+    mov dword [0x730D0], 0xC0D11111
+    mov dword [0x730D4], 0xC0D15555
+    mov dword [0x730D8], 0xC0D19999
+    mov dword [0x730DC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x730C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c72_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c72_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c72_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1153
+    mov dx, DATA_PORT
+    out dx, eax
+.c72_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c72_p1_cmp
+; case 72 (beside miss, deferred same line), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73100], 0xC0D00002
+    mov dword [0x73104], 0xC0D04446
+    mov dword [0x73108], 0xC0D0888A
+    mov dword [0x7310C], 0xC0D0CCCE
+    mov dword [0x73110], 0xC0D11112
+    mov dword [0x73114], 0xC0D15556
+    mov dword [0x73118], 0xC0D1999A
+    mov dword [0x7311C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73100
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c72_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73140], 0xC0D00002
+    mov dword [0x73144], 0xC0D04446
+    mov dword [0x73148], 0xC0D0888A
+    mov dword [0x7314C], 0xC0D0CCCE
+    mov dword [0x73150], 0xC0D11112
+    mov dword [0x73154], 0xC0D15556
+    mov dword [0x73158], 0xC0D1999A
+    mov dword [0x7315C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73140
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c72_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c72_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c72_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1154
+    mov dx, DATA_PORT
+    out dx, eax
+.c72_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c72_p2_cmp
+; case 72 (beside miss, deferred same line), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73180], 0xC0D00003
+    mov dword [0x73184], 0xC0D04447
+    mov dword [0x73188], 0xC0D0888B
+    mov dword [0x7318C], 0xC0D0CCCF
+    mov dword [0x73190], 0xC0D11113
+    mov dword [0x73194], 0xC0D15557
+    mov dword [0x73198], 0xC0D1999B
+    mov dword [0x7319C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73180
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c72_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x731C0], 0xC0D00003
+    mov dword [0x731C4], 0xC0D04447
+    mov dword [0x731C8], 0xC0D0888B
+    mov dword [0x731CC], 0xC0D0CCCF
+    mov dword [0x731D0], 0xC0D11113
+    mov dword [0x731D4], 0xC0D15557
+    mov dword [0x731D8], 0xC0D1999B
+    mov dword [0x731DC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x731C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+4]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c72_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c72_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c72_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c72_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1155
+    mov dx, DATA_PORT
+    out dx, eax
+.c72_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c72_p3_cmp
+; case 73 (beside hit, deferred miss), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73200], 0xC0D00000
+    mov dword [0x73204], 0xC0D04444
+    mov dword [0x73208], 0xC0D08888
+    mov dword [0x7320C], 0xC0D0CCCC
+    mov dword [0x73210], 0xC0D11110
+    mov dword [0x73214], 0xC0D15554
+    mov dword [0x73218], 0xC0D19998
+    mov dword [0x7321C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73200
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c73_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73240], 0xC0D00000
+    mov dword [0x73244], 0xC0D04444
+    mov dword [0x73248], 0xC0D08888
+    mov dword [0x7324C], 0xC0D0CCCC
+    mov dword [0x73250], 0xC0D11110
+    mov dword [0x73254], 0xC0D15554
+    mov dword [0x73258], 0xC0D19998
+    mov dword [0x7325C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73240
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c73_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c73_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c73_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1168
+    mov dx, DATA_PORT
+    out dx, eax
+.c73_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c73_p0_cmp
+; case 73 (beside hit, deferred miss), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73280], 0xC0D00001
+    mov dword [0x73284], 0xC0D04445
+    mov dword [0x73288], 0xC0D08889
+    mov dword [0x7328C], 0xC0D0CCCD
+    mov dword [0x73290], 0xC0D11111
+    mov dword [0x73294], 0xC0D15555
+    mov dword [0x73298], 0xC0D19999
+    mov dword [0x7329C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73280
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c73_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x732C0], 0xC0D00001
+    mov dword [0x732C4], 0xC0D04445
+    mov dword [0x732C8], 0xC0D08889
+    mov dword [0x732CC], 0xC0D0CCCD
+    mov dword [0x732D0], 0xC0D11111
+    mov dword [0x732D4], 0xC0D15555
+    mov dword [0x732D8], 0xC0D19999
+    mov dword [0x732DC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x732C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c73_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c73_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c73_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1169
+    mov dx, DATA_PORT
+    out dx, eax
+.c73_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c73_p1_cmp
+; case 73 (beside hit, deferred miss), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73300], 0xC0D00002
+    mov dword [0x73304], 0xC0D04446
+    mov dword [0x73308], 0xC0D0888A
+    mov dword [0x7330C], 0xC0D0CCCE
+    mov dword [0x73310], 0xC0D11112
+    mov dword [0x73314], 0xC0D15556
+    mov dword [0x73318], 0xC0D1999A
+    mov dword [0x7331C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73300
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c73_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73340], 0xC0D00002
+    mov dword [0x73344], 0xC0D04446
+    mov dword [0x73348], 0xC0D0888A
+    mov dword [0x7334C], 0xC0D0CCCE
+    mov dword [0x73350], 0xC0D11112
+    mov dword [0x73354], 0xC0D15556
+    mov dword [0x73358], 0xC0D1999A
+    mov dword [0x7335C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73340
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c73_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c73_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c73_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1170
+    mov dx, DATA_PORT
+    out dx, eax
+.c73_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c73_p2_cmp
+; case 73 (beside hit, deferred miss), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73380], 0xC0D00003
+    mov dword [0x73384], 0xC0D04447
+    mov dword [0x73388], 0xC0D0888B
+    mov dword [0x7338C], 0xC0D0CCCF
+    mov dword [0x73390], 0xC0D11113
+    mov dword [0x73394], 0xC0D15557
+    mov dword [0x73398], 0xC0D1999B
+    mov dword [0x7339C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73380
+    mov [edi], eax
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c73_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x733C0], 0xC0D00003
+    mov dword [0x733C4], 0xC0D04447
+    mov dword [0x733C8], 0xC0D0888B
+    mov dword [0x733CC], 0xC0D0CCCF
+    mov dword [0x733D0], 0xC0D11113
+    mov dword [0x733D4], 0xC0D15557
+    mov dword [0x733D8], 0xC0D1999B
+    mov dword [0x733DC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x733C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    mov ecx, [ebp+16]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c73_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c73_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c73_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c73_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1171
+    mov dx, DATA_PORT
+    out dx, eax
+.c73_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c73_p3_cmp
+; case 74 (both miss), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73400], 0xC0D00000
+    mov dword [0x73404], 0xC0D04444
+    mov dword [0x73408], 0xC0D08888
+    mov dword [0x7340C], 0xC0D0CCCC
+    mov dword [0x73410], 0xC0D11110
+    mov dword [0x73414], 0xC0D15554
+    mov dword [0x73418], 0xC0D19998
+    mov dword [0x7341C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73400
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c74_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73440], 0xC0D00000
+    mov dword [0x73444], 0xC0D04444
+    mov dword [0x73448], 0xC0D08888
+    mov dword [0x7344C], 0xC0D0CCCC
+    mov dword [0x73450], 0xC0D11110
+    mov dword [0x73454], 0xC0D15554
+    mov dword [0x73458], 0xC0D19998
+    mov dword [0x7345C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73440
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c74_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c74_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c74_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1184
+    mov dx, DATA_PORT
+    out dx, eax
+.c74_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c74_p0_cmp
+; case 74 (both miss), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73480], 0xC0D00001
+    mov dword [0x73484], 0xC0D04445
+    mov dword [0x73488], 0xC0D08889
+    mov dword [0x7348C], 0xC0D0CCCD
+    mov dword [0x73490], 0xC0D11111
+    mov dword [0x73494], 0xC0D15555
+    mov dword [0x73498], 0xC0D19999
+    mov dword [0x7349C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73480
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c74_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x734C0], 0xC0D00001
+    mov dword [0x734C4], 0xC0D04445
+    mov dword [0x734C8], 0xC0D08889
+    mov dword [0x734CC], 0xC0D0CCCD
+    mov dword [0x734D0], 0xC0D11111
+    mov dword [0x734D4], 0xC0D15555
+    mov dword [0x734D8], 0xC0D19999
+    mov dword [0x734DC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x734C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c74_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c74_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c74_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1185
+    mov dx, DATA_PORT
+    out dx, eax
+.c74_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c74_p1_cmp
+; case 74 (both miss), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73500], 0xC0D00002
+    mov dword [0x73504], 0xC0D04446
+    mov dword [0x73508], 0xC0D0888A
+    mov dword [0x7350C], 0xC0D0CCCE
+    mov dword [0x73510], 0xC0D11112
+    mov dword [0x73514], 0xC0D15556
+    mov dword [0x73518], 0xC0D1999A
+    mov dword [0x7351C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73500
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c74_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73540], 0xC0D00002
+    mov dword [0x73544], 0xC0D04446
+    mov dword [0x73548], 0xC0D0888A
+    mov dword [0x7354C], 0xC0D0CCCE
+    mov dword [0x73550], 0xC0D11112
+    mov dword [0x73554], 0xC0D15556
+    mov dword [0x73558], 0xC0D1999A
+    mov dword [0x7355C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73540
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c74_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c74_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c74_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1186
+    mov dx, DATA_PORT
+    out dx, eax
+.c74_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c74_p2_cmp
+; case 74 (both miss), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73580], 0xC0D00003
+    mov dword [0x73584], 0xC0D04447
+    mov dword [0x73588], 0xC0D0888B
+    mov dword [0x7358C], 0xC0D0CCCF
+    mov dword [0x73590], 0xC0D11113
+    mov dword [0x73594], 0xC0D15557
+    mov dword [0x73598], 0xC0D1999B
+    mov dword [0x7359C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73580
+    mov [edi], eax
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c74_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x735C0], 0xC0D00003
+    mov dword [0x735C4], 0xC0D04447
+    mov dword [0x735C8], 0xC0D0888B
+    mov dword [0x735CC], 0xC0D0CCCF
+    mov dword [0x735D0], 0xC0D11113
+    mov dword [0x735D4], 0xC0D15557
+    mov dword [0x735D8], 0xC0D1999B
+    mov dword [0x735DC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x735C0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [ebp]
+    mov ecx, [ebp+16]
+    mov edx, [edi]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c74_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c74_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c74_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c74_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1187
+    mov dx, DATA_PORT
+    out dx, eax
+.c74_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c74_p3_cmp
+; case 75 (store cold, deferred reads it), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73600], 0xC0D00000
+    mov dword [0x73604], 0xC0D04444
+    mov dword [0x73608], 0xC0D08888
+    mov dword [0x7360C], 0xC0D0CCCC
+    mov dword [0x73610], 0xC0D11110
+    mov dword [0x73614], 0xC0D15554
+    mov dword [0x73618], 0xC0D19998
+    mov dword [0x7361C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73600
+    mov [ebp], eax
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c75_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73640], 0xC0D00000
+    mov dword [0x73644], 0xC0D04444
+    mov dword [0x73648], 0xC0D08888
+    mov dword [0x7364C], 0xC0D0CCCC
+    mov dword [0x73650], 0xC0D11110
+    mov dword [0x73654], 0xC0D15554
+    mov dword [0x73658], 0xC0D19998
+    mov dword [0x7365C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73640
+    mov [ebp], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c75_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c75_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c75_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1200
+    mov dx, DATA_PORT
+    out dx, eax
+.c75_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c75_p0_cmp
+; case 75 (store cold, deferred reads it), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73680], 0xC0D00001
+    mov dword [0x73684], 0xC0D04445
+    mov dword [0x73688], 0xC0D08889
+    mov dword [0x7368C], 0xC0D0CCCD
+    mov dword [0x73690], 0xC0D11111
+    mov dword [0x73694], 0xC0D15555
+    mov dword [0x73698], 0xC0D19999
+    mov dword [0x7369C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73680
+    mov [ebp], eax
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c75_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x736C0], 0xC0D00001
+    mov dword [0x736C4], 0xC0D04445
+    mov dword [0x736C8], 0xC0D08889
+    mov dword [0x736CC], 0xC0D0CCCD
+    mov dword [0x736D0], 0xC0D11111
+    mov dword [0x736D4], 0xC0D15555
+    mov dword [0x736D8], 0xC0D19999
+    mov dword [0x736DC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x736C0
+    mov [ebp], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c75_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c75_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c75_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1201
+    mov dx, DATA_PORT
+    out dx, eax
+.c75_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c75_p1_cmp
+; case 75 (store cold, deferred reads it), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73700], 0xC0D00002
+    mov dword [0x73704], 0xC0D04446
+    mov dword [0x73708], 0xC0D0888A
+    mov dword [0x7370C], 0xC0D0CCCE
+    mov dword [0x73710], 0xC0D11112
+    mov dword [0x73714], 0xC0D15556
+    mov dword [0x73718], 0xC0D1999A
+    mov dword [0x7371C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73700
+    mov [ebp], eax
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c75_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73740], 0xC0D00002
+    mov dword [0x73744], 0xC0D04446
+    mov dword [0x73748], 0xC0D0888A
+    mov dword [0x7374C], 0xC0D0CCCE
+    mov dword [0x73750], 0xC0D11112
+    mov dword [0x73754], 0xC0D15556
+    mov dword [0x73758], 0xC0D1999A
+    mov dword [0x7375C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73740
+    mov [ebp], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c75_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c75_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c75_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1202
+    mov dx, DATA_PORT
+    out dx, eax
+.c75_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c75_p2_cmp
+; case 75 (store cold, deferred reads it), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73780], 0xC0D00003
+    mov dword [0x73784], 0xC0D04447
+    mov dword [0x73788], 0xC0D0888B
+    mov dword [0x7378C], 0xC0D0CCCF
+    mov dword [0x73790], 0xC0D11113
+    mov dword [0x73794], 0xC0D15557
+    mov dword [0x73798], 0xC0D1999B
+    mov dword [0x7379C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73780
+    mov [ebp], eax
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c75_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x737C0], 0xC0D00003
+    mov dword [0x737C4], 0xC0D04447
+    mov dword [0x737C8], 0xC0D0888B
+    mov dword [0x737CC], 0xC0D0CCCF
+    mov dword [0x737D0], 0xC0D11113
+    mov dword [0x737D4], 0xC0D15557
+    mov dword [0x737D8], 0xC0D1999B
+    mov dword [0x737DC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x737C0
+    mov [ebp], eax
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c75_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c75_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c75_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c75_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1203
+    mov dx, DATA_PORT
+    out dx, eax
+.c75_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c75_p3_cmp
+; case 76 (store cold byte, deferred dword), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73800], 0xC0D00000
+    mov dword [0x73804], 0xC0D04444
+    mov dword [0x73808], 0xC0D08888
+    mov dword [0x7380C], 0xC0D0CCCC
+    mov dword [0x73810], 0xC0D11110
+    mov dword [0x73814], 0xC0D15554
+    mov dword [0x73818], 0xC0D19998
+    mov dword [0x7381C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73800
+    mov [ebp+2], al
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c76_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73840], 0xC0D00000
+    mov dword [0x73844], 0xC0D04444
+    mov dword [0x73848], 0xC0D08888
+    mov dword [0x7384C], 0xC0D0CCCC
+    mov dword [0x73850], 0xC0D11110
+    mov dword [0x73854], 0xC0D15554
+    mov dword [0x73858], 0xC0D19998
+    mov dword [0x7385C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73840
+    mov [ebp+2], al
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c76_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c76_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c76_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1216
+    mov dx, DATA_PORT
+    out dx, eax
+.c76_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c76_p0_cmp
+; case 76 (store cold byte, deferred dword), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73880], 0xC0D00001
+    mov dword [0x73884], 0xC0D04445
+    mov dword [0x73888], 0xC0D08889
+    mov dword [0x7388C], 0xC0D0CCCD
+    mov dword [0x73890], 0xC0D11111
+    mov dword [0x73894], 0xC0D15555
+    mov dword [0x73898], 0xC0D19999
+    mov dword [0x7389C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73880
+    mov [ebp+2], al
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c76_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x738C0], 0xC0D00001
+    mov dword [0x738C4], 0xC0D04445
+    mov dword [0x738C8], 0xC0D08889
+    mov dword [0x738CC], 0xC0D0CCCD
+    mov dword [0x738D0], 0xC0D11111
+    mov dword [0x738D4], 0xC0D15555
+    mov dword [0x738D8], 0xC0D19999
+    mov dword [0x738DC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x738C0
+    mov [ebp+2], al
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c76_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c76_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c76_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1217
+    mov dx, DATA_PORT
+    out dx, eax
+.c76_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c76_p1_cmp
+; case 76 (store cold byte, deferred dword), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73900], 0xC0D00002
+    mov dword [0x73904], 0xC0D04446
+    mov dword [0x73908], 0xC0D0888A
+    mov dword [0x7390C], 0xC0D0CCCE
+    mov dword [0x73910], 0xC0D11112
+    mov dword [0x73914], 0xC0D15556
+    mov dword [0x73918], 0xC0D1999A
+    mov dword [0x7391C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73900
+    mov [ebp+2], al
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c76_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73940], 0xC0D00002
+    mov dword [0x73944], 0xC0D04446
+    mov dword [0x73948], 0xC0D0888A
+    mov dword [0x7394C], 0xC0D0CCCE
+    mov dword [0x73950], 0xC0D11112
+    mov dword [0x73954], 0xC0D15556
+    mov dword [0x73958], 0xC0D1999A
+    mov dword [0x7395C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73940
+    mov [ebp+2], al
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c76_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c76_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c76_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1218
+    mov dx, DATA_PORT
+    out dx, eax
+.c76_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c76_p2_cmp
+; case 76 (store cold byte, deferred dword), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73980], 0xC0D00003
+    mov dword [0x73984], 0xC0D04447
+    mov dword [0x73988], 0xC0D0888B
+    mov dword [0x7398C], 0xC0D0CCCF
+    mov dword [0x73990], 0xC0D11113
+    mov dword [0x73994], 0xC0D15557
+    mov dword [0x73998], 0xC0D1999B
+    mov dword [0x7399C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73980
+    mov [ebp+2], al
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c76_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x739C0], 0xC0D00003
+    mov dword [0x739C4], 0xC0D04447
+    mov dword [0x739C8], 0xC0D0888B
+    mov dword [0x739CC], 0xC0D0CCCF
+    mov dword [0x739D0], 0xC0D11113
+    mov dword [0x739D4], 0xC0D15557
+    mov dword [0x739D8], 0xC0D1999B
+    mov dword [0x739DC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x739C0
+    mov [ebp+2], al
+    nop
+    nop
+    mov ebx, [edi]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c76_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c76_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c76_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c76_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1219
+    mov dx, DATA_PORT
+    out dx, eax
+.c76_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c76_p3_cmp
+; case 77 (store cold, beside reads it), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73A00], 0xC0D00000
+    mov dword [0x73A04], 0xC0D04444
+    mov dword [0x73A08], 0xC0D08888
+    mov dword [0x73A0C], 0xC0D0CCCC
+    mov dword [0x73A10], 0xC0D11110
+    mov dword [0x73A14], 0xC0D15554
+    mov dword [0x73A18], 0xC0D19998
+    mov dword [0x73A1C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73A00
+    mov [ebp+4], eax
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c77_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73A40], 0xC0D00000
+    mov dword [0x73A44], 0xC0D04444
+    mov dword [0x73A48], 0xC0D08888
+    mov dword [0x73A4C], 0xC0D0CCCC
+    mov dword [0x73A50], 0xC0D11110
+    mov dword [0x73A54], 0xC0D15554
+    mov dword [0x73A58], 0xC0D19998
+    mov dword [0x73A5C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73A40
+    mov [ebp+4], eax
+    nop
+    nop
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c77_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c77_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c77_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1232
+    mov dx, DATA_PORT
+    out dx, eax
+.c77_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c77_p0_cmp
+; case 77 (store cold, beside reads it), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73A80], 0xC0D00001
+    mov dword [0x73A84], 0xC0D04445
+    mov dword [0x73A88], 0xC0D08889
+    mov dword [0x73A8C], 0xC0D0CCCD
+    mov dword [0x73A90], 0xC0D11111
+    mov dword [0x73A94], 0xC0D15555
+    mov dword [0x73A98], 0xC0D19999
+    mov dword [0x73A9C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73A80
+    mov [ebp+4], eax
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c77_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73AC0], 0xC0D00001
+    mov dword [0x73AC4], 0xC0D04445
+    mov dword [0x73AC8], 0xC0D08889
+    mov dword [0x73ACC], 0xC0D0CCCD
+    mov dword [0x73AD0], 0xC0D11111
+    mov dword [0x73AD4], 0xC0D15555
+    mov dword [0x73AD8], 0xC0D19999
+    mov dword [0x73ADC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73AC0
+    mov [ebp+4], eax
+    nop
+    nop
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c77_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c77_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c77_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1233
+    mov dx, DATA_PORT
+    out dx, eax
+.c77_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c77_p1_cmp
+; case 77 (store cold, beside reads it), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73B00], 0xC0D00002
+    mov dword [0x73B04], 0xC0D04446
+    mov dword [0x73B08], 0xC0D0888A
+    mov dword [0x73B0C], 0xC0D0CCCE
+    mov dword [0x73B10], 0xC0D11112
+    mov dword [0x73B14], 0xC0D15556
+    mov dword [0x73B18], 0xC0D1999A
+    mov dword [0x73B1C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73B00
+    mov [ebp+4], eax
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c77_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73B40], 0xC0D00002
+    mov dword [0x73B44], 0xC0D04446
+    mov dword [0x73B48], 0xC0D0888A
+    mov dword [0x73B4C], 0xC0D0CCCE
+    mov dword [0x73B50], 0xC0D11112
+    mov dword [0x73B54], 0xC0D15556
+    mov dword [0x73B58], 0xC0D1999A
+    mov dword [0x73B5C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73B40
+    mov [ebp+4], eax
+    nop
+    nop
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c77_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c77_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c77_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1234
+    mov dx, DATA_PORT
+    out dx, eax
+.c77_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c77_p2_cmp
+; case 77 (store cold, beside reads it), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73B80], 0xC0D00003
+    mov dword [0x73B84], 0xC0D04447
+    mov dword [0x73B88], 0xC0D0888B
+    mov dword [0x73B8C], 0xC0D0CCCF
+    mov dword [0x73B90], 0xC0D11113
+    mov dword [0x73B94], 0xC0D15557
+    mov dword [0x73B98], 0xC0D1999B
+    mov dword [0x73B9C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73B80
+    mov [ebp+4], eax
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c77_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73BC0], 0xC0D00003
+    mov dword [0x73BC4], 0xC0D04447
+    mov dword [0x73BC8], 0xC0D0888B
+    mov dword [0x73BCC], 0xC0D0CCCF
+    mov dword [0x73BD0], 0xC0D11113
+    mov dword [0x73BD4], 0xC0D15557
+    mov dword [0x73BD8], 0xC0D1999B
+    mov dword [0x73BDC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73BC0
+    mov [ebp+4], eax
+    nop
+    nop
+    mov ebx, [ebp+4]
+    mov ecx, [ebp]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c77_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c77_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c77_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c77_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1235
+    mov dx, DATA_PORT
+    out dx, eax
+.c77_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c77_p3_cmp
+; case 78 (deferred miss alu), pattern 0
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73C00], 0xC0D00000
+    mov dword [0x73C04], 0xC0D04444
+    mov dword [0x73C08], 0xC0D08888
+    mov dword [0x73C0C], 0xC0D0CCCC
+    mov dword [0x73C10], 0xC0D11110
+    mov dword [0x73C14], 0xC0D15554
+    mov dword [0x73C18], 0xC0D19998
+    mov dword [0x73C1C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73C00
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c78_p0_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p0_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73C40], 0xC0D00000
+    mov dword [0x73C44], 0xC0D04444
+    mov dword [0x73C48], 0xC0D08888
+    mov dword [0x73C4C], 0xC0D0CCCC
+    mov dword [0x73C50], 0xC0D11110
+    mov dword [0x73C54], 0xC0D15554
+    mov dword [0x73C58], 0xC0D19998
+    mov dword [0x73C5C], 0xC0D1DDDC
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 0
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 0]
+    mov ebx, [REGV + 4]
+    mov ecx, [REGV + 8]
+    mov edx, [REGV + 12]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73C40
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c78_p0_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p0_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c78_p0_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c78_p0_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1248
+    mov dx, DATA_PORT
+    out dx, eax
+.c78_p0_ok:
+    add esi, 4
+    dec ecx
+    jnz .c78_p0_cmp
+; case 78 (deferred miss alu), pattern 1
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73C80], 0xC0D00001
+    mov dword [0x73C84], 0xC0D04445
+    mov dword [0x73C88], 0xC0D08889
+    mov dword [0x73C8C], 0xC0D0CCCD
+    mov dword [0x73C90], 0xC0D11111
+    mov dword [0x73C94], 0xC0D15555
+    mov dword [0x73C98], 0xC0D19999
+    mov dword [0x73C9C], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73C80
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c78_p1_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p1_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73CC0], 0xC0D00001
+    mov dword [0x73CC4], 0xC0D04445
+    mov dword [0x73CC8], 0xC0D08889
+    mov dword [0x73CCC], 0xC0D0CCCD
+    mov dword [0x73CD0], 0xC0D11111
+    mov dword [0x73CD4], 0xC0D15555
+    mov dword [0x73CD8], 0xC0D19999
+    mov dword [0x73CDC], 0xC0D1DDDD
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 64
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 16]
+    mov ebx, [REGV + 20]
+    mov ecx, [REGV + 24]
+    mov edx, [REGV + 28]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73CC0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c78_p1_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p1_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c78_p1_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c78_p1_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1249
+    mov dx, DATA_PORT
+    out dx, eax
+.c78_p1_ok:
+    add esi, 4
+    dec ecx
+    jnz .c78_p1_cmp
+; case 78 (deferred miss alu), pattern 2
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73D00], 0xC0D00002
+    mov dword [0x73D04], 0xC0D04446
+    mov dword [0x73D08], 0xC0D0888A
+    mov dword [0x73D0C], 0xC0D0CCCE
+    mov dword [0x73D10], 0xC0D11112
+    mov dword [0x73D14], 0xC0D15556
+    mov dword [0x73D18], 0xC0D1999A
+    mov dword [0x73D1C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73D00
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c78_p2_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p2_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73D40], 0xC0D00002
+    mov dword [0x73D44], 0xC0D04446
+    mov dword [0x73D48], 0xC0D0888A
+    mov dword [0x73D4C], 0xC0D0CCCE
+    mov dword [0x73D50], 0xC0D11112
+    mov dword [0x73D54], 0xC0D15556
+    mov dword [0x73D58], 0xC0D1999A
+    mov dword [0x73D5C], 0xC0D1DDDE
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 128
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 32]
+    mov ebx, [REGV + 36]
+    mov ecx, [REGV + 40]
+    mov edx, [REGV + 44]
+    cld
+    clc
+    align 16
+    mov ebp, 0x73D40
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c78_p2_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p2_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c78_p2_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c78_p2_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1250
+    mov dx, DATA_PORT
+    out dx, eax
+.c78_p2_ok:
+    add esi, 4
+    dec ecx
+    jnz .c78_p2_cmp
+; case 78 (deferred miss alu), pattern 3
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73D80], 0xC0D00003
+    mov dword [0x73D84], 0xC0D04447
+    mov dword [0x73D88], 0xC0D0888B
+    mov dword [0x73D8C], 0xC0D0CCCF
+    mov dword [0x73D90], 0xC0D11113
+    mov dword [0x73D94], 0xC0D15557
+    mov dword [0x73D98], 0xC0D1999B
+    mov dword [0x73D9C], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73D80
+    mov [edi], eax
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 128
+    mov ecx, 20
+.c78_p3_fast_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p3_fast_cp
+    mov dword [SCR + 0], 0x11111111
+    mov dword [SCR + 4], 0x22222222
+    mov dword [SCR + 8], 0x33333333
+    mov dword [SCR + 12], 0x44444444
+    mov dword [SCR + 16], 0x55555555
+    mov dword [SCR + 20], 0x66666666
+    mov dword [SCR + 24], 0x77777777
+    mov dword [SCR + 28], 0x88888888
+    mov dword [SCR + 2048], 0xA0A0A0A0
+    mov dword [SCR + 2052], 0xA1A1A1A1
+    mov dword [SCR + 4096], 0xB0B0B0B0
+    mov dword [SCR + 4100], 0xB1B1B1B1
+    mov dword [FRESH], 0xC0C0C0C0
+    mov dword [FRESH + 4], 0xC1C1C1C1
+    mov dword [0x73DC0], 0xC0D00003
+    mov dword [0x73DC4], 0xC0D04447
+    mov dword [0x73DC8], 0xC0D0888B
+    mov dword [0x73DCC], 0xC0D0CCCF
+    mov dword [0x73DD0], 0xC0D11113
+    mov dword [0x73DD4], 0xC0D15557
+    mov dword [0x73DD8], 0xC0D1999B
+    mov dword [0x73DDC], 0xC0D1DDDF
+    mov eax, [SCR + 2048]
+    mov eax, [SCR + 4096]
+    mov eax, [SCR + 16]
+    cmp esp, esp                ; the same flags before both runs
+    mov esi, MEM + 192
+    mov edi, SCR
+    mov ebp, FRESH
+    mov eax, [REGV + 48]
+    mov ebx, [REGV + 52]
+    mov ecx, [REGV + 56]
+    mov edx, [REGV + 60]
+    cld
+    stc
+    align 16
+    mov ebp, 0x73DC0
+    mov [edi], eax
+    nop
+    nop
+    mov ebx, [edi+4]
+    add ecx, [ebp+8]
+    pushfd
+    mov [RES + 0], eax
+    mov [RES + 4], ebx
+    mov [RES + 8], ecx
+    mov [RES + 12], edx
+    pop eax
+    and eax, 0x8D5
+    mov [RES + 16], eax
+    mov [RES + 20], esp
+    mov eax, [SCR + 0]
+    mov [RES + 24], eax
+    mov eax, [SCR + 4]
+    mov [RES + 28], eax
+    mov eax, [SCR + 8]
+    mov [RES + 32], eax
+    mov eax, [SCR + 12]
+    mov [RES + 36], eax
+    mov eax, [SCR + 16]
+    mov [RES + 40], eax
+    mov eax, [SCR + 20]
+    mov [RES + 44], eax
+    mov eax, [SCR + 24]
+    mov [RES + 48], eax
+    mov eax, [SCR + 28]
+    mov [RES + 52], eax
+    mov eax, [SCR + 2048]
+    mov [RES + 56], eax
+    mov eax, [SCR + 2052]
+    mov [RES + 60], eax
+    mov eax, [SCR + 4096]
+    mov [RES + 64], eax
+    mov eax, [SCR + 4100]
+    mov [RES + 68], eax
+    mov eax, [FRESH]
+    mov [RES + 72], eax
+    mov eax, [FRESH + 4]
+    mov [RES + 76], eax
+    mov esi, RES
+    mov ebx, RES + 256
+    mov ecx, 20
+.c78_p3_ref_cp:
+    mov eax, [esi]
+    mov [ebx], eax
+    mov dx, DATA_PORT
+    out dx, eax
+    add esi, 4
+    add ebx, 4
+    dec ecx
+    jnz .c78_p3_ref_cp
+    mov esi, RES + 128
+    mov ecx, 20
+.c78_p3_cmp:
+    mov eax, [esi]
+    cmp eax, [esi + 128]
+    je .c78_p3_ok
+    inc dword [ERRS]
+    mov eax, 0xEEEE0000 + 1251
+    mov dx, DATA_PORT
+    out dx, eax
+.c78_p3_ok:
+    add esi, 4
+    dec ecx
+    jnz .c78_p3_cmp
     mov eax, [ERRS]
     mov dx, DATA_PORT
     out dx, eax

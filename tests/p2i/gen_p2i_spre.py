@@ -6,7 +6,12 @@ Each case is a store followed at once by loads (and other readers) of the same d
 of it, the next dword, another line, the same set with another tag, the same page offset in another
 page, by the stack, string, x87, read-modify-write and crossing forms, and stores that take the slow
 path (the page's dirty bit cleared, or its TLB entry flushed): the load right behind such a store
-must wait for it. It runs twice on the same inputs: back to back ("fast") and with two NOPs after
+must wait for it. spre2 (the next load probes in S_SPRE's first cycle, the store prereads in a
+second): a second and third load after the store, of its dword or not, other readers in that place
+(ALU load, RMW, x87, string, POP, CMP), and loads of lines that are not in the cache (COLD, fresh
+lines of each run, written before it, which does not allocate them, so their TLB entry is loaded):
+the load beside the store missing while the next one issues, the next one missing, the store's own
+line missing. It runs twice on the same inputs: back to back ("fast") and with two NOPs after
 every store ("ref"). EAX, EBX, ECX, EDX, the arithmetic flags, ESP and fourteen scratch dwords are
 compared; every word of both runs goes to port E4 (so that two cores can be compared word for word)
 and a mismatch counts. Four input patterns. Status port E0: 01 when all runs agree, FFh otherwise.
@@ -89,7 +94,45 @@ CASES = [
     ("slow dirty, entry loaded, other", ["#and dword [PTE_FRESH], 0xFFFFFFBF", "#invlpg [ebp]",
                                          "#mov ecx, [ebp+8]", "!mov [ebp], eax", "mov ebx, [ebp+4]",
                                          "mov edx, [ebp]"]),
+    # spre2: the load after the one beside the store probes in S_SPRE's first cycle, the store
+    # prereads in a second one
+    ("deferred byte lane", ["!mov [edi+1], al", "mov ebx, [edi+8]", "mov ecx, [edi]"]),
+    ("deferred word lane", ["!mov [edi+2], ax", "mov ebx, [edi+4]", "mov ecx, [edi]"]),
+    ("deferred byte of dword", ["!mov [edi], eax", "mov ebx, [edi+4]", "mov cl, [edi+3]"]),
+    ("deferred other, then stored", ["!mov [edi+1], al", "mov ebx, [edi+8]", "mov ecx, [edi+4]",
+                                     "mov edx, [edi]"]),
+    ("store, three loads", ["!mov [edi], eax", "mov ebx, [edi+4]", "mov ecx, [edi]", "mov edx, [edi+8]"]),
+    ("store, four loads", ["!mov [edi+4], eax", "mov ebx, [edi]", "mov ecx, [edi+4]", "mov edx, [edi+8]",
+                           "mov eax, [edi+4]"]),
+    ("load load add store loop", ["#mov ecx, 4", "%%l: mov eax, [esi+ecx*4]", "mov edx, [esi+ecx*4+4]",
+                                  "add eax, edx", "!mov [edi+ecx*4], eax", "dec ecx", "jnz %%l",
+                                  "mov ebx, [edi+4]", "mov edx, [edi+16]"]),
+    ("store, load, alu same", ["!mov [edi], eax", "mov ebx, [edi+4]", "add ecx, [edi]"]),
+    ("store, load, rmw", ["!mov [edi], eax", "mov ebx, [edi+4]", "add [edi], ecx", "mov edx, [edi]"]),
+    ("store, load, fld", ["!mov [edi+8], eax", "mov ebx, [edi+4]", "fld dword [edi+8]",
+                          "fistp dword [edi+12]", "mov ecx, [edi+12]"]),
+    ("store, load, lodsd", ["#mov esi, edi", "!mov [edi], ecx", "mov ebx, [edi+4]", "lodsd"]),
+    ("store, load, pop", ["#push ecx", "!mov [edi], eax", "mov ebx, [edi+4]", "pop edx"]),
+    ("store, load, cmp m", ["!mov [edi], eax", "mov ebx, [edi+4]", "cmp [edi], ecx", "setz dl"]),
+    # ... with lines that are not in the cache (COLD: two fresh lines of each run, written before it
+    # without being read, so their TLB entry is loaded)
+    ("beside miss, deferred hit", ["#mov ebp, COLD", "!mov [edi], eax", "mov ebx, [ebp]", "mov ecx, [edi]"]),
+    ("beside miss, deferred same line", ["#mov ebp, COLD", "!mov [edi], eax", "mov ebx, [ebp]",
+                                         "mov ecx, [ebp+4]"]),
+    ("beside hit, deferred miss", ["#mov ebp, COLD", "!mov [edi], eax", "mov ebx, [edi+4]",
+                                   "mov ecx, [ebp+16]"]),
+    ("both miss", ["#mov ebp, COLD", "!mov [edi], eax", "mov ebx, [ebp]", "mov ecx, [ebp+16]",
+                   "mov edx, [edi]"]),
+    ("store cold, deferred reads it", ["#mov ebp, COLD", "!mov [ebp], eax", "mov ebx, [edi]",
+                                       "mov ecx, [ebp]"]),
+    ("store cold byte, deferred dword", ["#mov ebp, COLD", "!mov [ebp+2], al", "mov ebx, [edi]",
+                                         "mov ecx, [ebp]"]),
+    ("store cold, beside reads it", ["#mov ebp, COLD", "!mov [ebp+4], eax", "mov ebx, [ebp+4]",
+                                     "mov ecx, [ebp]"]),
+    ("deferred miss alu", ["#mov ebp, COLD", "!mov [edi], eax", "mov ebx, [edi+4]", "add ecx, [ebp+8]"]),
 ]
+COLD_BASE = 0x6A000      # COLD of run k (two runs per case and pattern) = COLD_BASE + 64 k
+COLD_INIT = [0, 4, 8, 12, 16, 20, 24, 28]
 
 PATTERNS = [
     [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
@@ -178,9 +221,14 @@ def main():
     for c, (name, lines) in enumerate(CASES):
         for p in range(len(PATTERNS)):
             w("; case %d (%s), pattern %d" % (c, name, p))
-            for form in ("fast", "ref"):
+            for f, form in enumerate(("fast", "ref")):
                 for addr, v in SCRATCH:
                     w("    mov dword [%s], 0x%08X" % (addr, v))
+                cold = COLD_BASE + 64 * ((c * len(PATTERNS) + p) * 2 + f)
+                if any("COLD" in l for l in lines):
+                    # the same values in both runs; stores do not allocate a line
+                    for o in COLD_INIT:
+                        w("    mov dword [0x%X], 0x%08X" % (cold + o, 0xC0D00000 + o * 0x1111 + p))
                 # the lines the cases read, in the cache
                 w("    mov eax, [SCR + 2048]")
                 w("    mov eax, [SCR + 4096]")
@@ -199,7 +247,7 @@ def main():
                 tag = "c%d_p%d_%s" % (c, p, form)
                 for l in lines:
                     store = l.startswith("!")
-                    l = l.lstrip("#!")
+                    l = l.lstrip("#!").replace("COLD", "0x%X" % cold)
                     w("    " + l.replace("%%", "." + tag + "_"))
                     if form == "ref" and store:
                         w("    nop")
