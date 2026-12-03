@@ -795,8 +795,20 @@ always_ff @(posedge clk) begin
 end
 
 // synthesis translate_off
+// Not in observe mode (+pace_observe, z486.sv): the CPU is not held there, so the debt can grow
+// without bound (charges faster than the rate pays, e.g. slow I/O at Fast) and wrap at 2^29,
+// where neither form means anything and nothing uses block or release_ready. Observe mode says
+// once when its debt passes 2048 clocks.
+logic chk_observe = 1'b0;
+logic chk_big     = 1'b0;
+initial chk_observe = $test$plusargs("pace_observe");
+always_ff @(posedge clk)
+    if (reset_n && on && chk_observe && !chk_big && (debt > 30'sd268435456)) begin
+        chk_big <= 1'b1;
+        $display("pace486: observe mode: the debt passed 2048 clocks (the CPU is not held; it can wrap)");
+    end
 always_ff @(posedge clk) begin
-    if (reset_n && on &&
+    if (reset_n && on && !chk_observe &&
         ((block_0 != (next_0 > 30'sd0)) || (block_1 != (next_1 > 30'sd0)) ||
          (rel_0 != (next_0 > 30'sd0 && next_0 <= rate_s)) ||
          (rel_1 != (next_1 > 30'sd0 && next_1 <= rate_s))))
