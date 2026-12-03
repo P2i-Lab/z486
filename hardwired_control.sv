@@ -348,10 +348,14 @@ logic b1m_ld_off_sim = 1'b0;          // +p2i_b1m_ld_off: not behind loads (stag
 // the user's disk; on the MiSTer from z486fpu4a on); +p2i_b1m_st_off alone made it boot.
 // +p2i_b1m_st_on (simulation) turns it back on, to find the failing pair before a fix.
 logic b1m_st_off_sim = 1'b1;
+logic b1a_off_sim = 1'b0;             // +p2i_b1a_off: B1a off (the reader of an ALU load waits a clock more)
+logic b1a_break_sim = 1'b0;           // +p2i_b1a_break (a broken version for the check): the reader takes the first word
 // synthesis translate_off
 initial if ($test$plusargs("p2i_b1m_off")) b1m_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_b1m_ld_off")) b1m_ld_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_b1m_st_on")) b1m_st_off_sim = 1'b0;
+initial if ($test$plusargs("p2i_b1a_off")) b1a_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_b1a_break")) b1a_break_sim = 1'b1;
 // synthesis translate_on
 function automatic logic pb_b1m_opcode(input dec_entry_t e);
     logic [7:0] o;
@@ -423,7 +427,7 @@ wire pbn_load_alu_conf = issue_recipe.writes_flags &&
 // A direct POP writes ESP in its first cycle; a stack successor takes the
 // forwarded value, but an ESP base or index waits for the register.
 wire pb_b1_from_load = load_pipe_issue && !tf_issue &&
-    pb_load && pbn_type && pbn_safe && !pbn_load_alu_conf &&
+    pb_load && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) &&
     !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
     !load_pipe_ret;
 // P2i Lab (B1m, stage 2a): a microcode successor behind a plain direct load or POP. It
@@ -436,9 +440,22 @@ wire pb_b1m_from_load = load_pipe_issue && !tf_issue && pb_load && pbn_type_m &&
     (issue_recipe.commit_sel == RECIPE_COMMIT_MEM) && !issue_recipe.writes_flags &&
     !mem_hazard && !shift_hazard && !load_pipe_ret &&
     !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
+// P2i Lab (B1a): a hardwired successor that reads the destination of a direct ALU load (ADD
+// r,[m] and the like: pbn_load_alu_conf) may not take the load's first word, whose slot would
+// read the register a clock before the M3 result is written; it waited for the clock after the
+// load's retire word, so ADD EDX,[ESI] feeding the next instruction took 3 clocks where an i486
+// takes 2. It may take the retire word: the M3 result is written by the edge that ends that
+// word (load_wb_valid in data_unit), before the successor's first word reads the register file
+// or its direct-load capture takes the destination. The same eligibility as B1 behind a load
+// (pbn_safe: no flag reader but a Jcc, no EA conflict; a D2 address on the ALU load's
+// destination is held by d2_vipt_ea_hazard), carried to the retire word by b1m_ld_r as for B1m.
+wire pb_b1a_from_load = load_pipe_issue && !tf_issue && !b1a_off_sim &&
+    pb_load && pbn_type && pbn_safe && pbn_load_alu_conf &&
+    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
+    !load_pipe_ret;
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
-logic b1m_ld_r;         //   and a microcode successor waits for its retire word
+logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || any_fault) begin
         pb_b1_ok_r <= 1'b0;
@@ -450,7 +467,7 @@ always_ff @(posedge clk) begin
         pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load ||
                       ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !pb_issue);
         pb_load_slot_r <= load_pipe_issue;
-        b1m_ld_r <= pb_b1m_from_load;
+        b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
     end
 end
 

@@ -824,10 +824,16 @@ wire [7:0] vipt_pending_dst_mask =
     vipt_load_wb_alu_dst_mask;
 assign d2_vipt_ea_hazard = |(d2_ea_read_mask & vipt_pending_dst_mask);
 
+// P2i Lab: +p2i_b1a_break (simulation, a broken version for the B1a check): a non-load successor
+// may take the slot beside an ALU token too, so it reads the ALU load's destination a clock early.
+logic b1a_break2_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_b1a_break")) b1a_break2_sim = 1'b1;
+// synthesis translate_on
 // A dead slot takes port B's word only when the instruction can issue now.
 wire       pb_load_ready = !x87_direct_candidate && !d2_vipt_ea_hazard &&
     (!vipt_load_ex_r.valid || d2_vipt_candidate ||
-     (vipt_load_ex_probed_r && !vipt_load_ex_r.is_alu)) &&
+     (vipt_load_ex_probed_r && (!vipt_load_ex_r.is_alu || b1a_break2_sim))) &&
     (!d2_vipt_rmw_candidate ||
      (dcache_vipt_probe_ready && !vipt_load_replay_r.valid && !vipt_load_slow_busy &&
       !rmw_fast_active_r && !mem_servicing)) &&
@@ -4668,6 +4674,21 @@ always_ff @(posedge clk)
                  decoder_inst.skel_v, decoder_inst.skel_window_valid_r, k2q_avail,
                  decoder_inst.d2_phaseB, d2_push, pb_valid, pb_issue, pb_issue_b23, i_rni_delay,
                  uc_active, i_issue, i_bus.opcode, why_k);
+// P2i Lab (simulation only, +p2i_ld_dbg with the same window): the direct-load pipe and the store
+// port cycle by cycle (bench studies of a load behind a store or behind an ALU load).
+logic   ld_dbg_on;
+initial ld_dbg_on = $test$plusargs("p2i_ld_dbg");
+always_ff @(posedge clk)
+    if (ld_dbg_on && reset_n && (pace.st_cycles >= fe_from) && (pace.st_cycles <= fe_to))
+        $display("P2IDBG ld %0d: cand=%b vld=%b oldst=%b ucw=%b ucx=%b pready=%b eahz=%b ex=%b/%b/%b alu=%b rp=%b slow=%b ovl=%b wbret=%b b1ok=%b ldslot=%b aluconf=%b dslot=%b pbiss=%b stv=%b sta=%b stall=%b mem=%b",
+                 pace.st_cycles, d2_vipt_candidate, d2_vipt_load, data_access_inst.d2_vipt_older_store,
+                 uc_is_write, uc_exec, pb_load_ready, d2_vipt_ea_hazard,
+                 vipt_load_ex_r.valid, vipt_load_ex_probed_r, data_access_inst.vipt_load_ex_hit,
+                 vipt_load_ex_r.is_alu, vipt_load_replay_r.valid, vipt_load_slow_busy,
+                 d2_plain_load_overlap_ready, direct_wb_retire,
+                 hardwired_control_inst.pb_b1_ok_r, hardwired_control_inst.pb_load_slot_r,
+                 hardwired_control_inst.pbn_load_alu_conf, hardwired_control_inst.pb_dead_slot,
+                 pb_issue, fast_store_valid, fast_store_accepted, stall, stall_mem);
 // synthesis translate_on
 
 // The bus of a 486 board (P2i Lab): with the pacer on, the waits a real board adds to the

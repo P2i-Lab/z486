@@ -307,6 +307,12 @@ assign d2_vipt_pipe_ready = d2_vipt_candidate &&
                                 vipt_load_ex_probed_r &&
                                 !vipt_load_replay_r.valid &&
                                 !vipt_load_slow_busy && !single_step;
+// P2i Lab: +p2i_b1a_break (simulation, a broken version for the B1a check): a successor may enter
+// EX beside an ALU token too, so it reads the ALU load's destination a clock early.
+logic b1a_break3_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_b1a_break")) b1a_break3_sim = 1'b1;
+// synthesis translate_on
 // Once a plain load has finalized as a hit, its successor may enter EX on the
 // same edge. Data operands consume the following WB value through forwarding;
 // an EA dependency is held by d2_vipt_ea_hazard for exactly one hit cycle.
@@ -314,7 +320,7 @@ assign d2_vipt_pipe_ready = d2_vipt_candidate &&
 assign d2_plain_load_overlap_ready = vipt_load_ex_r.valid &&
                                 vipt_load_ex_probed_r &&
                                 vipt_load_ex_hit &&
-                                !vipt_load_ex_r.is_alu && !vipt_load_ex_r.is_ret &&
+                                (!vipt_load_ex_r.is_alu || b1a_break3_sim) && !vipt_load_ex_r.is_ret &&
                                 !d2_vipt_candidate &&
                                 !d2_vipt_ea_hazard &&
                                 !vipt_load_replay_r.valid &&
