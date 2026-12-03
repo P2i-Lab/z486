@@ -4574,6 +4574,102 @@ pace486 pace (
     .rep_hold(pace_rep_hold)
 );
 
+// synthesis translate_off
+// P2i Lab (simulation only, +pace_why with +pace_stats=FILE): where the cycles of each instruction
+// form go, from its issue to the next issue (pace486's per-form cycles, split by cause), written to
+// FILE.why with the statistics: "form c0 .. c15". A cycle goes to the instruction issued last (the
+// issuing one in its issue cycle) and to the first cause below that holds:
+//   0 issue     the issue cycle itself
+//   1 mem       stall_mem: a memory access of the microcode or of a recipe waits
+//   2 x87dir    stall_x87_direct: a direct x87 load or store waits
+//   3 store     stall_fast_store, stall_rmw_probe
+//   4 stall     stall_wio, stall_invlpg, stall_pace
+//   5 ldmiss    the direct-load pipeline replays or takes its slow path
+//   6 x87wait   an x87 instruction (or WAIT) waits for the busy FPU
+//   7 exec      the instruction's own words, before its RNI delay slot
+//   8 deadslot  a dead slot the successor in D2 did not take
+//   9 fe        no instruction in D2 (in a dead slot too)
+//  10 d2        the instruction in D2 is not complete (payload, EA split)
+//  11 agi       its address uses a register a direct load has not written yet
+//  12 loadpipe  the direct-load pipeline is still busy with an older load
+//  13 flush     a queue flush, a fault, an interrupt taken at the boundary
+//  14 throttle  the throttle holds
+//  15 other
+logic        why_on;
+string       why_fn;
+longint      why_c [0:8191][0:15];
+longint      why_cur [0:15];
+logic [3:0]  why_k;
+initial begin
+    why_on = $test$plusargs("pace_why");
+    if (!$value$plusargs("pace_stats=%s", why_fn)) why_fn = "pace_stats.txt";
+    for (int k = 0; k < 8192; k++) for (int j = 0; j < 16; j++) why_c[k][j] = 0;
+    for (int j = 0; j < 16; j++) why_cur[j] = 0;
+end
+always_comb begin
+    if (i_issue)                                              why_k = 4'd0;
+    else if (stall_mem)                                       why_k = 4'd1;
+    else if (stall_x87_direct)                                why_k = 4'd2;
+    else if (stall_fast_store || stall_rmw_probe)             why_k = 4'd3;
+    else if (stall_wio || stall_invlpg || stall_pace)         why_k = 4'd4;
+    else if (vipt_load_replay_r.valid || vipt_load_slow_busy) why_k = 4'd5;
+    else if (!x87_busy_n && uc_active && pace_x87_instr)      why_k = 4'd6;
+    else if (uc_active && !i_rni_delay)
+        why_k = !hardwired_control_inst.pb_dead_slot ? 4'd7 : pb_valid ? 4'd8 : 4'd9;
+    else if (!pb_valid)                                       why_k = 4'd9;
+    else if (!d2_payload_ready)                               why_k = 4'd10;
+    else if (d2_vipt_ea_hazard)                               why_k = 4'd11;
+    else if (vipt_load_ex_r.valid)                            why_k = 4'd12;
+    else if (q_flush || any_fault_issue || interrupt_at_boundary) why_k = 4'd13;
+    else if (throttle_hold)                                   why_k = 4'd14;
+    else                                                      why_k = 4'd15;
+end
+// The counts of an instruction join its form at the next issue, as pace486's st_c: the sums of a
+// form's causes equal its cycles there.
+always_ff @(posedge clk)
+    if (why_on && reset_n && pace.st_on && pace.on) begin
+        if (i_issue) begin
+            if (pace.st_have)
+                for (int j = 0; j < 16; j++)
+                    why_c[pace.st_idx][j] <= why_c[pace.st_idx][j] + why_cur[j];
+            for (int j = 0; j < 16; j++) why_cur[j] <= (j == 0) ? 64'd1 : 64'd0;
+        end else
+            why_cur[why_k] <= why_cur[why_k] + 1;
+    end
+always_ff @(posedge clk)
+    if (why_on && pace.st_dump) begin
+        int fd;
+        fd = $fopen({why_fn, ".why"}, "w");
+        for (int k = 0; k < 8192; k++) begin
+            longint s;
+            s = 0;
+            for (int j = 0; j < 16; j++) s = s + why_c[k][j];
+            if (s != 0) begin
+                $fwrite(fd, "%04x", k);
+                for (int j = 0; j < 16; j++) $fwrite(fd, " %0d", why_c[k][j]);
+                $fwrite(fd, "\n");
+            end
+        end
+        $fclose(fd);
+    end
+// P2i Lab (simulation only, +p2i_fe_dbg +fe_from=N +fe_to=M): the front end cycle by cycle while
+// pace486's cycle count is in [N, M] (bench studies of the taken-branch cost).
+longint fe_from, fe_to;
+logic   fe_dbg_on;
+initial begin
+    fe_dbg_on = $test$plusargs("p2i_fe_dbg");
+    if (!$value$plusargs("fe_from=%d", fe_from)) fe_from = 0;
+    if (!$value$plusargs("fe_to=%d", fe_to)) fe_to = 0;
+end
+always_ff @(posedge clk)
+    if (fe_dbg_on && reset_n && (pace.st_cycles >= fe_from) && (pace.st_cycles <= fe_to))
+        $display("P2IDBG fe %0d: flush=%b spec_req=%b k1=%0d hand=%b skel=%b win=%b k2=%0d phB=%b push=%b pb=%b pbiss=%b b23=%b rni_dly=%b uc=%b iss=%b op=%02x why=%0d",
+                 pace.st_cycles, q_flush, pf_spec_req, k1q_avail, decoder_inst.d1_handoff,
+                 decoder_inst.skel_v, decoder_inst.skel_window_valid_r, k2q_avail,
+                 decoder_inst.d2_phaseB, d2_push, pb_valid, pb_issue, pb_issue_b23, i_rni_delay,
+                 uc_active, i_issue, i_bus.opcode, why_k);
+// synthesis translate_on
+
 // The bus of a 486 board (P2i Lab): with the pacer on, the waits a real board adds to the
 // Intel486 clock counts (bus486.sv). The core is at twice the bus at the 486DX2 rate.
 bus486 board (
