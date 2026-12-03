@@ -65,6 +65,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
         .cpu_addr(cpu_addr),
         .cpu_preread_offset(cpu_addr[11:0]),
         .cpu_preread_priority(cpu_valid),
+        .cpu_store_yield(1'b0),
         .cpu_din(cpu_din),
         .cpu_dout(cpu_dout),
         .cpu_be(cpu_be),

@@ -36,6 +36,7 @@ module cache_unit
 
     // Execution core: WR_FAST store and VIPT load/RMW preread
     input  logic fast_store_valid,
+    input  logic fast_store_yield,      // P2i Lab (spre): the next load's D2 probe is beside it
     input  logic [31:0] fast_store_phys_addr_raw,
     input  logic [3:0] fast_store_be,
     input  logic [31:0] fast_store_wdata,
@@ -190,8 +191,12 @@ wire dcache_cpu_write = fast_store_valid || dcache_req_write;
 wire [11:0] dcache_cpu_preread_offset = fast_store_valid
                                       ? fast_store_phys_addr[11:0]
                                       : dcache_req_preread_offset;
-wire dcache_cpu_preread_priority = fast_store_valid ||
+// P2i Lab (spre): a direct store with the next load's D2 probe beside it (fast_store_yield) lets
+// that probe have the RAM read port; the L1 accepts the store and reads its dword a cycle later
+// (S_SPRE). A paging request still holds the port, and the store then prereads as before.
+wire dcache_cpu_preread_priority = (fast_store_valid && !fast_store_yield) ||
                                    dcache_req_preread_priority;
+wire dcache_cpu_store_yield = fast_store_valid && fast_store_yield;
 
 wire dcache_read_accept = normal_cache_req && !dcache_req_write && dcache_cpu_ready;
 wire icache_read_accept = icache_req_valid && icache_cpu_ready;
@@ -288,6 +293,7 @@ l1_cache #(
     .cpu_addr(dcache_cpu_addr),
     .cpu_preread_offset(dcache_cpu_preread_offset),
     .cpu_preread_priority(dcache_cpu_preread_priority),
+    .cpu_store_yield(dcache_cpu_store_yield),
     .cpu_din(dcache_cpu_wdata),
     .cpu_dout(dcache_cpu_dout),
     .cpu_be(dcache_cpu_be),

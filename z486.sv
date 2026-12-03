@@ -192,6 +192,7 @@ wire         dcache_wr_ready;
 wire         fast_store_accepted;
 wire [3:0]   fast_store_be;
 wire         fast_store_valid;
+wire         fast_store_yield;   // P2i Lab (spre): data_access -> cache_unit
 wire [31:0]  fast_store_wdata;
 wire [31:0]  rmw_fast_phys_r;
 wire [31:0]  st_phys;
@@ -975,6 +976,7 @@ memory #(
     .dcache_rd_sink(dcache_rd_sink),
     .dcache_rdata_normal(dcache_rdata_normal),
     .fast_store_valid(fast_store_valid),
+    .fast_store_yield(fast_store_yield),
     .fast_store_phys_addr_raw(st_take ? st_phys : rmw_fast_phys_r),
     .fast_store_be(fast_store_be),
     .fast_store_wdata(fast_store_wdata),
@@ -2645,6 +2647,7 @@ data_access data_access_inst (
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .fast_store_be(fast_store_be),
     .fast_store_valid(fast_store_valid),
+    .fast_store_yield(fast_store_yield),
     .fast_store_wdata(fast_store_wdata),
     .rmw_fast_phys_r(rmw_fast_phys_r),
     .st_phys(st_phys),

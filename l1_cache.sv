@@ -23,6 +23,7 @@ module l1_cache #(
                                // [31:12], exactly like l1_icache
     input  [11:0] cpu_preread_offset, // untranslated low address for RAM preread
     input         cpu_preread_priority,// demand intent owns preread over VIPT probe
+    input         cpu_store_yield,     // P2i Lab (spre): this store yields its preread to the probe
     input  [31:0] cpu_din,
     output [31:0] cpu_dout,
     input   [3:0] cpu_be,
@@ -232,6 +233,9 @@ localparam [2:0] S_IDLE        = 3'd1;
 localparam [2:0] S_LOOKUP      = 3'd2;
 localparam [2:0] S_FILL        = 3'd3;
 localparam [2:0] S_BYPASS_WAIT = 3'd4;
+// P2i Lab (spre): a store accepted while the next load's D2 probe took the RAM read port reads
+// its own set and word here, a cycle later, then goes to S_LOOKUP.
+localparam [2:0] S_SPRE        = 3'd5;
 
 reg [2:0] state;
 reg [SET_BITS-1:0] init_set;
@@ -419,8 +423,17 @@ wire [31:0] vipt_way_data = vipt_patch_fwd_hit ? patch_fwd_data_r : vipt_way_ram
 // A younger VIPT lookup may share the preread used to capture an older store
 // to the same word. The store reaches S_LOOKUP while that younger request
 // finalizes, so forward its registered bytes over the RAM's old data.
-wire vipt_lookup_store_match = (state == S_LOOKUP) && req_valid_r &&
-    req_write_r && !req_protect_write_r &&
+// P2i Lab (spre): a probe that took the read port from an accepted store (cpu_store_yield)
+// resolves while that store is in S_SPRE, its preread not yet done and its bytes not in the RAM:
+// it takes them the same way (the probe is the next load's, younger than the store).
+// +p2i_spre_break=1 (simulation only, a broken version for the check): not in S_SPRE.
+logic [3:0] spre_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_spre_break=%d", spre_break_sim)) spre_break_sim = 4'd0;
+// synthesis translate_on
+wire vipt_lookup_store_match = ((state == S_LOOKUP) ||
+                                ((state == S_SPRE) && (spre_break_sim != 4'd1))) &&
+    req_valid_r && req_write_r && !req_protect_write_r &&
     (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
 assign vipt_resolve_data = vipt_lookup_store_match
                          ? merge32(vipt_way_data, req_din_r, req_be_r)
@@ -677,10 +690,23 @@ assign vipt_probe_accepted = vipt_probe_fire || vipt_probe_share;
 // use the address-qualified sharing arm.  Expose the direct acceptance fact
 // so its EX capture does not inherit the paging preread address cone.
 assign vipt_probe_direct_accepted = vipt_probe_fire;
+// P2i Lab (spre): a store presented with cpu_store_yield (a direct store beside the next load's D2
+// probe, data_access fast_store_yield) does not hold cpu_preread_priority (cache_unit), so that
+// probe fires; the store is accepted all the same (S_IDLE, or behind a store in S_LOOKUP) and
+// reads its set and word in S_SPRE on the next cycle, from req_*_r. In S_SPRE nothing else reads
+// the RAM: no probe (vipt_probe_ready is 0) and no CPU request (ready_r and cpu_wr_ready are 0).
+// +p2i_spre_break=3 (simulation only, a broken version): S_SPRE reads the last probe's set.
+wire spre_go = accept_cpu && cpu_write && cpu_store_yield && vipt_probe_fire;
+wire spre_now = (state == S_SPRE);
+reg  [SET_BITS-1:0] spre_probe_set_r;      // simulation only (+p2i_spre_break=3)
+always_ff @(posedge clk)
+    if (vipt_probe_fire)
+        spre_probe_set_r <= vipt_probe_set;
+wire [SET_BITS-1:0] spre_set = (spre_break_sim == 4'd3) ? spre_probe_set_r : req_set_r;
 wire [SET_BITS-1:0] preread_set =
-    vipt_probe_fire ? vipt_probe_set : cpu_preread_set;
+    vipt_probe_fire ? vipt_probe_set : spre_now ? spre_set : cpu_preread_set;
 wire [WORD_OFFSET_BITS-1:0] preread_word =
-    vipt_probe_fire ? vipt_probe_word : cpu_preread_word;
+    vipt_probe_fire ? vipt_probe_word : spre_now ? req_word_r : cpu_preread_word;
 wire [BRAM_ADDR_BITS-1:0] preread_bram_addr = {preread_set, preread_word};
 // A store that hits patches the line even while the cache is disabled, so the
 // cache stays coherent and can be re-enabled without a flush.
@@ -718,8 +744,15 @@ end
 // A valid demand request always owns the preread, so a pipelined store never
 // shares the RAM read port with a VIPT probe.
 always @(posedge clk)
-    if (!reset && lookup_wr_accept && !cpu_preread_priority)
+    if (!reset && lookup_wr_accept && !cpu_preread_priority && !cpu_store_yield)
         $fatal(1, "L1 pipelined store accepted without preread priority");
+// P2i Lab (spre): S_SPRE lasts one cycle with no request accepted and no probe fired in it, and a
+// yielding store never coincides with a probe that is not let through (cache_unit lowers only
+// the store's own priority: a paging request still holds it and the store then prereads as before).
+always @(posedge clk)
+    if (!reset && spre_now && (accept_cpu || vipt_probe_fire || vipt_probe_share || ready_r))
+        $fatal(1, "P2I SPRE: S_SPRE with accept %0d probe %0d share %0d ready %0d",
+               accept_cpu, vipt_probe_fire, vipt_probe_share, ready_r);
 // synthesis translate_on
 wire [BRAM_ADDR_BITS-1:0] data_write_addr = data_store_write ?
                                             req_bram_addr :
@@ -747,7 +780,7 @@ wire tag_fill_way2 = tag_fill_write && (fill_way == 2'd2);
 wire tag_fill_way3 = tag_fill_write && (fill_way == 2'd3);
 
 always_ff @(posedge clk) begin
-    if (idle_preread || lookup_wr_preread || vipt_probe_fire) begin
+    if (idle_preread || lookup_wr_preread || vipt_probe_fire || spre_now) begin
         rd_tag_entry0_r <= tag_way0[preread_set];
         rd_tag_entry1_r <= tag_way1[preread_set];
         rd_tag_entry2_r <= tag_way2[preread_set];
@@ -886,7 +919,7 @@ always_ff @(posedge clk) begin
                     if (accept_cpu) begin
                         ready_r <= 1'b0;
                         req_valid_r <= 1'b1;
-                        state <= S_LOOKUP;
+                        state <= spre_go ? S_SPRE : S_LOOKUP;   // P2i Lab (spre)
                     end
                 end else if (vipt_fill_start_now) begin
                     ready_r <= 1'b0;
@@ -959,6 +992,8 @@ always_ff @(posedge clk) begin
                     if (lookup_wr_accept) begin
                         req_valid_r <= 1'b1;
                         ready_r <= 1'b0;
+                        if (spre_go)                    // P2i Lab (spre)
+                            state <= S_SPRE;
                     end else begin
                         state <= S_IDLE;
                         ready_r <= (storeq_count_wr_next != STOREQ_DEPTH_VALUE);
@@ -1052,6 +1087,16 @@ always_ff @(posedge clk) begin
                 end
             end
 
+            // P2i Lab (spre): the deferred preread of the accepted store (the rd_* registers
+            // load from req_set_r / req_word_r this cycle); req_valid_r and req_*_r are kept for
+            // S_LOOKUP, ready_r stays 0 (default above). lookup_wr_room_r is worked out again
+            // from this cycle's count, as at an accept: nothing enqueues between here and the
+            // store's own S_LOOKUP, so room for two now is room for it and the next store there.
+            S_SPRE: begin
+                state <= S_LOOKUP;
+                lookup_wr_room_r <= (storeq_count <= STOREQ_CNT_BITS'(STOREQ_DEPTH - 2));
+            end
+
             default: state <= S_IDLE;
         endcase
     end
@@ -1090,7 +1135,7 @@ always @(posedge clk) begin
                    accept_cpu, p2i_acc_old, state, ready_r, cpu_write, cpu_protect_write, storeq_count);
         if (accept_cpu && vipt_fill_start_now)
             $fatal(1, "P2I DC_ACCEPT MISMATCH: accept_cpu and vipt_fill_start_now both set");
-        if (p2i_acc_idle_r && (((state == S_LOOKUP) !== p2i_acc_lookup_r) ||
+        if (p2i_acc_idle_r && ((((state == S_LOOKUP) || (state == S_SPRE)) !== p2i_acc_lookup_r) ||
                                ((state == S_FILL) !== p2i_acc_fill_r)))
             $fatal(1, "P2I DC_ACCEPT MISMATCH: state %0d after S_IDLE, old accept %0d, old fill start %0d",
                    state, p2i_acc_lookup_r, p2i_acc_fill_r);
@@ -1109,8 +1154,9 @@ always_ff @(posedge clk) begin
     // protected (ROM-window) store leaves S_LOOKUP without touching the RAM
     // and is not forwarded, so the probe reads the unchanged data.
     // A probe that preread during a fill resolves in the fill or just after.
+    // P2i Lab (spre): or while the store whose preread it took is in S_SPRE.
     if (!reset && vipt_resolve_valid && state != S_IDLE && state != S_FILL &&
-        !(state == S_LOOKUP && req_valid_r && req_write_r))
+        !((state == S_LOOKUP || state == S_SPRE) && req_valid_r && req_write_r))
         $fatal(1, "VIPT resolve while cache is not idle");
 end
 // synthesis translate_on

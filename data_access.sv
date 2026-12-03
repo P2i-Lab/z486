@@ -29,6 +29,7 @@ module data_access
     output logic                    dcache_vipt_resolve_fill,    // a miss may fill at once
     output logic [3:0]              fast_store_be,
     output logic                    fast_store_valid,
+    output logic                    fast_store_yield,   // P2i Lab (spre): the next load's probe is beside it
     output logic [31:0]             fast_store_wdata,
     output logic [31:0]             rmw_fast_phys_r,
     output logic [31:0]             st_phys,
@@ -455,6 +456,35 @@ wire rd_fast_issue = i_issue &&
                      (i_bus.ucode_action == RECIPE_ACTION_RMW_FAST);
 wire vipt_issue_rmw = rd_fast_issue && d2_vipt_rmw;
 wire vipt_issue_store_wait = vipt_issue_load && d2_vipt_older_store;
+// P2i Lab (spre): a direct load issues beside an older write uop (d2_vipt_load no longer waits for
+// it in D2). When that write takes the direct store port this cycle (st_take), it yields the L1's
+// RAM read port to the load's probe (fast_store_yield; cache_unit lowers only its own preread
+// priority) and the L1 reads the store's dword on the next cycle (S_SPRE); a probe of the same
+// dword takes the store's bytes there. When the write goes to paging instead (no sidecar page,
+// not dirty, VGA, crossing, L1 busy), the probe ran ahead of it: it is dropped
+// (vipt_load_ex_probed_r below) and the token probes again from EX once paging is idle
+// (ex_reprobe), as for a probe the L1 refused. A probe that resolves in S_SPRE and misses cannot
+// start its fill there (the L1 fills from S_IDLE only): it goes to the replay slot (spre_miss_replay
+// below) and probes again in the store's S_LOOKUP, so that its miss starts the fill from the probe
+// as before rather than taking paging's path. +p2i_spre_off (simulation only): the former rule (the
+// load waits in D2 while the write is in EX). +p2i_spre_noreplay (simulation only): without the
+// replay of a miss resolving in S_SPRE. +p2i_spre_break=2 (simulation only, a broken version for
+// the check): the probe beside a write that goes to paging is kept.
+logic       spre_off_sim = 1'b0;
+logic       spre_noreplay_sim = 1'b0;
+logic [3:0] spre_break_da_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_spre_off")) spre_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_spre_noreplay")) spre_noreplay_sim = 1'b1;
+initial if (!$value$plusargs("p2i_spre_break=%d", spre_break_da_sim)) spre_break_da_sim = 4'd0;
+// synthesis translate_on
+assign fast_store_yield = vipt_issue_store_wait;
+wire vipt_issue_store_slow = vipt_issue_store_wait && !st_take && (spre_break_da_sim != 4'd2);
+// The token in EX probed beside a yielding store that took the direct port (the L1 entered S_SPRE:
+// st_take is its accept, the direct acceptance its probe fire), so it resolves in S_SPRE.
+reg  vipt_ex_spre_r;
+wire spre_miss_replay = vipt_ex_spre_r && dcache_vipt_resolve_valid && dcache_vipt_resolve_fill &&
+                        !spre_noreplay_sim;
 // The older load replay has priority; neither replay can coincide with a D2
 // issue probe because the replaying instruction still owns EX.
 wire rmw_replay_try = stall_rmw_probe && !vipt_replay_try &&
@@ -541,6 +571,7 @@ always_ff @(posedge clk) begin
         vipt_slow_phys_r <= 32'd0;
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_ex_probed_r <= 1'b0;
+        vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre)
         vipt_load_wb_data_r <= 32'd0;
         vipt_load_wb_ret_r <= 1'b0;
         vipt_load_wb_target_r <= 32'd0;
@@ -609,6 +640,7 @@ always_ff @(posedge clk) begin
         // The EX slot normally advances or empties every cycle.
         vipt_load_ex_r.valid <= 1'b0;
         vipt_load_ex_probed_r <= 1'b0;
+        vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre): set below with a D2 issue only
 
         if (vipt_replay_try && dcache_vipt_probe_direct_accepted) begin
             vipt_load_ex_r <= vipt_load_replay_r;
@@ -651,7 +683,12 @@ always_ff @(posedge clk) begin
             end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
                 if (dcache_vipt_fill_start && !ucrd_valid_r)
                     vipt_load_fill_wait_r <= 1'b1;
-                else
+                else if (spre_miss_replay) begin
+                    // P2i Lab (spre): a miss resolved in S_SPRE probes again from the replay slot
+                    // (it passed its limit check here, as an unprobed token above)
+                    vipt_load_replay_r <= vipt_load_ex_r;
+                    vipt_rp_lflt_r <= 1'b0;
+                end else
                     vipt_load_slow_req_r <= 1'b1;
             end
         end
@@ -678,7 +715,9 @@ always_ff @(posedge clk) begin
                 vipt_load_ex_r.valid <= 1'b1;
                 vipt_ex_live_r <= 1'b1;            // P2i Lab (dlim2)
                 vipt_load_ex_probed_r <= dcache_vipt_probe_accepted &&
-                                          !vipt_issue_store_wait;
+                                          !vipt_issue_store_slow;   // P2i Lab (spre)
+                vipt_ex_spre_r <= vipt_issue_store_wait && st_take &&
+                                  dcache_vipt_probe_direct_accepted;
                 vipt_load_ex_r.linear_addr <= issue_load_linear;
                 vipt_load_ex_r.restart_eip <= EIP;
                 vipt_load_ex_r.dst <= d2_vipt_dst;
@@ -760,6 +799,16 @@ always_ff @(posedge clk) begin
 end
 
 // synthesis translate_off
+// P2i Lab (spre): a miss resolving in S_SPRE takes the replay slot: it is empty then, and no D2
+// load issues in that cycle (S_SPRE refuses probes, so d2_vipt_load is 0); it may not come with a
+// fill started from the probe either (S_SPRE is not S_IDLE).
+always @(posedge clk)
+    if (reset_n && vipt_load_ex_r.valid && vipt_load_ex_probed_r && vipt_ex_spre_r &&
+        ((!vipt_load_ex_hit && vipt_load_replay_r.valid) || vipt_issue_load || vipt_issue_rmw ||
+         dcache_vipt_fill_start || dcache_vipt_probe_ready))
+        $fatal(1, "P2I SPRE: a token resolving in S_SPRE with replay %0d issue %0d/%0d fill %0d probe-ready %0d",
+               vipt_load_replay_r.valid, vipt_issue_load, vipt_issue_rmw, dcache_vipt_fill_start,
+               dcache_vipt_probe_ready);
 always_ff @(posedge clk) begin
     if (reset_n && ex_reprobe && (vipt_issue_load || vipt_issue_rmw))
         $fatal(1, "D2 issue probe beside an EX re-probe");
@@ -1081,6 +1130,15 @@ wire        st_postable = vipt_page_enabled
 assign st_route = st_route_pre && st_postable;
 assign st_take = st_route && !gp_fault_trigger &&
                  !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
+// synthesis translate_off
+// P2i Lab (spre): the probe beside a yielding store is the load's D2 issue probe
+// (dcache_vipt_probe_offset from issue_load_linear): no other probe source is active then.
+always @(posedge clk)
+    if (reset_n && fast_store_yield &&
+        (ex_reprobe || vipt_replay_try || rmw_replay_try || ucrd_take || vipt_issue_rmw))
+        $fatal(1, "P2I SPRE: a yielding store beside another probe (reprobe %0d replay %0d rmw %0d/%0d ucrd %0d)",
+               ex_reprobe, vipt_replay_try, rmw_replay_try, vipt_issue_rmw, ucrd_take);
+// synthesis translate_on
 assign st_phys = vipt_page_enabled ? {vipt_tlb_phys_addr[31:12], ind_linear[11:0]} : ind_linear;
 assign st_be = calc_be(mem_eff_size, ind_linear[1:0]);
 assign st_wdata = shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
@@ -1313,12 +1371,12 @@ always @(posedge clk)
 // synthesis translate_on
 // A direct load or RMW waits while an older microcode read resolves or misses:
 // its own miss must not reach paging (and OPR_R) ahead of the older read.
-// P2i Lab: behind a write uop the load waits in D2. Issued on that edge, its probe would be
-// discarded (the write owns the cache's read port, and may still need paging) and replayed
-// from EX, two cycles later than a load that probes one cycle after the write.
+// P2i Lab: behind a write uop the load waited in D2 (its probe would have been discarded: the
+// write owned the cache's read port and may still need paging). spre: it issues beside the write,
+// which yields the read port when it takes the direct store port (see fast_store_yield).
 assign d2_vipt_load = d2_vipt_candidate && dcache_vipt_probe_ready && !ucrd_route_pre && !ucrd_busy &&
-                      !vipt_load_replay_r.valid && !vipt_load_slow_busy &&
-                      !rmw_fast_active_r && !d2_vipt_older_store;
+                      !vipt_load_replay_r.valid && !vipt_load_slow_busy && !rmw_fast_active_r &&
+                      !(d2_vipt_older_store && spre_off_sim);
 wire d2_vipt_rmw_opcode = ((i_bus.opcode == 8'hF6) ||
                             (i_bus.opcode == 8'hF7))
                          ? ((i_bus.modrm[5:3] == 3'b010) ||

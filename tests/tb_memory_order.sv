@@ -60,6 +60,7 @@ module tb_memory_order;
         .dcache_rdata(dcache_rdata),
 
         .fast_store_valid(1'b0),
+        .fast_store_yield(1'b0),
         .fast_store_phys_addr_raw(32'd0),
         .fast_store_be(4'd0),
         .fast_store_wdata(32'd0),
