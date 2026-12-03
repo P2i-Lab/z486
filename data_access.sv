@@ -397,6 +397,13 @@ reg        vipt_ex_lss_r;              //   and that its segment is SS
 reg        vipt_rp_live_r;             // the replay token was issued on the last edge
 reg        vipt_rp_lflt_r;             // its limit check, captured in its first cycle
 reg        vipt_rp_lss_r;
+// P2i Lab (spre3): the second replay place (spre_r2_take below), with the same limit-check capture
+// in its token's first cycle. It holds a token only while the replay slot holds the older one, so
+// everything that waits for an empty replay slot waits for it too ("P2I SPRE3").
+hardwired_load_token_t vipt_load_replay2_r;
+reg        vipt_rp2_live_r;
+reg        vipt_rp2_lflt_r;
+reg        vipt_rp2_lss_r;
 wire vipt_ex_limit_fault = vipt_load_ex_r.valid && !vipt_load_ex_r.is_ret &&
                            !vipt_load_ex_r.restore_esp &&
                            (vipt_ex_live_r ? seg_limit_fault_any : vipt_ex_lflt_r);
@@ -489,16 +496,30 @@ wire vipt_issue_store_slow = vipt_issue_store_wait && !st_take && (spre_break_da
 // The token in EX probed beside a yielding store that took the direct port (the L1 entered S_SPRE:
 // st_take is its accept, the direct acceptance its probe fire), so it resolves in S_SPRE; spre2: or
 // it is the D2 load whose probe the L1 took in S_SPRE's first cycle (spre_c1_r), and it resolves in
-// the second. A miss of the first one while that D2 load issues takes paging's path: the D2 load
-// goes to the replay slot (an older miss) and the two cannot share it. +p2i_spre_break=4
-// (simulation only, a broken version for the check): the replay is taken all the same.
+// the second. spre3: a miss of the first one while that D2 load issues takes the replay slot too,
+// and the D2 load the second replay place (spre_r2_take, vipt_load_replay2_r), which moves up to
+// the slot when the older token leaves it for EX. +p2i_spre3_off (simulation only): the former
+// rule, where the older token took paging's path (the two could not share the slot).
+// +p2i_spre_break=4 (simulation only, a broken version for the check): the D2 load takes the
+// replay slot over the older token.
+logic spre3_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_spre3_off")) spre3_off_sim = 1'b1;
+// synthesis translate_on
 wire spre_go_da = vipt_issue_store_wait && st_take && dcache_vipt_probe_direct_accepted;
 always_ff @(posedge clk)
     spre_c1_r <= reset_n && spre_go_da;
 reg  vipt_ex_spre_r;
 wire spre_miss_replay = vipt_ex_spre_r && dcache_vipt_resolve_valid && dcache_vipt_resolve_fill &&
                         !spre_noreplay_sim &&
-                        !(vipt_issue_load && (spre_break_da_sim != 4'd4));
+                        !(vipt_issue_load && spre3_off_sim && (spre_break_da_sim != 4'd4));
+// The older token goes to the replay slot below (the EX token's miss branch, spre_miss_replay)
+// while a D2 load issues: that load goes to the second place.
+wire spre_ex_replays = vipt_load_ex_r.valid && vipt_load_ex_probed_r && !vipt_ex_limit_fault &&
+                       !vipt_load_ex_hit && !wb_fault && !(dcache_vipt_fill_start && !ucrd_valid_r) &&
+                       spre_miss_replay;
+wire spre_r2_take = spre_ex_replays && vipt_issue_load && !spre3_off_sim &&
+                    (spre_break_da_sim != 4'd4);
 // The older load replay has priority; neither replay can coincide with a D2
 // issue probe because the replaying instruction still owns EX.
 wire rmw_replay_try = stall_rmw_probe && !vipt_replay_try &&
@@ -604,6 +625,10 @@ always_ff @(posedge clk) begin
         vipt_rp_live_r <= 1'b0;
         vipt_rp_lflt_r <= 1'b0;
         vipt_rp_lss_r <= 1'b0;
+        vipt_load_replay2_r <= '0;             // P2i Lab (spre3)
+        vipt_rp2_live_r <= 1'b0;
+        vipt_rp2_lflt_r <= 1'b0;
+        vipt_rp2_lss_r <= 1'b0;
     end else begin
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
@@ -618,6 +643,11 @@ always_ff @(posedge clk) begin
         if (vipt_rp_live_r) begin
             vipt_rp_lflt_r <= seg_limit_fault_any;
             vipt_rp_lss_r <= seg_stack_fault;
+        end
+        vipt_rp2_live_r <= 1'b0;               // P2i Lab (spre3): the same for the second place
+        if (vipt_rp2_live_r) begin
+            vipt_rp2_lflt_r <= seg_limit_fault_any;
+            vipt_rp2_lss_r <= seg_stack_fault;
         end
 
         if (vipt_load_wb_valid_r)
@@ -662,6 +692,14 @@ always_ff @(posedge clk) begin
             vipt_load_replay_r.valid <= 1'b0;
             vipt_ex_lflt_r <= vipt_rp_lflt_r;      // P2i Lab (dlim2)
             vipt_ex_lss_r <= vipt_rp_lss_r;
+            // P2i Lab (spre3): the second place's token moves up to the slot, with its check
+            // (+p2i_spre_break=6, simulation only, a broken version for the check: without it)
+            if (vipt_load_replay2_r.valid) begin
+                vipt_load_replay_r <= vipt_load_replay2_r;
+                vipt_rp_lflt_r <= vipt_rp2_lflt_r && (spre_break_da_sim != 4'd6);
+                vipt_rp_lss_r <= vipt_rp2_lss_r;
+                vipt_load_replay2_r.valid <= 1'b0;
+            end
         end
 
         // P2i Lab: a token past its segment's limit is dropped (vipt_ex_limit_fault)
@@ -708,7 +746,26 @@ always_ff @(posedge clk) begin
         end
 
         if (vipt_issue_load) begin
-            if (vipt_load_ex_r.valid && !vipt_load_ex_hit) begin
+            if (spre_r2_take) begin
+                // P2i Lab (spre3): the older token takes the replay slot above (spre_miss_replay);
+                // this one waits behind it in the second place
+                vipt_load_replay2_r.valid <= 1'b1;
+                vipt_rp2_live_r <= 1'b1;
+                vipt_load_replay2_r.linear_addr <= issue_load_linear;
+                vipt_load_replay2_r.restart_eip <= EIP;
+                vipt_load_replay2_r.dst <= d2_vipt_dst;
+                vipt_load_replay2_r.dst_onehot <= d2_vipt_dst_onehot;
+                vipt_load_replay2_r.mem_size <= d2_vipt_mem_size;
+                vipt_load_replay2_r.lane <= issue_load_low;
+                vipt_load_replay2_r.write_size <= d2_vipt_write_size;
+                vipt_load_replay2_r.result_kind <= d2_vipt_result_kind;
+                vipt_load_replay2_r.is_alu <= d2_vipt_alu;
+                vipt_load_replay2_r.alu_op <= i_bus.decoded_alu_op;
+                vipt_load_replay2_r.restore_esp <= d2_vipt_pop;
+                vipt_load_replay2_r.esp_restore <= forwarded_esp;
+                vipt_load_replay2_r.is_ret <= d2_vipt_ret;
+                vipt_load_replay2_r.ret_esp <= d2_ret_esp;
+            end else if (vipt_load_ex_r.valid && !vipt_load_ex_hit) begin
                 vipt_load_replay_r.valid <= 1'b1;
                 vipt_rp_live_r <= 1'b1;            // P2i Lab (dlim2)
                 vipt_load_replay_r.linear_addr <= issue_load_linear;
@@ -794,6 +851,7 @@ always_ff @(posedge clk) begin
         if (q_flush || any_fault || interrupt_entry) begin
             vipt_load_ex_r.valid <= 1'b0;
             vipt_load_replay_r.valid <= 1'b0;
+            vipt_load_replay2_r.valid <= 1'b0;     // P2i Lab (spre3)
             vipt_seg_fault_r <= 1'b0;
             vipt_load_slow_req_r <= 1'b0;
             vipt_load_slow_wait_r <= 1'b0;
@@ -815,9 +873,9 @@ end
 // synthesis translate_off
 // P2i Lab (spre): a miss resolving in S_SPRE takes the replay slot: it is empty then; it may not
 // come with a fill started from the probe either (S_SPRE is not S_IDLE), nor with an RMW issue.
-// spre2: in the first S_SPRE cycle (spre_c1_r) the L1 may take a D2 load's probe (the miss then
-// takes paging's path, spre_miss_replay); in the second, no D2 load issues and the L1 takes no
-// probe.
+// spre2: in the first S_SPRE cycle (spre_c1_r) the L1 may take a D2 load's probe (spre3: that
+// load then waits in the second replay place behind a miss); in the second, no D2 load issues and
+// the L1 takes no probe.
 always @(posedge clk)
     if (reset_n && vipt_load_ex_r.valid && vipt_load_ex_probed_r && vipt_ex_spre_r &&
         ((!vipt_load_ex_hit && vipt_load_replay_r.valid) || (vipt_issue_load && !spre_c1_r) ||
@@ -825,6 +883,20 @@ always @(posedge clk)
         $fatal(1, "P2I SPRE: a token resolving in S_SPRE with replay %0d issue %0d/%0d fill %0d probe-ready %0d",
                vipt_load_replay_r.valid, vipt_issue_load, vipt_issue_rmw, dcache_vipt_fill_start,
                dcache_vipt_probe_ready);
+// P2i Lab (spre3): the second replay place holds a token only behind one in the replay slot; it
+// takes one only with the slot taken on the same edge (both empty before); in its token's first
+// cycle (the limit check's) nothing replays and EX is empty; its token moves up only after that.
+always @(posedge clk)
+    if (reset_n) begin
+        if (vipt_load_replay2_r.valid && !vipt_load_replay_r.valid)
+            $fatal(1, "P2I SPRE3: a token in the second replay place with the slot empty");
+        if (spre_r2_take && (vipt_load_replay2_r.valid || vipt_load_replay_r.valid || !spre_c1_r))
+            $fatal(1, "P2I SPRE3: second place taken with place %0d slot %0d first S_SPRE cycle %0d",
+                   vipt_load_replay2_r.valid, vipt_load_replay_r.valid, spre_c1_r);
+        if (vipt_rp2_live_r && (vipt_replay_try || vipt_load_ex_r.valid || !vipt_load_replay2_r.valid))
+            $fatal(1, "P2I SPRE3: the second place's first cycle has replay try %0d, EX token %0d, token %0d",
+                   vipt_replay_try, vipt_load_ex_r.valid, vipt_load_replay2_r.valid);
+    end
 always_ff @(posedge clk) begin
     if (reset_n && ex_reprobe && (vipt_issue_load || vipt_issue_rmw))
         $fatal(1, "D2 issue probe beside an EX re-probe");
