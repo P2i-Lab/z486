@@ -301,7 +301,22 @@ initial begin
     if ($value$plusargs("p2i_r16_break=%d", r16_bv)) r16_break_sim = r16_bv[1:0];
 end
 // synthesis translate_on
-wire op_toi  = (r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
+// R17 (P2i Lab, simulation switches): +p2i_r17_off, the shifts and packs as before R17 (right
+// shifts of at most 15 positions per cycle, left shifts of 15 positions or a counted amount after
+// a count cycle, S_NORM -> S_OUT); +p2i_r17_break=N, a broken version for the checks: 1 the pack
+// of S_NORM for a normal X adds one to the exponent, 2 the same for the pack after a fine left
+// shift, 3 a left shift of 32 positions takes 16 off the exponent, 4 a right shift drops the
+// sticky bits of its 16-position steps, 5 an exact zero of S_NORM is packed positive
+reg       r17_off_sim = 1'b0;
+reg [2:0] r17_break_sim = 3'd0;
+// synthesis translate_off
+integer r17_bv;
+initial begin
+    if ($test$plusargs("p2i_r17_off")) r17_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r17_break=%d", r17_bv)) r17_break_sim = r17_bv[2:0];
+end
+// synthesis translate_on
+wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
 
@@ -402,20 +417,46 @@ end
 wire [68:0] add_r  = { 1'b0, add_p } + { 1'b0, add_sub ? ~add_q : add_q } + { 68'd0, add_sub };
 wire        add_z  = (add_r[67:0] == 68'd0);
 
-// right shifter, amt_r (0 to 15) positions per cycle, sticky into bit 0
-wire [67:0] rsh_in  = (state == S_ALIGN) ? Y : X;
-wire [67:0] rsh_val = rsh_in >> amt_r;
-wire [14:0] rsh_low = 15'h7FFF >> (4'd15 - amt_r);
-wire        rsh_stk = |(rsh_in[14:0] & rsh_low);
-wire [67:0] rsh_out = { rsh_val[67:1], rsh_val[0] | rsh_stk };
-wire [17:0] rsh_left = r_dist - { 14'd0, amt_r };
+// right shifter (R17, P2i Lab): the whole distance r_dist (at most 68) in one cycle, first
+// 16 x r_dist[5:4] positions (64 when r_dist[6]: r_dist is then 64 to 68), then r_dist[3:0];
+// every bit shifted out goes into the sticky bit 0. +p2i_r17_off: amt_r (0 to 15) positions
+// per cycle, as before
+wire [6:0]  rsh_d    = r17_off_sim ? { 3'd0, amt_r } : r_dist[6:0];
+wire [67:0] rsh_in   = (state == S_ALIGN) ? Y : X;
+wire [67:0] rsh_c    = rsh_d[6]             ? { 64'd0, rsh_in[67:64] } :
+                       (rsh_d[5:4] == 2'd3) ? { 48'd0, rsh_in[67:48] } :
+                       (rsh_d[5:4] == 2'd2) ? { 32'd0, rsh_in[67:32] } :
+                       (rsh_d[5:4] == 2'd1) ? { 16'd0, rsh_in[67:16] } : rsh_in;
+wire        rsh_cs   = (r17_break_sim == 3'd4) ? 1'b0 :
+                       rsh_d[6]             ? |rsh_in[63:0] :
+                       (rsh_d[5:4] == 2'd3) ? |rsh_in[47:0] :
+                       (rsh_d[5:4] == 2'd2) ? |rsh_in[31:0] :
+                       (rsh_d[5:4] == 2'd1) ? |rsh_in[15:0] : 1'b0;
+wire [67:0] rsh_val  = rsh_c >> rsh_d[3:0];
+wire [14:0] rsh_low  = 15'h7FFF >> (4'd15 - rsh_d[3:0]);
+wire        rsh_stk  = |(rsh_c[14:0] & rsh_low);
+wire [67:0] rsh_out  = { rsh_val[67:1], rsh_val[0] | rsh_stk | rsh_cs };
+wire [17:0] rsh_left = r_dist - { 11'd0, rsh_d };
+wire        rsh_last = !r17_off_sim || (r_dist <= 18'd15);     // last step of S_ALIGN / S_DEN
 
-// left shifter toward bit 66: 15 positions while bits 66:52 are zero, else the counted lz_r
+// left shifter toward bit 66 (R17, P2i Lab): 16, 32 or 48 positions when bits 66:51 are zero
+// (one per zero 16-bit group from the top), else lzc15(bits 66:52) positions, which leaves the
+// leading one at bit 66 (bits 66:52 zero: the one is bit 51, 15 positions). +p2i_r17_off: 15
+// positions while bits 66:52 are zero, else the counted lz_r after a count cycle, as before
 wire [67:0] lsh_in   = norm_y ? Y : X;
 wire        lsh_top0 = (lsh_in[66:52] == 15'd0);
-wire [3:0]  lsh_amt  = lsh_top0 ? 4'd15 : lz_r;
-wire [67:0] lsh_out  = lsh_in << lsh_amt;
+wire        lsh_g1   = !r17_off_sim && (lsh_in[66:51] == 16'd0);
+wire        lsh_g2   = lsh_g1 && (lsh_in[50:35] == 16'd0);
+wire        lsh_g3   = lsh_g2 && (lsh_in[34:19] == 16'd0);
 wire [3:0]  lsh_cnt  = lzc15(lsh_in[66:52]);
+wire [3:0]  lsh_f    = r17_off_sim ? (lsh_top0 ? 4'd15 : lz_r) : lsh_cnt;
+wire [5:0]  lsh_amt  = lsh_g3 ? 6'd48 : lsh_g2 ? 6'd32 : lsh_g1 ? 6'd16 : { 2'd0, lsh_f };
+// the exponent's share (+p2i_r17_break=3: 16 for a shift of 32)
+wire [5:0]  lsh_eamt = ((r17_break_sim == 3'd3) && lsh_g2 && !lsh_g3) ? 6'd16 : lsh_amt;
+wire [67:0] lsh_out  = lsh_g3 ? { lsh_in[19:0], 48'd0 } : lsh_g2 ? { lsh_in[35:0], 32'd0 } :
+                       lsh_g1 ? { lsh_in[51:0], 16'd0 } : (lsh_in << lsh_f);
+wire        lsh_go   = !r17_off_sim || lsh_top0 || lz_ok;      // shift this cycle (else count)
+wire        lsh_fine = !r17_off_sim && !lsh_g1;                // R17: this shift normalizes
 
 // multiplier: significand x 16 bits of the multiplier, as three DSP products. The multiplier's
 // significand Y[66:3] is read in chunks of 16 bits, chunk k = Y[16k+18:16k+3] (the guard bits
@@ -858,7 +899,7 @@ always @(posedge clk) begin
             Y      <= rsh_out;
             r_dist <= rsh_left;
             amt_r  <= min15(rsh_left);
-            if (r_dist <= 18'd15) state <= S_ADD;
+            if (rsh_last) state <= S_ADD;
         end
 
         S_ADD: begin
@@ -894,7 +935,16 @@ always @(posedge clk) begin
                 r_sign <= r_sub ? (r_rc == 2'd1) : r_sign;
                 r_exp  <= 18'sd0;
                 { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
-                state  <= S_OUT;
+                if (r17_off_sim) state <= S_OUT;
+                else begin
+                    // R17 (P2i Lab): S_OUT's work here, with the sign and exponent just set
+                    z     <= pack(r_fmt, (r17_break_sim == 3'd5) ? 1'b0 : r_sub ? (r_rc == 2'd1) : r_sign,
+                                  15'd0, 64'd0);
+                    f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
+                    busy  <= 1'b0;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                end
             end else if (X[66]) begin
                 if (norm_round) state <= S_RND1;
                 else begin
@@ -904,12 +954,35 @@ always @(posedge clk) begin
                         zexp  <= r_exp[15:0] - 16'h3FFF;
                         r_exp <= 18'sh03FFF;
                     end
-                    state <= S_OUT;
+                    if (r17_off_sim) state <= S_OUT;
+                    else begin
+                        // R17 (P2i Lab): S_OUT's work here (op_prem rounds: no quotient bits)
+                        z     <= pack(r_fmt, r_sign, ((r_op == OP_XTRACT) ? 15'h3FFF : r_exp[14:0])
+                                      + ((r17_break_sim == 3'd1) ? 15'd1 : 15'd0), X[66:3]);
+                        f_q   <= 5'd0;
+                        busy  <= 1'b0;
+                        done  <= 1'b1;
+                        state <= S_IDLE;
+                    end
                 end
-            end else if (lsh_top0 || lz_ok) begin
+            end else if (lsh_go) begin
                 X     <= lsh_out;
-                r_exp <= r_exp - $signed({ 14'd0, lsh_amt });
+                r_exp <= r_exp - $signed({ 12'd0, lsh_eamt });
                 lz_ok <= 1'b0;
+                if (lsh_fine) begin
+                    // R17 (P2i Lab): the leading one is now at bit 66: the work of the X[66]
+                    // branch above here (FXTRACT goes through it: its exponent comes from zexp)
+                    if (norm_round) state <= S_RND1;
+                    else if (r_op != OP_XTRACT) begin
+                        { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
+                        z     <= pack(r_fmt, r_sign, r_exp[14:0] - { 11'd0, lsh_cnt }
+                                      + ((r17_break_sim == 3'd2) ? 15'd1 : 15'd0), lsh_out[66:3]);
+                        f_q   <= 5'd0;
+                        busy  <= 1'b0;
+                        done  <= 1'b1;
+                        state <= S_IDLE;
+                    end
+                end
             end else begin
                 lz_r  <= lsh_cnt;
                 lz_ok <= 1'b1;
@@ -933,9 +1006,9 @@ always @(posedge clk) begin
                     state   <= S_MUL;
                 end else if (op_prem) state <= S_PREMSET;
                 else state <= S_DIVSET;
-            end else if (lsh_top0 || lz_ok) begin
+            end else if (lsh_go) begin
                 X     <= lsh_out;
-                r_exp <= r_exp - $signed({ 14'd0, lsh_amt });
+                r_exp <= r_exp - $signed({ 12'd0, lsh_eamt });
                 lz_ok <= 1'b0;
             end else begin
                 lz_r  <= lsh_cnt;
@@ -956,12 +1029,12 @@ always @(posedge clk) begin
                     state   <= S_MUL;
                 end else if (op_prem) state <= S_PREMSET;
                 else state <= S_DIVSET;
-            end else if (lsh_top0 || lz_ok) begin
+            end else if (lsh_go) begin
                 Y     <= lsh_out;
                 // the divisor's exponent is subtracted (FPREM: D grows, the modulus's exponent drops)
-                r_exp <= ((r_op == OP_DIV) || op_prem) ? (r_exp + $signed({ 14'd0, lsh_amt }))
-                                                       : (r_exp - $signed({ 14'd0, lsh_amt }));
-                r_eb2 <= r_eb2 - $signed({ 14'd0, lsh_amt });
+                r_exp <= ((r_op == OP_DIV) || op_prem) ? (r_exp + $signed({ 12'd0, lsh_eamt }))
+                                                       : (r_exp - $signed({ 12'd0, lsh_eamt }));
+                r_eb2 <= r_eb2 - $signed({ 12'd0, lsh_eamt });
                 lz_ok <= 1'b0;
             end else begin
                 lz_r  <= lsh_cnt;
@@ -1125,7 +1198,7 @@ always @(posedge clk) begin
             X      <= rsh_out;
             r_dist <= rsh_left;
             amt_r  <= min15(rsh_left);
-            if (r_dist <= 18'd15) state <= S_RND1;
+            if (rsh_last) state <= S_RND1;
         end
 
         S_RND1: begin
