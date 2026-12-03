@@ -208,7 +208,12 @@ assign t_hold = f_hold && (t_rate != 17'd0) && !rx_left_alone;
 // Not while the FPU runs beyond the duration of the instruction before (late: the CPU's delay).
 // t_pend: such a command, late FPU or not: the pacer keeps the charges of the instructions
 // issued meanwhile apart (pace486 acc).
-assign t_pend = (core_cmd_direct || (cmd_valid && !cmd_drop)) && (t_rate != 17'd0);
+// (Timing: without cmd_drop. cmd_drop comes from the CPU's fault and interrupt detection in the
+// same cycle (abort): through t_pend it reached the pacer's whole debt arithmetic and its
+// release_ready (-8.5 ns at 85 MHz). A posted command dropped in this cycle therefore still
+// counts as pending for that one cycle: the pacer withholds that cycle's payment and absorbs the
+// credit at the start of the fault or interrupt. At Fast (t_rate 0) nothing changes.)
+assign t_pend = (core_cmd_direct || cmd_valid) && (t_rate != 17'd0);
 assign t_wait = t_pend && !f_late;
 assign t_late = f_late;
 
