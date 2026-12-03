@@ -288,6 +288,19 @@ initial begin
     if ($test$plusargs("p2i_r5_break")) r5_break_sim = 1'b1;
 end
 // synthesis translate_on
+// R16 (P2i Lab, simulation switches): +p2i_r16_off, the states as before R16 (S_ADD -> S_NORM,
+// S_SETUP -> S_CMP, S_TOINT -> S_TOINT2); +p2i_r16_break=N, a broken version for the checks:
+// 1 the carry out of S_ADD keeps the exponent, 2 the compare in S_SETUP inverts "less",
+// 3 S_TOINT does not negate a negative integer
+reg       r16_off_sim = 1'b0;
+reg [1:0] r16_break_sim = 2'd0;
+// synthesis translate_off
+integer r16_bv;
+initial begin
+    if ($test$plusargs("p2i_r16_off")) r16_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r16_break=%d", r16_bv)) r16_break_sim = r16_bv[1:0];
+end
+// synthesis translate_on
 wire op_toi  = (r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -435,6 +448,15 @@ wire c_age = r_egt || (r_eeq && r_cge);             // |a| >= |b|
 wire c_meq = r_eeq && r_caz;                        // |a| = |b|
 wire c_eq  = !r_cun && (r_bz || ((r_sign == r_sb) && c_meq));
 wire c_lt  = !r_cun && !c_eq && ((r_sign != r_sb) ? r_sign : (r_sign ? c_age : !c_age));
+// R16 (P2i Lab): the same compare in S_SETUP, from the values S_SETUP registers for S_CMP (the
+// operand classes, the exponent order, the significand compare of the adder)
+wire s_cun = ca_nan || cb_nan;
+wire s_age = (ea_eff > eb_eff) || ((ea_eff == eb_eff) && add_r[68]);
+wire s_meq = (ea_eff == eb_eff) && add_z;
+wire s_eq  = !s_cun && ((ca_zero && cb_zero) || ((r_sign == r_sb) && s_meq));
+wire s_lt  = !s_cun && !s_eq && ((r_sign != r_sb) ? r_sign : (r_sign ? s_age : !s_age));
+wire s_cie = (r_op == OP_CMP) ? s_cun : (ca_snan || cb_snan);
+wire s_cde = (ca_den || cb_den || r_dein) && !s_cun;
 // two NaNs of the same kind: the larger significand, then the sign rule of SoftFloat
 wire nan_pick_b = !r_cge || (r_caz && (r_sign || !r_sb));
 
@@ -579,7 +601,15 @@ always @(posedge clk) begin
                 r_eeq <= (ea_eff == eb_eff);
                 r_cie <= (r_op == OP_CMP) ? (ca_nan || cb_nan) : (ca_snan || cb_snan);
                 r_cde <= (ca_den || cb_den || r_dein) && !(ca_nan || cb_nan);
-                state <= S_CMP;
+                if (r16_off_sim) state <= S_CMP;
+                else begin
+                    // R16 (P2i Lab): S_CMP's work here, on the values of this cycle (s_*)
+                    z     <= { 77'd0, s_cun, s_eq, (r16_break_sim == 2'd2) ? !s_lt : s_lt };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { s_cie, 4'd0, s_cde, 1'b0 };
+                    busy  <= 1'b0;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                end
             end else if (op_toi) begin
                 // FIST: NaN, infinity and |a| >= 2^64 are invalid; no DE
                 r_de <= 1'b0;
@@ -834,7 +864,16 @@ always @(posedge clk) begin
         S_ADD: begin
             X <= add_r[67:0];
             // same exponents, second magnitude larger: negative difference
-            state <= (r_sub && !add_r[68]) ? S_ADDNEG : S_NORM;
+            if (r_sub && !add_r[68]) state <= S_ADDNEG;
+            else if (r16_off_sim) state <= S_NORM;
+            else if (add_r[67]) begin
+                // R16 (P2i Lab): S_NORM's work for a carry out, here: shift right by one, sticky
+                // into bit 0, then the rounding
+                X     <= { 1'b0, add_r[67:2], add_r[1] | add_r[0] };
+                r_exp <= r_exp + ((r16_break_sim == 2'd1) ? 18'sd0 : 18'sd1);
+                state <= S_RND1;
+            end else if (add_r[66]) state <= S_RND1;                // normal: S_NORM's next state
+            else state <= S_NORM;
         end
 
         S_ADDNEG: begin
@@ -1194,7 +1233,17 @@ always @(posedge clk) begin
         S_TOINT: begin
             r_ovf <= toi_ovf;
             if (r_sign) X <= { 1'b0, add_r[66:3], 3'b000 };      // two's complement
-            state <= S_TOINT2;
+            if (r16_off_sim) state <= S_TOINT2;
+            else begin
+                // R16 (P2i Lab): S_TOINT2's work here, on the range check and the two's complement
+                // of this cycle
+                z <= { 16'd0, toi_ovf ? int_indef(r_op) :
+                              (r_sign && (r16_break_sim != 2'd3)) ? add_r[66:3] : X[66:3] };
+                { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= toi_ovf ? 7'b1000000 : { 4'd0, r_pe1, 1'b0, r_c1 };
+                busy  <= 1'b0;
+                done  <= 1'b1;
+                state <= S_IDLE;
+            end
         end
 
         S_TOINT2: begin
