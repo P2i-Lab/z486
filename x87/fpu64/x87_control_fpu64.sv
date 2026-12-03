@@ -10,6 +10,7 @@
 // What this module does:
 //   - commands: an ESC opcode (FOP) goes to fpu_core when it is idle; a direct m32 command
 //     (FOP and operand together) waits in a one-entry queue, ahead of later bridge commands;
+//     its operand (m32, m64, m80, the FLDCW word) goes to fpu_core with the command (R15);
 //     the same image command sent again before its first operand word (the 80386 replays an
 //     ESC instruction after an interrupt) is accepted and ignored; a command that arrives
 //     while a data operand is still expected (the 80386 took a fault or an interrupt while it
@@ -170,7 +171,7 @@ logic [31:0] f_st_data;
 logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
 logic        f_ld_cancel;
-logic        f_ld_now;                  // R14: the operand units come from the direct queue (dfeed)
+logic        f_cmd_ld;                  // R15: the command brings its operand (the direct queue's)
 logic        f_hold;
 logic        f_late;
 logic        core_cmd_direct;
@@ -187,7 +188,8 @@ fpu_core core (
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
-    .ld_valid(f_ld_valid), .ld_now(f_ld_now), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
+    .cmd_ld(f_cmd_ld), .cmd_opnd(direct_opnd_r),
+    .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
@@ -213,14 +215,22 @@ assign t_late = f_late;
 // The command offered to the FPU: the queued direct command first.
 logic        direct_m32_pending;
 logic [10:0] direct_m32_fop_r;
-logic [31:0] direct_m32_data_r;
-logic        direct_m64_r;              // The queued direct operand has two double words.
-logic [31:0] direct_hi_r;
-logic        direct_x80_r;              // ...three units (m80).
-logic [15:0] direct_tail_r;
-logic [1:0]  dfeed_ph;                  // The unit going to the FPU: low, high, last word.
+// R15: the queued operand, top-aligned as fpu_core's obuf holds it (m32 in 79:48, m64 in 79:16,
+// m80 in 79:0, the FLDCW word in 79:64; the bits below are not used): it goes to fpu_core with
+// the command (cmd_ld), which then takes no unit (before, dfeed gave it a unit per cycle).
+logic [79:0] direct_opnd_r;
+wire  [31:0] dq_lo = direct_m32_data;
+wire  [31:0] dq_hi = direct_m64_hi;
+wire  [79:0] direct_opnd = {
+    direct_cw  ? dq_lo[15:0] : direct_m80 ? direct_m80_tail : direct_m64 ? dq_hi[31:16] : dq_lo[31:16],
+    direct_m80 ? dq_hi[31:16] : direct_m64 ? dq_hi[15:0] : dq_lo[15:0],
+    direct_m80 ? dq_hi[15:0] : dq_lo[31:16],
+    direct_m80 ? dq_lo[31:16] : dq_lo[15:0],
+    dq_lo[15:0] };
 assign       core_cmd_direct = direct_m32_pending;
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
+// (a store ahead of its check, the other direct command, has no operand)
+assign       f_cmd_ld  = core_cmd_direct && !direct_spec_r;
 
 logic [3:0]  d_cls, d_sub;
 logic [2:0]  d_mfmt;
@@ -266,7 +276,6 @@ logic        rx_started;                // The CPU sent at least one word.
 logic        rx_left_alone;             // The CPU abandoned an image load before its first word.
 logic        rx_half_v;                 // The low word of a double-word unit is kept.
 logic [15:0] rx_half;
-logic        dfeed;                     // The operand of the direct command goes to the FPU.
 
 logic        tx_active;                 // Result entries go to the CPU.
 logic        tx_img;                    // ...as the entries of an image.
@@ -285,19 +294,18 @@ logic        command_complete_pulse;
 logic [1:0]  pereq_release_hold;
 
 // One command at a time: nothing of the previous one is left on the CPU side.
-wire protocol_idle = !rx_active && !tx_active && !drain && !dfeed && !read_resp_valid &&
-                     !rx_cancelling;
+wire protocol_idle = !rx_active && !tx_active && !drain && !read_resp_valid && !rx_cancelling;
 
 // The 80386 replays a memory instruction when an interrupt arrives between its command and
 // its first operand word: accept the same command again, the FPU still waits for the operand.
 wire replay = !core_cmd_direct && cmd_valid && rx_active && rx_img && !rx_started &&
-              !dfeed && (cmd_fop == last_fop);
+              (cmd_fop == last_fop);
 // A command while a data operand is still expected: the 80386 took a fault or an interrupt
 // while it read the operand (the short loads post the command first) and runs the instruction
 // again, or another one. The FPU drops the operand, nothing changed, then takes the command.
 // The same when the CPU abandons the instruction (a 486 instruction that faults has changed
 // nothing): the operand request ends, so an instruction that waits for PEREQ to fall goes on.
-wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx_img && !dfeed;
+wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx_img;
 // A data store whose words the CPU has not all read, when the CPU abandons the instruction:
 // the FPU drops it before the pop (the 80386 probed the destination before the command, so
 // this is an interrupt taken while it waited for the result).
@@ -313,9 +321,9 @@ assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_r
 // P2i Lab: also when the FPU is idle with no error pending, whatever the masks: a direct
 // operand read under an all-masked control word is never left waiting (the CPU stalls on it)
 // because an older instruction unmasked an exception meanwhile.
-// Not while the operand of the command before is still going to the FPU (dfeed): the queue
-// registers hold it. A store queued at its issue (direct_spec) can come that early.
-assign direct_m32_ready = !direct_m32_pending && !dfeed && !cmd_valid &&
+// (R15: the queue is free again from the cycle after the FPU takes its command: the operand
+// goes with the command. A store queued at its issue (direct_spec) can come that early.)
+assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
                           (queue_safe || (protocol_idle && f_cmd_ready && error_n));
 
 //----------------------------------------------------------------------------- operands in
@@ -324,15 +332,12 @@ wire [2:0] in_bytes      = transfer_byte_count(word_in_be);
 wire       rx_unit4      = rx_img || (rx_left >= 7'd4);       // The FPU expects a double word.
 wire       rx_pair       = !rx_img && rx_unit4 && (in_bytes <= 3'd2);
 wire       rx_store_half = rx_active && rx_pair && !rx_half_v;
-wire       rx_pass       = rx_active && !dfeed && !rx_store_half;
+wire       rx_pass       = rx_active && !rx_store_half;
 wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
 
-assign f_ld_valid    = dfeed || (rx_pass && word_in_valid);
-assign f_ld_now      = dfeed;
-assign f_ld_data     = dfeed   ? ((dfeed_ph == 2'd2) ? {16'h0, direct_tail_r} :
-                                  (dfeed_ph == 2'd1) ? direct_hi_r : direct_m32_data_r) :
-                       rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
-assign word_in_ready = rx_active && !dfeed && (rx_store_half || f_ld_ready);
+assign f_ld_valid    = rx_pass && word_in_valid;
+assign f_ld_data     = rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
+assign word_in_ready = rx_active && (rx_store_half || f_ld_ready);
 wire   word_in_fire  = word_in_valid && word_in_ready;
 
 //----------------------------------------------------------------------------- results out
@@ -375,14 +380,14 @@ assign cw_now     = f_cw;
 assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r);
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
-// it is queued, and through its operand (which comes from here, not from the 80386): FWAIT
-// and the next ESC wait for it.
-assign busy_n     = !(direct_m32_pending || (f_busy && (dfeed || (!f_ld_ready && !f_st_valid))));
+// it is queued (its operand goes with it: the FPU never waits for one then): FWAIT and the
+// next ESC wait for it.
+assign busy_n     = !(direct_m32_pending || (f_busy && !f_ld_ready && !f_st_valid));
 // PEREQ releases the 80386 coprocessor-wait microcode as well as requesting operand transfers:
 // asserted throughout an accepted command, and two cycles after each transfer.
 assign pereq      = skip_mask  ? (skip_pulse != 2'b00) :
                     store_wait ? 1'b0 :
-                    rx_active || tx_active || dfeed || drain || direct_m32_pending || f_busy ||
+                    rx_active || tx_active || drain || direct_m32_pending || f_busy ||
                     status_read_pending || command_complete_pulse ||
                     (pereq_release_hold != 2'b00);
 assign debug_state = 32'h0;
@@ -396,22 +401,16 @@ always_ff @(posedge clk) begin
         last_fop <= 11'h000;
         direct_m32_pending <= 1'b0;
         direct_m32_fop_r <= 11'h000;
-        direct_m32_data_r <= 32'h0;
-        direct_m64_r <= 1'b0;
-        direct_hi_r <= 32'h0;
+        direct_opnd_r <= 80'h0;
         direct_spec_r <= 1'b0;
         direct_cw_r <= 1'b0;
         core_spec_r <= 1'b0;
-        direct_x80_r <= 1'b0;
-        direct_tail_r <= 16'h0;
-        dfeed_ph <= 2'd0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
         rx_left <= 7'd0;
         rx_started <= 1'b0;
         rx_half_v <= 1'b0;
         rx_half <= 16'h0;
-        dfeed <= 1'b0;
         rx_cancelling <= 1'b0;
         rx_left_alone <= 1'b0;
         tx_active <= 1'b0;
@@ -452,13 +451,9 @@ always_ff @(posedge clk) begin
         if (direct_m32_valid && direct_m32_ready) begin
             direct_m32_pending <= 1'b1;
             direct_m32_fop_r <= direct_m32_fop;
-            direct_m32_data_r <= direct_m32_data;
-            direct_m64_r <= direct_m64;
-            direct_hi_r <= direct_m64_hi;
+            direct_opnd_r <= direct_opnd;
             direct_spec_r <= direct_spec;
             direct_cw_r <= direct_cw;
-            direct_x80_r <= direct_m80;
-            direct_tail_r <= direct_m80_tail;
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -478,9 +473,8 @@ always_ff @(posedge clk) begin
             tx_idx <= 5'd0;
             core_spec_r <= core_cmd_direct && direct_spec_r;
             if (core_cmd_direct) begin
-                // the operand came with the command; a store ahead of its check has none
+                // the operand goes with the command (f_cmd_ld); a store ahead of its check has none
                 direct_m32_pending <= 1'b0;
-                dfeed <= d_ld_data || d_ld_cw;
                 if (d_st_data) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b0;
@@ -542,18 +536,6 @@ always_ff @(posedge clk) begin
             tx_left <= tx_left - {4'd0, tx_entry_bytes};
             if (tx_last)
                 tx_active <= 1'b0;
-        end
-
-        // The operand of the direct command, as one double word, or two for an m64 one.
-        if (dfeed && f_ld_ready) begin
-            if (direct_m64_r && (dfeed_ph == 2'd0))
-                dfeed_ph <= 2'd1;
-            else if (direct_x80_r && (dfeed_ph == 2'd1))
-                dfeed_ph <= 2'd2;
-            else begin
-                dfeed <= 1'b0;
-                dfeed_ph <= 2'd0;
-            end
         end
 
         // An operand word from the CPU.

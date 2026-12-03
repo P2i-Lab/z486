@@ -165,10 +165,13 @@ module fpu_core (
     input             cmd_spec,       // z486: a memory store started ahead of the CPU's check of its
                                       // destination: no flag, no result, no pop before spec_go
     input             spec_go,        // ...the destination is checked (held to the end of the store)
+    input             cmd_ld,         // z486 (R15): the command brings its whole memory operand (a
+    input      [79:0] cmd_opnd,       //   load or FLDCW from x87_control's direct queue), top-aligned
+                                      //   as the units leave it in obuf (m32 79:48, m64 79:16, m80
+                                      //   79:0, FLDCW 79:64); no unit follows
 
     // memory operand
     input             ld_valid,       // a load unit (the low 2 or 4 bytes of ld_data)
-    input             ld_now,         // (P2i Lab) the units come from the direct queue: no transfer
     input      [31:0] ld_data,
     output            ld_ready,       // the FPU takes load units
     output            st_valid,       // a store unit is ready on st_data
@@ -322,6 +325,16 @@ always @(*) begin
     default:                                   c_go = S_DEC;
     endcase
 end
+// R15 (z486, P2i Lab): a command that brings its operand (cmd_ld: a memory load or FLDCW from
+// x87_control's direct queue) skips S_LDIN, the cycle per unit of the operand: obuf takes the
+// operand with the command, as S_LDIN would leave it, and the instruction goes on in the state
+// that follows S_LDIN (FLDCW: S_FIN, which writes the control word and ends it; FLD m32 / m64 /
+// m80 write back in S_FCVT). ST(0) is read in the command cycle (ram_ra = top) for S_FCVT,
+// forwarded as for S_RD0W.
+wire       c_ldcw = (c_cls == CLS_CTRL) && (c_sub == 4'd2);
+wire       c_opnd = cmd_ld && ((c_go == S_LDIN) || c_ldcw);
+wire [4:0] c_go_ld = c_ldcw ? S_FIN :
+                     ((c_mfmt == MF_F32) || (c_mfmt == MF_F64) || (c_mfmt == MF_F80)) ? S_FCVT : S_CVT;
 
 reg [4:0]  state;
 reg [10:0] i_fop;
@@ -392,7 +405,8 @@ always @(posedge clk) begin
 end
 // Write-to-read forwarding (z486, P2i Lab): an instruction taken in the first idle cycle after
 // the one before reads ST(0) in the cycle where the last register write of the one before lands
-// (S_IDLE goes straight to the operand states, below); the RAM's read-during-write is not defined
+// (S_IDLE goes straight to the operand states, below: S_RD0W, and S_FCVT for a command that
+// brings its operand, R15); the RAM's read-during-write is not defined
 // (M10K), so a read of the register written in the same cycle takes the written value. ram_ra is
 // the address of this very cycle, after the pops and pushes of the instruction before (top
 // changes in its last state, never in S_IDLE). Only that read can meet a write: the cycle in
@@ -649,6 +663,8 @@ function [81:0] fcvt; input [79:0] ob; input f64; input quiet;
     end
 endfunction
 wire [81:0] f_cv = fcvt(obuf, d_mfmt == MF_F64, d_cls == CLS_LOAD);
+// FLD m32 / m64 / m80: the value pushed (m80: the operand as it is)
+wire [79:0] f_ld = (d_mfmt == MF_F80) ? obuf : f_cv[79:0];
 
 // FST / FSTP m32 / m64 of a value that the format holds exactly, without fpu_arith (z486, P2i
 // Lab): the memory image straight from ST(0), as FLD m32 / m64 does the other way. Exact: a
@@ -873,11 +889,13 @@ assign t_lim_grow = (state == S_IDLE) || (t_idle != 25'd0);
 // route of x87_control, ld_ready low keeps BUSY# active in that cycle, and the pacer's accounting
 // of an x87 instruction (pace486: the ESC that waits for BUSY#, then the FPU's hold) needs it:
 // without it a FILD m16 + FSTP ST loop ran at 29.03 486DX-33 clocks for 29.5 (p2i_x87_one).
-// At Fast (t_on = 0) the operand is taken at once; R14: also the operand of a direct command
-// (ld_now: it comes with the command from x87_control's queue, no BUSY# is sampled for it;
-// the cycle made FLD m32 run beyond its 3 clocks at the 486DX2-66 rate).
+// At Fast (t_on = 0) the operand is taken at once. The operand of a direct command comes with the
+// command (cmd_ld, R15; no BUSY# is sampled for it): it is in obuf from the cycle after the
+// command (m_off = m_bytes), so the CPU's release can come from that cycle on (hold, t_rel_now),
+// as soon as the instruction's own duration allows it (R14 measured the cycle that S_LDIN added
+// as FLD m32 beyond its 3 clocks at the 486DX2-66 rate).
 reg         ld_first;
-assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on && !ld_now)) ||
+assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on)) ||
                    ((state == S_EIN) && (e_n == 3'd0) && (m_off < m_bytes));
 wire   ld_take   = ld_valid && ld_ready;
 assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
@@ -985,6 +1003,10 @@ always @(posedge clk) begin
         // the memory operand moves by one unit for each unit taken or sent
         if (ld_take && (state == S_LDIN) || st_take)
             obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
+        // R15: while idle, obuf follows the operand that a command can bring (cmd_opnd): a command
+        // with cmd_ld has it there from the next cycle on (obuf holds nothing between instructions)
+        else if (state == S_IDLE)
+            obuf <= cmd_opnd;
         // P2i Lab: the rate can fall to 0 while an instruction is in its 486 duration (the user
         // sets "CPU Timing" back to Fast in the menu). The duration no longer counts then: t_on
         // falls with it, else t_done never came and the FPU stayed busy for ever (the machine
@@ -1003,7 +1025,7 @@ always @(posedge clk) begin
             d_rev      <= c_rev;
             d_pops     <= c_pops;
             m_bytes    <= c_bytes;
-            m_off      <= 7'd0;
+            m_off      <= c_opnd ? c_bytes : 7'd0;
             cvt_fl     <= 6'd0;
             fault      <= 1'b0;
             abort      <= 1'b0;
@@ -1031,9 +1053,9 @@ always @(posedge clk) begin
                     fds <= cmd_ds;
                 end
             end
-            // ram_ra = top: ST(0) is ready in the next state (S_RD0W), forwarded when the
+            // ram_ra = top: ST(0) is ready in the next state (S_RD0W, S_FCVT), forwarded when the
             // instruction before writes it in this cycle (fwd_hit)
-            state    <= c_go;
+            state    <= c_opnd ? c_go_ld : c_go;
             ld_first <= (c_go == S_LDIN);
         end
 
@@ -1112,30 +1134,44 @@ always @(posedge clk) begin
             // instruction, without fpu_arith (a denormal goes there); ST(0) is ready
             st0 <= ram_q;
             e0  <= empty[top];
-            if (d_mfmt == MF_F80) begin
-                opb   <= obuf;                                      // FLD m80: as it is
-                state <= S_WB;
-            end else if (f_cv[81]) state <= S_CVT;                  // denormal
-            else begin
-                opb    <= f_cv[79:0];
-                cvt_fl <= { 5'd0, f_cv[80] };                       // IE: FLD of a signaling NaN
-                if (d_cls == CLS_LOAD) state <= S_WB;
-                else begin
-                    // arithmetic, compare: S_EXEC's work, here (fpu_arith reads st0 and opb,
-                    // written in this cycle, in the next one with a_start); not a denormal:
-                    // no DE to pass on
-                    a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
-                    if (empty[top]) begin
-                        fault <= 1'b1;                              // stack underflow
-                        state <= S_WB;
-                    end else begin
-                        a_op    <= ac_op;
-                        a_rev   <= d_rev;
-                        a_pc    <= pcf;
-                        a_dein  <= 1'b0;
-                        a_start <= 1'b1;
-                        state   <= S_OPW;
+            if ((d_mfmt != MF_F80) && f_cv[81]) state <= S_CVT;    // denormal
+            else if (d_cls == CLS_LOAD) begin : fcvt_wb
+                // FLD m32 / m64 / m80 (R15): S_WB's work for a memory load, here, on the value
+                // f_ld (f_cv[80]: IE, the FLD of a signaling NaN, which it quiets; none for m80)
+                reg [2:0] nt;
+                reg       ie;
+                nt = top - 3'd1;
+                ie = (d_mfmt != MF_F80) && f_cv[80];
+                cc[1] <= !empty[nt];
+                if (!empty[nt]) begin
+                    // stack overflow
+                    flags[0] <= 1'b1; sf <= 1'b1;
+                    if (im) begin
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
                     end
+                end else if (ie && !im) flags[0] <= 1'b1;            // unmasked: nothing pushed
+                else begin
+                    if (ie) flags[0] <= 1'b1;
+                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= f_ld; empty[nt] <= 1'b0;
+                end
+                state <= s_fin;
+            end else begin
+                opb    <= f_cv[79:0];
+                cvt_fl <= { 5'd0, f_cv[80] };                       // (0: an arithmetic operand)
+                // arithmetic, compare: S_EXEC's work, here (fpu_arith reads st0 and opb,
+                // written in this cycle, in the next one with a_start); not a denormal:
+                // no DE to pass on
+                a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+                if (empty[top]) begin
+                    fault <= 1'b1;                                  // stack underflow
+                    state <= S_WB;
+                end else begin
+                    a_op    <= ac_op;
+                    a_rev   <= d_rev;
+                    a_pc    <= pcf;
+                    a_dein  <= 1'b0;
+                    a_start <= 1'b1;
+                    state   <= S_OPW;
                 end
             end
         end
