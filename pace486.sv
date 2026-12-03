@@ -754,6 +754,33 @@ wire signed [29:0]  next_0    = use_a ? fl_a : use_s ? fl_s : (sum_0 < FLOOR) ? 
 wire signed [29:0]  next_1    = use_a ? fl_a + ONE_CLOCK : use_s ? fl_s + ONE_CLOCK :
                                 (sum_1 < FLOOR) ? FLOOR : sum_1;
 
+// block (next debt > 0) and release_ready (next debt in (0, rate]: the last cycle of hold, if
+// nothing more is charged in it) are worked out on each candidate of the next debt, side by side
+// with the choice between them, and the choice only picks the result (timing: comparing the
+// chosen debt with 0 and with the rate after the choice was the pacer's longest path, about
+// 17.5 ns at 85 MHz). FLOOR is below 0: a sum clamped to it is neither above 0 nor in (0, rate].
+// With an issue each candidate takes ONE_CLOCK: x + ONE_CLOCK > 0 is x > -ONE_CLOCK, and
+// x + ONE_CLOCK <= rate is x <= rate - ONE_CLOCK (the debt stays a few thousand clocks at most,
+// far from the 30-bit limits; the simulation compares both forms at every cycle).
+localparam logic signed [29:0] M_ONE_CLOCK = -30'sd131072;
+wire signed [29:0]  rate_m1   = rate_s - ONE_CLOCK;
+wire                p_a0      = fl_a  > 30'sd0;
+wire                p_a1      = fl_a  > M_ONE_CLOCK;
+wire                p_s0      = fl_s  > 30'sd0;
+wire                p_s1      = fl_s  > M_ONE_CLOCK;
+wire                p_m0      = sum_0 > 30'sd0;
+wire                p_m1      = sum_0 > M_ONE_CLOCK;
+wire                r_a0      = p_a0 && (fl_a  <= rate_s);
+wire                r_a1      = p_a1 && (fl_a  <= rate_m1);
+wire                r_s0      = p_s0 && (fl_s  <= rate_s);
+wire                r_s1      = p_s1 && (fl_s  <= rate_m1);
+wire                r_m0      = p_m0 && (sum_0 <= rate_s);
+wire                r_m1      = p_m1 && (sum_0 <= rate_m1);
+wire                block_0   = use_a ? p_a0 : use_s ? p_s0 : p_m0;
+wire                block_1   = use_a ? p_a1 : use_s ? p_s1 : p_m1;
+wire                rel_0     = use_a ? r_a0 : use_s ? r_s0 : r_m0;
+wire                rel_1     = use_a ? r_a1 : use_s ? r_s1 : r_m1;
+
 always_ff @(posedge clk) begin
     on <= reset_n && rate != 17'd0;
     if (!reset_n || !on) begin
@@ -762,12 +789,21 @@ always_ff @(posedge clk) begin
         release_ready <= 1'b0;
     end else begin
         debt          <= issue ? next_1 : next_0;
-        block         <= issue ? next_1 > 30'sd0 : next_0 > 30'sd0;
-        // the last cycle of hold, if nothing more is charged in it
-        release_ready <= issue ? (next_1 > 30'sd0 && next_1 <= rate_s)
-                               : (next_0 > 30'sd0 && next_0 <= rate_s);
+        block         <= issue ? block_1 : block_0;
+        release_ready <= issue ? rel_1 : rel_0;
     end
 end
+
+// synthesis translate_off
+always_ff @(posedge clk) begin
+    if (reset_n && on &&
+        ((block_0 != (next_0 > 30'sd0)) || (block_1 != (next_1 > 30'sd0)) ||
+         (rel_0 != (next_0 > 30'sd0 && next_0 <= rate_s)) ||
+         (rel_1 != (next_1 > 30'sd0 && next_1 <= rate_s))))
+        $fatal(1, "PACE486 BLOCK/RELEASE MISMATCH: next_0 %0d next_1 %0d rate %0d block %b%b rel %b%b",
+               next_0, next_1, rate_s, block_1, block_0, rel_1, rel_0);
+end
+// synthesis translate_on
 
 // The credit offered to the FPU: the credit of the x87 instruction alone (without acc and its
 // own pending issue clock), all of it (R14; 8 clocks at most before), 128 clocks at most
