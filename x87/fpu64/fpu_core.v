@@ -264,6 +264,10 @@ reg [79:0] regs [0:255];
 `include "fpu_const.vh"                  // the constants (initial block)
 reg [7:0]  empty;                    // 1 = empty
 reg [2:0]  top;
+// R10 (z486, P2i Lab): register renaming for FXCH. The register Rk (RAM address k, 0-7) lives
+// in the RAM slot rmap[3k +: 3]; every RAM access to a stack register goes through it (the
+// microcode temporaries and constants, addresses 8-255, do not). See the register file below.
+reg [23:0] rmap;
 reg [15:0] cw;
 reg [5:0]  flags;                    // PE UE OE ZE DE IE (bits 5..0)
 reg        sf;
@@ -348,6 +352,10 @@ reg [6:0]  m_bytes;
 wire       i_mem = (i_fop[7:6] != 2'b11);
 wire [2:0] i_sti = i_fop[2:0];
 wire [2:0] p_sti = top + i_sti;      // physical register of ST(i)
+// R10: a command FXCH ST(i) renamed in its command cycle: both registers valid (else the stack
+// fault of S_WB), no 486 duration (the 486 settings keep the timed path)
+wire [2:0] c_px  = top + cmd_fop[2:0];
+wire       c_xren = (c_cls == CLS_XCH) && (t_rate == 17'd0) && !empty[top] && !empty[c_px];
 wire [2:0] p_st1 = top + 3'd1;
 wire [2:0] p_m1  = top - 3'd1;       // ST(7): the register a push writes
 // D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check; an empty
@@ -399,9 +407,20 @@ reg         ram_we;
 reg  [7:0]  ram_wa;
 reg  [79:0] ram_wd;
 wire [2:0]  p_er = top + e_r;        // FSAVE / FRSTOR: ST(e_r)
+// R10: the RAM slot of an address (a stack register through rmap, the others as they are).
+// FXCH ST(i) with both registers valid at Fast (no 486 duration) exchanges rmap[top] and
+// rmap[top + i] in its command cycle instead of moving the two values through the RAM (S_RD0W,
+// S_RDIW, S_WB, S_XCH2). A write that lands in that cycle (the instruction before) goes to the
+// slot of the map before the exchange: the value moves with its register. The forwarding
+// below compares register numbers, the same thing as slots (rmap is a permutation).
+function [7:0] slot; input [7:0] a; input [23:0] m;
+    slot = (a[7:3] == 5'd0) ? { 5'd0, m[{ a[2:0], 1'b0 } + { 2'd0, a[2:0] } +: 3] } : a;
+endfunction
+wire [7:0]  ram_ra_s = slot(ram_ra, rmap);
+wire [7:0]  ram_wa_s = slot(ram_wa, rmap);
 always @(posedge clk) begin
-    if (ram_we) regs[ram_wa] <= ram_wd;
-    ram_rd <= regs[ram_ra];
+    if (ram_we) regs[ram_wa_s] <= ram_wd;
+    ram_rd <= regs[ram_ra_s];
 end
 // Write-to-read forwarding (z486, P2i Lab): an instruction taken in the first idle cycle after
 // the one before reads ST(0) in the cycle where the last register write of the one before lands
@@ -936,6 +955,7 @@ always @(posedge clk) begin
         state   <= S_IDLE;
         empty   <= 8'hFF;
         top     <= 3'd0;
+        rmap    <= 24'o76543210;             // Rk in slot k
         cw      <= 16'h037F;
         flags   <= 6'd0;
         sf      <= 1'b0;
@@ -1055,7 +1075,15 @@ always @(posedge clk) begin
             end
             // ram_ra = top: ST(0) is ready in the next state (S_RD0W, S_FCVT), forwarded when the
             // instruction before writes it in this cycle (fwd_hit)
-            state    <= c_opnd ? c_go_ld : c_go;
+            if (c_xren) begin
+                // R10: FXCH by renaming (register file header); C1 = 0 as in S_WB; S_FIN ends
+                // it in the next cycle (no 486 duration here)
+                rmap[{ top, 1'b0 } + { 2'd0, top } +: 3]   <= rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3];
+                rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3] <= rmap[{ top, 1'b0 } + { 2'd0, top } +: 3];
+                cc[1] <= 1'b0;
+                state <= S_FIN;
+            end else
+                state <= c_opnd ? c_go_ld : c_go;
             ld_first <= (c_go == S_LDIN);
         end
 
