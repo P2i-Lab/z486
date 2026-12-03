@@ -454,6 +454,12 @@ wire [79:0] a_z;                     // held until the next start
 wire        a_ie, a_ze, a_oe, a_ue, a_pe, a_de, a_c1;
 wire [4:0]  a_q;                     // FPREM: { quotient valid, C2, Q2, Q1, Q0 }
 wire [15:0] a_zexp;                  // FXTRACT: the exponent
+// R14-lite (P2i Lab): fpu_arith started in the operand state itself (e_start, set below)
+wire        e_start;
+wire [4:0]  e_op;
+wire [1:0]  e_pc;
+wire        e_keep, e_dein, e_rev;
+wire [79:0] e_x0, e_x1;              // ST(0)'s side and the other operand (a, b; exchanged by e_rev)
 
 // microcode (see fpu_micro.py for the micro-instruction format)
 reg  [9:0]  upc;                     // micro-program counter
@@ -518,12 +524,13 @@ wire [63:0] cvt_in = a_jx ? { {48{mj[15]}}, mj } :
                      (d_mfmt == MF_F32) ? { 32'd0, obuf[79:48] } :
                      (d_mfmt == MF_I16) ? { {48{obuf[79]}}, obuf[79:64] } :
                      (d_mfmt == MF_I32) ? { {32{obuf[79]}}, obuf[79:48] } : obuf[79:16];
-wire [79:0] a_in = a_cvt ? { 16'd0, cvt_in } : a_rev ? opb : st0;
-wire [79:0] b_in = a_cvt ? 80'd0 : a_rev ? st0 : opb;
+wire [79:0] a_in = e_start ? (e_rev ? e_x1 : e_x0) : a_cvt ? { 16'd0, cvt_in } : a_rev ? opb : st0;
+wire [79:0] b_in = e_start ? (e_rev ? e_x0 : e_x1) : a_cvt ? 80'd0 : a_rev ? st0 : opb;
 
 fpu_arith u_arith (
-    .clk(clk), .rst_n(rst_n), .start(a_start), .op(a_op), .a(a_in), .b(b_in), .rc(a_rc), .pc(a_pc),
-    .om(a_om), .um(a_um), .keep_snan(a_keep), .de_in(a_dein),
+    .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .op(e_start ? e_op : a_op), .a(a_in),
+    .b(b_in), .rc(a_rc), .pc(e_start ? e_pc : a_pc), .om(a_om), .um(a_um),
+    .keep_snan(e_start ? e_keep : a_keep), .de_in(e_start ? e_dein : a_dein),
     .busy(a_busy), .done(a_done), .z(a_z),
     .f_ie(a_ie), .f_ze(a_ze), .f_oe(a_oe), .f_ue(a_ue), .f_pe(a_pe), .f_de(a_de), .f_c1(a_c1),
     .f_q(a_q), .zexp(a_zexp)
@@ -936,6 +943,60 @@ wire [4:0] cvt_op = (d_mfmt == MF_F32) ? A_FROMF32 : (d_mfmt == MF_F64) ? A_FROM
 wire [4:0] st_op = (d_mfmt == MF_F32) ? A_TOF32 : (d_mfmt == MF_F64) ? A_TOF64 :
                    (d_mfmt == MF_I16) ? A_TOI16 : (d_mfmt == MF_I32) ? A_TOI32 : A_TOI64;
 
+// R14-lite (P2i Lab): fpu_arith starts in the operand state itself, on the operands as that state
+// reads them (ram_q, the converted m32 / m64 operand f_cv, the memory operand to convert), instead
+// of a cycle later from st0 / opb: one cycle less for every instruction that runs fpu_arith from
+// S_FCVT, S_CVT, S_RD0W (a converted memory operand, FTST, FSQRT, FRNDINT, FIST / FISTP / FBSTP)
+// and S_RDIW. The conditions are those of the branches below that start fpu_arith (which then
+// leave a_start clear); not FST m32 / m64 (their start depends on ram_q through st_x_ok).
+// fpu_arith reads its inputs only in its start cycle. Simulation switches: +p2i_r14l_off, the
+// start a cycle later as before; +p2i_r14l_break, a broken version for the checks (S_FCVT takes
+// ST(0) from st0, which is written in that cycle)
+reg r14l_off_sim = 1'b0;
+reg r14l_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_r14l_off")) r14l_off_sim = 1'b1;
+    if ($test$plusargs("p2i_r14l_break")) r14l_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire e_fcvt    = (state == S_FCVT) && !((d_mfmt != MF_F80) && f_cv[81]) && (d_cls != CLS_LOAD) &&
+                 !empty[top];
+wire e_cvt     = (state == S_CVT) && (d_mfmt != MF_BCD);
+wire e_rd0w_ac = (state == S_RD0W) && ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP)) && (i_mem || i_ftst) &&
+                 !empty[top];
+wire e_rd0w_st = (state == S_RD0W) && (d_cls == CLS_STORE) && i_mem && !empty[top] &&
+                 ((d_mfmt == MF_I16) || (d_mfmt == MF_I32) || (d_mfmt == MF_I64) || (d_mfmt == MF_BCD));
+wire e_rd0w_un = (state == S_RD0W) && (d_cls == CLS_UNARY) && ((d_sub == 4'd3) || (d_sub == 4'd4)) &&
+                 !empty[top];
+wire e_rdiw    = (state == S_RDIW) && !((d_cls == CLS_LOAD) || (d_cls == CLS_XCH) || (d_cls == CLS_BINARY)) &&
+                 !(e0 || empty[p_sti]);
+assign e_start = !r14l_off_sim && (e_fcvt || e_cvt || e_rd0w_ac || e_rd0w_st || e_rd0w_un || e_rdiw);
+assign e_op    = e_cvt ? cvt_op : e_rd0w_st ? st_op : e_rd0w_un ? ((d_sub == 4'd3) ? A_SQRT : A_RNDINT) : ac_op;
+assign e_pc    = (e_cvt || e_rd0w_st) ? 2'd3 : pcf;
+assign e_keep  = e_cvt && (d_cls != CLS_LOAD);
+assign e_dein  = e_rd0w_ac && i_mem && cvt_fl[1];
+assign e_rev   = !(e_cvt || e_rd0w_st || e_rd0w_un) && d_rev;
+// ST(0)'s side: the conversion input (a_zx, a_jx are clear from the command on), ST(0) read in
+// this state (S_FCVT, S_RD0W) or before it (S_RDIW: st0)
+assign e_x0    = e_cvt ? { 16'd0, cvt_in } :
+                 ((state == S_RDIW) || (r14l_break_sim && (state == S_FCVT))) ? st0 : ram_q;
+// the other operand: the converted memory operand (S_FCVT), ST(i) (S_RDIW), 0 (conversion, FTST),
+// opb (S_RD0W: the converted memory operand)
+assign e_x1    = (state == S_FCVT) ? f_cv[79:0] : (state == S_RDIW) ? ram_q :
+                 (e_cvt || i_ftst) ? 80'd0 : opb;
+// synthesis translate_off
+// checks: a start meets fpu_arith idle, and an early start goes on to the state that waits for it
+reg e_prev = 1'b0;
+always @(posedge clk) begin
+    e_prev <= e_start && rst_n;
+    if (rst_n && (a_start || e_start) && a_busy)
+        $display("R14L-BUSY t=%0t state=%0d a_start=%0d e_start=%0d", $time, state, a_start, e_start);
+    if (rst_n && e_prev && !((state == S_OPW) || (state == S_CVTW)))
+        $display("R14L-MISMATCH t=%0t state=%0d", $time, state);
+end
+// synthesis translate_on
+
 // register file read address, by state
 always @(*) begin
     case (state)
@@ -1063,6 +1124,10 @@ always @(posedge clk) begin
             t_conc     <= c_dur[17:10];
             es_hold    <= es_live;
             aborted_r  <= 1'b0;
+            // R14-lite: FXTRACT's and the microcode's conversion inputs off (S_CVT starts
+            // fpu_arith on cvt_in in its own cycle)
+            a_zx       <= 1'b0;
+            a_jx       <= 1'b0;
             // pointers of the last non-control instruction (and of its memory operand)
             if (!c_ctrl) begin
                 fip <= cmd_ip;
@@ -1198,7 +1263,7 @@ always @(posedge clk) begin
                     a_rev   <= d_rev;
                     a_pc    <= pcf;
                     a_dein  <= 1'b0;
-                    a_start <= 1'b1;
+                    a_start <= !e_start;                            // R14-lite: started here
                     state   <= S_OPW;
                 end
             end
@@ -1222,7 +1287,7 @@ always @(posedge clk) begin
                 a_pc    <= 2'd3;
                 a_keep  <= (d_cls != CLS_LOAD);
                 a_dein  <= 1'b0;
-                a_start <= 1'b1;
+                a_start <= !e_start;                                // R14-lite: started here
                 state   <= S_CVTW;
             end
         end
@@ -1293,7 +1358,7 @@ always @(posedge clk) begin
                         a_rev   <= d_rev;
                         a_pc    <= pcf;
                         a_dein  <= i_mem && cvt_fl[1];
-                        a_start <= 1'b1;
+                        a_start <= !e_start;                        // R14-lite: started here
                         state   <= S_OPW;
                     end
                 end
@@ -1311,7 +1376,7 @@ always @(posedge clk) begin
                         a_rev   <= 1'b0;
                         a_pc    <= 2'd3;
                         a_dein  <= 1'b0;
-                        a_start <= !st_x_ok;
+                        a_start <= !st_x_ok && !e_start;            // R14-lite: integers started here
                         st_ex   <= st_x_ok;
                         state   <= S_OPW;
                     end
@@ -1327,7 +1392,7 @@ always @(posedge clk) begin
                         a_rev   <= 1'b0;
                         a_pc    <= pcf;
                         a_dein  <= 1'b0;
-                        a_start <= 1'b1;
+                        a_start <= !e_start;                        // R14-lite: started here
                         state   <= S_OPW;
                     end else state <= S_WB;                         // FCHS, FABS, FXAM
                 end
@@ -1357,7 +1422,7 @@ always @(posedge clk) begin
                     a_rev   <= d_rev;
                     a_pc    <= pcf;
                     a_dein  <= 1'b0;
-                    a_start <= 1'b1;
+                    a_start <= !e_start;                            // R14-lite: started here
                     state   <= S_OPW;
                 end
             end
