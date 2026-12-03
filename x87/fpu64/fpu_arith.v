@@ -277,6 +277,17 @@ wire two_ops = (r_op == OP_ADD) || (r_op == OP_SUB) || (r_op == OP_MUL) || (r_op
                (r_op == OP_PREM1);
 wire op_prem = (r_op == OP_PREM) || (r_op == OP_PREM1) || (r_op == OP_TRED);
 wire prem1   = (r_op == OP_PREM1) || (r_op == OP_TRED);     // the quotient rounded to nearest
+// R5 (P2i Lab, simulation switches): +p2i_r5_off, a rounded result in range waits for S_OUT
+// again (the rule before R5); +p2i_r5_break, a broken version for the checks (the exponent
+// before the rounding carry is packed)
+reg r5_off_sim = 1'b0;
+reg r5_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_r5_off")) r5_off_sim = 1'b1;
+    if ($test$plusargs("p2i_r5_break")) r5_break_sim = 1'b1;
+end
+// synthesis translate_on
 wire op_toi  = (r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -1161,7 +1172,16 @@ always @(posedge clk) begin
                 X     <= { 1'b0, r_sigf, 3'b000 };
                 { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <=
                     { r_ie, r_ze, 1'b0, 1'b0, r_rnz | r_pe1, r_de, r_c1r | r_c1 };
-                state <= S_OUT;
+                if (op_prem || r5_off_sim) state <= S_OUT;
+                else begin
+                    // R5 (P2i Lab): a result in range is done here, with S_OUT's work: the value
+                    // that S_OUT would pack from r_exp and X, both written above
+                    z     <= pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf);
+                    f_q   <= 5'd0;
+                    busy  <= 1'b0;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                end
             end
         end
 
