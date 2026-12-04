@@ -801,17 +801,50 @@ function automatic logic entry_jmp_call(input dec_entry_t e);
                      (e.rel_branch_kind == REL_BRANCH_CALL);
 endfunction
 
+// P2i Lab (bjcc), Fast core only, 2026-12-04: a BACKWARD Jcc (the branch of a loop, nearly
+// always taken) stops the sequential prefetch as JMP / CALL rel do. Without it, the sequential
+// fetch launched in the Jcc's D1 cycle holds the fetch port when D2 asks for the target line
+// (spec_pend): a taken loop branch costs 5 cycles where a JMP costs 3 or 4. A forward Jcc keeps
+// fetching ahead. Only the prefetch timing changes, never what is decoded or executed.
+// The sign of the displacement is in the D1 window (prefixes and 0F are consumed before the
+// handoff, so byte 0 is the opcode): rel8 bit 15, rel16 bit 23, rel32 bit 39. It is used only
+// when the whole instruction is in view (the same condition as the D1 term below); the D2 term
+// uses the value registered at the handoff. Checked in simulation below ("P2I BJCC").
+logic bjcc_off_sim = 1'b0;
+logic bjcc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_bjcc_off")) bjcc_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_bjcc_break")) bjcc_break_sim = 1'b1;   // broken on purpose: rel8 bit 14
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) : (bjcc_break_sim ? k1q[14] : k1q[15]);
+wire d1_jcc_back = !bjcc_off_sim && (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC) && d1_jcc_sign;
+logic skel_jcc_back_r;   // the D2 instruction is a backward Jcc (loaded with skel)
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n)
+        skel_jcc_back_r <= 1'b0;
+    else if (q_flush)
+        skel_jcc_back_r <= 1'b0;
+    else if (d1_handoff)
+        skel_jcc_back_r <= d1_jcc_back && (k1q_avail >= {1'b0, handoff_adv});
+end
+`else
+wire d1_jcc_back = 1'b0;
+wire skel_jcc_back_r = 1'b0;
+`endif
+
 // P2i Lab: no literal-fit test (lit2_kind == LIT_NONE || lit1_size + lit2_size <= 4) in the
 // D1 term. entry_jmp_call(d1_issue_entry) is 1 only for E8, E9 and EB without 0F
 // (build_struct_work), which pla_control_opcode_lookup gives no ModR/M and one literal (E8/E9
 // one immediate of 2 or 4 bytes, EB one disp8), so the test was 1 whenever this term could be.
 // It put the whole literal-size decode on halt_speculative -> pf_can_fetch -> pf_linear_addr.
-// Checked in simulation below ("P2I JMPCALL MISMATCH").
+// Checked in simulation below ("P2I JMPCALL MISMATCH"). A Jcc has one literal of 1, 2 or 4
+// bytes, so the test was 1 for it too (bjcc).
 assign decq_has_jmp_call =
-    (d2_push && entry_jmp_call(push_entry)) ||
+    (d2_push && (entry_jmp_call(push_entry) || skel_jcc_back_r)) ||
     // D1 holds a decoded instruction until D2 takes it.
     (d1_preread_handoff && (k1q_avail >= {1'b0, handoff_adv}) &&
-     entry_jmp_call(d1_issue_entry));
+     (entry_jmp_call(d1_issue_entry) || d1_jcc_back));
 
 // synthesis translate_off
 // P2i Lab: check of decq_has_jmp_call without the literal-fit test ("P2I JMPCALL MISMATCH"),
@@ -825,10 +858,20 @@ assign decq_has_jmp_call =
 wire p2i_jmpcall_fit = (handoff_work.lit2_kind == LIT_NONE) ||
                        (handoff_lit_size <= 4'd4);
 wire p2i_jmpcall_one_d2 = p2i_jmpcall_fit && (k1q_avail >= {1'b0, handoff_adv});
-wire p2i_jmpcall_old = (d2_push && entry_jmp_call(push_entry)) ||
+wire p2i_jmpcall_old = (d2_push && (entry_jmp_call(push_entry) || skel_jcc_back_r)) ||
                        (d1_preread_handoff && p2i_jmpcall_one_d2 &&
-                        entry_jmp_call(d1_issue_entry));
+                        (entry_jmp_call(d1_issue_entry) || d1_jcc_back));
 wire p2i_jmpcall_d1 = entry_jmp_call(d1_issue_entry);
+// P2I BJCC (bjcc): the D2 halt term is set only for a Jcc whose captured displacement is
+// negative (rel8 is sign-extended, rel16 / rel32 are mirrored from the immediate: the sign is
+// bit 15 in 16-bit code, bit 31 in 32-bit code). A backward Jcc it missed would only be slower.
+wire p2i_bjcc_disp_neg = skel.entry.data32 ? push_entry.displacement[31] : push_entry.displacement[15];
+always @(posedge clk) begin
+    if (reset_n && d2_push && skel_jcc_back_r &&
+        ((push_entry.rel_branch_kind != REL_BRANCH_JCC) || !p2i_bjcc_disp_neg))
+        $fatal(1, "P2I BJCC: fetch halted for a D2 instruction that is not a backward Jcc: kind %0d disp %08x data32 %b",
+               push_entry.rel_branch_kind, push_entry.displacement, skel.entry.data32);
+end
 always @(posedge clk) begin
     if (reset_n) begin
         if ((^{decq_has_jmp_call, p2i_jmpcall_old} !== 1'bx) &&
