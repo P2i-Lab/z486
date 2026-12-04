@@ -224,6 +224,33 @@ localparam [4:0] A_ADD = 5'd0, A_SUB = 5'd1, A_MUL = 5'd2, A_DIV = 5'd3, A_SQRT 
                  A_SCALE = 5'd16, A_PREM = 5'd17, A_PREM1 = 5'd18, A_XTRACT = 5'd19;
 
 localparam [79:0] INDEF = { 16'hFFFF, 64'hC000000000000000 };   // QNaN floating-point indefinite
+// M5 (area, P2i Lab): the register file's write data (ram_wd) is chosen at the end of the main state
+// machine block from one small multiplexer: each write site there picks its source (wd_pick; WD_ST0S
+// is ST(0) with the sign wd_sgn, WD_FRS FRSTOR's register with its top byte wd_b) instead of writing
+// ram_wd itself (a 47-input multiplexer over the states and conditions). The sources there are the
+// same as at the sites (registers and wires; the nonblocking writes of this cycle land after it).
+localparam [3:0] WD_NONE = 4'd0, WD_INDEF = 4'd1, WD_NZERO = 4'd2, WD_MINF = 4'd3, WD_PINF = 4'd4,
+                 WD_AZ = 4'd5, WD_RAMQ = 4'd6, WD_OPB = 4'd7, WD_ST0 = 4'd8, WD_ST0S = 4'd9,
+                 WD_FLD = 4'd10, WD_KONST = 4'd11, WD_FRS = 4'd12;
+// M6: the same for opb (OP_) and obuf (OB_): the write chosen in the cycle
+localparam [3:0] OP_NONE = 4'd0, OP_FCV = 4'd1, OP_ZERO = 4'd2, OP_BCDS = 4'd3, OP_NZERO = 4'd4,
+                 OP_AZ = 4'd5, OP_RAMQ = 4'd6, OP_INDEF = 4'd7, OP_SHL = 4'd8, OP_BYTE = 4'd9;
+localparam [3:0] OB_NONE = 4'd0, OB_SHIFT = 4'd1, OB_CMD = 4'd2, OB_CW = 4'd3, OB_SW = 4'd4,
+                 OB_STX = 4'd5, OB_INDM = 4'd6, OB_ST0 = 4'd7, OB_INDEF = 4'd8, OB_AZ = 4'd9,
+                 OB_ZERO = 4'd10, OB_BCD = 4'd11, OB_BCDL = 4'd12;
+// +p2i_m5_break, a broken version for the checks: WD_ST0S keeps ST(0)'s sign (FCHS, FABS and the
+// microcode's sign moves lost)
+reg m5_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m5_break")) m5_break_sim = 1'b1;
+// synthesis translate_on
+// +p2i_m6_break=1 / =2, broken versions for the checks: OB_CMD keeps obuf (the operand a command
+// brings with cmd_ld lost) / OP_RAMQ keeps opb (ST(i) and the microcode's operands lost)
+reg [1:0] m6_break_sim = 2'd0;
+// synthesis translate_off
+integer m6_pa;
+initial if ($value$plusargs("p2i_m6_break=%d", m6_pa)) m6_break_sim = m6_pa[1:0];
+// synthesis translate_on
 
 localparam [4:0] S_IDLE   = 5'd0;
 localparam [4:0] S_DEC    = 5'd1;   // dispatch
@@ -1222,7 +1249,13 @@ always @(*) begin
     endcase
 end
 
-always @(posedge clk) begin
+always @(posedge clk) begin : fsm_main
+    reg [3:0] wd_pick;                   // M5: the source of ram_wd for this cycle's write
+    reg [7:0] wd_b;
+    reg       wd_sgn;
+    reg [3:0] op_pick, ob_pick;          // M6: the writes of opb and obuf for this cycle
+    wd_pick = WD_NONE; wd_b = 8'd0; wd_sgn = 1'b0;
+    op_pick = OP_NONE; ob_pick = OB_NONE;
     if (!rst_n) begin
         state   <= S_IDLE;
         empty   <= 8'hFF;
@@ -1297,12 +1330,12 @@ always @(posedge clk) begin
         end
         // the memory operand moves by one unit for each unit taken or sent
         if (ld_take && (state == S_LDIN) || st_take)
-            obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
+            ob_pick = OB_SHIFT;
         // R15: while idle, obuf follows the operand that a command can bring (cmd_opnd): a command
         // with cmd_ld has it there from the next cycle on (obuf holds nothing between instructions)
         // (R19: also in a last state where a command can be taken; the instruction ends there)
         else if ((state == S_IDLE) || acc_ok)
-            obuf <= cmd_opnd;
+            ob_pick = OB_CMD;
         // P2i Lab: the rate can fall to 0 while an instruction is in its 486 duration (the user
         // sets "CPU Timing" back to Fast in the menu). The duration no longer counts then: t_on
         // falls with it, else t_done never came and the FPU stayed busy for ever (the machine
@@ -1356,11 +1389,11 @@ always @(posedge clk) begin
                     state <= S_EIN;
                 end
                 4'd3: begin                             // FNSTCW
-                    obuf  <= { 64'd0, cw };
+                    ob_pick = OB_CW;
                     state <= S_STOUT;
                 end
                 4'd4: begin                             // FNSTSW m16
-                    obuf  <= { 64'd0, sw };
+                    ob_pick = OB_SW;
                     state <= S_STOUT;
                 end
                 4'd7, 4'd9: begin                       // FNSTENV, FNSAVE: tags first
@@ -1401,16 +1434,16 @@ always @(posedge clk) begin
                     // stack overflow
                     flags[0] <= 1'b1; sf <= 1'b1;
                     if (im) begin
-                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
                     end
                 end else if (ie && !im) flags[0] <= 1'b1;            // unmasked: nothing pushed
                 else begin
                     if (ie) flags[0] <= 1'b1;
-                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= f_ld; empty[nt] <= 1'b0;
+                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_FLD; empty[nt] <= 1'b0;
                 end
                 state <= s_fin;
             end else begin
-                opb    <= f_cv[79:0];
+                op_pick = OP_FCV;
                 cvt_fl <= { 5'd0, f_cv[80] };                       // (0: an arithmetic operand)
                 // arithmetic, compare: S_EXEC's work, here (fpu_arith reads st0 and opb,
                 // written in this cycle, in the next one with a_start); not a denormal:
@@ -1436,7 +1469,7 @@ always @(posedge clk) begin
             if (d_mfmt == MF_BCD) begin
                 // FBLD: 18 digits, from the most significant, into opb (the invalid digits
                 // A-F count as 10-15, as a real x87)
-                opb     <= 80'd0;
+                op_pick = OP_ZERO;
                 bcd_k   <= 6'd17;
                 bcd_ph  <= 1'b0;
                 bcd_neg <= obuf[79];
@@ -1455,7 +1488,7 @@ always @(posedge clk) begin
 
         S_BCDLD: begin
             // opb x 10, then + or - the digit (a negative number is built negative)
-            opb[63:0] <= bcd_sum;
+            op_pick = OP_BCDS;
             bcd_ph    <= !bcd_ph;
             if (bcd_ph) begin
                 if (bcd_k == 6'd0) begin
@@ -1476,10 +1509,9 @@ always @(posedge clk) begin
             // R21: FILD, FBLD, FLD m32 / m64 of a denormal: S_WB's work for a memory load, here,
             // on the converted value (FBLD of a negative zero: -0); what S_RD0W did for it too
             reg [2:0]  nt;
-            reg [79:0] v;
+            reg        v_nz;                 // M5: FBLD of a negative zero writes -0
             nt = top - 3'd1;
-            v  = ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0) && (r21_break_sim != 3'd2)) ?
-                 { 1'b1, 79'd0 } : a_z;
+            v_nz = ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0) && (r21_break_sim != 3'd2));
             st0 <= ram_q;
             e0  <= empty[top];
             a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
@@ -1487,7 +1519,7 @@ always @(posedge clk) begin
                 // stack overflow
                 flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b1;
                 if (im) begin
-                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
                 end
             end else if (((a_ie && !im) || (a_de && !dm)) && (r21_break_sim != 3'd4)) begin
                 // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0
@@ -1497,12 +1529,12 @@ always @(posedge clk) begin
             end else begin
                 flags <= flags | a_flags;
                 cc[1] <= 1'b0;
-                top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= v; empty[nt] <= 1'b0;
+                top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = v_nz ? WD_NZERO : WD_AZ; empty[nt] <= 1'b0;
             end
             state <= s_fin;
         end else if (a_done) begin
             // FBLD of a negative zero: -0
-            opb    <= ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0)) ? { 1'b1, 79'd0 } : a_z;
+            op_pick = ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0)) ? OP_NZERO : OP_AZ;
             cvt_fl <= a_flags;
             state  <= S_RD0W;                                       // ram_ra = top meanwhile
         end
@@ -1513,7 +1545,7 @@ always @(posedge clk) begin
             // ST(0) (ram_q: forwarded when it was written in the command cycle)
             st0 <= ram_q;
             e0  <= empty[top];
-            if (i_ftst) opb <= 80'd0;                               // FTST compares with 0
+            if (i_ftst) op_pick = OP_ZERO;                               // FTST compares with 0
             // 486 durations that depend on ST(0): FST / FSTP m32, m64 of a zero (notes 1, 2);
             // FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4 (note 7); ram_qt: M1 above
             if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_qt) &&
@@ -1535,7 +1567,7 @@ always @(posedge clk) begin
             // FST / FSTP m32, m64: the image of ST(0), stored when it is exact (st_ex below);
             // otherwise the write-back puts the result of fpu_arith (or an indefinite) in its place
             if ((d_cls == CLS_STORE) && i_mem && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64)))
-                obuf <= { 16'd0, st_x[63:0] };
+                ob_pick = OB_STX;
             // ram_ra = ST(i)
             if (!(i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst || (d_cls == CLS_STORE)))
                 state <= S_RDIW;
@@ -1610,7 +1642,7 @@ always @(posedge clk) begin
         end
 
         S_RDIW: begin
-            opb <= ram_q;
+            op_pick = OP_RAMQ;
             ei  <= empty[(d_cls == CLS_BINARY) ? p_st1 : p_sti];
             // FPREM, FPREM1: the quotient bits of the step
             if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1]) begin
@@ -1744,7 +1776,7 @@ always @(posedge clk) begin
         end
 
         S_MCB: begin
-            opb   <= ram_q;
+            op_pick = OP_RAMQ;
             state <= S_MCX;
         end
 
@@ -1761,7 +1793,7 @@ always @(posedge clk) begin
                     3'd4:    v[79] = opb[79] ^ u_imm[4];
                     default: ;
                     endcase
-                ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; ram_wd <= v;
+                ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; wd_sgn = v[79]; wd_pick = WD_ST0S;
                 upc    <= upc + 10'd1;
                 state  <= S_MCF;
             end
@@ -1796,7 +1828,7 @@ always @(posedge clk) begin
                 // TRED: the quotient bits of |x|, negated for a negative x
                 if (u_op == U_TRED) mq <= st0[79] ? (3'd0 - a_q[2:0]) : a_q[2:0];
                 if (u_d[3] == 1'b0) begin
-                    ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; ram_wd <= a_z;
+                    ram_we <= 1'b1; ram_wa <= { 5'd1, u_d[2:0] }; wd_pick = WD_AZ;
                 end
             end
             endcase
@@ -1834,14 +1866,14 @@ always @(posedge clk) begin
                 cc[1] <= mc1;
                 case (uw[2:0])
                 3'd0: begin                             // ST(0) = T7
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_q;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; wd_pick = WD_RAMQ;
                 end
                 3'd1: begin                             // ST(1) = T7, pop
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= ram_q;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; wd_pick = WD_RAMQ;
                     empty[top] <= 1'b1; top <= top + 3'd1;
                 end
                 3'd2, 3'd3: begin                       // ST(0) = T7, push T6
-                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; ram_wd <= ram_q;
+                    ram_we <= 1'b1; ram_wa <= { 5'd0, top }; wd_pick = WD_RAMQ;
                     state  <= S_MCE3;
                 end
                 default: ;                              // nothing written (C2 = 1, F2XM1 out of range)
@@ -1851,7 +1883,7 @@ always @(posedge clk) begin
 
         S_MCE3: begin
             top    <= p_m1;
-            ram_we <= 1'b1; ram_wa <= { 5'd0, p_m1 }; ram_wd <= ram_q; empty[p_m1] <= 1'b0;
+            ram_we <= 1'b1; ram_wa <= { 5'd0, p_m1 }; wd_pick = WD_RAMQ; empty[p_m1] <= 1'b0;
             state  <= s_fin;
         end
 
@@ -1874,7 +1906,7 @@ always @(posedge clk) begin
                 if (fault) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= dst; ram_wd <= INDEF; empty[dst] <= 1'b0;
+                        ram_we <= 1'b1; ram_wa <= dst; wd_pick = WD_INDEF; empty[dst] <= 1'b0;
                         if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                     end
                 end else begin
@@ -1886,7 +1918,7 @@ always @(posedge clk) begin
                     else                  flags <= flags | a_flags;
                     if (stop) cc[1] <= 1'b0;
                     else begin
-                        ram_we <= 1'b1; ram_wa <= dst; ram_wd <= a_z; empty[dst] <= 1'b0;
+                        ram_we <= 1'b1; ram_wa <= dst; wd_pick = WD_AZ; empty[dst] <= 1'b0;
                         cc[1]  <= a_c1;
                         if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                     end
@@ -1931,13 +1963,13 @@ always @(posedge clk) begin
                     // x87: C1 = 0 even when the push also overflows)
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
                     end
                 end else if (!empty[nt]) begin
                     // stack overflow
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b1;
                     if (im) begin
-                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
                     end
                 end else if ((cvt_fl[0] && !im) || (cvt_fl[1] && !dm)) begin
                     // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0.
@@ -1949,7 +1981,7 @@ always @(posedge clk) begin
                     flags <= flags | cvt_fl;
                     cc[1] <= 1'b0;
                     top <= nt; ram_we <= 1'b1; ram_wa <= nt; empty[nt] <= 1'b0;
-                    ram_wd <= (d_cls == CLS_CONST) ? konst(d_sub[2:0], rcf) : opb;
+                    wd_pick = (d_cls == CLS_CONST) ? WD_KONST : WD_OPB;
                 end
                 state <= s_fin;
             end
@@ -1959,13 +1991,13 @@ always @(posedge clk) begin
                     if (fault) begin
                         flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                         if (im) begin
-                            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= INDEF; empty[p_sti] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= p_sti; wd_pick = WD_INDEF; empty[p_sti] <= 1'b0;
                             if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                         end
                     end else begin
                         cc[1] <= 1'b0;
                         if (!e0) begin                  // FSTP1 of an empty ST(0): the pop only
-                            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= st0; empty[p_sti] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= p_sti; wd_pick = WD_ST0; empty[p_sti] <= 1'b0;
                         end
                         if (d_pops != 2'd0) begin
                             // FSTP (FSTP ST(0) empties ST(0) after writing it)
@@ -1980,11 +2012,11 @@ always @(posedge clk) begin
                     state <= S_STOUT;
                     if (fault) begin
                         flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
-                        obuf      <= indef_of(d_mfmt);
+                        ob_pick = OB_INDM;
                         st_skip_r <= !im;
                         abort     <= !im;
                     end else if (d_mfmt == MF_F80) begin
-                        obuf  <= st0;
+                        ob_pick = OB_ST0;
                         cc[1] <= 1'b0;
                     end else if (d_mfmt == MF_BCD) begin
                         // FBSTP: the integer rounded with RC (fpu_arith, as FISTP m64); IE for a
@@ -1992,12 +2024,12 @@ always @(posedge clk) begin
                         cc[1] <= a_c1;
                         if (a_ie) begin
                             flags[0]  <= 1'b1;
-                            obuf      <= INDEF;                         // packed decimal indefinite
+                            ob_pick = OB_INDEF;                         // packed decimal indefinite
                             st_skip_r <= !im;
                             abort     <= !im;
                         end else begin
                             cvt_fl  <= a_flags;                         // PE, once the range is checked
-                            opb     <= a_z;
+                            op_pick = OP_AZ;
                             bcd_neg <= st0[79];
                             bcd_ph  <= 1'b0;
                             state   <= S_BCDST;
@@ -2011,7 +2043,7 @@ always @(posedge clk) begin
                                (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
                         flags <= flags | a_flags;
                         cc[1] <= a_c1;
-                        obuf      <= a_z;
+                        ob_pick = OB_AZ;
                         st_skip_r <= stop;
                         abort     <= stop;
                     end
@@ -2025,10 +2057,10 @@ always @(posedge clk) begin
                     if (im) begin
                         if (d_sub >= 4'd3) begin
                             // FYL2X, FYL2XP1, FPATAN: ST(1) = the indefinite, pop
-                            ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; ram_wd <= INDEF; empty[p_st1] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; wd_pick = WD_INDEF; empty[p_st1] <= 1'b0;
                             empty[top] <= 1'b1; top <= top + 3'd1;
                         end else begin
-                            ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
                         end
                     end
                 end else begin
@@ -2041,7 +2073,7 @@ always @(posedge clk) begin
                         cc[1] <= 1'b0;
                         if (d_sub != 4'd2) cc[2] <= 1'b0;
                     end else begin
-                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_AZ;
                         if (d_sub == 4'd2) cc[1] <= a_c1;           // FSCALE
                         else if (!a_q[4]) begin
                             // FPREM, FPREM1 of a NaN or an invalid operand: C1 = C2 = 0, C0 and
@@ -2071,13 +2103,13 @@ always @(posedge clk) begin
                 if (e0 || ei) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= ei ? INDEF : opb;
+                        ram_we <= 1'b1; ram_wa <= top; wd_pick = ei ? WD_INDEF : WD_OPB;
                         empty[top] <= 1'b0; empty[p_sti] <= 1'b0;
                         state <= S_XCH2;
                     end else state <= s_fin;
                 end else begin
                     cc[1] <= 1'b0;
-                    ram_we <= 1'b1; ram_wa <= top; ram_wd <= opb;
+                    ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_OPB;
                     state <= S_XCH2;
                 end
             end
@@ -2094,8 +2126,8 @@ always @(posedge clk) begin
                     // the indefinite (the second one pushed)
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f; cc[2] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
-                        opb    <= INDEF;
+                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
+                        op_pick = OP_INDEF;
                         state  <= S_XT3;
                     end
                 end else if (d_sub == 4'd10) begin : wb_xtract
@@ -2105,8 +2137,8 @@ always @(posedge clk) begin
                         flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f;
                         if (im) begin
                             // both parts are the indefinite
-                            ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0;
-                            opb    <= INDEF;
+                            ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
+                            op_pick = OP_INDEF;
                             state  <= S_XT3;
                         end
                     end else begin
@@ -2117,7 +2149,7 @@ always @(posedge clk) begin
                         else                  flags <= flags | a_flags;
                         cc[1] <= 1'b0;
                         if (!stop) begin
-                            opb <= a_z;                                 // the significand part
+                            op_pick = OP_AZ;                                 // the significand part
                             if (fxam_c[1] && !fxam_c[0]) begin
                                 // a finite non-zero operand: the exponent as an integer (FILD)
                                 a_op    <= A_FROMI;
@@ -2129,8 +2161,7 @@ always @(posedge clk) begin
                             end else begin
                                 // zero: -inf; infinity: +inf; NaN, unsupported: as the significand part
                                 ram_we <= 1'b1; ram_wa <= top;
-                                ram_wd <= (fxam_c == 3'b100) ? { 16'hFFFF, 64'h8000000000000000 } :
-                                          (fxam_c == 3'b011) ? { 16'h7FFF, 64'h8000000000000000 } : a_z;
+                                wd_pick = (fxam_c == 3'b100) ? WD_MINF : (fxam_c == 3'b011) ? WD_PINF : WD_AZ;
                                 state  <= S_XT3;
                             end
                         end
@@ -2138,12 +2169,12 @@ always @(posedge clk) begin
                 end else if (fault) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (d_sub == 4'd6 || d_sub == 4'd7) cc[2] <= 1'b0;     // FSIN, FCOS
-                    if (im) begin ram_we <= 1'b1; ram_wa <= top; ram_wd <= INDEF; empty[top] <= 1'b0; end
+                    if (im) begin ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0; end
                 end else if (d_sub == 4'd0 || d_sub == 4'd1) begin
                     // FCHS, FABS
                     cc[1] <= 1'b0;
                     ram_we <= 1'b1; ram_wa <= top;
-                    ram_wd <= { (d_sub == 4'd0) ? !st0[79] : 1'b0, st0[78:0] };
+                    wd_sgn = (d_sub == 4'd0) ? !st0[79] : 1'b0; wd_pick = WD_ST0S;
                 end else if (d_sub == 4'd3 || d_sub == 4'd4) begin : wb_unary
                     reg stop;
                     stop = (a_ie && !im) || (a_de && !dm);
@@ -2152,7 +2183,7 @@ always @(posedge clk) begin
                     else                  flags <= flags | a_flags;
                     if (stop) cc[1] <= 1'b0;
                     else begin
-                        ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_AZ;
                         cc[1] <= a_c1;
                     end
                 end
@@ -2162,20 +2193,20 @@ always @(posedge clk) begin
         end
 
         S_XCH2: begin
-            ram_we <= 1'b1; ram_wa <= p_sti; ram_wd <= e0 ? INDEF : st0;
+            ram_we <= 1'b1; ram_wa <= p_sti; wd_pick = e0 ? WD_INDEF : WD_ST0;
             state  <= s_fin;
         end
 
         S_XT2: if (a_done) begin
             // FXTRACT: the exponent part in place of ST(0)
-            ram_we <= 1'b1; ram_wa <= top; ram_wd <= a_z;
+            ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_AZ;
             state  <= S_XT3;
         end
 
         S_XT3: begin
             // FXTRACT: push the significand part
             top    <= p_m1;
-            ram_we <= 1'b1; ram_wa <= p_m1; ram_wd <= opb; empty[p_m1] <= 1'b0;
+            ram_we <= 1'b1; ram_wa <= p_m1; wd_pick = WD_OPB; empty[p_m1] <= 1'b0;
             state  <= s_fin;
         end
 
@@ -2183,7 +2214,7 @@ always @(posedge clk) begin
             // FBSTP: magnitude of the integer (bcd_ph = 0), then the range check (bcd_k = 61),
             // then 60 double-dabble steps into obuf[71:0]
             if (!bcd_ph) begin
-                if (opb[63]) opb[63:0] <= bcd_sum;                    // 0 - opb
+                if (opb[63]) op_pick = OP_BCDS;                    // 0 - opb
                 bcd_ph <= 1'b1;
                 bcd_k  <= 6'd61;
             end else if (bcd_k == 6'd61) begin
@@ -2191,22 +2222,22 @@ always @(posedge clk) begin
                     // 10^18 and more: invalid, the packed decimal indefinite (masked)
                     flags[0]  <= 1'b1;
                     cc[1]     <= 1'b0;
-                    obuf      <= INDEF;
+                    ob_pick = OB_INDEF;
                     st_skip_r <= !im;
                     abort     <= !im;
                     m_off     <= 7'd0;
                     state     <= S_STOUT;
                 end else begin
                     flags <= flags | cvt_fl;
-                    obuf  <= 80'd0;
+                    ob_pick = OB_ZERO;
                     bcd_k <= 6'd60;
                 end
             end else begin
-                obuf[71:0] <= { bcd_adj[70:0], opb[59] };
-                opb[59:0]  <= { opb[58:0], 1'b0 };
+                ob_pick = OB_BCD;
+                op_pick = OP_SHL;
                 bcd_k      <= bcd_k - 6'd1;
                 if (bcd_k == 6'd1) begin
-                    obuf[79:72] <= { bcd_neg, 7'd0 };
+                    ob_pick = OB_BCDL;
                     m_off       <= 7'd0;
                     state       <= S_STOUT;
                 end
@@ -2262,7 +2293,7 @@ always @(posedge clk) begin
                     e_k <= e_k + 7'd1;
                 end else if (!e_have) begin
                     if (e_fetch) begin
-                        opb     <= ram_q;
+                        op_pick = OP_RAMQ;
                         e_have  <= 1'b1;
                         e_fetch <= 1'b0;
                     end else e_fetch <= 1'b1;
@@ -2342,11 +2373,11 @@ always @(posedge clk) begin
                     end
                 end else begin
                     // FRSTOR: registers ST(0)..ST(7) of the image (TOP from its status word)
-                    opb[e_j * 8 +: 8] <= b;
+                    wd_b = b; op_pick = OP_BYTE;
                     if (e_j == 4'd9) begin
                         ram_we <= 1'b1;
                         ram_wa <= { 5'd0, p_er };
-                        ram_wd <= { b, opb[71:0] };
+                        wd_b = b; wd_pick = WD_FRS;
                         e_j    <= 4'd0;
                         e_r    <= e_r + 3'd1;
                     end else e_j <= e_j + 4'd1;
@@ -2433,6 +2464,50 @@ always @(posedge clk) begin
                 state <= c_opnd ? c_go_ld : c_go;
             ld_first <= (c_go == S_LDIN);
         end
+        // M6: this cycle's opb and obuf (see OP_NONE)
+        case (op_pick)
+        OP_FCV:   opb <= f_cv[79:0];
+        OP_ZERO:  opb <= 80'd0;
+        OP_BCDS:  opb[63:0] <= bcd_sum;
+        OP_NZERO: opb <= { 1'b1, 79'd0 };
+        OP_AZ:    opb <= a_z;
+        OP_RAMQ:  opb <= (m6_break_sim == 2'd2) ? opb : ram_q;
+        OP_INDEF: opb <= INDEF;
+        OP_SHL:   opb[59:0] <= { opb[58:0], 1'b0 };
+        OP_BYTE:  opb[e_j * 8 +: 8] <= wd_b;
+        default: ;
+        endcase
+        case (ob_pick)
+        OB_SHIFT: obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
+        OB_CMD:   obuf <= (m6_break_sim == 2'd1) ? obuf : cmd_opnd;
+        OB_CW:    obuf <= { 64'd0, cw };
+        OB_SW:    obuf <= { 64'd0, sw };
+        OB_STX:   obuf <= { 16'd0, st_x[63:0] };
+        OB_INDM:  obuf <= indef_of(d_mfmt);
+        OB_ST0:   obuf <= st0;
+        OB_INDEF: obuf <= INDEF;
+        OB_AZ:    obuf <= a_z;
+        OB_ZERO:  obuf <= 80'd0;
+        OB_BCD:   obuf[71:0] <= { bcd_adj[70:0], opb[59] };
+        OB_BCDL:  obuf <= { bcd_neg, 7'd0, bcd_adj[70:0], opb[59] };
+        default: ;
+        endcase
+        // M5: this cycle's register write data (see WD_NONE)
+        case (wd_pick)
+        WD_INDEF: ram_wd <= INDEF;
+        WD_NZERO: ram_wd <= { 1'b1, 79'd0 };
+        WD_MINF:  ram_wd <= { 16'hFFFF, 64'h8000000000000000 };
+        WD_PINF:  ram_wd <= { 16'h7FFF, 64'h8000000000000000 };
+        WD_AZ:    ram_wd <= a_z;
+        WD_RAMQ:  ram_wd <= ram_q;
+        WD_OPB:   ram_wd <= opb;
+        WD_ST0:   ram_wd <= st0;
+        WD_ST0S:  ram_wd <= { m5_break_sim ? st0[79] : wd_sgn, st0[78:0] };
+        WD_FLD:   ram_wd <= f_ld;
+        WD_KONST: ram_wd <= konst(d_sub[2:0], rcf);
+        WD_FRS:   ram_wd <= { wd_b, opb[71:0] };
+        default: ;
+        endcase
     end
 end
 
