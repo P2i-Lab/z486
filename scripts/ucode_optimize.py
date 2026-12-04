@@ -52,6 +52,18 @@ ALUJMP_JREPNI = 0x4A        # P2i Lab: REP SCAS loop test (z486_pkg.sv ALUJMP_JR
 SRC_USTEP_SEG_INDEX = 0x3A  # Optimizer-owned: decoded segment as legacy IRF selector.
 SRC_FOP = 0x3B              # Architectural x87 ESC/ModR/M command.
 SRC_MDTMP = 0x1D            # Multiplier low product / quotient.
+# P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (FMUL_ROUTINES below).
+ALUJMP_FMUL_LD = 0x31       # TMPB <- the word's ALU source beside its MDTMP write (z486_pkg.sv).
+ALUJMP_FMUL_GO = 0x77       # One DSP start, SIGMA <- the low product (z486_pkg.sv).
+ALUJMP_NOPMOVE = 0x7F       # Canonical CROM ALU/jump encoding: no operation, no jump.
+ALUSRC_NONE = 0x3F          # Canonical CROM ALU-source encoding of a word without one.
+ALUSRC_EAX = 0x00           # z486 ALU source EAX, the whole register.
+ALUSRC_DSTREG = 0x3D        # z486 ALU source DSTREG at the operand size.
+ALUSRC_SRCREG = 0x3E        # z486 ALU source SRCREG at the operand size.
+DEST_TMPB = 0x0B            # Canonical CROM destination encoding (the multiplier).
+DEST_MDTMP = 0x1D           # Canonical CROM destination encoding (the multiplicand).
+DEST_eAX_AL = 0x28          # AL / AX / EAX by the operand size.
+DEST_eDX_AH = 0x2A          # AH / DX / EDX by the operand size.
 
 # field name -> (shift, width)
 FIELDS = {
@@ -934,6 +946,83 @@ PATCHES = [
     Patch(0x1B7, "IMUL2_COMMON: blank RNI delay slot",
           copy_from=0x030),
 
+    # ---- IMUL / MUL, the fast routines (P2i Lab, fmul, the Fast core, 2026-12-05) ---------
+    # Entered by decoder.sv instr_fmul in the Fast core only (the 486 core, the fast-off switch
+    # and +p2i_fmul_off keep the 386 routines above): IMUL r,r/m (0F AF), IMUL r,r/m,imm
+    # (69 / 6B), MUL / IMUL r/m (F6 / F7 /4 /5). The word that writes MDTMP keeps today's operand
+    # (the pacer's ev_mul); a register form loads TMPB in that word (FMUL_LD, its ALU source),
+    # a memory form keeps the originals' RD / DLY / OPR_R words without LDCNTR, JMP or PASS2.
+    # FMUL_GO starts the DSP once (no repeat, no done pulse) and loads SIGMA with the low
+    # product; USTEP_IMUL_FLAGS, the word after it, sets CF = OF from the full product and, in
+    # F6 / F7 (destination eAX_AL), loads SIGMA with the high one (mul_div.sv, data_unit.sv
+    # sg_fmul). The words after FMUL_GO read SIGMA: a delay-slot register write reaches the
+    # successor's address stage from SIGMA, OPR_R, COUNTR or all ones only (z486.sv
+    # dly_fwd_mux). SF / ZF / AF / PF stay unchanged, as in the 386 routines.
+    # 0F AF / 69 / 6B write SRCREG and the flags in the RNI delay slot, the successor's issue
+    # cycle (data_unit.sv uc_flags, hardwired_control.sv jcc_unsafe); F6 / F7 write eAX_AL and
+    # the flags in the RNI word, eDX_AH in the slot. check_fmul_words guards the 26 words.
+    #   0F AF r,r  B10-B12   8 -> 3 cycles      0F AF r,m  B13-B17  10 -> 5
+    #   69/6B r,r  B18-B1A   9 -> 3             69/6B r,m  B1B-B1F   9 -> 5
+    #   F6/F7 r    B20-B23  13 -> 4             F6/F7 m    B24-B29  15 -> 6
+    Patch(0xB10, "FMUL 0F AF r,r: MDTMP <- DSTREG, TMPB <- SRCREG (FMUL_LD)",
+          copy_from=0x1B3, fields=dict(aluop=ALUJMP_FMUL_LD, alusrc=ALUSRC_SRCREG), fresh=True),
+    Patch(0xB11, "FMUL 0F AF r,r: FMUL_GO (SIGMA <- the low product), RNI",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO, op=0), fresh=True),
+    Patch(0xB12, "FMUL 0F AF r,r: [slot] SRCREG <- SIGMA, CF/OF from the product",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_SRCREG,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS), fresh=True),
+    Patch(0xB13, "FMUL 0F AF r,m: RD the operand (1BD without LDCNTR)",
+          copy_from=0x1BD, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB14, "FMUL 0F AF r,m: TMPB <- SRCREG, DLY (1BE)",
+          copy_from=0x1BE, fresh=True),
+    Patch(0xB15, "FMUL 0F AF r,m: MDTMP <- OPR_R (1BF without JMP)",
+          copy_from=0x1BF, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB16, "FMUL 0F AF r,m: FMUL_GO, RNI",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO, op=0), fresh=True),
+    Patch(0xB17, "FMUL 0F AF r,m: [slot] SRCREG <- SIGMA, CF/OF from the product",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_SRCREG,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS), fresh=True),
+    Patch(0xB18, "FMUL 69/6B r,r: MDTMP <- IMM, TMPB <- DSTREG (FMUL_LD)",
+          copy_from=0x1C4, fields=dict(aluop=ALUJMP_FMUL_LD, alusrc=ALUSRC_DSTREG), fresh=True),
+    Patch(0xB19, "FMUL 69/6B r,r: FMUL_GO, RNI",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO, op=0), fresh=True),
+    Patch(0xB1A, "FMUL 69/6B r,r: [slot] SRCREG <- SIGMA, CF/OF from the product",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_SRCREG,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS), fresh=True),
+    Patch(0xB1B, "FMUL 69/6B r,m: MDTMP <- IMM, RD the operand (1C1 without LDCNTR)",
+          copy_from=0x1C1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB1C, "FMUL 69/6B r,m: DLY (1C2 without JMP)",
+          copy_from=0x1C2, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB1D, "FMUL 69/6B r,m: TMPB <- OPR_R (1C3 without PASS2)",
+          copy_from=0x1C3, fields=dict(aluop=ALUJMP_NOPMOVE), fresh=True),
+    Patch(0xB1E, "FMUL 69/6B r,m: FMUL_GO, RNI",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO, op=0), fresh=True),
+    Patch(0xB1F, "FMUL 69/6B r,m: [slot] SRCREG <- SIGMA, CF/OF from the product",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_SRCREG,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS), fresh=True),
+    Patch(0xB20, "FMUL F6/F7 r: MDTMP <- DSTREG, TMPB <- EAX (FMUL_LD)",
+          copy_from=0x1A5, fields=dict(aluop=ALUJMP_FMUL_LD, alusrc=ALUSRC_EAX), fresh=True),
+    Patch(0xB21, "FMUL F6/F7 r: FMUL_GO",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO), fresh=True),
+    Patch(0xB22, "FMUL F6/F7 r: eAX_AL <- SIGMA, CF/OF and SIGMA <- the high product, RNI",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_eAX_AL,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS, op=0), fresh=True),
+    Patch(0xB23, "FMUL F6/F7 r: [slot] eDX_AH <- SIGMA (the high product)",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_eDX_AH), fresh=True),
+    Patch(0xB24, "FMUL F6/F7 m: TMPB <- eAX_AL, RD the operand (1AF without LDCNTR)",
+          copy_from=0x1AF, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB25, "FMUL F6/F7 m: DLY (1B0)",
+          copy_from=0x1B0, fresh=True),
+    Patch(0xB26, "FMUL F6/F7 m: MDTMP <- OPR_R (1B1 without JMP)",
+          copy_from=0x1B1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB27, "FMUL F6/F7 m: FMUL_GO",
+          copy_from=0x030, fields=dict(aluop=ALUJMP_FMUL_GO), fresh=True),
+    Patch(0xB28, "FMUL F6/F7 m: eAX_AL <- SIGMA, CF/OF and SIGMA <- the high product, RNI",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_eAX_AL,
+                                       aluop=ALUJMP_USTEP_IMUL_FLAGS, op=0), fresh=True),
+    Patch(0xB29, "FMUL F6/F7 m: [slot] eDX_AH <- SIGMA (the high product)",
+          copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_eDX_AH), fresh=True),
+
     # ---- direct ALU usteps -------------------------------------------
     # Every hardwired ALU retire word owns its architectural write through one
     # destination encoding. This replaces the parallel RECIPE_COMMIT_ALU write
@@ -1328,6 +1417,65 @@ def check_lxs_words(base: list[int]) -> None:
             raise ValueError(
                 f"patch at 0x{p.addr:03X} ({p.comment}) copies 0x{p.copy_from:03X}, "
                 f"which a patch changes")
+
+
+# P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (decoder.sv instr_fmul,
+# z486_pkg.sv UADDR_FMUL_*), (entry, words) each, B10-B29 without a gap. Every word must be unused
+# in ucode_base.hex (past it) and written by one fresh patch copying a word no patch changes, and
+# every routine must keep the shape the RTL relies on: one MDTMP write (the pacer's ev_mul) and one
+# TMPB load (a TMPB destination or FMUL_LD) before its FMUL_GO, USTEP_IMUL_FLAGS in the word right
+# after FMUL_GO (mul_div.sv: sum2), its only RNI in the word before its last (the last is the RNI
+# delay slot), every word after FMUL_GO reading SIGMA (the products' register: z486.sv forwards a
+# delay-slot register write from SIGMA, not from MDTMP), and USTEP_IMUL_FLAGS with destination
+# eAX_AL (data_unit.sv sg_fmul: SIGMA <- the high product) in F6 / F7's flag words and nowhere
+# else in the ROM; FMUL_LD / FMUL_GO nowhere outside B10-B29. Checked on the patched words.
+FMUL_ROUTINES = ((0xB10, 3), (0xB13, 5), (0xB18, 3), (0xB1B, 5), (0xB20, 4), (0xB24, 6))
+FMUL_WORDS = tuple(a for entry, n in FMUL_ROUTINES for a in range(entry, entry + n))
+
+
+def check_fmul_words(base: list[int], words: list[int]) -> None:
+    unused = (1 << UCODE_BITS) - 1
+    owner = {p.addr: p for p in PATCHES}
+    if FMUL_WORDS != tuple(range(0xB10, 0xB2A)):
+        raise ValueError("FMUL_ROUTINES must cover B10-B29 without a gap or an overlap")
+    for addr in FMUL_WORDS:
+        p = owner.get(addr)
+        if base[addr] != unused or p is None or not p.fresh:
+            raise ValueError(f"fast IMUL / MUL word 0x{addr:03X}: base word {base[addr]:010X}; "
+                             f"it must be unused and written by a fresh patch")
+        if p.copy_from is not None and p.copy_from in owner:
+            raise ValueError(f"patch at 0x{addr:03X} ({p.comment}) copies 0x{p.copy_from:03X}, "
+                             f"which a patch changes")
+    for entry, n in FMUL_ROUTINES:
+        r = [words[a] for a in range(entry, entry + n)]
+        md = [i for i, w in enumerate(r) if get_field(w, "dst") == DEST_MDTMP]
+        tb = [i for i, w in enumerate(r) if get_field(w, "dst") == DEST_TMPB or
+              get_field(w, "aluop") == ALUJMP_FMUL_LD]
+        go = [i for i, w in enumerate(r) if get_field(w, "aluop") == ALUJMP_FMUL_GO]
+        fl = [i for i, w in enumerate(r) if get_field(w, "aluop") == ALUJMP_USTEP_IMUL_FLAGS]
+        rni = [i for i, w in enumerate(r) if get_field(w, "op") == 0]
+        if not (len(md) == len(tb) == len(go) == len(fl) == 1 and rni == [n - 2] and
+                max(md[0], tb[0]) < go[0] and fl[0] == go[0] + 1):
+            raise ValueError(f"fast IMUL / MUL routine 0x{entry:03X}: MDTMP {md}, TMPB {tb}, "
+                             f"FMUL_GO {go}, USTEP_IMUL_FLAGS {fl}, RNI {rni}")
+        after = [get_field(w, "src") for w in r[go[0] + 1:]]
+        if any(s != SRC_SIGMA for s in after):
+            raise ValueError(f"fast IMUL / MUL routine 0x{entry:03X}: the words after FMUL_GO "
+                             f"read sources {[hex(s) for s in after]}, not SIGMA")
+        md_form = entry in (0xB20, 0xB24)   # F6 / F7: eAX_AL in the flag word, eDX_AH in the slot
+        if (get_field(r[fl[0]], "dst") == DEST_eAX_AL) != md_form:
+            raise ValueError(f"fast IMUL / MUL routine 0x{entry:03X}: flag word destination "
+                             f"0x{get_field(r[fl[0]], 'dst'):02X}")
+    hi_words = [a for a, w in enumerate(words) if w != unused and
+                get_field(w, "aluop") == ALUJMP_USTEP_IMUL_FLAGS and
+                get_field(w, "dst") == DEST_eAX_AL]
+    if hi_words != [0xB22, 0xB28]:
+        raise ValueError(f"USTEP_IMUL_FLAGS with destination eAX_AL at "
+                         f"{[hex(a) for a in hi_words]}: only B22 / B28 (sg_fmul)")
+    stray = [a for a, w in enumerate(words) if w != unused and a not in FMUL_WORDS and
+             get_field(w, "aluop") in (ALUJMP_FMUL_LD, ALUJMP_FMUL_GO)]
+    if stray:
+        raise ValueError(f"FMUL_LD / FMUL_GO outside B10-B29 at {[hex(a) for a in stray]}")
 
 
 def apply_patches(base: list[int]) -> list[int]:
@@ -1945,6 +2093,7 @@ def main() -> int:
     base = read_words(args.base)
     check_lxs_words(base)          # P2i Lab: the real / V86 LDS / LES copies
     words = apply_patches(base)
+    check_fmul_words(base, words)  # P2i Lab (fmul): the fast IMUL / MUL routines
     validate_recipes(words)
     rom_words = annotate_recipes(words)
     hex_txt, mif_txt = render_hex(rom_words), render_mif(rom_words)

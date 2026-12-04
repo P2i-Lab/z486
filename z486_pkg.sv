@@ -703,6 +703,13 @@ localparam ALUJMP_DIV7 = 7'h1f;      // Division main loop (non-restoring algori
 localparam ALUJMP_JDESCA = 7'h20;    // Optimized ustep: jump if descriptor A bit is set
 localparam ALUJMP_USTEP_AAD_SHIFT = 7'h21; // AAD shift step: barrel result plus CF clear
 localparam ALUJMP_USTEP_IMUL_FLAGS = 7'h1E; // IMUL r,r/m(,imm) retire: CF/OF from the DSP product
+// P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (UADDR_FMUL_*, entered
+// by decoder.sv instr_fmul in the Fast core only). Codes no unit decodes otherwise (not 6x, not in
+// alu_op_predecode's or bit 37's lists, reljump_condition or the SIGMA writers). USTEP_IMUL_FLAGS
+// above is their flag word too; F6 / F7's (destination eAX_AL) also loads SIGMA with the high
+// product (data_unit.sv sg_fmul).
+localparam ALUJMP_FMUL_LD = 7'h31;   // TMPB <- the ALU source, beside the word's MDTMP write
+localparam ALUJMP_FMUL_GO = 7'h77;   // One DSP start; SIGMA <- the low product
 localparam ALUJMP_USTEP_FAULT_DONE = 7'h22; // Fault/interrupt delivery completion marker
 localparam ALUJMP_DIV5 = 7'h1d;      // Division final correction
 localparam ALUJMP_LDCNTR = 7'h3E;    // Load COUNTR with iteration count
@@ -1132,6 +1139,14 @@ localparam [11:0] UADDR_POPSR_RM       = 12'hA80;  // P2i Lab: POP ES / POP DS i
 localparam [11:0] UADDR_POPSS_RM       = 12'hA84;  // P2i Lab: POP SS in real mode
 localparam [11:0] UADDR_LDS_RM         = 12'hB00;  // P2i Lab: LDS m in real and V86 mode
 localparam [11:0] UADDR_LES_RM         = 12'hB08;  // P2i Lab: LES m in real and V86 mode
+// P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (decoder.sv instr_fmul,
+// scripts/ucode_optimize.py FMUL_ROUTINES).
+localparam [11:0] UADDR_FMUL_RR        = 12'hB10;  // IMUL r,r (0F AF): 3 words
+localparam [11:0] UADDR_FMUL_RM        = 12'hB13;  // IMUL r,m (0F AF): 5 words
+localparam [11:0] UADDR_FMUL_IMM_R     = 12'hB18;  // IMUL r,r,imm (69 / 6B): 3 words
+localparam [11:0] UADDR_FMUL_IMM_M     = 12'hB1B;  // IMUL r,m,imm (69 / 6B): 5 words
+localparam [11:0] UADDR_FMUL_MD_R      = 12'hB20;  // MUL / IMUL r (F6 / F7 /4 /5): 4 words
+localparam [11:0] UADDR_FMUL_MD_M      = 12'hB24;  // MUL / IMUL m (F6 / F7 /4 /5): 6 words
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 

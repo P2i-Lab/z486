@@ -29,6 +29,9 @@ module mul_div
     output logic        div_quotient_zero,
     output logic [5:0]  div_flags,          // {OF,SF,ZF,AF,PF,CF} of the last divide step
     output logic        mul_flag_overflow,
+`ifdef P2I_CORE_FAST
+    output logic [31:0] fmul_sigma_value,   // P2i Lab (fmul): SIGMA's value at FMUL_GO / F6-F7's flag word
+`endif
     output logic        imul_product_overflow // high product != sign of the low product
 );
 
@@ -67,23 +70,67 @@ logic       dsp_completed;
 wire        mul_start = exec && mul_is_active_op && !dsp_active &&
                         !dsp_completed && !dsp_done;
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (decoder.sv instr_fmul,
+// B10-B29). Their first word writes MDTMP (multmp) and TMPB (FMUL_LD, data_unit.sv); FMUL_GO
+// starts the DSP once (no repeat loop, no done pulse: dsp_mul fast) and loads SIGMA with the low
+// product: 8 / 16 bits from the combinational product, 32 bits from dsp_mul lo32.
+// USTEP_IMUL_FLAGS, the next word, sets CF = OF from the full product (for 32 bits dsp_mul sum2:
+// acc is written only at the end of that cycle); F6 / F7's (destination eAX_AL) also loads SIGMA
+// with the high product, which their delay slot writes to eDX_AH. The products go through SIGMA,
+// not result_r: a delay-slot register write is forwarded to the successor's address stage from
+// SIGMA, OPR_R, COUNTR or all ones only (z486.sv dly_fwd_mux). data_unit.sv picks
+// fmul_sigma_value and writes SIGMA (sg_fmul). The 386 routines read the same values as before:
+// from the cycle after acc's write sum2 equals acc until the next 32-bit start.
+// +p2i_fmul_stale (simulation, a broken version for the check): the registered product (acc, one
+// product old in those two cycles for 32 bits) instead of lo32 / sum2.
+logic fmul_stale_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fmul_stale")) fmul_stale_sim = 1'b1;
+// synthesis translate_on
+wire        fmul_go = exec && (aluop == ALUJMP_FMUL_GO);
+wire [31:0] fmul_lo32;
+wire [63:0] fmul_sum2;
+wire [63:0] fmul_full = fmul_stale_sim ? mul_product : fmul_sum2;
+wire [31:0] fmul_upper = (op_size == 2'd2) ? fmul_full[63:32] : mul_upper;
+wire        fmul_lsign = (op_size == 2'd2) ? fmul_full[31] : mul_product[31];
+wire [31:0] fmul_low = (op_size == 2'd0) ? {24'h0, mul_product[31:24]} :
+                       (op_size == 2'd1) ? {16'h0, mul_product[31:16]} :
+                       fmul_stale_sim ? mul_product[31:0] : fmul_lo32;
+assign fmul_sigma_value = (aluop == ALUJMP_FMUL_GO) ? fmul_low : fmul_upper;
+`endif
+
 assign result = result_r;
 // The DSP product puts the low half's sign bit at bit 31 for every size.
+`ifdef P2I_CORE_FAST
+assign imul_product_overflow =
+    mul_overflow_by_size(fmul_upper, is_signed_mul && fmul_lsign, op_size);
+`else
 assign imul_product_overflow =
     mul_overflow_by_size(mul_upper, is_signed_mul && mul_product[31], op_size);
+`endif
 assign counter_early_exit = dsp_done && repeat_active && mul_is_active_op;
 assign div_quotient_zero = div_op_by_size(DIV_OP_MASK, divtmp, op_size) == 32'd0;
 
 dsp_mul dsp_multiplier (
     .clk(clk),
     .reset_n(reset_n),
+`ifdef P2I_CORE_FAST
+    .start(mul_start || fmul_go),
+    .fast(fmul_go),
+`else
     .start(mul_start),
+`endif
     .op_size(op_size),
     .is_signed(is_signed_mul),
     .multiplicand(multmp),
     .multiplier(tmpb),
     .product(mul_product),
     .done(dsp_done),
+`ifdef P2I_CORE_FAST
+    .lo32(fmul_lo32),
+    .sum2(fmul_sum2),
+`endif
     .active(dsp_active)
 );
 
@@ -141,6 +188,67 @@ always_ff @(posedge clk) begin
         end
     end
 end
+
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2I FMUL MISMATCH (fmul): at every USTEP_IMUL_FLAGS (the fast routines' flag word and the 386
+// routine's at 1B6), a reference multiply of the operands (MDTMP's multmp, TMPB) at the operand
+// size and signedness against the low product the word writes (SIGMA in a fast routine, the
+// word right after FMUL_GO; result_r at 1B6), the high product (fmul_upper: F6 / F7's eDX_AH,
+// through SIGMA) and CF = OF (imul_product_overflow). Coverage at the end.
+function automatic logic [63:0] fmul_ref_ext(input logic [31:0] v, input logic s,
+                                             input logic [1:0] size);
+    case (size)
+        2'd0: fmul_ref_ext = {{56{s && v[7]}}, v[7:0]};
+        2'd1: fmul_ref_ext = {{48{s && v[15]}}, v[15:0]};
+        default: fmul_ref_ext = {{32{s && v[31]}}, v};
+    endcase
+endfunction
+wire [63:0] fmul_ref = fmul_ref_ext(multmp, is_signed_mul, op_size) *
+                       fmul_ref_ext(tmpb, is_signed_mul, op_size);
+wire [31:0] fmul_ref_lo = (op_size == 2'd0) ? {24'h0, fmul_ref[7:0]} :
+                          (op_size == 2'd1) ? {16'h0, fmul_ref[15:0]} : fmul_ref[31:0];
+wire [31:0] fmul_ref_hi = (op_size == 2'd0) ? {24'h0, fmul_ref[15:8]} :
+                          (op_size == 2'd1) ? {16'h0, fmul_ref[31:16]} : fmul_ref[63:32];
+// CF = OF: the product does not fit the operand size (its low half sign- or zero-extended).
+wire        fmul_ref_of = fmul_ref_ext(fmul_ref_lo, is_signed_mul, op_size) != fmul_ref;
+int unsigned fmul_go8_n = 0, fmul_go16_n = 0, fmul_go32_n = 0, fmul_chk_n = 0;
+logic        fmul_after_go = 1'b0;   // the last executed word was FMUL_GO
+wire  [31:0] fmul_seen_lo = fmul_after_go ? sigma : result_r;
+always @(posedge clk) begin
+    if (!reset_n)
+        fmul_after_go <= 1'b0;
+    else if (exec)
+        fmul_after_go <= (aluop == ALUJMP_FMUL_GO);
+    if (reset_n && exec && (aluop == ALUJMP_FMUL_GO)) begin
+        if (op_size == 2'd0)
+            fmul_go8_n <= fmul_go8_n + 1;
+        else if (op_size == 2'd1)
+            fmul_go16_n <= fmul_go16_n + 1;
+        else
+            fmul_go32_n <= fmul_go32_n + 1;
+    end
+    if (reset_n && exec && (aluop == ALUJMP_USTEP_IMUL_FLAGS)) begin
+        fmul_chk_n <= fmul_chk_n + 1;
+        if ((fmul_seen_lo !== fmul_ref_lo) || (fmul_upper !== fmul_ref_hi) ||
+            (imul_product_overflow !== fmul_ref_of))
+            $fatal(1, "P2I FMUL MISMATCH: size %0d signed %0d operands %08x x %08x: low %08x high %08x of %0d, reference %08x %08x %0d (fast %0d)",
+                   op_size, is_signed_mul, multmp, tmpb, fmul_seen_lo, fmul_upper,
+                   imul_product_overflow, fmul_ref_lo, fmul_ref_hi, fmul_ref_of, fmul_after_go);
+    end
+end
+final $display("P2I FMUL: FMUL_GO 8 / 16 / 32 bits %0d %0d %0d, flag words checked %0d",
+               fmul_go8_n, fmul_go16_n, fmul_go32_n, fmul_chk_n);
+// synthesis translate_on
+`else
+// synthesis translate_off
+// P2I FMUL (486 core): the fast routines' aluops never execute outside the Fast core (decoder.sv
+// instr_fmul is 0 there, and nothing else enters B10-B29).
+always @(posedge clk)
+    if (reset_n && exec && ((aluop == ALUJMP_FMUL_LD) || (aluop == ALUJMP_FMUL_GO)))
+        $fatal(1, "P2I FMUL: aluop %02x executes outside the Fast core", aluop);
+// synthesis translate_on
+`endif
 
 always_comb begin
     logic [15:0] full16;

@@ -190,8 +190,24 @@ wire head_issue_safe = !decq_empty && d2_push && issue_recipe.hardwired &&
 // Jcc folding and hardwired successor issue
 //=============================================================================
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL r,r/m(,imm) routines (0F AF, 69, 6B)
+// set CF / OF in their RNI delay slot (USTEP_IMUL_FLAGS, outside alu_write_flags' list), the
+// cycle in which the successor issues: a Jcc issued there neither folds nor takes its branch
+// uStep or B1 slot on the old flags; it is evaluated when it executes, after EFLAGS has them
+// (as behind SHIFT2 and SEZF). +p2i_fmul_race (simulation, a broken version for the check):
+// no such term.
+logic fmul_race_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fmul_race")) fmul_race_sim = 1'b1;
+// synthesis translate_on
+wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
+                              (uc_aluop == ALUJMP_SEZF) ||
+                              ((uc_aluop == ALUJMP_USTEP_IMUL_FLAGS) && !fmul_race_sim));
+`else
 wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
                               (uc_aluop == ALUJMP_SEZF));
+`endif
 wire fold_now = i_issue && issue_hardwired && issue_recipe.jcc &&
                 !(alu_write_flags || jcc_unsafe) &&
                 !condition_true(issue_instr.branch_condition, flags_live);

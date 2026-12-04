@@ -218,6 +218,9 @@ logic        muldiv_quotient_zero;
 logic [5:0]  muldiv_div_flags;
 logic        muldiv_flag_overflow;
 logic        muldiv_imul_overflow;
+`ifdef P2I_CORE_FAST
+logic [31:0] fmul_sigma_value;          // P2i Lab (fmul): mul_div's product for SIGMA (sg_fmul)
+`endif
 
 logic sh_flags_commit;
 logic sh_flags_we_zsp;
@@ -944,6 +947,15 @@ always_ff @(posedge clk) begin
         if (muldiv_tmpb_write)
             tmpb <= muldiv_tmpb_value;
 
+`ifdef P2I_CORE_FAST
+        // P2i Lab (fmul, the Fast core, 2026-12-05): FMUL_LD, the first word of the fast IMUL /
+        // MUL register forms (B10, B18, B20), loads TMPB, the multiplier, from its ALU source
+        // (SRCREG, DSTREG or EAX) beside the MDTMP write of its destination field, so that
+        // FMUL_GO can start the DSP in the next word (mul_div.sv).
+        if (aluop == ALUJMP_FMUL_LD)
+            tmpb <= alu_src;
+`endif
+
         // P2i Lab: the last word of a descriptor load's skipped tail (5D9).
         if (ldf_commit)
             tmpc <= opr_r;
@@ -1220,6 +1232,20 @@ wire sg_md8   = (aluop == ALUJMP_IMUL3)  || (aluop == ALUJMP_IMUL4)  ||
                 (aluop == ALUJMP_PREDIV) || (aluop == ALUJMP_IDIV1)  ||
                 (aluop == ALUJMP_IDIV2)  || (aluop == ALUJMP_DIV7);
 wire sg_sel_case = (shift_sigma_sel != 2'd1) && (shift_sigma_sel != 2'd2);
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines put their products in
+// SIGMA: FMUL_GO the low one, F6 / F7's flag word (USTEP_IMUL_FLAGS with destination eAX_AL,
+// B22 / B28 only: ucode_optimize.py check_fmul_words) the high one. Their delay-slot words copy
+// SIGMA to the register, which z486.sv forwards to the successor's address stage
+// (dly_fwd_mux). The value enters at the end of sg_other, in the place the old chain gives
+// muldiv_sigma_value (none of ldf_sigma / stack / gate / the overflowing barrel): one 2:1 select
+// after the DSP sums instead of mul_div's aluop case.
+wire sg_fmul = (aluop == ALUJMP_FMUL_GO) ||
+               ((aluop == ALUJMP_USTEP_IMUL_FLAGS) && (dest == DEST_eAX_AL));
+wire sg_fmul_sel = sg_fmul && !ldf_sigma && !sg_stack && !gate_detect && (shift_sigma_sel != 2'd2);
+`else
+wire sg_fmul = 1'b0;
+`endif
 logic [31:0] sh_barrel;      // P2i Lab (sgovf): the shifter's raw barrel, overflow flop and fill
 logic        sh_ovf, sh_fill;
 wire sg_stack = instr_start && stack_op;
@@ -1240,11 +1266,20 @@ wire [31:0] sg_stack_value = stack32 ? (stack_dir ? forwarded_esp + sg_stack_del
 // is the last word of a descriptor load's skipped tail (5D9: PASS2 of TMPD); LES and its kin
 // take their offset register from it. The mul/div value is used only when sg_we is set by
 // an executed mul/div word that writes SIGMA (no other case reaches it with both selects 0).
+`ifdef P2I_CORE_FAST
+wire [31:0] sg_other_md = ldf_sigma   ? tmpd :
+                          sg_stack    ? sg_stack_value :
+                          gate_detect ? {16'd0, tmpc[31:16]} :
+                          (shift_sigma_sel == 2'd2) ? {32{sh_fill}} :  // P2i Lab (sgovf)
+                                        muldiv_sigma_value;
+`Z486_KEEP_NODE wire [31:0] sg_other = sg_fmul_sel ? fmul_sigma_value : sg_other_md;
+`else
 `Z486_KEEP_NODE wire [31:0] sg_other = ldf_sigma   ? tmpd :
                                        sg_stack    ? sg_stack_value :
                                        gate_detect ? {16'd0, tmpc[31:16]} :
                                        (shift_sigma_sel == 2'd2) ? {32{sh_fill}} :  // P2i Lab (sgovf)
                                                      muldiv_sigma_value;
+`endif
 wire [31:0] sigma_d = sg_s1 ? (sg_s0 ? alu_result : sh_barrel)
                             : (sg_s0 ? shift_setup_result : sg_other);
 // synthesis translate_off
@@ -1262,7 +1297,8 @@ always @(posedge clk)
     end
 // synthesis translate_on
 wire sg_we = ldf_sigma || sg_stack || gate_detect ||
-             (exec && (sg_k1 || sg_k0 || (sg_sel_case && sg_md8 && muldiv_sigma_write)));
+             (exec && (sg_k1 || sg_k0 || (sg_sel_case && sg_md8 && muldiv_sigma_write) ||
+                       (sg_sel_case && sg_fmul)));
 
 // Fault handling has final priority over a current arithmetic result.
 always_ff @(posedge clk) begin
@@ -1337,6 +1373,11 @@ function automatic logic [31:0] p2i_sigma5_old(input logic [31:0] hold);
                         r = muldiv_sigma_value;
                 default: ;
             endcase
+`ifdef P2I_CORE_FAST
+            // P2i Lab (fmul): the fast routines' products (sg_fmul, in neither list above).
+            if ((shift_sigma_sel != 2'd1) && (shift_sigma_sel != 2'd2) && sg_fmul)
+                r = fmul_sigma_value;
+`endif
         end
 
         // P2i Lab: the last word of a descriptor load's skipped tail (5D9: PASS2 of TMPD);
@@ -1365,6 +1406,8 @@ always @(posedge clk) begin
                aluop, exec, sg_stack, gate_detect, ldf_sigma, any_fault, muldiv_sigma_write);
     if (sg_alu17 && sg_md8)
         $fatal(1, "P2I SIGMA5 MISMATCH: aluop %02x in both the ALU and the mul/div lists", aluop);
+    if (sg_fmul && (sg_alu17 || sg_md8))
+        $fatal(1, "P2I SIGMA5 MISMATCH: fast multiply aluop %02x in the ALU or mul/div list", aluop);
     if (p2i_sigma5_on && (^p2i_sigma5_shadow !== 1'bx) && (sigma !== p2i_sigma5_shadow))
         $fatal(1, "P2I SIGMA5 MISMATCH: register sigma=%08x shadow of the old one=%08x",
                sigma, p2i_sigma5_shadow);
@@ -1502,6 +1545,14 @@ always_comb begin
 
 end
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul): +p2i_fmul_race (simulation, a broken version for the check) drops the CF / OF
+// copy at the end of the block below (and hardwired_control.sv's jcc_unsafe term).
+logic fmul_race_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fmul_race")) fmul_race_sim = 1'b1;
+// synthesis translate_on
+`endif
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         uc_flags <= 32'h0000_0002;
@@ -1537,6 +1588,18 @@ always_ff @(posedge clk) begin
         if (!instr_start && exec && shift_uc_carry)
             uc_flags[0] <= op_size == 2'd0 ? tmpb[7] :
                            op_size == 2'd1 ? tmpb[15] : tmpb[31];
+`ifdef P2I_CORE_FAST
+        // P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL r,r/m(,imm) routines (0F AF,
+        // 69, 6B) set CF / OF in their RNI delay slot (USTEP_IMUL_FLAGS), the successor's
+        // instr_start, whose copy above takes EFLAGS before that edge's write: the microcode
+        // flags take CF / OF from the product as EFLAGS does (the successor's JNO / JNC / JG
+        // tests: INTO, ...). In the other USTEP_IMUL_FLAGS words (F6 / F7's RNI word, the 386
+        // routine's 1B6) the same values, copied again at the next instr_start.
+        if (exec && (aluop == ALUJMP_USTEP_IMUL_FLAGS) && !fmul_race_sim) begin
+            uc_flags[0]  <= muldiv_imul_overflow;
+            uc_flags[11] <= muldiv_imul_overflow;
+        end
+`endif
     end
 end
 
@@ -1932,6 +1995,19 @@ final $display("[data_unit] shvw coverage: %0d shift words, %0d with a byte read
                p2i_shvw_n, p2i_shvw_byte_hi);
 // synthesis translate_on
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul, the Fast core, 2026-12-05): a fast IMUL r,r/m(,imm) (0F AF, 69, 6B) sets CF in its
+// RNI delay slot (USTEP_IMUL_FLAGS), the successor's instr_start, where the shifter captures the
+// carry of RCL / RCR (instr_cf) from the flags before that edge's write: it takes the product's CF
+// there, as uc_flags does (flags_backup takes it on the next edge, flags_backup_refresh). In the
+// other USTEP_IMUL_FLAGS words (F6 / F7's RNI word, the 386 routine's 1B6) the same value, unused
+// (no instr_start). +p2i_fmul_race drops it with the other slot copies.
+wire shift_carry_in = (exec && (aluop == ALUJMP_USTEP_IMUL_FLAGS) && !fmul_race_sim) ?
+                      muldiv_imul_overflow : eflags_fwd[0];
+`else
+wire shift_carry_in = eflags_fwd[0];
+`endif
+
 shifter shifter_inst (
     .clk(clk),
     .reset_n(reset_n),
@@ -1949,7 +2025,7 @@ shifter shifter_inst (
     .alu_source(alu_source),
     .instr_start(instr_start),
     .instr_is_shxd_next(next_instr.shift_is_double),
-    .carry_in(eflags_fwd[0]),
+    .carry_in(shift_carry_in),
     .shift_right(instr.shift_right),
     .shift_operation(instr.shift_operation),
     .op_size(op_size_sh),               // P2i Lab: op_size's copy for the shifter
@@ -2015,6 +2091,9 @@ mul_div mul_div_inst (
     .div_quotient_zero(muldiv_quotient_zero),
     .div_flags(muldiv_div_flags),
     .mul_flag_overflow(muldiv_flag_overflow),
+`ifdef P2I_CORE_FAST
+    .fmul_sigma_value(fmul_sigma_value),
+`endif
     .imul_product_overflow(muldiv_imul_overflow)
 );
 

@@ -130,6 +130,14 @@ initial if ($test$plusargs("p2i_pusha_off")) pusha_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_popsr_off")) popsr_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_lxs_off")) lxs_off_sim = 1'b1;
 // synthesis translate_on
+`ifdef P2I_CORE_FAST
+// P2i Lab (fmul, the Fast core, 2026-12-05): +p2i_fmul_off (simulation) enters the 386's IMUL /
+// MUL routines (instr_fmul below).
+logic      fmul_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fmul_off")) fmul_off_sim = 1'b1;
+// synthesis translate_on
+`endif
 logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
 wire consume_prefix = !prefix_0f && is_prefix(opcode) &&
@@ -924,6 +932,8 @@ task automatic build_struct_work(
     logic        instr_cmpxchg;
     logic        instr_invd;
     logic [11:0] entry_486;
+    logic        instr_fmul;                 // P2i Lab (fmul): IMUL / MUL at the fast routines
+    logic [11:0] entry_fmul;                 // P2i Lab (fmul): their entry, from opcode and mod
     logic        is_setcc;
     logic        is_movzx_movsx;
     logic        is_movzx_word;
@@ -993,6 +1003,26 @@ task automatic build_struct_work(
                     instr_cmpxchg ? ((modrm[7:6] == 2'b11) ? UADDR_CMPXCHG_R
                                                            : UADDR_CMPXCHG_M) :
                     UADDR_INVD;
+`ifdef P2I_CORE_FAST
+        // P2i Lab (fmul, the Fast core, 2026-12-05): IMUL r,r/m (0F AF), IMUL r,r/m,imm (69 / 6B)
+        // and MUL / IMUL r/m (F6 / F7 /4 /5) enter the fast routines (B10-B29, ucode_optimize.py):
+        // the operands in MDTMP and TMPB by the first word (FMUL_LD), one DSP start (FMUL_GO), the
+        // product and CF / OF taken from the partial sums, no repeat loop: 0F AF 8 / 10 -> 3 / 5
+        // cycles, 69 / 6B 9 -> 3 / 5, F6 / F7 13 / 15 -> 4 / 6 (register / memory). The entry
+        // from the opcode and mod alone (69 / 6B have bit 7 clear, F6 / F7 set). LOCK keeps the
+        // invalid-LOCK entry (first in the select below); the other cores, the fast-off switch
+        // and +p2i_fmul_off keep the 386's routines.
+        instr_fmul = !fast_off && !fmul_off_sim &&
+                     ((prefix_0f && (opcode == 8'hAF)) ||
+                      (!prefix_0f && ((opcode == 8'h69) || (opcode == 8'h6B))) ||
+                      (!prefix_0f && (opcode[7:1] == 7'b1111011) && (modrm[5:4] == 2'b10)));
+        entry_fmul = prefix_0f ? ((modrm[7:6] == 2'b11) ? UADDR_FMUL_RR : UADDR_FMUL_RM) :
+                     !opcode[7] ? ((modrm[7:6] == 2'b11) ? UADDR_FMUL_IMM_R : UADDR_FMUL_IMM_M) :
+                     ((modrm[7:6] == 2'b11) ? UADDR_FMUL_MD_R : UADDR_FMUL_MD_M);
+`else
+        instr_fmul = 1'b0;
+        entry_fmul = 12'h000;
+`endif
         w.entry.boundary_action = invalid_lock ? BOUNDARY_ACTION_NONE :
             decode_boundary_action(prefix_0f, opcode, has_modrm, modrm);
         w.entry.seg_reg_sel = decode_segment_register(prefix_0f, opcode,
@@ -1047,6 +1077,7 @@ task automatic build_struct_work(
                               instr_pusha ? UADDR_PUSHA486 :
                               instr_popa ? UADDR_POPA486 :
                               (instr_popsr_rm || instr_lxs_rm) ? entry_rm :
+                              instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
                               entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];

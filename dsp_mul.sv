@@ -8,6 +8,9 @@ module dsp_mul (
 
     // Control
     input               start,          // Start multiplication
+`ifdef P2I_CORE_FAST
+    input               fast,           // P2i Lab (fmul): this start is FMUL_GO's (no done pulse)
+`endif
     input        [1:0]  op_size,        // 0=byte, 1=word, 2=dword
     input               is_signed,      // IMUL vs MUL
 
@@ -18,6 +21,10 @@ module dsp_mul (
     // Result - positioned for z486 compatibility
     output reg   [63:0] product,        // Full 64-bit result
     output              done,           // Result valid for this cycle
+`ifdef P2I_CORE_FAST
+    output       [31:0] lo32,           // P2i Lab (fmul): 32-bit low product, in the start cycle
+    output       [63:0] sum2,           // P2i Lab (fmul): 32-bit product, from the next cycle
+`endif
     output reg          active          // Multiplication in progress (only for 32-bit)
 );
 
@@ -81,6 +88,36 @@ module dsp_mul (
         end
     end
 
+`ifdef P2I_CORE_FAST
+    // P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (mul_div.sv,
+    // FMUL_GO) start the multiplier once and take the product without waiting for done:
+    //   lo32  the low 32 bits of the 32-bit product in the start cycle, from the partial
+    //         products (p1 and p2 reach the low half with their low 16 bits only, whatever
+    //         their sign);
+    //   sum2  the full 32-bit product from the cycle after the start (part_lo + part_hi, the
+    //         sum acc takes only at the end of that cycle); it stays equal to acc until the
+    //         next 32-bit start.
+    // fast_r marks a 32-bit pipeline started by FMUL_GO: it raises no done pulse (below).
+    reg fast_r;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)
+            fast_r <= 1'b0;
+        else if (start && cycle_count == 2'd0 && op_size == 2'd2)
+            fast_r <= fast;
+    end
+    wire [15:0] lo32_hi = p0[31:16] + p1[15:0] + p2[15:0];
+    assign lo32 = {lo32_hi, p0[15:0]};
+    assign sum2 = part_lo + part_hi;
+    // synthesis translate_off
+    // P2I FMUL BUSY: FMUL_GO only with the 32-bit pipeline idle (cycle_count 0); a start in its
+    // second cycle would be dropped (the start branch above needs cycle_count 0).
+    always @(posedge clk)
+        if (reset_n && fast && (cycle_count != 2'd0))
+            $fatal(1, "P2I FMUL BUSY: FMUL_GO with cycle_count %0d (op_size %0d)",
+                   cycle_count, op_size);
+    // synthesis translate_on
+`endif
+
     reg done_r;
     always_ff @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
@@ -89,7 +126,14 @@ module dsp_mul (
             // Done pulses high when:
             // - 8/16-bit: one cycle after start
             // - 32-bit: one cycle after the two partial sums are added
+`ifdef P2I_CORE_FAST
+            // P2i Lab (fmul): never for FMUL_GO's start (fast, fast_r). Its routine does not wait
+            // for done, and the pulse can come after the successor's instr_start: mul_div's
+            // dsp_completed would then block that instruction's own IMUL3 / IMUL4 repeat (AAD's).
+            done_r <= (start && !fast && op_size != 2'd2) || (cycle_count == 2'd1 && !fast_r);
+`else
             done_r <= (start && op_size != 2'd2) || (cycle_count == 2'd1);
+`endif
         end
     end
 
