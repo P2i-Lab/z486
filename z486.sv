@@ -229,6 +229,10 @@ wire [31:0]  vipt_load_alu_dst_capture_data;
 wire [2:0]   vipt_load_alu_dst_capture_dst;
 wire [1:0]   vipt_load_alu_dst_capture_size;
 wire [4:0]   vipt_load_wb_alu_op_r;
+wire         vipt_load_wb_noreg_r;      // P2i Lab (cmpd): a direct CMP / TEST (flags only)
+wire         vipt_load_wb_rev_r;        //   memory is its left operand
+wire         vipt_load_alu_dst_capture_imm;     //   it captures its immediate operand
+wire [31:0]  vipt_load_alu_dst_capture_immval;
 wire [31:0]  vipt_load_wb_data;
 wire [7:0]   vipt_load_wb_dst_onehot_r;
 wire [7:0]   vipt_load_wb_fwd_mask_r;
@@ -2719,6 +2723,10 @@ data_access data_access_inst (
     .vipt_load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
     .vipt_load_alu_dst_capture_size(vipt_load_alu_dst_capture_size),
     .vipt_load_wb_alu_op_r(vipt_load_wb_alu_op_r),
+    .vipt_load_wb_noreg_r(vipt_load_wb_noreg_r),
+    .vipt_load_wb_rev_r(vipt_load_wb_rev_r),
+    .vipt_load_alu_dst_capture_imm(vipt_load_alu_dst_capture_imm),
+    .vipt_load_alu_dst_capture_immval(vipt_load_alu_dst_capture_immval),
     .vipt_load_wb_data(vipt_load_wb_data),
     .vipt_load_wb_dst_onehot_r(vipt_load_wb_dst_onehot_r),
     .vipt_load_wb_fwd_mask_r(vipt_load_wb_fwd_mask_r),
@@ -4106,10 +4114,14 @@ data_unit data_unit_inst (
     .load_wb_is_alu(vipt_load_wb_is_alu_r),
     .load_wb_fwd_mask(vipt_load_wb_fwd_mask_r),
     .load_wb_alu_op(vipt_load_wb_alu_op_r),
+    .load_wb_noreg(vipt_load_wb_noreg_r),
+    .load_wb_rev(vipt_load_wb_rev_r),
     .load_alu_dst_capture(vipt_load_alu_dst_capture),
     .load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
     .load_alu_dst_capture_size(vipt_load_alu_dst_capture_size),
     .load_alu_dst_capture_data(vipt_load_alu_dst_capture_data),
+    .load_alu_dst_capture_imm(vipt_load_alu_dst_capture_imm),
+    .load_alu_dst_capture_immval(vipt_load_alu_dst_capture_immval),
     // Shorters (US5142635): bypasses around the register file
     .dly_gpr_forward(dly_gpr_forward),
     .eflags_fwd(eflags_fwd),

@@ -105,6 +105,9 @@ typedef struct packed {
     hardwired_load_result_t result_kind;
     logic        is_alu;
     logic [4:0]  alu_op;
+    logic        noreg;             // P2i Lab (cmpd): CMP / TEST, flags only (no register write)
+    logic        rev;               //   memory minus the other operand (CMP [m],r / [m],imm)
+    logic        use_imm;           //   the other operand is the immediate, carried in esp_restore
     logic        restore_esp;       // a POP: its fault restores ESP from esp_restore
     logic [31:0] esp_restore;
     logic        is_ret;            // a RET: the data is the target; ESP becomes ret_esp
@@ -124,6 +127,9 @@ typedef struct packed {
     hardwired_load_result_t result_kind;
     logic        is_alu;
     logic [4:0]  alu_op;
+    logic        noreg;             // P2i Lab (cmpd), as in hardwired_load_token_t
+    logic        rev;
+    logic        use_imm;
     logic        restore_esp;
     logic [31:0] esp_restore;
     logic        is_ret;
@@ -288,6 +294,12 @@ typedef struct packed {
     // Special flags
     logic        has_moffs;            // A0-A3: MOV AL/eAX,moffs - immediate field contains direct address
     logic        vipt_alu;             // Direct ALU register,memory load candidate
+    // P2i Lab (cmpd, the Fast core only: decoder.sv sets them under P2I_CORE_FAST): CMP / TEST with
+    // a memory operand as direct ALU loads that write no register (their flags only).
+    logic        vipt_cmpf;            // a CMP / TEST memory form on the direct path (vipt_alu too)
+    logic        vipt_rev;             //   memory is the left operand: CMP [m],r / CMP [m],imm
+    logic        vipt_imm;             //   the other operand is the immediate (80/81/83 /7, F6/F7 /0)
+    logic        vipt_srcreg;          //   the register is src_reg_sel (38/39, 84/85), else dst_reg_sel
     logic        cmptest_is_cmp;       // CMPTST selects CMP rather than TEST
     logic        port_io;              // IN/OUT/INS/OUTS require VM86 bitmap checks
     logic        ind_is_ea;            // First-cycle IND is an effective address

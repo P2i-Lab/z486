@@ -322,6 +322,39 @@ always_comb begin
         handoff_work.entry.has_modrm &&
         (handoff_work.entry.modrm[7:6] != 2'b11) &&
         (handoff_work.entry.opcode[5:3] != 3'b111);
+    // P2i Lab (cmpd): the Fast core (P2I_CORE_FAST) also takes CMP and TEST with a memory operand
+    // on the direct ALU-load path: CMP r,[m] (3A/3B), CMP [m],r (38/39), TEST [m],r (84/85),
+    // CMP [m],imm (80/81/83 /7), TEST [m],imm (F6/F7 /0). They write no register (data_unit keeps
+    // their flags only); their register (always ModR/M.reg) stays the token's destination, so the
+    // interlocks of an ALU load protect it; a word / dword one in SP / ESP keeps the ROM recipe
+    // (a load write-back into ESP would forward its data as the stack pointer). The other cores
+    // keep these forms on their ROM recipes (0x02C / 0x031 / 0x035).
+    handoff_d2.entry.vipt_cmpf = 1'b0;
+    handoff_d2.entry.vipt_rev = 1'b0;
+    handoff_d2.entry.vipt_imm = 1'b0;
+    handoff_d2.entry.vipt_srcreg = 1'b0;
+`ifdef P2I_CORE_FAST
+    begin : cmpd_class
+        logic [7:0] o;
+        logic       mem, cmp_reg, test_reg, cmp_imm, test_imm, reg_esp;
+        o = handoff_work.entry.opcode;
+        mem = !handoff_work.entry.has_0f && handoff_work.entry.has_modrm &&
+              (handoff_work.entry.modrm[7:6] != 2'b11);
+        cmp_reg  = mem && (o[7:2] == 6'b001110);                          // 38 39 3A 3B
+        test_reg = mem && (o[7:1] == 7'b1000010);                         // 84 85
+        cmp_imm  = mem && ((o == 8'h80) || (o == 8'h81) || (o == 8'h83)) &&
+                   (handoff_work.entry.modrm[5:3] == 3'b111);
+        test_imm = mem && (o[7:1] == 7'b1111011) &&                       // F6 F7 /0
+                   (handoff_work.entry.modrm[5:3] == 3'b000);
+        reg_esp  = o[0] && (handoff_work.entry.modrm[5:3] == 3'd4);
+        handoff_d2.entry.vipt_cmpf = ((cmp_reg || test_reg) && !reg_esp) || cmp_imm || test_imm;
+        handoff_d2.entry.vipt_rev = (cmp_reg && !o[1] && !reg_esp) || cmp_imm;
+        handoff_d2.entry.vipt_imm = cmp_imm || test_imm;
+        handoff_d2.entry.vipt_srcreg = ((cmp_reg && !o[1]) || test_reg) && !reg_esp;
+        if (handoff_d2.entry.vipt_cmpf)
+            handoff_d2.entry.vipt_alu = 1'b1;
+    end
+`endif
     // The recipe hazard mask is derived from this registered structural entry
     // during D2. Keeping it out of D1 avoids serializing entry-PLA decode and
     // mask generation on the raw-window-to-skeleton path.
@@ -659,7 +692,8 @@ always_comb begin
     push_entry.displacement = d2_final.entry.displacement;
     // Literals do not affect recipe register dependencies. Use the registered
     // D1 skeleton so a second literal phase cannot enter this hazard path.
-    push_entry.recipe_gpr_read_mask = recipe_read_mask(skel.entry);
+    push_entry.recipe_gpr_read_mask = recipe_read_mask(skel.entry) |
+                                      cmpd_read_mask(skel.entry);   // P2i Lab (cmpd)
 end
 
 assign d2_entry = push_entry;
@@ -690,7 +724,8 @@ always @(posedge clk) begin
          (push_entry.recipe_early !== push_recipe_early) ||
          (push_entry.ucode_action !== recipe_action(push_entry.entry_point)) ||
          (push_recipe_fc.hardwired &&
-          (push_entry.recipe_gpr_read_mask !== recipe_gpr_read_mask(push_entry)))))
+          (push_entry.recipe_gpr_read_mask !==
+           (recipe_gpr_read_mask(push_entry) | cmpd_read_mask(push_entry))))))
         $fatal(1, "decode-ROM recipe mismatch: entry=%03x opcode=%02x modrm=%02x 0f=%b rl=%0d rom=%04x/%0d/%0d/%02x spec=%04x/%0d/%0d/%02x",
                push_entry.entry_point, push_entry.opcode, push_entry.modrm,
                push_entry.has_0f, push_entry.rep_lock, push_entry.recipe,
@@ -1223,6 +1258,20 @@ function automatic logic recipe_op_byte(input logic       has_0f_in,
         recipe_op_byte = !opcode_in[3];
     else
         recipe_op_byte = !opcode_in[0];
+endfunction
+
+// P2i Lab (cmpd): the register a direct CMP / TEST reads (none for the immediate forms). Its ROM
+// recipe (0x02C / 0x035) reads the register in a later word, so the recipe names no GPR input; the
+// direct token captures it at once, so the issue interlocks must know it, as an ALU load's
+// destination (0x027's reads_dst). Always 0 outside the Fast core (vipt_cmpf is 0 there).
+function automatic logic [7:0] cmpd_read_mask(input dec_entry_t e);
+    logic [2:0] r;
+    begin
+        r = e.vipt_srcreg ? e.src_reg_sel : e.dst_reg_sel;
+        cmpd_read_mask = 8'h00;
+        if (e.vipt_cmpf && !e.vipt_imm)
+            cmpd_read_mask[e.recipe.op_byte ? {1'b0, r[1:0]} : r] = 1'b1;
+    end
 endfunction
 
 // Architectural GPR inputs of a hardwired recipe, from its operand classes.

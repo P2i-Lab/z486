@@ -99,7 +99,11 @@ module data_access
     output logic [31:0]             vipt_load_alu_dst_capture_data,
     output logic [2:0]              vipt_load_alu_dst_capture_dst,
     output logic [1:0]              vipt_load_alu_dst_capture_size,
+    output logic                    vipt_load_alu_dst_capture_imm,    // P2i Lab (cmpd): an immediate
+    output logic [31:0]             vipt_load_alu_dst_capture_immval, //   operand, captured instead
     output logic [4:0]              vipt_load_wb_alu_op_r,
+    output logic                    vipt_load_wb_noreg_r,             // P2i Lab (cmpd): flags only
+    output logic                    vipt_load_wb_rev_r,               //   memory is the left operand
     output logic [31:0]             vipt_load_wb_data,
     output logic [7:0]              vipt_load_wb_dst_onehot_r,
     output logic [7:0]              vipt_load_wb_fwd_mask_r,   // forwarded GPR (not an M3 ALU load)
@@ -179,6 +183,12 @@ wire       d2_vipt_alu;                // ALU register,memory via registered VIP
 wire       d2_vipt_older_store;         // Current EX uop must enter paging before a younger load
 wire [2:0] d2_vipt_dst;
 wire [7:0] d2_vipt_dst_onehot;
+// P2i Lab (cmpd): a direct CMP / TEST (the Fast core): its token's operation (CMP = SUB, TEST = AND:
+// decoded_alu_op names neither), its immediate (carried in esp_restore, a POP's field: an ALU token
+// is never a POP), and whether the write-back token's operand was that immediate (checks only).
+wire [4:0] d2_vipt_alu_op;
+wire [31:0] d2_vipt_esp_restore;
+reg        vipt_load_wb_imm_r;
 wire [1:0] d2_vipt_mem_size;
 wire [1:0] d2_vipt_write_size;
 hardwired_load_result_t d2_vipt_result_kind;
@@ -427,6 +437,13 @@ assign vipt_load_alu_dst_capture_dst =
 assign vipt_load_alu_dst_capture_size =
     vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.write_size
                                    : vipt_load_slow_r.write_size;
+// P2i Lab (cmpd): a CMP / TEST with an immediate captures the immediate as its other operand.
+assign vipt_load_alu_dst_capture_imm =
+    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.use_imm
+                                   : vipt_load_slow_r.use_imm;
+assign vipt_load_alu_dst_capture_immval =
+    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.esp_restore
+                                   : vipt_load_slow_r.esp_restore;
 assign vipt_load_alu_dst_capture_data =
     vipt_load_alu_dst_capture_fast
         ? format_hardwired_load(dcache_vipt_resolve_data,
@@ -616,6 +633,9 @@ always_ff @(posedge clk) begin
         vipt_load_wb_size_r <= 2'd2;
         vipt_load_wb_is_alu_r <= 1'b0;
         vipt_load_wb_alu_op_r <= 5'd0;
+        vipt_load_wb_noreg_r <= 1'b0;          // P2i Lab (cmpd)
+        vipt_load_wb_rev_r <= 1'b0;
+        vipt_load_wb_imm_r <= 1'b0;
         vipt_load_overlap_r <= 1'b0;
         vipt_seg_fault_r <= 1'b0;
         vipt_seg_ss_r <= 1'b0;
@@ -669,6 +689,9 @@ always_ff @(posedge clk) begin
             vipt_load_slow_r.result_kind <= vipt_load_ex_r.result_kind;
             vipt_load_slow_r.is_alu <= vipt_load_ex_r.is_alu;
             vipt_load_slow_r.alu_op <= vipt_load_ex_r.alu_op;
+            vipt_load_slow_r.noreg <= vipt_load_ex_r.noreg;      // P2i Lab (cmpd)
+            vipt_load_slow_r.rev <= vipt_load_ex_r.rev;
+            vipt_load_slow_r.use_imm <= vipt_load_ex_r.use_imm;
             vipt_load_slow_r.restore_esp <= vipt_load_ex_r.restore_esp;
             vipt_load_slow_r.esp_restore <= vipt_load_ex_r.esp_restore;
             vipt_load_slow_r.is_ret <= vipt_load_ex_r.is_ret;
@@ -732,6 +755,9 @@ always_ff @(posedge clk) begin
                 vipt_load_wb_size_r <= vipt_load_ex_r.write_size;
                 vipt_load_wb_is_alu_r <= vipt_load_ex_r.is_alu;
                 vipt_load_wb_alu_op_r <= vipt_load_ex_r.alu_op;
+                vipt_load_wb_noreg_r <= vipt_load_ex_r.noreg;
+                vipt_load_wb_rev_r <= vipt_load_ex_r.rev;
+                vipt_load_wb_imm_r <= vipt_load_ex_r.use_imm;
             end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
                 if (dcache_vipt_fill_start && !ucrd_valid_r)
                     vipt_load_fill_wait_r <= 1'b1;
@@ -760,9 +786,12 @@ always_ff @(posedge clk) begin
                 vipt_load_replay2_r.write_size <= d2_vipt_write_size;
                 vipt_load_replay2_r.result_kind <= d2_vipt_result_kind;
                 vipt_load_replay2_r.is_alu <= d2_vipt_alu;
-                vipt_load_replay2_r.alu_op <= i_bus.decoded_alu_op;
+                vipt_load_replay2_r.alu_op <= d2_vipt_alu_op;
+                vipt_load_replay2_r.noreg <= i_bus.vipt_cmpf;
+                vipt_load_replay2_r.rev <= i_bus.vipt_rev;
+                vipt_load_replay2_r.use_imm <= i_bus.vipt_imm;
                 vipt_load_replay2_r.restore_esp <= d2_vipt_pop;
-                vipt_load_replay2_r.esp_restore <= forwarded_esp;
+                vipt_load_replay2_r.esp_restore <= d2_vipt_esp_restore;
                 vipt_load_replay2_r.is_ret <= d2_vipt_ret;
                 vipt_load_replay2_r.ret_esp <= d2_ret_esp;
             end else if (vipt_load_ex_r.valid && !vipt_load_ex_hit) begin
@@ -777,9 +806,12 @@ always_ff @(posedge clk) begin
                 vipt_load_replay_r.write_size <= d2_vipt_write_size;
                 vipt_load_replay_r.result_kind <= d2_vipt_result_kind;
                 vipt_load_replay_r.is_alu <= d2_vipt_alu;
-                vipt_load_replay_r.alu_op <= i_bus.decoded_alu_op;
+                vipt_load_replay_r.alu_op <= d2_vipt_alu_op;
+                vipt_load_replay_r.noreg <= i_bus.vipt_cmpf;
+                vipt_load_replay_r.rev <= i_bus.vipt_rev;
+                vipt_load_replay_r.use_imm <= i_bus.vipt_imm;
                 vipt_load_replay_r.restore_esp <= d2_vipt_pop;
-                vipt_load_replay_r.esp_restore <= forwarded_esp;
+                vipt_load_replay_r.esp_restore <= d2_vipt_esp_restore;
                 vipt_load_replay_r.is_ret <= d2_vipt_ret;
                 vipt_load_replay_r.ret_esp <= d2_ret_esp;
             end else begin
@@ -798,9 +830,12 @@ always_ff @(posedge clk) begin
                 vipt_load_ex_r.write_size <= d2_vipt_write_size;
                 vipt_load_ex_r.result_kind <= d2_vipt_result_kind;
                 vipt_load_ex_r.is_alu <= d2_vipt_alu;
-                vipt_load_ex_r.alu_op <= i_bus.decoded_alu_op;
+                vipt_load_ex_r.alu_op <= d2_vipt_alu_op;
+                vipt_load_ex_r.noreg <= i_bus.vipt_cmpf;
+                vipt_load_ex_r.rev <= i_bus.vipt_rev;
+                vipt_load_ex_r.use_imm <= i_bus.vipt_imm;
                 vipt_load_ex_r.restore_esp <= d2_vipt_pop;
-                vipt_load_ex_r.esp_restore <= forwarded_esp;
+                vipt_load_ex_r.esp_restore <= d2_vipt_esp_restore;
                 vipt_load_ex_r.is_ret <= d2_vipt_ret;
                 vipt_load_ex_r.ret_esp <= d2_ret_esp;
             end
@@ -827,6 +862,9 @@ always_ff @(posedge clk) begin
             vipt_load_wb_size_r <= vipt_load_slow_r.write_size;
             vipt_load_wb_is_alu_r <= vipt_load_slow_r.is_alu;
             vipt_load_wb_alu_op_r <= vipt_load_slow_r.alu_op;
+            vipt_load_wb_noreg_r <= vipt_load_slow_r.noreg;
+            vipt_load_wb_rev_r <= vipt_load_slow_r.rev;
+            vipt_load_wb_imm_r <= vipt_load_slow_r.use_imm;
         end
         // Paging assembles crossing reads in OPR_R.  Wait until its ownership
         // drops rather than treating the first fragment as a completed load.
@@ -846,6 +884,9 @@ always_ff @(posedge clk) begin
             vipt_load_wb_size_r <= vipt_load_slow_r.write_size;
             vipt_load_wb_is_alu_r <= vipt_load_slow_r.is_alu;
             vipt_load_wb_alu_op_r <= vipt_load_slow_r.alu_op;
+            vipt_load_wb_noreg_r <= vipt_load_slow_r.noreg;
+            vipt_load_wb_rev_r <= vipt_load_slow_r.rev;
+            vipt_load_wb_imm_r <= vipt_load_slow_r.use_imm;
         end
 
         if (q_flush || any_fault || interrupt_entry) begin
@@ -916,7 +957,8 @@ always_ff @(posedge clk) begin
     if (reset_n && vipt_load_ex_r.valid && !vipt_load_ex_probed_r && !vipt_ex_live_r)
         $fatal(1, "P2I DLIM2: an unprobed EX token past the cycle after its issue");
     if (reset_n && vipt_load_wb_valid_r &&
-        (vipt_load_wb_dst_onehot_r !== (8'h01 << vipt_load_wb_norm_dst)))
+        (vipt_load_wb_dst_onehot_r !== (vipt_load_wb_imm_r ? 8'h00   // P2i Lab (cmpd)
+                                                           : (8'h01 << vipt_load_wb_norm_dst))))
         $fatal(1, "VIPT WB destination mask mismatch");
 end
 // synthesis translate_on
@@ -1367,15 +1409,23 @@ wire d2_vipt_movx = i_bus.has_0f && i_bus.data32 &&
                      (i_bus.opcode == 8'hBE) ||
                      (i_bus.opcode == 8'hBF));
 assign d2_vipt_alu = i_bus.vipt_alu;
+// P2i Lab (cmpd): a direct CMP / TEST names its register as the destination (always ModR/M.reg:
+// src_reg_sel for 38/39 and 84/85), so the interlocks of an ALU load's destination protect it; it
+// writes no register. An immediate form has none: destination 0 (the low byte of the captured
+// immediate is a byte operand) and no destination mask.
 assign d2_vipt_dst = d2_vipt_ret ? 3'd4 :
-                     d2_vipt_movx ? i_bus.src_reg_sel : i_bus.dst_reg_sel;
+                     (d2_vipt_movx || i_bus.vipt_srcreg) ? i_bus.src_reg_sel :
+                     i_bus.vipt_imm ? 3'd0 : i_bus.dst_reg_sel;
+assign d2_vipt_alu_op = !i_bus.vipt_cmpf ? i_bus.decoded_alu_op :
+                        i_bus.cmptest_is_cmp ? ALU_SUBT : ALU_AND;
+assign d2_vipt_esp_restore = i_bus.vipt_imm ? i_bus.immediate : forwarded_esp;
 assign d2_vipt_mem_size = d2_vipt_ret ? (i_bus.data32 ? 2'd2 : 2'd1) :
                           d2_vipt_movx ? i_bus.source_size : i_bus.operand_size;
 assign d2_vipt_write_size = (d2_vipt_movx || d2_vipt_ret) ? 2'd2
                                                           : i_bus.operand_size;
 wire [2:0] d2_vipt_dst_wide = (d2_vipt_write_size == 2'd0)
                             ? {1'b0, d2_vipt_dst[1:0]} : d2_vipt_dst;
-assign d2_vipt_dst_onehot = 8'h01 << d2_vipt_dst_wide;
+assign d2_vipt_dst_onehot = i_bus.vipt_imm ? 8'h00 : (8'h01 << d2_vipt_dst_wide);
 assign d2_vipt_result_kind = !d2_vipt_movx ? LOAD_RESULT_COPY :
     (i_bus.opcode[3] ? LOAD_RESULT_SIGN_EXTEND : LOAD_RESULT_ZERO_EXTEND);
 // MOV AL/eAX,moffs shares MOV r,m's recipe; its address is the immediate.

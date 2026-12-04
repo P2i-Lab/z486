@@ -84,10 +84,14 @@ module data_unit
     input  logic        load_wb_is_alu,          // Registered memory operand feeds shared ALU
     input  logic [7:0]  load_wb_fwd_mask,        // Registered: valid, not ALU, byte-normalized dst
     input  logic [4:0]  load_wb_alu_op,
+    input  logic        load_wb_noreg,           // P2i Lab (cmpd): CMP / TEST, flags only
+    input  logic        load_wb_rev,             //   memory minus the other operand
     input  logic        load_alu_dst_capture,    // Capture destination GPR at EX/WB boundary
     input  logic [2:0]  load_alu_dst_capture_dst,
     input  logic [1:0]  load_alu_dst_capture_size,
     input  logic [31:0] load_alu_dst_capture_data,
+    input  logic        load_alu_dst_capture_imm,    // P2i Lab (cmpd): capture this immediate
+    input  logic [31:0] load_alu_dst_capture_immval, //   instead of the destination GPR
 
     // Shorters (US5142635): bypasses around the register file
     input  gpr_forward_t dly_gpr_forward,        // RNI-delay GPR bypass
@@ -541,7 +545,9 @@ always_ff @(posedge clk) begin
         load_wb_dst_base_r <= 32'd0;
         load_wb_forward_data_r <= 32'd0;
     end else if (load_alu_dst_capture) begin
-        load_wb_dst_base_r <= load_capture_base;
+        // P2i Lab (cmpd): a CMP / TEST with an immediate takes it as its other operand
+        load_wb_dst_base_r <= load_alu_dst_capture_imm ? load_alu_dst_capture_immval
+                                                       : load_capture_base;
         load_wb_forward_data_r <= merge_load_forward(
             load_capture_base, load_alu_dst_capture_data,
             load_alu_dst_capture_dst, load_alu_dst_capture_size);
@@ -1078,7 +1084,8 @@ always_ff @(posedge clk) begin
             write_gpr(recipe_shift_write.dst, recipe_shift_data,
                       recipe_shift_write.size);
 
-        if (load_wb_valid && !recipe_commit_cancel)
+        // P2i Lab (cmpd): a direct CMP / TEST writes its flags only
+        if (load_wb_valid && !recipe_commit_cancel && !load_wb_noreg)
             write_gpr(load_wb_dst, load_wb_commit_data, load_wb_size);
 
         // A chained successor may own EX while an older hardwired load's
@@ -1726,7 +1733,9 @@ always_comb begin
         ALU_SUBT: begin
             load_wb_arith = 1'b1;
             load_wb_sub = 1'b1;
-            load_wb_add_b = ~load_wb_data;
+            // P2i Lab (cmpd): CMP [m],r and CMP [m],imm subtract the other operand from memory
+            load_wb_add_a = load_wb_rev ? load_wb_data : load_wb_alu_dst;
+            load_wb_add_b = load_wb_rev ? ~load_wb_alu_dst : ~load_wb_data;
             load_wb_add_cin = 1'b1;
         end
         ALU_SBB: begin
@@ -1769,10 +1778,12 @@ wire load_wb_src_sign = load_wb_size == 2'd0
 wire load_wb_carry = load_wb_size == 2'd0 ? load_wb_sum8[8] :
                      load_wb_size == 2'd1 ? load_wb_sum16[16] :
                                             load_wb_sum33[32];
+// P2i Lab (cmpd): a subtraction overflows when the operands' signs differ and the result's differs
+// from the minuend's, the memory operand's for CMP [m],r / [m],imm (load_wb_rev).
 wire load_wb_overflow = load_wb_arith &&
     (load_wb_sub
         ? ((load_wb_dst_sign ^ load_wb_src_sign) &
-           (load_wb_dst_sign ^ load_wb_result_sign))
+           ((load_wb_rev ? load_wb_src_sign : load_wb_dst_sign) ^ load_wb_result_sign))
         : (~(load_wb_dst_sign ^ load_wb_src_sign) &
            (load_wb_dst_sign ^ load_wb_result_sign)));
 wire load_wb_aux_carry = load_wb_arith &&
