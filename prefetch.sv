@@ -714,7 +714,32 @@ always_comb for (int k = 0; k < 8; k++) pq_flat[32*k +: 32] = prefetch_queue[k];
 wire pre_b0_f = good_ack && (pre_p0[4] == pf_wptr[2]) && (pre_p0[3:2] >= pf_fetch_word_start);
 wire pre_b1_f = good_ack && (pre_p1[4] == pf_wptr[2]) && (pre_p1[3:2] >= pf_fetch_word_start);
 wire [63:0] k1q_preread_win = d1_window(queue_nf, k1p_preread_word, k1p_preread_boff);
-wire [63:0] k1q_preread_nf = {k1q_preread_win[63:16],
+// P2i Lab (M7, 2026-12-04): bytes 2-7 by source too, as bytes 0-1 above: byte k is the fill byte
+// pf_rdata[8 (p+k)[3:0] +: 8] when the fill writes its slot, else the registered queue byte. The
+// I-cache hit (good_ack) then reaches k1q_r, and k1q_early's bytes 2-7, through the last select
+// only, instead of through queue_nf and the 32:1 window (the worst CPU paths of most seeds:
+// dcache req_addr_r -> I-cache store-patch conflict -> lookup_read_hit_now -> good_ack ->
+// queue_nf -> window -> k1q_r). The position is the main copy (k1p_preread_*), which drives the
+// 64-bit windows already; the window over queue_nf (k1q_preread_win) is left to the check GRPSRC,
+// which now compares all eight bytes on every edge. +p2i_m7_break=K (K = 2..7, simulation only):
+// byte K without its fill test, a broken version for the check.
+reg [2:0] m7_break_sim = 3'd0;
+// synthesis translate_off
+integer m7_pa;
+initial if ($value$plusargs("p2i_m7_break=%d", m7_pa)) m7_break_sim = m7_pa[2:0];
+// synthesis translate_on
+wire [4:0] pre_pm = {k1p_preread_word[2:0], k1p_preread_boff};
+wire [47:0] pre_hi_nf;
+genvar gk;
+generate for (gk = 2; gk < 8; gk++) begin : g_pre_hi
+    wire [4:0] pk = pre_pm + 5'(gk);
+    `Z486_KEEP_NODE wire [7:0] bq = pq_flat[{pk, 3'b000} +: 8];
+    `Z486_KEEP_NODE wire [7:0] br = pf_rdata[{pk[3:0], 3'b000} +: 8];
+    wire bf = good_ack && (pk[4] == pf_wptr[2]) && (pk[3:2] >= pf_fetch_word_start) &&
+              (m7_break_sim != 3'(gk));
+    assign pre_hi_nf[8*(gk-2) +: 8] = bf ? br : bq;
+end endgenerate
+wire [63:0] k1q_preread_nf = {pre_hi_nf,
                               pre_b1_f ? pre_b1_r : pre_b1_q,
                               pre_b0_f ? pre_b0_r : pre_b0_q};
 assign k1q_pre_b0_q = pre_b0_q;
@@ -790,14 +815,15 @@ wire [63:0] k1q_early_reference = d1_window(queue_next_packed, ref_preread_word,
 // read until the refill, so only that case may differ.
 wire k1q_window_dont_care = q_flush && !spec_flush_hit;
 always_ff @(posedge clk) begin
-    // P2i Lab: GRPSRC check (grpsrc), every clock edge out of reset, first in this block: bytes
-    // 0-1 of the no-flush preread window by source and the group ROM ModR/M bits must be the old
-    // window's over queue_nf. A combinational identity on the current signals.
-    if (reset_n && (^{k1q_preread_win[15:0], k1q_preread_nf[15:0], k1q_pre_lo} !== 1'bx) &&
-        ((k1q_preread_nf[15:0] !== k1q_preread_win[15:0]) ||
+    // P2i Lab: GRPSRC check (grpsrc), every clock edge out of reset, first in this block: the
+    // no-flush preread window by source (bytes 0-1 since grpsrc, bytes 2-7 since M7) and the
+    // group ROM ModR/M bits must be the old window's over queue_nf. A combinational identity on
+    // the current signals.
+    if (reset_n && (^{k1q_preread_win, k1q_preread_nf, k1q_pre_lo} !== 1'bx) &&
+        ((k1q_preread_nf !== k1q_preread_win) ||
          (k1q_pre_lo !== {k1q_preread_win[13:11], (k1q_preread_win[15:14] != 2'b11)})))
         $fatal(1, "P2I GRPSRC MISMATCH: bytes %h old %h lo %h (p %0d f %b%b ack %b wptr %0d start %0d)",
-               k1q_preread_nf[15:0], k1q_preread_win[15:0], k1q_pre_lo, pre_p0,
+               k1q_preread_nf, k1q_preread_win, k1q_pre_lo, pre_p0,
                pre_b0_f, pre_b1_f, good_ack, pf_wptr, pf_fetch_word_start);
     // P2i Lab: K1QEQ check, every clock edge out of reset, first in this block so that a
     // broken select is reported before the window reference sees it. Both are combinational
