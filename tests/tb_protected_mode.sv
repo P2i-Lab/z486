@@ -651,6 +651,7 @@ module tb_protected_mode #(
     // P2i Lab: +mem_wr_latency=N keeps the memory busy N - 1 cycles after a memory write
     // (the MiSTer SDRAM takes 6 to 7 core cycles per dword; default 1: a write every cycle).
     int mem_wr_latency = 1;
+    bit mem_wrap_writes = 1'b0;     // P2i Lab: +mem_wrap_writes (the memory writes below)
     int wr_wait_count = 0;
     longint wr_count = 0, wr_blocked = 0;
     wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending ||
@@ -934,6 +935,12 @@ module tb_protected_mode #(
                 reg [31:0] byte_addr;
                 byte_addr = {addr, 2'b00};
 
+                // P2i Lab: +mem_wrap_writes stores a write above the memory at the address a read
+                // there reads (wrapped), so a program can read back what it wrote into the VGA
+                // aperture (A0000h-BFFFFh lands on 20000h-3FFFFh): p2i_vgapost
+                if (mem_wrap_writes && (byte_addr >= MEM_SIZE))
+                    byte_addr = byte_addr & (MEM_SIZE - 1);
+
                 if (byte_addr < MEM_SIZE) begin
                     if (be[0]) mem[byte_addr+0] <= dout[7:0];
                     if (be[1]) mem[byte_addr+1] <= dout[15:8];
@@ -1140,6 +1147,7 @@ module tb_protected_mode #(
             $display("[TB] Max cycles: %0d", max_cycles);
         void'($value$plusargs("mem_beat_gap=%d", mem_beat_gap));
         void'($value$plusargs("mem_wr_latency=%d", mem_wr_latency));
+        mem_wrap_writes = $test$plusargs("mem_wrap_writes");
         if ($value$plusargs("mem_latency=%d", mem_latency))
             $display("[TB] Memory latency: %0d cycles", mem_latency);
         if ($test$plusargs("continue_on_hlt"))

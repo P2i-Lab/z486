@@ -109,6 +109,44 @@ wire dcache_direct_req = dcache_req_valid && !x87_req_selected && !x87_sink &&
                           dcache_req_is_device_mmio);
 assign dcache_read_pending = (dcache_rd_pending != 8'd0);
 assign icache_read_pending = (icache_rd_pending != 8'd0);
+
+// P2i Lab (vgapost, the Fast core only): posted video memory writes. A 486 keeps up to four
+// writes in its write buffers and goes on while the bus takes them (Intel486 write buffers);
+// here a write to the VGA aperture waited for the board's handshake (the request, then
+// main_memory's ready a cycle later), 3 to 4 cycles a write, every pixel of a planar game
+// (Doom's columns, Quake's mode X copy). With P2I_CORE_FAST a VGA memory write that finds room
+// in a four-entry queue completes at once, and the queue goes to the bus in order, ahead of
+// the line fills. Every other access around the L1 (I/O, INTA, a VGA or device read, a device
+// write) waits until the queue is empty and its last write taken, so a sequencer map-mask or
+// ET4000 bank write (OUT) still follows the pixels written before it and a VGA read sees
+// them. The other cores keep the handshake (VGAPOST = 0: the logic folds away).
+// +p2i_vgapost_off (simulation) keeps the handshake in the Fast core too.
+`ifdef P2I_CORE_FAST
+localparam bit VGAPOST = 1'b1;
+`else
+localparam bit VGAPOST = 1'b0;
+`endif
+logic vgapost_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_vgapost_off")) vgapost_off_sim = 1'b1;
+// synthesis translate_on
+logic [29:0] vwq_addr [0:3];
+logic [3:0]  vwq_be   [0:3];
+logic [31:0] vwq_data [0:3];
+logic [1:0]  vwq_rd, vwq_wr;
+logic [2:0]  vwq_cnt;
+logic        ext_posted_r;          // the external request is a posted write (the queue's head)
+logic [31:0] ext_posted_dout_r;
+wire vwq_any  = (vwq_cnt != 3'd0);
+wire vwq_room = (vwq_cnt != 3'd4);
+// the queue, or its last write still on the bus: an access ordered behind the posted writes waits
+wire vwq_busy = vwq_any || (ext_valid_r && ext_posted_r);
+// a VGA memory write of the paging unit goes to the queue (when full, it waits there)
+wire vga_wr_post = VGAPOST && !vgapost_off_sim && dcache_req_valid && dcache_req_write &&
+                   dcache_req_is_vga_mem && !dcache_req_is_io && !dcache_req_is_inta &&
+                   !x87_req_selected && !x87_sink;
+wire vwq_push = vga_wr_post && vwq_room;
+
 // I/O and INTA transactions must not overtake older posted stores.  This is
 // what makes a CPU-filled Sound Blaster buffer visible before the following
 // DSP command lets DMA consume it.  VGA memory already bypasses the posted
@@ -116,11 +154,16 @@ assign icache_read_pending = (icache_rd_pending != 8'd0);
 // unrelated normal-RAM stores first.
 wire direct_req_ordered = dcache_req_is_vga_mem || dcache_stores_drained;
 wire ext_direct_req = dcache_direct_req && direct_req_ordered &&
+                      !vga_wr_post && !vwq_busy &&            // P2i Lab (vgapost)
                       !direct_rd_pending &&
                       !dcache_read_pending && !icache_read_pending;
-wire ext_dcache_req = dcache_mem_valid && !ext_direct_req &&
+// P2i Lab (vgapost): the queue's head goes to the bus first, under the same rule as a direct
+// request (no read response outstanding)
+wire ext_posted_req = vwq_any && !direct_rd_pending &&
+                      !dcache_read_pending && !icache_read_pending;
+wire ext_dcache_req = dcache_mem_valid && !ext_direct_req && !ext_posted_req &&
                       !direct_rd_pending && !icache_read_pending;
-wire ext_icache_req = icache_mem_valid && !ext_direct_req && !ext_dcache_req &&
+wire ext_icache_req = icache_mem_valid && !ext_direct_req && !ext_posted_req && !ext_dcache_req &&
                       !direct_rd_pending && !dcache_read_pending;
 
 localparam [1:0] EXT_SRC_NONE   = 2'd0;
@@ -140,6 +183,8 @@ logic        ext_io_r;
 logic        ext_inta_r;
 
 wire ext_direct_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DIRECT);
+// P2i Lab (vgapost): the bus takes the paging unit's own direct request (not a posted write)
+wire ext_cpu_direct_accept = ext_direct_accept && !ext_posted_r;
 
 // P2i Lab: an access around the L1 (video memory, I/O) taken by the bus, for bus486
 always_ff @(posedge clk) begin
@@ -150,18 +195,20 @@ end
 wire ext_dcache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DCACHE);
 wire ext_icache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE);
 wire direct_rd_resp_now = resp_valid &&
-                          (direct_rd_pending || (ext_direct_accept && !ext_write_r));
+                          (direct_rd_pending || (ext_cpu_direct_accept && !ext_write_r));
 
 // The L1 takes a write in more cycles than a read (behind another store's
 // lookup), so each request type sees its own registered ready.
 wire dcache_req_ready = dcache_req_write ? dcache_cpu_wr_ready : dcache_cpu_ready;
+// P2i Lab (vgapost): a posted VGA write is accepted and complete when it enters the queue
 wire normal_req_accepted = normal_cache_req ? (dcache_req_ready && !fast_store_valid)
-                                            : ext_direct_accept;
+                                            : (ext_cpu_direct_accept || vwq_push);
 wire normal_req_complete = dcache_cpu_resp_valid ||
                            (normal_cache_req && dcache_req_write &&
                             dcache_cpu_wr_ready && !fast_store_valid) ||
                            direct_rd_resp_now ||
-                           (ext_direct_accept && ext_write_r);
+                           (ext_cpu_direct_accept && ext_write_r) ||
+                           vwq_push;
 wire normal_read_complete = dcache_cpu_resp_valid || direct_rd_resp_now;
 wire [31:0] normal_rdata = dcache_cpu_resp_valid ? dcache_cpu_dout : din;
 
@@ -183,7 +230,8 @@ assign line_read  = ext_valid_r && !ext_write_r &&
                     (ext_burstcount_r == 8'd4) &&
                     ((ext_src_r == EXT_SRC_DCACHE) ||
                      (ext_src_r == EXT_SRC_ICACHE));
-assign dout       = (ext_src_r == EXT_SRC_DIRECT) ? ext_direct_dout_r :
+assign dout       = (ext_src_r == EXT_SRC_DIRECT) ? (ext_posted_r ? ext_posted_dout_r
+                                                                  : ext_direct_dout_r) :
                     (ext_src_r == EXT_SRC_DCACHE) ? ext_dcache_dout_r : 32'd0;
 assign valid      = ext_valid_r;
 assign write      = ext_valid_r && ext_write_r;
@@ -209,6 +257,8 @@ always_ff @(posedge clk) begin
         ext_write_r <= 1'b0;
         ext_io_r <= 1'b0;
         ext_inta_r <= 1'b0;
+        ext_posted_r <= 1'b0;                   // P2i Lab (vgapost)
+        ext_posted_dout_r <= 32'h0;
         dcache_rd_pending <= 8'd0;
         icache_rd_pending <= 8'd0;
         direct_rd_pending <= 1'b0;
@@ -223,7 +273,20 @@ always_ff @(posedge clk) begin
             if (ready) begin
                 ext_valid_r <= 1'b0;
                 ext_src_r <= EXT_SRC_NONE;
+                ext_posted_r <= 1'b0;           // P2i Lab (vgapost)
             end
+        end else if (ext_posted_req) begin
+            // P2i Lab (vgapost): the queue's head, a VGA memory write
+            ext_valid_r <= 1'b1;
+            ext_src_r <= EXT_SRC_DIRECT;
+            ext_posted_r <= 1'b1;
+            ext_addr_r <= vwq_addr[vwq_rd];
+            ext_be_r <= vwq_be[vwq_rd];
+            ext_posted_dout_r <= vwq_data[vwq_rd];
+            ext_burstcount_r <= 8'd1;
+            ext_write_r <= 1'b1;
+            ext_io_r <= 1'b0;
+            ext_inta_r <= 1'b0;
         end else if (ext_direct_req) begin
             ext_valid_r <= 1'b1;
             ext_src_r <= EXT_SRC_DIRECT;
@@ -273,6 +336,36 @@ always_ff @(posedge clk) begin
             direct_rd_pending <= 1'b0;
     end
 end
+
+// P2i Lab (vgapost): the queue of posted VGA memory writes (four entries, in order). An entry
+// leaves when it goes to the bus (ext_posted_req taken above); vwq_busy covers it until the
+// bus takes it.
+wire vwq_pop = !ext_valid_r && ext_posted_req;
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        vwq_rd <= 2'd0;
+        vwq_wr <= 2'd0;
+        vwq_cnt <= 3'd0;
+    end else begin
+        if (vwq_push) begin
+            vwq_addr[vwq_wr] <= dcache_req_phys_addr[31:2];
+            vwq_be[vwq_wr] <= dcache_req_be;
+            vwq_data[vwq_wr] <= dcache_direct_wdata;
+            vwq_wr <= vwq_wr + 2'd1;
+        end
+        if (vwq_pop)
+            vwq_rd <= vwq_rd + 2'd1;
+        vwq_cnt <= vwq_cnt + {2'd0, vwq_push} - {2'd0, vwq_pop};
+    end
+end
+// synthesis translate_off
+// The paging unit's own direct request is on the bus only behind an empty queue, and it keeps
+// the paging unit from presenting another request (no entry can join the queue meanwhile).
+always @(posedge clk)
+    if (reset_n && ext_valid_r && (ext_src_r == EXT_SRC_DIRECT) && !ext_posted_r && vwq_any)
+        $fatal(1, "P2I VGAPOST MISMATCH: a direct %s (addr %08x io %b) on the bus with %0d posted VGA writes queued",
+               ext_write_r ? "write" : "read", {ext_addr_r, 2'b00}, ext_io_r, vwq_cnt);
+// synthesis translate_on
 
 
 
