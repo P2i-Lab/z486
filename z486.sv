@@ -4670,6 +4670,77 @@ always_ff @(posedge clk)
         end
         $fclose(fd);
     end
+// P2i Lab (simulation only, +pace_why +pace_eip, from +eip_from=N pacer cycles on): the same
+// causes per instruction address, to find the hot loops of a program (Quake's demo): the cycles
+// of an instruction join its address (EIP at its issue, with the CS base) at the next issue, as
+// they join its form above. Written to FILE.eip with the statistics, one line per address:
+// "eip cs_base count c0 .. c15 has_0f opcode modrm sib length prefixes data32 addr32 imm disp"
+// (the decoded fields, to print the instruction). A table of 2^19 entries indexed by EIP[18:0];
+// an address whose entry holds another (EIP or CS base) only counts in eip_coll (first line).
+localparam int EIPN = 524288;
+logic         eip_on;
+longint       eip_from, eip_coll;
+logic         eip_used [0:EIPN-1];
+logic [31:0]  eip_tag  [0:EIPN-1];
+logic [31:0]  eip_tcs  [0:EIPN-1];
+longint       eip_n    [0:EIPN-1];
+longint       eip_c    [0:EIPN-1][0:15];
+logic [111:0] eip_snap [0:EIPN-1];
+logic [18:0]  eip_prev;
+logic         eip_prev_v;
+initial begin
+    eip_on = $test$plusargs("pace_eip");
+    if (!$value$plusargs("eip_from=%d", eip_from)) eip_from = 0;
+    eip_coll = 0;
+    eip_prev = '0;
+    eip_prev_v = 1'b0;
+    for (int k = 0; k < EIPN; k++) begin
+        eip_used[k] = 1'b0;
+        eip_n[k] = 0;
+        for (int j = 0; j < 16; j++) eip_c[k][j] = 0;
+    end
+end
+wire [18:0] eip_idx = issue_start[18:0];
+always_ff @(posedge clk)
+    if (eip_on && why_on && reset_n && pace.st_on && pace.on && i_issue) begin
+        if (eip_prev_v) begin
+            eip_n[eip_prev] <= eip_n[eip_prev] + 1;
+            for (int j = 0; j < 16; j++) eip_c[eip_prev][j] <= eip_c[eip_prev][j] + why_cur[j];
+        end
+        eip_prev_v <= 1'b0;
+        if (pace.st_cycles >= eip_from) begin
+            if (!eip_used[eip_idx]) begin
+                eip_used[eip_idx] <= 1'b1;
+                eip_tag[eip_idx]  <= issue_start;
+                eip_tcs[eip_idx]  <= CS_base;
+                eip_snap[eip_idx] <= {7'd0, i_bus.has_0f, i_bus.opcode, i_bus.modrm, i_bus.sib,
+                                      3'd0, i_bus.length, i_bus.prefix_count, 2'd0, i_bus.data32,
+                                      i_bus.addr32, i_bus.immediate, i_bus.displacement};
+                eip_prev <= eip_idx;
+                eip_prev_v <= 1'b1;
+            end else if (eip_tag[eip_idx] == issue_start && eip_tcs[eip_idx] == CS_base) begin
+                eip_prev <= eip_idx;
+                eip_prev_v <= 1'b1;
+            end else
+                eip_coll <= eip_coll + 1;
+        end
+    end
+always_ff @(posedge clk)
+    if (eip_on && why_on && pace.st_dump && (pace.st_cycles >= eip_from)) begin
+        int fd;
+        fd = $fopen({why_fn, ".eip"}, "w");
+        $fwrite(fd, "# cycles %0d collisions %0d\n", pace.st_cycles, eip_coll);
+        for (int k = 0; k < EIPN; k++)
+            if (eip_used[k]) begin
+                $fwrite(fd, "%08x %08x %0d", eip_tag[k], eip_tcs[k], eip_n[k]);
+                for (int j = 0; j < 16; j++) $fwrite(fd, " %0d", eip_c[k][j]);
+                $fwrite(fd, " %0d %02x %02x %02x %0d %0d %0d %0d %08x %08x\n",
+                        eip_snap[k][104], eip_snap[k][103:96], eip_snap[k][95:88], eip_snap[k][87:80],
+                        eip_snap[k][76:72], eip_snap[k][71:68], eip_snap[k][65], eip_snap[k][64],
+                        eip_snap[k][63:32], eip_snap[k][31:0]);
+            end
+        $fclose(fd);
+    end
 // P2i Lab (simulation only, +p2i_fe_dbg +fe_from=N +fe_to=M): the front end cycle by cycle while
 // pace486's cycle count is in [N, M] (bench studies of the taken-branch cost).
 longint fe_from, fe_to;
