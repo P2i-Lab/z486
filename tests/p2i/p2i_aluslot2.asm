@@ -496,7 +496,7 @@ L33:
     call emit
     dec ebp
     jnz L33
-; run 33: A add load then adc ecx,edx
+; run 33: A add load then add eax,imm32 05
     mov ebp, 2
 L34:
     mov edi, 0x0005C840
@@ -505,11 +505,11 @@ L34:
     call setup
     stc
     add eax, [edi+8]
-    adc ecx, edx
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L34
-; run 34: A add load then sbb ecx,ecx
+; run 34: A add load then cmp al,imm 3c
     mov ebp, 2
 L35:
     mov edi, 0x0005C880
@@ -518,11 +518,11 @@ L35:
     call setup
     clc
     add eax, [edi+8]
-    sbb ecx, ecx
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L35
-; run 35: A add load then mov ecx,edx
+; run 35: A add load then test al,imm a8
     mov ebp, 2
 L36:
     mov edi, 0x0005C8C0
@@ -531,11 +531,11 @@ L36:
     call setup
     stc
     add eax, [edi+8]
-    mov ecx, edx
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L36
-; run 36: A adc load then add ecx,edx
+; run 36: A add load then test eax,imm a9
     mov ebp, 2
 L37:
     mov edi, 0x0005C900
@@ -543,12 +543,12 @@ L37:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
-    add ecx, edx
+    add eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L37
-; run 37: A adc load then add ecx,edx 03
+; run 37: A add load then and ax,imm 25
     mov ebp, 2
 L38:
     mov edi, 0x0005C940
@@ -556,12 +556,12 @@ L38:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
-    db 0x03, 0xCA
+    add eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L38
-; run 38: A adc load then sub ecx,edx
+; run 38: A add load then dec eax 48
     mov ebp, 2
 L39:
     mov edi, 0x0005C980
@@ -569,12 +569,12 @@ L39:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
-    sub ecx, edx
+    add eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L39
-; run 39: A adc load then and ecx,edx
+; run 39: A add load then inc esi 46
     mov ebp, 2
 L40:
     mov edi, 0x0005C9C0
@@ -582,12 +582,12 @@ L40:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
-    and ecx, edx
+    add eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L40
-; run 40: A adc load then or ecx,edx
+; run 40: A add load then adc ecx,edx
     mov ebp, 2
 L41:
     mov edi, 0x0005CA00
@@ -595,12 +595,12 @@ L41:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
-    or ecx, edx
+    add eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L41
-; run 41: A adc load then xor ecx,edx
+; run 41: A add load then sbb ecx,ecx
     mov ebp, 2
 L42:
     mov edi, 0x0005CA40
@@ -608,12 +608,12 @@ L42:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
-    xor ecx, edx
+    add eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L42
-; run 42: A adc load then xor ecx,ecx
+; run 42: A add load then mov ecx,edx
     mov ebp, 2
 L43:
     mov edi, 0x0005CA80
@@ -621,12 +621,12 @@ L43:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
-    xor ecx, ecx
+    add eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L43
-; run 43: A adc load then cmp ecx,edx
+; run 43: A adc load then add ecx,edx
     mov ebp, 2
 L44:
     mov edi, 0x0005CAC0
@@ -635,11 +635,11 @@ L44:
     call setup
     stc
     adc eax, [edi+8]
-    cmp ecx, edx
+    add ecx, edx
     call emit
     dec ebp
     jnz L44
-; run 44: A adc load then cmp edx,ecx 3b
+; run 44: A adc load then add ecx,edx 03
     mov ebp, 2
 L45:
     mov edi, 0x0005CB00
@@ -648,11 +648,11 @@ L45:
     call setup
     clc
     adc eax, [edi+8]
-    db 0x3B, 0xD1
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L45
-; run 45: A adc load then test ecx,edx
+; run 45: A adc load then sub ecx,edx
     mov ebp, 2
 L46:
     mov edi, 0x0005CB40
@@ -661,11 +661,11 @@ L46:
     call setup
     stc
     adc eax, [edi+8]
-    test ecx, edx
+    sub ecx, edx
     call emit
     dec ebp
     jnz L46
-; run 46: A adc load then test edx,edx
+; run 46: A adc load then and ecx,edx
     mov ebp, 2
 L47:
     mov edi, 0x0005CB80
@@ -674,11 +674,11 @@ L47:
     call setup
     clc
     adc eax, [edi+8]
-    test edx, edx
+    and ecx, edx
     call emit
     dec ebp
     jnz L47
-; run 47: A adc load then add ecx,imm8
+; run 47: A adc load then or ecx,edx
     mov ebp, 2
 L48:
     mov edi, 0x0005CBC0
@@ -687,11 +687,11 @@ L48:
     call setup
     stc
     adc eax, [edi+8]
-    add ecx, byte 5
+    or ecx, edx
     call emit
     dec ebp
     jnz L48
-; run 48: A adc load then sub ecx,imm32
+; run 48: A adc load then xor ecx,edx
     mov ebp, 2
 L49:
     mov edi, 0x0005CC00
@@ -700,11 +700,11 @@ L49:
     call setup
     clc
     adc eax, [edi+8]
-    sub ecx, 0x12345678
+    xor ecx, edx
     call emit
     dec ebp
     jnz L49
-; run 49: A adc load then and cl,imm
+; run 49: A adc load then xor ecx,ecx
     mov ebp, 2
 L50:
     mov edi, 0x0005CC40
@@ -713,11 +713,11 @@ L50:
     call setup
     stc
     adc eax, [edi+8]
-    and cl, 0x0F
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L50
-; run 50: A adc load then or dh,imm
+; run 50: A adc load then cmp ecx,edx
     mov ebp, 2
 L51:
     mov edi, 0x0005CC80
@@ -726,11 +726,11 @@ L51:
     call setup
     clc
     adc eax, [edi+8]
-    or dh, 0x81
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L51
-; run 51: A adc load then cmp dl,imm
+; run 51: A adc load then cmp edx,ecx 3b
     mov ebp, 2
 L52:
     mov edi, 0x0005CCC0
@@ -739,11 +739,11 @@ L52:
     call setup
     stc
     adc eax, [edi+8]
-    cmp dl, 0x7F
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L52
-; run 52: A adc load then cmp ecx,0
+; run 52: A adc load then test ecx,edx
     mov ebp, 2
 L53:
     mov edi, 0x0005CD00
@@ -752,11 +752,11 @@ L53:
     call setup
     clc
     adc eax, [edi+8]
-    cmp ecx, byte 0
+    test ecx, edx
     call emit
     dec ebp
     jnz L53
-; run 53: A adc load then test cl,imm
+; run 53: A adc load then test edx,edx
     mov ebp, 2
 L54:
     mov edi, 0x0005CD40
@@ -765,11 +765,11 @@ L54:
     call setup
     stc
     adc eax, [edi+8]
-    test cl, 1
+    test edx, edx
     call emit
     dec ebp
     jnz L54
-; run 54: A adc load then test edx,imm
+; run 54: A adc load then add ecx,imm8
     mov ebp, 2
 L55:
     mov edi, 0x0005CD80
@@ -778,11 +778,11 @@ L55:
     call setup
     clc
     adc eax, [edi+8]
-    test edx, 0x80000001
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L55
-; run 55: A adc load then neg ecx
+; run 55: A adc load then sub ecx,imm32
     mov ebp, 2
 L56:
     mov edi, 0x0005CDC0
@@ -791,11 +791,11 @@ L56:
     call setup
     stc
     adc eax, [edi+8]
-    neg ecx
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L56
-; run 56: A adc load then neg dl
+; run 56: A adc load then and cl,imm
     mov ebp, 2
 L57:
     mov edi, 0x0005CE00
@@ -804,11 +804,11 @@ L57:
     call setup
     clc
     adc eax, [edi+8]
-    neg dl
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L57
-; run 57: A adc load then inc ecx
+; run 57: A adc load then or dh,imm
     mov ebp, 2
 L58:
     mov edi, 0x0005CE40
@@ -817,11 +817,11 @@ L58:
     call setup
     stc
     adc eax, [edi+8]
-    inc ecx
+    or dh, 0x81
     call emit
     dec ebp
     jnz L58
-; run 58: A adc load then dec edx
+; run 58: A adc load then cmp dl,imm
     mov ebp, 2
 L59:
     mov edi, 0x0005CE80
@@ -830,11 +830,11 @@ L59:
     call setup
     clc
     adc eax, [edi+8]
-    dec edx
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L59
-; run 59: A adc load then inc cl
+; run 59: A adc load then cmp ecx,0
     mov ebp, 2
 L60:
     mov edi, 0x0005CEC0
@@ -843,11 +843,11 @@ L60:
     call setup
     stc
     adc eax, [edi+8]
-    inc cl
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L60
-; run 60: A adc load then dec dx
+; run 60: A adc load then test cl,imm
     mov ebp, 2
 L61:
     mov edi, 0x0005CF00
@@ -856,11 +856,11 @@ L61:
     call setup
     clc
     adc eax, [edi+8]
-    dec dx
+    test cl, 1
     call emit
     dec ebp
     jnz L61
-; run 61: A adc load then dec ecx ff
+; run 61: A adc load then test edx,imm
     mov ebp, 2
 L62:
     mov edi, 0x0005CF40
@@ -869,11 +869,11 @@ L62:
     call setup
     stc
     adc eax, [edi+8]
-    db 0xFF, 0xC9
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L62
-; run 62: A adc load then add bx,dx
+; run 62: A adc load then neg ecx
     mov ebp, 2
 L63:
     mov edi, 0x0005CF80
@@ -882,11 +882,11 @@ L63:
     call setup
     clc
     adc eax, [edi+8]
-    add bx, dx
+    neg ecx
     call emit
     dec ebp
     jnz L63
-; run 63: A adc load then add bh,dl
+; run 63: A adc load then neg dl
     mov ebp, 2
 L64:
     mov edi, 0x0005CFC0
@@ -895,11 +895,11 @@ L64:
     call setup
     stc
     adc eax, [edi+8]
-    add bh, dl
+    neg dl
     call emit
     dec ebp
     jnz L64
-; run 64: A adc load then add eax,1
+; run 64: A adc load then inc ecx
     mov ebp, 2
 L65:
     mov edi, 0x0005C000
@@ -908,11 +908,11 @@ L65:
     call setup
     clc
     adc eax, [edi+8]
-    add eax, 1
+    inc ecx
     call emit
     dec ebp
     jnz L65
-; run 65: A adc load then cmp eax,edx
+; run 65: A adc load then dec edx
     mov ebp, 2
 L66:
     mov edi, 0x0005C040
@@ -921,11 +921,11 @@ L66:
     call setup
     stc
     adc eax, [edi+8]
-    cmp eax, edx
+    dec edx
     call emit
     dec ebp
     jnz L66
-; run 66: A adc load then inc eax
+; run 66: A adc load then inc cl
     mov ebp, 2
 L67:
     mov edi, 0x0005C080
@@ -934,11 +934,11 @@ L67:
     call setup
     clc
     adc eax, [edi+8]
-    inc eax
+    inc cl
     call emit
     dec ebp
     jnz L67
-; run 67: A adc load then test al,al
+; run 67: A adc load then dec dx
     mov ebp, 2
 L68:
     mov edi, 0x0005C0C0
@@ -947,11 +947,11 @@ L68:
     call setup
     stc
     adc eax, [edi+8]
-    test al, al
+    dec dx
     call emit
     dec ebp
     jnz L68
-; run 68: A adc load then add esi,ecx
+; run 68: A adc load then dec ecx ff
     mov ebp, 2
 L69:
     mov edi, 0x0005C100
@@ -960,11 +960,11 @@ L69:
     call setup
     clc
     adc eax, [edi+8]
-    add esi, ecx
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L69
-; run 69: A adc load then adc ecx,edx
+; run 69: A adc load then add bx,dx
     mov ebp, 2
 L70:
     mov edi, 0x0005C140
@@ -973,11 +973,11 @@ L70:
     call setup
     stc
     adc eax, [edi+8]
-    adc ecx, edx
+    add bx, dx
     call emit
     dec ebp
     jnz L70
-; run 70: A adc load then sbb ecx,ecx
+; run 70: A adc load then add bh,dl
     mov ebp, 2
 L71:
     mov edi, 0x0005C180
@@ -986,11 +986,11 @@ L71:
     call setup
     clc
     adc eax, [edi+8]
-    sbb ecx, ecx
+    add bh, dl
     call emit
     dec ebp
     jnz L71
-; run 71: A adc load then mov ecx,edx
+; run 71: A adc load then add eax,1
     mov ebp, 2
 L72:
     mov edi, 0x0005C1C0
@@ -999,11 +999,11 @@ L72:
     call setup
     stc
     adc eax, [edi+8]
-    mov ecx, edx
+    add eax, 1
     call emit
     dec ebp
     jnz L72
-; run 72: A sub load then add ecx,edx
+; run 72: A adc load then cmp eax,edx
     mov ebp, 2
 L73:
     mov edi, 0x0005C200
@@ -1011,12 +1011,12 @@ L73:
     mov ebx, 0x00000001
     call setup
     clc
-    sub eax, [edi+8]
-    add ecx, edx
+    adc eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L73
-; run 73: A sub load then add ecx,edx 03
+; run 73: A adc load then inc eax
     mov ebp, 2
 L74:
     mov edi, 0x0005C240
@@ -1024,12 +1024,12 @@ L74:
     mov ebx, 0x00008000
     call setup
     stc
-    sub eax, [edi+8]
-    db 0x03, 0xCA
+    adc eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L74
-; run 74: A sub load then sub ecx,edx
+; run 74: A adc load then test al,al
     mov ebp, 2
 L75:
     mov edi, 0x0005C280
@@ -1037,12 +1037,12 @@ L75:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub eax, [edi+8]
-    sub ecx, edx
+    adc eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L75
-; run 75: A sub load then and ecx,edx
+; run 75: A adc load then add esi,ecx
     mov ebp, 2
 L76:
     mov edi, 0x0005C2C0
@@ -1050,12 +1050,12 @@ L76:
     mov ebx, 0x87654321
     call setup
     stc
-    sub eax, [edi+8]
-    and ecx, edx
+    adc eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L76
-; run 76: A sub load then or ecx,edx
+; run 76: A adc load then add eax,imm32 05
     mov ebp, 2
 L77:
     mov edi, 0x0005C300
@@ -1063,12 +1063,12 @@ L77:
     mov ebx, 0x00008080
     call setup
     clc
-    sub eax, [edi+8]
-    or ecx, edx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L77
-; run 77: A sub load then xor ecx,edx
+; run 77: A adc load then cmp al,imm 3c
     mov ebp, 2
 L78:
     mov edi, 0x0005C340
@@ -1076,12 +1076,12 @@ L78:
     mov ebx, 0x00000001
     call setup
     stc
-    sub eax, [edi+8]
-    xor ecx, edx
+    adc eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L78
-; run 78: A sub load then xor ecx,ecx
+; run 78: A adc load then test al,imm a8
     mov ebp, 2
 L79:
     mov edi, 0x0005C380
@@ -1089,12 +1089,12 @@ L79:
     mov ebx, 0x80000000
     call setup
     clc
-    sub eax, [edi+8]
-    xor ecx, ecx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L79
-; run 79: A sub load then cmp ecx,edx
+; run 79: A adc load then test eax,imm a9
     mov ebp, 2
 L80:
     mov edi, 0x0005C3C0
@@ -1102,12 +1102,12 @@ L80:
     mov ebx, 0x00000007
     call setup
     stc
-    sub eax, [edi+8]
-    cmp ecx, edx
+    adc eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L80
-; run 80: A sub load then cmp edx,ecx 3b
+; run 80: A adc load then and ax,imm 25
     mov ebp, 2
 L81:
     mov edi, 0x0005C400
@@ -1115,12 +1115,12 @@ L81:
     mov ebx, 0x00000005
     call setup
     clc
-    sub eax, [edi+8]
-    db 0x3B, 0xD1
+    adc eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L81
-; run 81: A sub load then test ecx,edx
+; run 81: A adc load then dec eax 48
     mov ebp, 2
 L82:
     mov edi, 0x0005C440
@@ -1128,12 +1128,12 @@ L82:
     mov ebx, 0x00000000
     call setup
     stc
-    sub eax, [edi+8]
-    test ecx, edx
+    adc eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L82
-; run 82: A sub load then test edx,edx
+; run 82: A adc load then inc esi 46
     mov ebp, 2
 L83:
     mov edi, 0x0005C480
@@ -1141,12 +1141,12 @@ L83:
     mov ebx, 0x00000001
     call setup
     clc
-    sub eax, [edi+8]
-    test edx, edx
+    adc eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L83
-; run 83: A sub load then add ecx,imm8
+; run 83: A adc load then adc ecx,edx
     mov ebp, 2
 L84:
     mov edi, 0x0005C4C0
@@ -1154,12 +1154,12 @@ L84:
     mov ebx, 0x00000001
     call setup
     stc
-    sub eax, [edi+8]
-    add ecx, byte 5
+    adc eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L84
-; run 84: A sub load then sub ecx,imm32
+; run 84: A adc load then sbb ecx,ecx
     mov ebp, 2
 L85:
     mov edi, 0x0005C500
@@ -1167,12 +1167,12 @@ L85:
     mov ebx, 0x00008000
     call setup
     clc
-    sub eax, [edi+8]
-    sub ecx, 0x12345678
+    adc eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L85
-; run 85: A sub load then and cl,imm
+; run 85: A adc load then mov ecx,edx
     mov ebp, 2
 L86:
     mov edi, 0x0005C540
@@ -1180,12 +1180,12 @@ L86:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub eax, [edi+8]
-    and cl, 0x0F
+    adc eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L86
-; run 86: A sub load then or dh,imm
+; run 86: A sub load then add ecx,edx
     mov ebp, 2
 L87:
     mov edi, 0x0005C580
@@ -1194,11 +1194,11 @@ L87:
     call setup
     clc
     sub eax, [edi+8]
-    or dh, 0x81
+    add ecx, edx
     call emit
     dec ebp
     jnz L87
-; run 87: A sub load then cmp dl,imm
+; run 87: A sub load then add ecx,edx 03
     mov ebp, 2
 L88:
     mov edi, 0x0005C5C0
@@ -1207,11 +1207,11 @@ L88:
     call setup
     stc
     sub eax, [edi+8]
-    cmp dl, 0x7F
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L88
-; run 88: A sub load then cmp ecx,0
+; run 88: A sub load then sub ecx,edx
     mov ebp, 2
 L89:
     mov edi, 0x0005C600
@@ -1220,11 +1220,11 @@ L89:
     call setup
     clc
     sub eax, [edi+8]
-    cmp ecx, byte 0
+    sub ecx, edx
     call emit
     dec ebp
     jnz L89
-; run 89: A sub load then test cl,imm
+; run 89: A sub load then and ecx,edx
     mov ebp, 2
 L90:
     mov edi, 0x0005C640
@@ -1233,11 +1233,11 @@ L90:
     call setup
     stc
     sub eax, [edi+8]
-    test cl, 1
+    and ecx, edx
     call emit
     dec ebp
     jnz L90
-; run 90: A sub load then test edx,imm
+; run 90: A sub load then or ecx,edx
     mov ebp, 2
 L91:
     mov edi, 0x0005C680
@@ -1246,11 +1246,11 @@ L91:
     call setup
     clc
     sub eax, [edi+8]
-    test edx, 0x80000001
+    or ecx, edx
     call emit
     dec ebp
     jnz L91
-; run 91: A sub load then neg ecx
+; run 91: A sub load then xor ecx,edx
     mov ebp, 2
 L92:
     mov edi, 0x0005C6C0
@@ -1259,11 +1259,11 @@ L92:
     call setup
     stc
     sub eax, [edi+8]
-    neg ecx
+    xor ecx, edx
     call emit
     dec ebp
     jnz L92
-; run 92: A sub load then neg dl
+; run 92: A sub load then xor ecx,ecx
     mov ebp, 2
 L93:
     mov edi, 0x0005C700
@@ -1272,11 +1272,11 @@ L93:
     call setup
     clc
     sub eax, [edi+8]
-    neg dl
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L93
-; run 93: A sub load then inc ecx
+; run 93: A sub load then cmp ecx,edx
     mov ebp, 2
 L94:
     mov edi, 0x0005C740
@@ -1285,11 +1285,11 @@ L94:
     call setup
     stc
     sub eax, [edi+8]
-    inc ecx
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L94
-; run 94: A sub load then dec edx
+; run 94: A sub load then cmp edx,ecx 3b
     mov ebp, 2
 L95:
     mov edi, 0x0005C780
@@ -1298,11 +1298,11 @@ L95:
     call setup
     clc
     sub eax, [edi+8]
-    dec edx
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L95
-; run 95: A sub load then inc cl
+; run 95: A sub load then test ecx,edx
     mov ebp, 2
 L96:
     mov edi, 0x0005C7C0
@@ -1311,11 +1311,11 @@ L96:
     call setup
     stc
     sub eax, [edi+8]
-    inc cl
+    test ecx, edx
     call emit
     dec ebp
     jnz L96
-; run 96: A sub load then dec dx
+; run 96: A sub load then test edx,edx
     mov ebp, 2
 L97:
     mov edi, 0x0005C800
@@ -1324,11 +1324,11 @@ L97:
     call setup
     clc
     sub eax, [edi+8]
-    dec dx
+    test edx, edx
     call emit
     dec ebp
     jnz L97
-; run 97: A sub load then dec ecx ff
+; run 97: A sub load then add ecx,imm8
     mov ebp, 2
 L98:
     mov edi, 0x0005C840
@@ -1337,11 +1337,11 @@ L98:
     call setup
     stc
     sub eax, [edi+8]
-    db 0xFF, 0xC9
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L98
-; run 98: A sub load then add bx,dx
+; run 98: A sub load then sub ecx,imm32
     mov ebp, 2
 L99:
     mov edi, 0x0005C880
@@ -1350,11 +1350,11 @@ L99:
     call setup
     clc
     sub eax, [edi+8]
-    add bx, dx
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L99
-; run 99: A sub load then add bh,dl
+; run 99: A sub load then and cl,imm
     mov ebp, 2
 L100:
     mov edi, 0x0005C8C0
@@ -1363,11 +1363,11 @@ L100:
     call setup
     stc
     sub eax, [edi+8]
-    add bh, dl
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L100
-; run 100: A sub load then add eax,1
+; run 100: A sub load then or dh,imm
     mov ebp, 2
 L101:
     mov edi, 0x0005C900
@@ -1376,11 +1376,11 @@ L101:
     call setup
     clc
     sub eax, [edi+8]
-    add eax, 1
+    or dh, 0x81
     call emit
     dec ebp
     jnz L101
-; run 101: A sub load then cmp eax,edx
+; run 101: A sub load then cmp dl,imm
     mov ebp, 2
 L102:
     mov edi, 0x0005C940
@@ -1389,11 +1389,11 @@ L102:
     call setup
     stc
     sub eax, [edi+8]
-    cmp eax, edx
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L102
-; run 102: A sub load then inc eax
+; run 102: A sub load then cmp ecx,0
     mov ebp, 2
 L103:
     mov edi, 0x0005C980
@@ -1402,11 +1402,11 @@ L103:
     call setup
     clc
     sub eax, [edi+8]
-    inc eax
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L103
-; run 103: A sub load then test al,al
+; run 103: A sub load then test cl,imm
     mov ebp, 2
 L104:
     mov edi, 0x0005C9C0
@@ -1415,11 +1415,11 @@ L104:
     call setup
     stc
     sub eax, [edi+8]
-    test al, al
+    test cl, 1
     call emit
     dec ebp
     jnz L104
-; run 104: A sub load then add esi,ecx
+; run 104: A sub load then test edx,imm
     mov ebp, 2
 L105:
     mov edi, 0x0005CA00
@@ -1428,11 +1428,11 @@ L105:
     call setup
     clc
     sub eax, [edi+8]
-    add esi, ecx
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L105
-; run 105: A sub load then adc ecx,edx
+; run 105: A sub load then neg ecx
     mov ebp, 2
 L106:
     mov edi, 0x0005CA40
@@ -1441,11 +1441,11 @@ L106:
     call setup
     stc
     sub eax, [edi+8]
-    adc ecx, edx
+    neg ecx
     call emit
     dec ebp
     jnz L106
-; run 106: A sub load then sbb ecx,ecx
+; run 106: A sub load then neg dl
     mov ebp, 2
 L107:
     mov edi, 0x0005CA80
@@ -1454,11 +1454,11 @@ L107:
     call setup
     clc
     sub eax, [edi+8]
-    sbb ecx, ecx
+    neg dl
     call emit
     dec ebp
     jnz L107
-; run 107: A sub load then mov ecx,edx
+; run 107: A sub load then inc ecx
     mov ebp, 2
 L108:
     mov edi, 0x0005CAC0
@@ -1467,11 +1467,11 @@ L108:
     call setup
     stc
     sub eax, [edi+8]
-    mov ecx, edx
+    inc ecx
     call emit
     dec ebp
     jnz L108
-; run 108: A sbb load then add ecx,edx
+; run 108: A sub load then dec edx
     mov ebp, 2
 L109:
     mov edi, 0x0005CB00
@@ -1479,12 +1479,12 @@ L109:
     mov ebx, 0x87654321
     call setup
     clc
-    sbb eax, [edi+8]
-    add ecx, edx
+    sub eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L109
-; run 109: A sbb load then add ecx,edx 03
+; run 109: A sub load then inc cl
     mov ebp, 2
 L110:
     mov edi, 0x0005CB40
@@ -1492,12 +1492,12 @@ L110:
     mov ebx, 0x00008080
     call setup
     stc
-    sbb eax, [edi+8]
-    db 0x03, 0xCA
+    sub eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L110
-; run 110: A sbb load then sub ecx,edx
+; run 110: A sub load then dec dx
     mov ebp, 2
 L111:
     mov edi, 0x0005CB80
@@ -1505,12 +1505,12 @@ L111:
     mov ebx, 0x00000001
     call setup
     clc
-    sbb eax, [edi+8]
-    sub ecx, edx
+    sub eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L111
-; run 111: A sbb load then and ecx,edx
+; run 111: A sub load then dec ecx ff
     mov ebp, 2
 L112:
     mov edi, 0x0005CBC0
@@ -1518,12 +1518,12 @@ L112:
     mov ebx, 0x80000000
     call setup
     stc
-    sbb eax, [edi+8]
-    and ecx, edx
+    sub eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L112
-; run 112: A sbb load then or ecx,edx
+; run 112: A sub load then add bx,dx
     mov ebp, 2
 L113:
     mov edi, 0x0005CC00
@@ -1531,12 +1531,12 @@ L113:
     mov ebx, 0x00000007
     call setup
     clc
-    sbb eax, [edi+8]
-    or ecx, edx
+    sub eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L113
-; run 113: A sbb load then xor ecx,edx
+; run 113: A sub load then add bh,dl
     mov ebp, 2
 L114:
     mov edi, 0x0005CC40
@@ -1544,12 +1544,12 @@ L114:
     mov ebx, 0x00000005
     call setup
     stc
-    sbb eax, [edi+8]
-    xor ecx, edx
+    sub eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L114
-; run 114: A sbb load then xor ecx,ecx
+; run 114: A sub load then add eax,1
     mov ebp, 2
 L115:
     mov edi, 0x0005CC80
@@ -1557,12 +1557,12 @@ L115:
     mov ebx, 0x00000000
     call setup
     clc
-    sbb eax, [edi+8]
-    xor ecx, ecx
+    sub eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L115
-; run 115: A sbb load then cmp ecx,edx
+; run 115: A sub load then cmp eax,edx
     mov ebp, 2
 L116:
     mov edi, 0x0005CCC0
@@ -1570,12 +1570,12 @@ L116:
     mov ebx, 0x00000001
     call setup
     stc
-    sbb eax, [edi+8]
-    cmp ecx, edx
+    sub eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L116
-; run 116: A sbb load then cmp edx,ecx 3b
+; run 116: A sub load then inc eax
     mov ebp, 2
 L117:
     mov edi, 0x0005CD00
@@ -1583,12 +1583,12 @@ L117:
     mov ebx, 0x00000001
     call setup
     clc
-    sbb eax, [edi+8]
-    db 0x3B, 0xD1
+    sub eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L117
-; run 117: A sbb load then test ecx,edx
+; run 117: A sub load then test al,al
     mov ebp, 2
 L118:
     mov edi, 0x0005CD40
@@ -1596,12 +1596,12 @@ L118:
     mov ebx, 0x00008000
     call setup
     stc
-    sbb eax, [edi+8]
-    test ecx, edx
+    sub eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L118
-; run 118: A sbb load then test edx,edx
+; run 118: A sub load then add esi,ecx
     mov ebp, 2
 L119:
     mov edi, 0x0005CD80
@@ -1609,12 +1609,12 @@ L119:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sbb eax, [edi+8]
-    test edx, edx
+    sub eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L119
-; run 119: A sbb load then add ecx,imm8
+; run 119: A sub load then add eax,imm32 05
     mov ebp, 2
 L120:
     mov edi, 0x0005CDC0
@@ -1622,12 +1622,12 @@ L120:
     mov ebx, 0x87654321
     call setup
     stc
-    sbb eax, [edi+8]
-    add ecx, byte 5
+    sub eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L120
-; run 120: A sbb load then sub ecx,imm32
+; run 120: A sub load then cmp al,imm 3c
     mov ebp, 2
 L121:
     mov edi, 0x0005CE00
@@ -1635,12 +1635,12 @@ L121:
     mov ebx, 0x00008080
     call setup
     clc
-    sbb eax, [edi+8]
-    sub ecx, 0x12345678
+    sub eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L121
-; run 121: A sbb load then and cl,imm
+; run 121: A sub load then test al,imm a8
     mov ebp, 2
 L122:
     mov edi, 0x0005CE40
@@ -1648,12 +1648,12 @@ L122:
     mov ebx, 0x00000001
     call setup
     stc
-    sbb eax, [edi+8]
-    and cl, 0x0F
+    sub eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L122
-; run 122: A sbb load then or dh,imm
+; run 122: A sub load then test eax,imm a9
     mov ebp, 2
 L123:
     mov edi, 0x0005CE80
@@ -1661,12 +1661,12 @@ L123:
     mov ebx, 0x80000000
     call setup
     clc
-    sbb eax, [edi+8]
-    or dh, 0x81
+    sub eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L123
-; run 123: A sbb load then cmp dl,imm
+; run 123: A sub load then and ax,imm 25
     mov ebp, 2
 L124:
     mov edi, 0x0005CEC0
@@ -1674,12 +1674,12 @@ L124:
     mov ebx, 0x00000007
     call setup
     stc
-    sbb eax, [edi+8]
-    cmp dl, 0x7F
+    sub eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L124
-; run 124: A sbb load then cmp ecx,0
+; run 124: A sub load then dec eax 48
     mov ebp, 2
 L125:
     mov edi, 0x0005CF00
@@ -1687,12 +1687,12 @@ L125:
     mov ebx, 0x00000005
     call setup
     clc
-    sbb eax, [edi+8]
-    cmp ecx, byte 0
+    sub eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L125
-; run 125: A sbb load then test cl,imm
+; run 125: A sub load then inc esi 46
     mov ebp, 2
 L126:
     mov edi, 0x0005CF40
@@ -1700,12 +1700,12 @@ L126:
     mov ebx, 0x00000000
     call setup
     stc
-    sbb eax, [edi+8]
-    test cl, 1
+    sub eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L126
-; run 126: A sbb load then test edx,imm
+; run 126: A sub load then adc ecx,edx
     mov ebp, 2
 L127:
     mov edi, 0x0005CF80
@@ -1713,12 +1713,12 @@ L127:
     mov ebx, 0x00000001
     call setup
     clc
-    sbb eax, [edi+8]
-    test edx, 0x80000001
+    sub eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L127
-; run 127: A sbb load then neg ecx
+; run 127: A sub load then sbb ecx,ecx
     mov ebp, 2
 L128:
     mov edi, 0x0005CFC0
@@ -1726,12 +1726,12 @@ L128:
     mov ebx, 0x00000001
     call setup
     stc
-    sbb eax, [edi+8]
-    neg ecx
+    sub eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L128
-; run 128: A sbb load then neg dl
+; run 128: A sub load then mov ecx,edx
     mov ebp, 2
 L129:
     mov edi, 0x0005C000
@@ -1739,12 +1739,12 @@ L129:
     mov ebx, 0x00008000
     call setup
     clc
-    sbb eax, [edi+8]
-    neg dl
+    sub eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L129
-; run 129: A sbb load then inc ecx
+; run 129: A sbb load then add ecx,edx
     mov ebp, 2
 L130:
     mov edi, 0x0005C040
@@ -1753,11 +1753,11 @@ L130:
     call setup
     stc
     sbb eax, [edi+8]
-    inc ecx
+    add ecx, edx
     call emit
     dec ebp
     jnz L130
-; run 130: A sbb load then dec edx
+; run 130: A sbb load then add ecx,edx 03
     mov ebp, 2
 L131:
     mov edi, 0x0005C080
@@ -1766,11 +1766,11 @@ L131:
     call setup
     clc
     sbb eax, [edi+8]
-    dec edx
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L131
-; run 131: A sbb load then inc cl
+; run 131: A sbb load then sub ecx,edx
     mov ebp, 2
 L132:
     mov edi, 0x0005C0C0
@@ -1779,11 +1779,11 @@ L132:
     call setup
     stc
     sbb eax, [edi+8]
-    inc cl
+    sub ecx, edx
     call emit
     dec ebp
     jnz L132
-; run 132: A sbb load then dec dx
+; run 132: A sbb load then and ecx,edx
     mov ebp, 2
 L133:
     mov edi, 0x0005C100
@@ -1792,11 +1792,11 @@ L133:
     call setup
     clc
     sbb eax, [edi+8]
-    dec dx
+    and ecx, edx
     call emit
     dec ebp
     jnz L133
-; run 133: A sbb load then dec ecx ff
+; run 133: A sbb load then or ecx,edx
     mov ebp, 2
 L134:
     mov edi, 0x0005C140
@@ -1805,11 +1805,11 @@ L134:
     call setup
     stc
     sbb eax, [edi+8]
-    db 0xFF, 0xC9
+    or ecx, edx
     call emit
     dec ebp
     jnz L134
-; run 134: A sbb load then add bx,dx
+; run 134: A sbb load then xor ecx,edx
     mov ebp, 2
 L135:
     mov edi, 0x0005C180
@@ -1818,11 +1818,11 @@ L135:
     call setup
     clc
     sbb eax, [edi+8]
-    add bx, dx
+    xor ecx, edx
     call emit
     dec ebp
     jnz L135
-; run 135: A sbb load then add bh,dl
+; run 135: A sbb load then xor ecx,ecx
     mov ebp, 2
 L136:
     mov edi, 0x0005C1C0
@@ -1831,11 +1831,11 @@ L136:
     call setup
     stc
     sbb eax, [edi+8]
-    add bh, dl
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L136
-; run 136: A sbb load then add eax,1
+; run 136: A sbb load then cmp ecx,edx
     mov ebp, 2
 L137:
     mov edi, 0x0005C200
@@ -1844,11 +1844,11 @@ L137:
     call setup
     clc
     sbb eax, [edi+8]
-    add eax, 1
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L137
-; run 137: A sbb load then cmp eax,edx
+; run 137: A sbb load then cmp edx,ecx 3b
     mov ebp, 2
 L138:
     mov edi, 0x0005C240
@@ -1857,11 +1857,11 @@ L138:
     call setup
     stc
     sbb eax, [edi+8]
-    cmp eax, edx
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L138
-; run 138: A sbb load then inc eax
+; run 138: A sbb load then test ecx,edx
     mov ebp, 2
 L139:
     mov edi, 0x0005C280
@@ -1870,11 +1870,11 @@ L139:
     call setup
     clc
     sbb eax, [edi+8]
-    inc eax
+    test ecx, edx
     call emit
     dec ebp
     jnz L139
-; run 139: A sbb load then test al,al
+; run 139: A sbb load then test edx,edx
     mov ebp, 2
 L140:
     mov edi, 0x0005C2C0
@@ -1883,11 +1883,11 @@ L140:
     call setup
     stc
     sbb eax, [edi+8]
-    test al, al
+    test edx, edx
     call emit
     dec ebp
     jnz L140
-; run 140: A sbb load then add esi,ecx
+; run 140: A sbb load then add ecx,imm8
     mov ebp, 2
 L141:
     mov edi, 0x0005C300
@@ -1896,11 +1896,11 @@ L141:
     call setup
     clc
     sbb eax, [edi+8]
-    add esi, ecx
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L141
-; run 141: A sbb load then adc ecx,edx
+; run 141: A sbb load then sub ecx,imm32
     mov ebp, 2
 L142:
     mov edi, 0x0005C340
@@ -1909,11 +1909,11 @@ L142:
     call setup
     stc
     sbb eax, [edi+8]
-    adc ecx, edx
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L142
-; run 142: A sbb load then sbb ecx,ecx
+; run 142: A sbb load then and cl,imm
     mov ebp, 2
 L143:
     mov edi, 0x0005C380
@@ -1922,11 +1922,11 @@ L143:
     call setup
     clc
     sbb eax, [edi+8]
-    sbb ecx, ecx
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L143
-; run 143: A sbb load then mov ecx,edx
+; run 143: A sbb load then or dh,imm
     mov ebp, 2
 L144:
     mov edi, 0x0005C3C0
@@ -1935,11 +1935,11 @@ L144:
     call setup
     stc
     sbb eax, [edi+8]
-    mov ecx, edx
+    or dh, 0x81
     call emit
     dec ebp
     jnz L144
-; run 144: A and load then add ecx,edx
+; run 144: A sbb load then cmp dl,imm
     mov ebp, 2
 L145:
     mov edi, 0x0005C400
@@ -1947,12 +1947,12 @@ L145:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
+    sbb eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L145
-; run 145: A and load then add ecx,edx 03
+; run 145: A sbb load then cmp ecx,0
     mov ebp, 2
 L146:
     mov edi, 0x0005C440
@@ -1960,12 +1960,12 @@ L146:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    db 0x03, 0xCA
+    sbb eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L146
-; run 146: A and load then sub ecx,edx
+; run 146: A sbb load then test cl,imm
     mov ebp, 2
 L147:
     mov edi, 0x0005C480
@@ -1973,12 +1973,12 @@ L147:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, edx
+    sbb eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L147
-; run 147: A and load then and ecx,edx
+; run 147: A sbb load then test edx,imm
     mov ebp, 2
 L148:
     mov edi, 0x0005C4C0
@@ -1986,12 +1986,12 @@ L148:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    and ecx, edx
+    sbb eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L148
-; run 148: A and load then or ecx,edx
+; run 148: A sbb load then neg ecx
     mov ebp, 2
 L149:
     mov edi, 0x0005C500
@@ -1999,12 +1999,12 @@ L149:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    or ecx, edx
+    sbb eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L149
-; run 149: A and load then xor ecx,edx
+; run 149: A sbb load then neg dl
     mov ebp, 2
 L150:
     mov edi, 0x0005C540
@@ -2012,12 +2012,12 @@ L150:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, edx
+    sbb eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L150
-; run 150: A and load then xor ecx,ecx
+; run 150: A sbb load then inc ecx
     mov ebp, 2
 L151:
     mov edi, 0x0005C580
@@ -2025,12 +2025,12 @@ L151:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
+    sbb eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L151
-; run 151: A and load then cmp ecx,edx
+; run 151: A sbb load then dec edx
     mov ebp, 2
 L152:
     mov edi, 0x0005C5C0
@@ -2038,12 +2038,12 @@ L152:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
+    sbb eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L152
-; run 152: A and load then cmp edx,ecx 3b
+; run 152: A sbb load then inc cl
     mov ebp, 2
 L153:
     mov edi, 0x0005C600
@@ -2051,12 +2051,12 @@ L153:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    db 0x3B, 0xD1
+    sbb eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L153
-; run 153: A and load then test ecx,edx
+; run 153: A sbb load then dec dx
     mov ebp, 2
 L154:
     mov edi, 0x0005C640
@@ -2064,12 +2064,12 @@ L154:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    test ecx, edx
+    sbb eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L154
-; run 154: A and load then test edx,edx
+; run 154: A sbb load then dec ecx ff
     mov ebp, 2
 L155:
     mov edi, 0x0005C680
@@ -2077,12 +2077,12 @@ L155:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    test edx, edx
+    sbb eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L155
-; run 155: A and load then add ecx,imm8
+; run 155: A sbb load then add bx,dx
     mov ebp, 2
 L156:
     mov edi, 0x0005C6C0
@@ -2090,12 +2090,12 @@ L156:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, byte 5
+    sbb eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L156
-; run 156: A and load then sub ecx,imm32
+; run 156: A sbb load then add bh,dl
     mov ebp, 2
 L157:
     mov edi, 0x0005C700
@@ -2103,12 +2103,12 @@ L157:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
+    sbb eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L157
-; run 157: A and load then and cl,imm
+; run 157: A sbb load then add eax,1
     mov ebp, 2
 L158:
     mov edi, 0x0005C740
@@ -2116,12 +2116,12 @@ L158:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    and cl, 0x0F
+    sbb eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L158
-; run 158: A and load then or dh,imm
+; run 158: A sbb load then cmp eax,edx
     mov ebp, 2
 L159:
     mov edi, 0x0005C780
@@ -2129,12 +2129,12 @@ L159:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    or dh, 0x81
+    sbb eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L159
-; run 159: A and load then cmp dl,imm
+; run 159: A sbb load then inc eax
     mov ebp, 2
 L160:
     mov edi, 0x0005C7C0
@@ -2142,12 +2142,12 @@ L160:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    cmp dl, 0x7F
+    sbb eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L160
-; run 160: A and load then cmp ecx,0
+; run 160: A sbb load then test al,al
     mov ebp, 2
 L161:
     mov edi, 0x0005C800
@@ -2155,12 +2155,12 @@ L161:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, byte 0
+    sbb eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L161
-; run 161: A and load then test cl,imm
+; run 161: A sbb load then add esi,ecx
     mov ebp, 2
 L162:
     mov edi, 0x0005C840
@@ -2168,12 +2168,12 @@ L162:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
+    sbb eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L162
-; run 162: A and load then test edx,imm
+; run 162: A sbb load then add eax,imm32 05
     mov ebp, 2
 L163:
     mov edi, 0x0005C880
@@ -2181,12 +2181,12 @@ L163:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    test edx, 0x80000001
+    sbb eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L163
-; run 163: A and load then neg ecx
+; run 163: A sbb load then cmp al,imm 3c
     mov ebp, 2
 L164:
     mov edi, 0x0005C8C0
@@ -2194,12 +2194,12 @@ L164:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
+    sbb eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L164
-; run 164: A and load then neg dl
+; run 164: A sbb load then test al,imm a8
     mov ebp, 2
 L165:
     mov edi, 0x0005C900
@@ -2207,12 +2207,12 @@ L165:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    neg dl
+    sbb eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L165
-; run 165: A and load then inc ecx
+; run 165: A sbb load then test eax,imm a9
     mov ebp, 2
 L166:
     mov edi, 0x0005C940
@@ -2220,12 +2220,12 @@ L166:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
+    sbb eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L166
-; run 166: A and load then dec edx
+; run 166: A sbb load then and ax,imm 25
     mov ebp, 2
 L167:
     mov edi, 0x0005C980
@@ -2233,12 +2233,12 @@ L167:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    dec edx
+    sbb eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L167
-; run 167: A and load then inc cl
+; run 167: A sbb load then dec eax 48
     mov ebp, 2
 L168:
     mov edi, 0x0005C9C0
@@ -2246,12 +2246,12 @@ L168:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    inc cl
+    sbb eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L168
-; run 168: A and load then dec dx
+; run 168: A sbb load then inc esi 46
     mov ebp, 2
 L169:
     mov edi, 0x0005CA00
@@ -2259,12 +2259,12 @@ L169:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
+    sbb eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L169
-; run 169: A and load then dec ecx ff
+; run 169: A sbb load then adc ecx,edx
     mov ebp, 2
 L170:
     mov edi, 0x0005CA40
@@ -2272,12 +2272,12 @@ L170:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    db 0xFF, 0xC9
+    sbb eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L170
-; run 170: A and load then add bx,dx
+; run 170: A sbb load then sbb ecx,ecx
     mov ebp, 2
 L171:
     mov edi, 0x0005CA80
@@ -2285,12 +2285,12 @@ L171:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    add bx, dx
+    sbb eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L171
-; run 171: A and load then add bh,dl
+; run 171: A sbb load then mov ecx,edx
     mov ebp, 2
 L172:
     mov edi, 0x0005CAC0
@@ -2298,12 +2298,12 @@ L172:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    add bh, dl
+    sbb eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L172
-; run 172: A and load then add eax,1
+; run 172: A and load then add ecx,edx
     mov ebp, 2
 L173:
     mov edi, 0x0005CB00
@@ -2312,11 +2312,11 @@ L173:
     call setup
     clc
     and eax, [edi+8]
-    add eax, 1
+    add ecx, edx
     call emit
     dec ebp
     jnz L173
-; run 173: A and load then cmp eax,edx
+; run 173: A and load then add ecx,edx 03
     mov ebp, 2
 L174:
     mov edi, 0x0005CB40
@@ -2325,11 +2325,11 @@ L174:
     call setup
     stc
     and eax, [edi+8]
-    cmp eax, edx
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L174
-; run 174: A and load then inc eax
+; run 174: A and load then sub ecx,edx
     mov ebp, 2
 L175:
     mov edi, 0x0005CB80
@@ -2338,11 +2338,11 @@ L175:
     call setup
     clc
     and eax, [edi+8]
-    inc eax
+    sub ecx, edx
     call emit
     dec ebp
     jnz L175
-; run 175: A and load then test al,al
+; run 175: A and load then and ecx,edx
     mov ebp, 2
 L176:
     mov edi, 0x0005CBC0
@@ -2351,11 +2351,11 @@ L176:
     call setup
     stc
     and eax, [edi+8]
-    test al, al
+    and ecx, edx
     call emit
     dec ebp
     jnz L176
-; run 176: A and load then add esi,ecx
+; run 176: A and load then or ecx,edx
     mov ebp, 2
 L177:
     mov edi, 0x0005CC00
@@ -2364,11 +2364,11 @@ L177:
     call setup
     clc
     and eax, [edi+8]
-    add esi, ecx
+    or ecx, edx
     call emit
     dec ebp
     jnz L177
-; run 177: A and load then adc ecx,edx
+; run 177: A and load then xor ecx,edx
     mov ebp, 2
 L178:
     mov edi, 0x0005CC40
@@ -2377,11 +2377,11 @@ L178:
     call setup
     stc
     and eax, [edi+8]
-    adc ecx, edx
+    xor ecx, edx
     call emit
     dec ebp
     jnz L178
-; run 178: A and load then sbb ecx,ecx
+; run 178: A and load then xor ecx,ecx
     mov ebp, 2
 L179:
     mov edi, 0x0005CC80
@@ -2390,11 +2390,11 @@ L179:
     call setup
     clc
     and eax, [edi+8]
-    sbb ecx, ecx
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L179
-; run 179: A and load then mov ecx,edx
+; run 179: A and load then cmp ecx,edx
     mov ebp, 2
 L180:
     mov edi, 0x0005CCC0
@@ -2403,11 +2403,11 @@ L180:
     call setup
     stc
     and eax, [edi+8]
-    mov ecx, edx
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L180
-; run 180: A or load then add ecx,edx
+; run 180: A and load then cmp edx,ecx 3b
     mov ebp, 2
 L181:
     mov edi, 0x0005CD00
@@ -2415,12 +2415,12 @@ L181:
     mov ebx, 0x00000000
     call setup
     clc
-    or eax, [edi+8]
-    add ecx, edx
+    and eax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L181
-; run 181: A or load then add ecx,edx 03
+; run 181: A and load then test ecx,edx
     mov ebp, 2
 L182:
     mov edi, 0x0005CD40
@@ -2428,12 +2428,12 @@ L182:
     mov ebx, 0x00000001
     call setup
     stc
-    or eax, [edi+8]
-    db 0x03, 0xCA
+    and eax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L182
-; run 182: A or load then sub ecx,edx
+; run 182: A and load then test edx,edx
     mov ebp, 2
 L183:
     mov edi, 0x0005CD80
@@ -2441,12 +2441,12 @@ L183:
     mov ebx, 0x00000001
     call setup
     clc
-    or eax, [edi+8]
-    sub ecx, edx
+    and eax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L183
-; run 183: A or load then and ecx,edx
+; run 183: A and load then add ecx,imm8
     mov ebp, 2
 L184:
     mov edi, 0x0005CDC0
@@ -2454,12 +2454,12 @@ L184:
     mov ebx, 0x00008000
     call setup
     stc
-    or eax, [edi+8]
-    and ecx, edx
+    and eax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L184
-; run 184: A or load then or ecx,edx
+; run 184: A and load then sub ecx,imm32
     mov ebp, 2
 L185:
     mov edi, 0x0005CE00
@@ -2467,12 +2467,12 @@ L185:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    or eax, [edi+8]
-    or ecx, edx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L185
-; run 185: A or load then xor ecx,edx
+; run 185: A and load then and cl,imm
     mov ebp, 2
 L186:
     mov edi, 0x0005CE40
@@ -2480,12 +2480,12 @@ L186:
     mov ebx, 0x87654321
     call setup
     stc
-    or eax, [edi+8]
-    xor ecx, edx
+    and eax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L186
-; run 186: A or load then xor ecx,ecx
+; run 186: A and load then or dh,imm
     mov ebp, 2
 L187:
     mov edi, 0x0005CE80
@@ -2493,12 +2493,12 @@ L187:
     mov ebx, 0x00008080
     call setup
     clc
-    or eax, [edi+8]
-    xor ecx, ecx
+    and eax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L187
-; run 187: A or load then cmp ecx,edx
+; run 187: A and load then cmp dl,imm
     mov ebp, 2
 L188:
     mov edi, 0x0005CEC0
@@ -2506,12 +2506,12 @@ L188:
     mov ebx, 0x00000001
     call setup
     stc
-    or eax, [edi+8]
-    cmp ecx, edx
+    and eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L188
-; run 188: A or load then cmp edx,ecx 3b
+; run 188: A and load then cmp ecx,0
     mov ebp, 2
 L189:
     mov edi, 0x0005CF00
@@ -2519,12 +2519,12 @@ L189:
     mov ebx, 0x80000000
     call setup
     clc
-    or eax, [edi+8]
-    db 0x3B, 0xD1
+    and eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L189
-; run 189: A or load then test ecx,edx
+; run 189: A and load then test cl,imm
     mov ebp, 2
 L190:
     mov edi, 0x0005CF40
@@ -2532,12 +2532,12 @@ L190:
     mov ebx, 0x00000007
     call setup
     stc
-    or eax, [edi+8]
-    test ecx, edx
+    and eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L190
-; run 190: A or load then test edx,edx
+; run 190: A and load then test edx,imm
     mov ebp, 2
 L191:
     mov edi, 0x0005CF80
@@ -2545,12 +2545,12 @@ L191:
     mov ebx, 0x00000005
     call setup
     clc
-    or eax, [edi+8]
-    test edx, edx
+    and eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L191
-; run 191: A or load then add ecx,imm8
+; run 191: A and load then neg ecx
     mov ebp, 2
 L192:
     mov edi, 0x0005CFC0
@@ -2558,12 +2558,12 @@ L192:
     mov ebx, 0x00000000
     call setup
     stc
-    or eax, [edi+8]
-    add ecx, byte 5
+    and eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L192
-; run 192: A or load then sub ecx,imm32
+; run 192: A and load then neg dl
     mov ebp, 2
 L193:
     mov edi, 0x0005C000
@@ -2571,12 +2571,12 @@ L193:
     mov ebx, 0x00000001
     call setup
     clc
-    or eax, [edi+8]
-    sub ecx, 0x12345678
+    and eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L193
-; run 193: A or load then and cl,imm
+; run 193: A and load then inc ecx
     mov ebp, 2
 L194:
     mov edi, 0x0005C040
@@ -2584,12 +2584,12 @@ L194:
     mov ebx, 0x00000001
     call setup
     stc
-    or eax, [edi+8]
-    and cl, 0x0F
+    and eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L194
-; run 194: A or load then or dh,imm
+; run 194: A and load then dec edx
     mov ebp, 2
 L195:
     mov edi, 0x0005C080
@@ -2597,12 +2597,12 @@ L195:
     mov ebx, 0x00008000
     call setup
     clc
-    or eax, [edi+8]
-    or dh, 0x81
+    and eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L195
-; run 195: A or load then cmp dl,imm
+; run 195: A and load then inc cl
     mov ebp, 2
 L196:
     mov edi, 0x0005C0C0
@@ -2610,12 +2610,12 @@ L196:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    or eax, [edi+8]
-    cmp dl, 0x7F
+    and eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L196
-; run 196: A or load then cmp ecx,0
+; run 196: A and load then dec dx
     mov ebp, 2
 L197:
     mov edi, 0x0005C100
@@ -2623,12 +2623,12 @@ L197:
     mov ebx, 0x87654321
     call setup
     clc
-    or eax, [edi+8]
-    cmp ecx, byte 0
+    and eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L197
-; run 197: A or load then test cl,imm
+; run 197: A and load then dec ecx ff
     mov ebp, 2
 L198:
     mov edi, 0x0005C140
@@ -2636,12 +2636,12 @@ L198:
     mov ebx, 0x00008080
     call setup
     stc
-    or eax, [edi+8]
-    test cl, 1
+    and eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L198
-; run 198: A or load then test edx,imm
+; run 198: A and load then add bx,dx
     mov ebp, 2
 L199:
     mov edi, 0x0005C180
@@ -2649,12 +2649,12 @@ L199:
     mov ebx, 0x00000001
     call setup
     clc
-    or eax, [edi+8]
-    test edx, 0x80000001
+    and eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L199
-; run 199: A or load then neg ecx
+; run 199: A and load then add bh,dl
     mov ebp, 2
 L200:
     mov edi, 0x0005C1C0
@@ -2662,12 +2662,12 @@ L200:
     mov ebx, 0x80000000
     call setup
     stc
-    or eax, [edi+8]
-    neg ecx
+    and eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L200
-; run 200: A or load then neg dl
+; run 200: A and load then add eax,1
     mov ebp, 2
 L201:
     mov edi, 0x0005C200
@@ -2675,12 +2675,12 @@ L201:
     mov ebx, 0x00000007
     call setup
     clc
-    or eax, [edi+8]
-    neg dl
+    and eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L201
-; run 201: A or load then inc ecx
+; run 201: A and load then cmp eax,edx
     mov ebp, 2
 L202:
     mov edi, 0x0005C240
@@ -2688,12 +2688,12 @@ L202:
     mov ebx, 0x00000005
     call setup
     stc
-    or eax, [edi+8]
-    inc ecx
+    and eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L202
-; run 202: A or load then dec edx
+; run 202: A and load then inc eax
     mov ebp, 2
 L203:
     mov edi, 0x0005C280
@@ -2701,12 +2701,12 @@ L203:
     mov ebx, 0x00000000
     call setup
     clc
-    or eax, [edi+8]
-    dec edx
+    and eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L203
-; run 203: A or load then inc cl
+; run 203: A and load then test al,al
     mov ebp, 2
 L204:
     mov edi, 0x0005C2C0
@@ -2714,12 +2714,12 @@ L204:
     mov ebx, 0x00000001
     call setup
     stc
-    or eax, [edi+8]
-    inc cl
+    and eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L204
-; run 204: A or load then dec dx
+; run 204: A and load then add esi,ecx
     mov ebp, 2
 L205:
     mov edi, 0x0005C300
@@ -2727,12 +2727,12 @@ L205:
     mov ebx, 0x00000001
     call setup
     clc
-    or eax, [edi+8]
-    dec dx
+    and eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L205
-; run 205: A or load then dec ecx ff
+; run 205: A and load then add eax,imm32 05
     mov ebp, 2
 L206:
     mov edi, 0x0005C340
@@ -2740,12 +2740,12 @@ L206:
     mov ebx, 0x00008000
     call setup
     stc
-    or eax, [edi+8]
-    db 0xFF, 0xC9
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L206
-; run 206: A or load then add bx,dx
+; run 206: A and load then cmp al,imm 3c
     mov ebp, 2
 L207:
     mov edi, 0x0005C380
@@ -2753,12 +2753,12 @@ L207:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    or eax, [edi+8]
-    add bx, dx
+    and eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L207
-; run 207: A or load then add bh,dl
+; run 207: A and load then test al,imm a8
     mov ebp, 2
 L208:
     mov edi, 0x0005C3C0
@@ -2766,12 +2766,12 @@ L208:
     mov ebx, 0x87654321
     call setup
     stc
-    or eax, [edi+8]
-    add bh, dl
+    and eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L208
-; run 208: A or load then add eax,1
+; run 208: A and load then test eax,imm a9
     mov ebp, 2
 L209:
     mov edi, 0x0005C400
@@ -2779,12 +2779,12 @@ L209:
     mov ebx, 0x00008080
     call setup
     clc
-    or eax, [edi+8]
-    add eax, 1
+    and eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L209
-; run 209: A or load then cmp eax,edx
+; run 209: A and load then and ax,imm 25
     mov ebp, 2
 L210:
     mov edi, 0x0005C440
@@ -2792,12 +2792,12 @@ L210:
     mov ebx, 0x00000001
     call setup
     stc
-    or eax, [edi+8]
-    cmp eax, edx
+    and eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L210
-; run 210: A or load then inc eax
+; run 210: A and load then dec eax 48
     mov ebp, 2
 L211:
     mov edi, 0x0005C480
@@ -2805,12 +2805,12 @@ L211:
     mov ebx, 0x80000000
     call setup
     clc
-    or eax, [edi+8]
-    inc eax
+    and eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L211
-; run 211: A or load then test al,al
+; run 211: A and load then inc esi 46
     mov ebp, 2
 L212:
     mov edi, 0x0005C4C0
@@ -2818,12 +2818,12 @@ L212:
     mov ebx, 0x00000007
     call setup
     stc
-    or eax, [edi+8]
-    test al, al
+    and eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L212
-; run 212: A or load then add esi,ecx
+; run 212: A and load then adc ecx,edx
     mov ebp, 2
 L213:
     mov edi, 0x0005C500
@@ -2831,12 +2831,12 @@ L213:
     mov ebx, 0x00000005
     call setup
     clc
-    or eax, [edi+8]
-    add esi, ecx
+    and eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L213
-; run 213: A or load then adc ecx,edx
+; run 213: A and load then sbb ecx,ecx
     mov ebp, 2
 L214:
     mov edi, 0x0005C540
@@ -2844,12 +2844,12 @@ L214:
     mov ebx, 0x00000000
     call setup
     stc
-    or eax, [edi+8]
-    adc ecx, edx
+    and eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L214
-; run 214: A or load then sbb ecx,ecx
+; run 214: A and load then mov ecx,edx
     mov ebp, 2
 L215:
     mov edi, 0x0005C580
@@ -2857,12 +2857,12 @@ L215:
     mov ebx, 0x00000001
     call setup
     clc
-    or eax, [edi+8]
-    sbb ecx, ecx
+    and eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L215
-; run 215: A or load then mov ecx,edx
+; run 215: A or load then add ecx,edx
     mov ebp, 2
 L216:
     mov edi, 0x0005C5C0
@@ -2871,11 +2871,11 @@ L216:
     call setup
     stc
     or eax, [edi+8]
-    mov ecx, edx
+    add ecx, edx
     call emit
     dec ebp
     jnz L216
-; run 216: A xor load then add ecx,edx
+; run 216: A or load then add ecx,edx 03
     mov ebp, 2
 L217:
     mov edi, 0x0005C600
@@ -2883,12 +2883,12 @@ L217:
     mov ebx, 0x00008000
     call setup
     clc
-    xor eax, [edi+8]
-    add ecx, edx
+    or eax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L217
-; run 217: A xor load then add ecx,edx 03
+; run 217: A or load then sub ecx,edx
     mov ebp, 2
 L218:
     mov edi, 0x0005C640
@@ -2896,12 +2896,12 @@ L218:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    xor eax, [edi+8]
-    db 0x03, 0xCA
+    or eax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L218
-; run 218: A xor load then sub ecx,edx
+; run 218: A or load then and ecx,edx
     mov ebp, 2
 L219:
     mov edi, 0x0005C680
@@ -2909,12 +2909,12 @@ L219:
     mov ebx, 0x87654321
     call setup
     clc
-    xor eax, [edi+8]
-    sub ecx, edx
+    or eax, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L219
-; run 219: A xor load then and ecx,edx
+; run 219: A or load then or ecx,edx
     mov ebp, 2
 L220:
     mov edi, 0x0005C6C0
@@ -2922,12 +2922,12 @@ L220:
     mov ebx, 0x00008080
     call setup
     stc
-    xor eax, [edi+8]
-    and ecx, edx
+    or eax, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L220
-; run 220: A xor load then or ecx,edx
+; run 220: A or load then xor ecx,edx
     mov ebp, 2
 L221:
     mov edi, 0x0005C700
@@ -2935,12 +2935,12 @@ L221:
     mov ebx, 0x00000001
     call setup
     clc
-    xor eax, [edi+8]
-    or ecx, edx
+    or eax, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L221
-; run 221: A xor load then xor ecx,edx
+; run 221: A or load then xor ecx,ecx
     mov ebp, 2
 L222:
     mov edi, 0x0005C740
@@ -2948,12 +2948,12 @@ L222:
     mov ebx, 0x80000000
     call setup
     stc
-    xor eax, [edi+8]
-    xor ecx, edx
+    or eax, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L222
-; run 222: A xor load then xor ecx,ecx
+; run 222: A or load then cmp ecx,edx
     mov ebp, 2
 L223:
     mov edi, 0x0005C780
@@ -2961,12 +2961,12 @@ L223:
     mov ebx, 0x00000007
     call setup
     clc
-    xor eax, [edi+8]
-    xor ecx, ecx
+    or eax, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L223
-; run 223: A xor load then cmp ecx,edx
+; run 223: A or load then cmp edx,ecx 3b
     mov ebp, 2
 L224:
     mov edi, 0x0005C7C0
@@ -2974,12 +2974,12 @@ L224:
     mov ebx, 0x00000005
     call setup
     stc
-    xor eax, [edi+8]
-    cmp ecx, edx
+    or eax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L224
-; run 224: A xor load then cmp edx,ecx 3b
+; run 224: A or load then test ecx,edx
     mov ebp, 2
 L225:
     mov edi, 0x0005C800
@@ -2987,12 +2987,12 @@ L225:
     mov ebx, 0x00000000
     call setup
     clc
-    xor eax, [edi+8]
-    db 0x3B, 0xD1
+    or eax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L225
-; run 225: A xor load then test ecx,edx
+; run 225: A or load then test edx,edx
     mov ebp, 2
 L226:
     mov edi, 0x0005C840
@@ -3000,12 +3000,12 @@ L226:
     mov ebx, 0x00000001
     call setup
     stc
-    xor eax, [edi+8]
-    test ecx, edx
+    or eax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L226
-; run 226: A xor load then test edx,edx
+; run 226: A or load then add ecx,imm8
     mov ebp, 2
 L227:
     mov edi, 0x0005C880
@@ -3013,12 +3013,12 @@ L227:
     mov ebx, 0x00000001
     call setup
     clc
-    xor eax, [edi+8]
-    test edx, edx
+    or eax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L227
-; run 227: A xor load then add ecx,imm8
+; run 227: A or load then sub ecx,imm32
     mov ebp, 2
 L228:
     mov edi, 0x0005C8C0
@@ -3026,12 +3026,12 @@ L228:
     mov ebx, 0x00008000
     call setup
     stc
-    xor eax, [edi+8]
-    add ecx, byte 5
+    or eax, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L228
-; run 228: A xor load then sub ecx,imm32
+; run 228: A or load then and cl,imm
     mov ebp, 2
 L229:
     mov edi, 0x0005C900
@@ -3039,12 +3039,12 @@ L229:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    xor eax, [edi+8]
-    sub ecx, 0x12345678
+    or eax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L229
-; run 229: A xor load then and cl,imm
+; run 229: A or load then or dh,imm
     mov ebp, 2
 L230:
     mov edi, 0x0005C940
@@ -3052,12 +3052,12 @@ L230:
     mov ebx, 0x87654321
     call setup
     stc
-    xor eax, [edi+8]
-    and cl, 0x0F
+    or eax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L230
-; run 230: A xor load then or dh,imm
+; run 230: A or load then cmp dl,imm
     mov ebp, 2
 L231:
     mov edi, 0x0005C980
@@ -3065,12 +3065,12 @@ L231:
     mov ebx, 0x00008080
     call setup
     clc
-    xor eax, [edi+8]
-    or dh, 0x81
+    or eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L231
-; run 231: A xor load then cmp dl,imm
+; run 231: A or load then cmp ecx,0
     mov ebp, 2
 L232:
     mov edi, 0x0005C9C0
@@ -3078,12 +3078,12 @@ L232:
     mov ebx, 0x00000001
     call setup
     stc
-    xor eax, [edi+8]
-    cmp dl, 0x7F
+    or eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L232
-; run 232: A xor load then cmp ecx,0
+; run 232: A or load then test cl,imm
     mov ebp, 2
 L233:
     mov edi, 0x0005CA00
@@ -3091,12 +3091,12 @@ L233:
     mov ebx, 0x80000000
     call setup
     clc
-    xor eax, [edi+8]
-    cmp ecx, byte 0
+    or eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L233
-; run 233: A xor load then test cl,imm
+; run 233: A or load then test edx,imm
     mov ebp, 2
 L234:
     mov edi, 0x0005CA40
@@ -3104,12 +3104,12 @@ L234:
     mov ebx, 0x00000007
     call setup
     stc
-    xor eax, [edi+8]
-    test cl, 1
+    or eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L234
-; run 234: A xor load then test edx,imm
+; run 234: A or load then neg ecx
     mov ebp, 2
 L235:
     mov edi, 0x0005CA80
@@ -3117,12 +3117,12 @@ L235:
     mov ebx, 0x00000005
     call setup
     clc
-    xor eax, [edi+8]
-    test edx, 0x80000001
+    or eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L235
-; run 235: A xor load then neg ecx
+; run 235: A or load then neg dl
     mov ebp, 2
 L236:
     mov edi, 0x0005CAC0
@@ -3130,12 +3130,12 @@ L236:
     mov ebx, 0x00000000
     call setup
     stc
-    xor eax, [edi+8]
-    neg ecx
+    or eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L236
-; run 236: A xor load then neg dl
+; run 236: A or load then inc ecx
     mov ebp, 2
 L237:
     mov edi, 0x0005CB00
@@ -3143,12 +3143,12 @@ L237:
     mov ebx, 0x00000001
     call setup
     clc
-    xor eax, [edi+8]
-    neg dl
+    or eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L237
-; run 237: A xor load then inc ecx
+; run 237: A or load then dec edx
     mov ebp, 2
 L238:
     mov edi, 0x0005CB40
@@ -3156,12 +3156,12 @@ L238:
     mov ebx, 0x00000001
     call setup
     stc
-    xor eax, [edi+8]
-    inc ecx
+    or eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L238
-; run 238: A xor load then dec edx
+; run 238: A or load then inc cl
     mov ebp, 2
 L239:
     mov edi, 0x0005CB80
@@ -3169,12 +3169,12 @@ L239:
     mov ebx, 0x00008000
     call setup
     clc
-    xor eax, [edi+8]
-    dec edx
+    or eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L239
-; run 239: A xor load then inc cl
+; run 239: A or load then dec dx
     mov ebp, 2
 L240:
     mov edi, 0x0005CBC0
@@ -3182,12 +3182,12 @@ L240:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    xor eax, [edi+8]
-    inc cl
+    or eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L240
-; run 240: A xor load then dec dx
+; run 240: A or load then dec ecx ff
     mov ebp, 2
 L241:
     mov edi, 0x0005CC00
@@ -3195,12 +3195,12 @@ L241:
     mov ebx, 0x87654321
     call setup
     clc
-    xor eax, [edi+8]
-    dec dx
+    or eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L241
-; run 241: A xor load then dec ecx ff
+; run 241: A or load then add bx,dx
     mov ebp, 2
 L242:
     mov edi, 0x0005CC40
@@ -3208,12 +3208,12 @@ L242:
     mov ebx, 0x00008080
     call setup
     stc
-    xor eax, [edi+8]
-    db 0xFF, 0xC9
+    or eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L242
-; run 242: A xor load then add bx,dx
+; run 242: A or load then add bh,dl
     mov ebp, 2
 L243:
     mov edi, 0x0005CC80
@@ -3221,12 +3221,12 @@ L243:
     mov ebx, 0x00000001
     call setup
     clc
-    xor eax, [edi+8]
-    add bx, dx
+    or eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L243
-; run 243: A xor load then add bh,dl
+; run 243: A or load then add eax,1
     mov ebp, 2
 L244:
     mov edi, 0x0005CCC0
@@ -3234,12 +3234,12 @@ L244:
     mov ebx, 0x80000000
     call setup
     stc
-    xor eax, [edi+8]
-    add bh, dl
+    or eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L244
-; run 244: A xor load then add eax,1
+; run 244: A or load then cmp eax,edx
     mov ebp, 2
 L245:
     mov edi, 0x0005CD00
@@ -3247,12 +3247,12 @@ L245:
     mov ebx, 0x00000007
     call setup
     clc
-    xor eax, [edi+8]
-    add eax, 1
+    or eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L245
-; run 245: A xor load then cmp eax,edx
+; run 245: A or load then inc eax
     mov ebp, 2
 L246:
     mov edi, 0x0005CD40
@@ -3260,12 +3260,12 @@ L246:
     mov ebx, 0x00000005
     call setup
     stc
-    xor eax, [edi+8]
-    cmp eax, edx
+    or eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L246
-; run 246: A xor load then inc eax
+; run 246: A or load then test al,al
     mov ebp, 2
 L247:
     mov edi, 0x0005CD80
@@ -3273,12 +3273,12 @@ L247:
     mov ebx, 0x00000000
     call setup
     clc
-    xor eax, [edi+8]
-    inc eax
+    or eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L247
-; run 247: A xor load then test al,al
+; run 247: A or load then add esi,ecx
     mov ebp, 2
 L248:
     mov edi, 0x0005CDC0
@@ -3286,12 +3286,12 @@ L248:
     mov ebx, 0x00000001
     call setup
     stc
-    xor eax, [edi+8]
-    test al, al
+    or eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L248
-; run 248: A xor load then add esi,ecx
+; run 248: A or load then add eax,imm32 05
     mov ebp, 2
 L249:
     mov edi, 0x0005CE00
@@ -3299,12 +3299,12 @@ L249:
     mov ebx, 0x00000001
     call setup
     clc
-    xor eax, [edi+8]
-    add esi, ecx
+    or eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L249
-; run 249: A xor load then adc ecx,edx
+; run 249: A or load then cmp al,imm 3c
     mov ebp, 2
 L250:
     mov edi, 0x0005CE40
@@ -3312,12 +3312,12 @@ L250:
     mov ebx, 0x00008000
     call setup
     stc
-    xor eax, [edi+8]
-    adc ecx, edx
+    or eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L250
-; run 250: A xor load then sbb ecx,ecx
+; run 250: A or load then test al,imm a8
     mov ebp, 2
 L251:
     mov edi, 0x0005CE80
@@ -3325,12 +3325,12 @@ L251:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    xor eax, [edi+8]
-    sbb ecx, ecx
+    or eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L251
-; run 251: A xor load then mov ecx,edx
+; run 251: A or load then test eax,imm a9
     mov ebp, 2
 L252:
     mov edi, 0x0005CEC0
@@ -3338,12 +3338,12 @@ L252:
     mov ebx, 0x87654321
     call setup
     stc
-    xor eax, [edi+8]
-    mov ecx, edx
+    or eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L252
-; run 252: A cmp load then add ecx,edx
+; run 252: A or load then and ax,imm 25
     mov ebp, 2
 L253:
     mov edi, 0x0005CF00
@@ -3351,12 +3351,12 @@ L253:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
+    or eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L253
-; run 253: A cmp load then add ecx,edx 03
+; run 253: A or load then dec eax 48
     mov ebp, 2
 L254:
     mov edi, 0x0005CF40
@@ -3364,12 +3364,12 @@ L254:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    db 0x03, 0xCA
+    or eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L254
-; run 254: A cmp load then sub ecx,edx
+; run 254: A or load then inc esi 46
     mov ebp, 2
 L255:
     mov edi, 0x0005CF80
@@ -3377,12 +3377,12 @@ L255:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, edx
+    or eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L255
-; run 255: A cmp load then and ecx,edx
+; run 255: A or load then adc ecx,edx
     mov ebp, 2
 L256:
     mov edi, 0x0005CFC0
@@ -3390,12 +3390,12 @@ L256:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    and ecx, edx
+    or eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L256
-; run 256: A cmp load then or ecx,edx
+; run 256: A or load then sbb ecx,ecx
     mov ebp, 2
 L257:
     mov edi, 0x0005C000
@@ -3403,12 +3403,12 @@ L257:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    or ecx, edx
+    or eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L257
-; run 257: A cmp load then xor ecx,edx
+; run 257: A or load then mov ecx,edx
     mov ebp, 2
 L258:
     mov edi, 0x0005C040
@@ -3416,12 +3416,12 @@ L258:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, edx
+    or eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L258
-; run 258: A cmp load then xor ecx,ecx
+; run 258: A xor load then add ecx,edx
     mov ebp, 2
 L259:
     mov edi, 0x0005C080
@@ -3429,12 +3429,12 @@ L259:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
+    xor eax, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L259
-; run 259: A cmp load then cmp ecx,edx
+; run 259: A xor load then add ecx,edx 03
     mov ebp, 2
 L260:
     mov edi, 0x0005C0C0
@@ -3442,12 +3442,12 @@ L260:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
+    xor eax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L260
-; run 260: A cmp load then cmp edx,ecx 3b
+; run 260: A xor load then sub ecx,edx
     mov ebp, 2
 L261:
     mov edi, 0x0005C100
@@ -3455,12 +3455,12 @@ L261:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    db 0x3B, 0xD1
+    xor eax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L261
-; run 261: A cmp load then test ecx,edx
+; run 261: A xor load then and ecx,edx
     mov ebp, 2
 L262:
     mov edi, 0x0005C140
@@ -3468,12 +3468,12 @@ L262:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    test ecx, edx
+    xor eax, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L262
-; run 262: A cmp load then test edx,edx
+; run 262: A xor load then or ecx,edx
     mov ebp, 2
 L263:
     mov edi, 0x0005C180
@@ -3481,12 +3481,12 @@ L263:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    test edx, edx
+    xor eax, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L263
-; run 263: A cmp load then add ecx,imm8
+; run 263: A xor load then xor ecx,edx
     mov ebp, 2
 L264:
     mov edi, 0x0005C1C0
@@ -3494,12 +3494,12 @@ L264:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, byte 5
+    xor eax, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L264
-; run 264: A cmp load then sub ecx,imm32
+; run 264: A xor load then xor ecx,ecx
     mov ebp, 2
 L265:
     mov edi, 0x0005C200
@@ -3507,12 +3507,12 @@ L265:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
+    xor eax, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L265
-; run 265: A cmp load then and cl,imm
+; run 265: A xor load then cmp ecx,edx
     mov ebp, 2
 L266:
     mov edi, 0x0005C240
@@ -3520,12 +3520,12 @@ L266:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    and cl, 0x0F
+    xor eax, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L266
-; run 266: A cmp load then or dh,imm
+; run 266: A xor load then cmp edx,ecx 3b
     mov ebp, 2
 L267:
     mov edi, 0x0005C280
@@ -3533,12 +3533,12 @@ L267:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    or dh, 0x81
+    xor eax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L267
-; run 267: A cmp load then cmp dl,imm
+; run 267: A xor load then test ecx,edx
     mov ebp, 2
 L268:
     mov edi, 0x0005C2C0
@@ -3546,12 +3546,12 @@ L268:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp dl, 0x7F
+    xor eax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L268
-; run 268: A cmp load then cmp ecx,0
+; run 268: A xor load then test edx,edx
     mov ebp, 2
 L269:
     mov edi, 0x0005C300
@@ -3559,12 +3559,12 @@ L269:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, byte 0
+    xor eax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L269
-; run 269: A cmp load then test cl,imm
+; run 269: A xor load then add ecx,imm8
     mov ebp, 2
 L270:
     mov edi, 0x0005C340
@@ -3572,12 +3572,12 @@ L270:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
+    xor eax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L270
-; run 270: A cmp load then test edx,imm
+; run 270: A xor load then sub ecx,imm32
     mov ebp, 2
 L271:
     mov edi, 0x0005C380
@@ -3585,12 +3585,12 @@ L271:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    test edx, 0x80000001
+    xor eax, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L271
-; run 271: A cmp load then neg ecx
+; run 271: A xor load then and cl,imm
     mov ebp, 2
 L272:
     mov edi, 0x0005C3C0
@@ -3598,12 +3598,12 @@ L272:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
+    xor eax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L272
-; run 272: A cmp load then neg dl
+; run 272: A xor load then or dh,imm
     mov ebp, 2
 L273:
     mov edi, 0x0005C400
@@ -3611,12 +3611,12 @@ L273:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    neg dl
+    xor eax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L273
-; run 273: A cmp load then inc ecx
+; run 273: A xor load then cmp dl,imm
     mov ebp, 2
 L274:
     mov edi, 0x0005C440
@@ -3624,12 +3624,12 @@ L274:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
+    xor eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L274
-; run 274: A cmp load then dec edx
+; run 274: A xor load then cmp ecx,0
     mov ebp, 2
 L275:
     mov edi, 0x0005C480
@@ -3637,12 +3637,12 @@ L275:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    dec edx
+    xor eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L275
-; run 275: A cmp load then inc cl
+; run 275: A xor load then test cl,imm
     mov ebp, 2
 L276:
     mov edi, 0x0005C4C0
@@ -3650,12 +3650,12 @@ L276:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    inc cl
+    xor eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L276
-; run 276: A cmp load then dec dx
+; run 276: A xor load then test edx,imm
     mov ebp, 2
 L277:
     mov edi, 0x0005C500
@@ -3663,12 +3663,12 @@ L277:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
+    xor eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L277
-; run 277: A cmp load then dec ecx ff
+; run 277: A xor load then neg ecx
     mov ebp, 2
 L278:
     mov edi, 0x0005C540
@@ -3676,12 +3676,12 @@ L278:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    db 0xFF, 0xC9
+    xor eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L278
-; run 278: A cmp load then add bx,dx
+; run 278: A xor load then neg dl
     mov ebp, 2
 L279:
     mov edi, 0x0005C580
@@ -3689,12 +3689,12 @@ L279:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    add bx, dx
+    xor eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L279
-; run 279: A cmp load then add bh,dl
+; run 279: A xor load then inc ecx
     mov ebp, 2
 L280:
     mov edi, 0x0005C5C0
@@ -3702,12 +3702,12 @@ L280:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    add bh, dl
+    xor eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L280
-; run 280: A cmp load then add eax,1
+; run 280: A xor load then dec edx
     mov ebp, 2
 L281:
     mov edi, 0x0005C600
@@ -3715,12 +3715,12 @@ L281:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    add eax, 1
+    xor eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L281
-; run 281: A cmp load then cmp eax,edx
+; run 281: A xor load then inc cl
     mov ebp, 2
 L282:
     mov edi, 0x0005C640
@@ -3728,12 +3728,12 @@ L282:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp eax, edx
+    xor eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L282
-; run 282: A cmp load then inc eax
+; run 282: A xor load then dec dx
     mov ebp, 2
 L283:
     mov edi, 0x0005C680
@@ -3741,12 +3741,12 @@ L283:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    inc eax
+    xor eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L283
-; run 283: A cmp load then test al,al
+; run 283: A xor load then dec ecx ff
     mov ebp, 2
 L284:
     mov edi, 0x0005C6C0
@@ -3754,12 +3754,12 @@ L284:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    test al, al
+    xor eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L284
-; run 284: A cmp load then add esi,ecx
+; run 284: A xor load then add bx,dx
     mov ebp, 2
 L285:
     mov edi, 0x0005C700
@@ -3767,12 +3767,12 @@ L285:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    add esi, ecx
+    xor eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L285
-; run 285: A cmp load then adc ecx,edx
+; run 285: A xor load then add bh,dl
     mov ebp, 2
 L286:
     mov edi, 0x0005C740
@@ -3780,12 +3780,12 @@ L286:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    adc ecx, edx
+    xor eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L286
-; run 286: A cmp load then sbb ecx,ecx
+; run 286: A xor load then add eax,1
     mov ebp, 2
 L287:
     mov edi, 0x0005C780
@@ -3793,12 +3793,12 @@ L287:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    sbb ecx, ecx
+    xor eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L287
-; run 287: A cmp load then mov ecx,edx
+; run 287: A xor load then cmp eax,edx
     mov ebp, 2
 L288:
     mov edi, 0x0005C7C0
@@ -3806,12 +3806,12 @@ L288:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    mov ecx, edx
+    xor eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L288
-; run 288: A add8 load then add ecx,edx
+; run 288: A xor load then inc eax
     mov ebp, 2
 L289:
     mov edi, 0x0005C800
@@ -3819,12 +3819,12 @@ L289:
     mov ebx, 0x00000007
     call setup
     clc
-    add al, [edi+8]
-    add ecx, edx
+    xor eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L289
-; run 289: A add8 load then add ecx,edx 03
+; run 289: A xor load then test al,al
     mov ebp, 2
 L290:
     mov edi, 0x0005C840
@@ -3832,12 +3832,12 @@ L290:
     mov ebx, 0x00000005
     call setup
     stc
-    add al, [edi+8]
-    db 0x03, 0xCA
+    xor eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L290
-; run 290: A add8 load then sub ecx,edx
+; run 290: A xor load then add esi,ecx
     mov ebp, 2
 L291:
     mov edi, 0x0005C880
@@ -3845,12 +3845,12 @@ L291:
     mov ebx, 0x00000000
     call setup
     clc
-    add al, [edi+8]
-    sub ecx, edx
+    xor eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L291
-; run 291: A add8 load then and ecx,edx
+; run 291: A xor load then add eax,imm32 05
     mov ebp, 2
 L292:
     mov edi, 0x0005C8C0
@@ -3858,12 +3858,12 @@ L292:
     mov ebx, 0x00000001
     call setup
     stc
-    add al, [edi+8]
-    and ecx, edx
+    xor eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L292
-; run 292: A add8 load then or ecx,edx
+; run 292: A xor load then cmp al,imm 3c
     mov ebp, 2
 L293:
     mov edi, 0x0005C900
@@ -3871,12 +3871,12 @@ L293:
     mov ebx, 0x00000001
     call setup
     clc
-    add al, [edi+8]
-    or ecx, edx
+    xor eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L293
-; run 293: A add8 load then xor ecx,edx
+; run 293: A xor load then test al,imm a8
     mov ebp, 2
 L294:
     mov edi, 0x0005C940
@@ -3884,12 +3884,12 @@ L294:
     mov ebx, 0x00008000
     call setup
     stc
-    add al, [edi+8]
-    xor ecx, edx
+    xor eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L294
-; run 294: A add8 load then xor ecx,ecx
+; run 294: A xor load then test eax,imm a9
     mov ebp, 2
 L295:
     mov edi, 0x0005C980
@@ -3897,12 +3897,12 @@ L295:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add al, [edi+8]
-    xor ecx, ecx
+    xor eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L295
-; run 295: A add8 load then cmp ecx,edx
+; run 295: A xor load then and ax,imm 25
     mov ebp, 2
 L296:
     mov edi, 0x0005C9C0
@@ -3910,12 +3910,12 @@ L296:
     mov ebx, 0x87654321
     call setup
     stc
-    add al, [edi+8]
-    cmp ecx, edx
+    xor eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L296
-; run 296: A add8 load then cmp edx,ecx 3b
+; run 296: A xor load then dec eax 48
     mov ebp, 2
 L297:
     mov edi, 0x0005CA00
@@ -3923,12 +3923,12 @@ L297:
     mov ebx, 0x00008080
     call setup
     clc
-    add al, [edi+8]
-    db 0x3B, 0xD1
+    xor eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L297
-; run 297: A add8 load then test ecx,edx
+; run 297: A xor load then inc esi 46
     mov ebp, 2
 L298:
     mov edi, 0x0005CA40
@@ -3936,12 +3936,12 @@ L298:
     mov ebx, 0x00000001
     call setup
     stc
-    add al, [edi+8]
-    test ecx, edx
+    xor eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L298
-; run 298: A add8 load then test edx,edx
+; run 298: A xor load then adc ecx,edx
     mov ebp, 2
 L299:
     mov edi, 0x0005CA80
@@ -3949,12 +3949,12 @@ L299:
     mov ebx, 0x80000000
     call setup
     clc
-    add al, [edi+8]
-    test edx, edx
+    xor eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L299
-; run 299: A add8 load then add ecx,imm8
+; run 299: A xor load then sbb ecx,ecx
     mov ebp, 2
 L300:
     mov edi, 0x0005CAC0
@@ -3962,12 +3962,12 @@ L300:
     mov ebx, 0x00000007
     call setup
     stc
-    add al, [edi+8]
-    add ecx, byte 5
+    xor eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L300
-; run 300: A add8 load then sub ecx,imm32
+; run 300: A xor load then mov ecx,edx
     mov ebp, 2
 L301:
     mov edi, 0x0005CB00
@@ -3975,12 +3975,12 @@ L301:
     mov ebx, 0x00000005
     call setup
     clc
-    add al, [edi+8]
-    sub ecx, 0x12345678
+    xor eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L301
-; run 301: A add8 load then and cl,imm
+; run 301: A cmp load then add ecx,edx
     mov ebp, 2
 L302:
     mov edi, 0x0005CB40
@@ -3988,12 +3988,12 @@ L302:
     mov ebx, 0x00000000
     call setup
     stc
-    add al, [edi+8]
-    and cl, 0x0F
+    cmp eax, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L302
-; run 302: A add8 load then or dh,imm
+; run 302: A cmp load then add ecx,edx 03
     mov ebp, 2
 L303:
     mov edi, 0x0005CB80
@@ -4001,12 +4001,12 @@ L303:
     mov ebx, 0x00000001
     call setup
     clc
-    add al, [edi+8]
-    or dh, 0x81
+    cmp eax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L303
-; run 303: A add8 load then cmp dl,imm
+; run 303: A cmp load then sub ecx,edx
     mov ebp, 2
 L304:
     mov edi, 0x0005CBC0
@@ -4014,12 +4014,12 @@ L304:
     mov ebx, 0x00000001
     call setup
     stc
-    add al, [edi+8]
-    cmp dl, 0x7F
+    cmp eax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L304
-; run 304: A add8 load then cmp ecx,0
+; run 304: A cmp load then and ecx,edx
     mov ebp, 2
 L305:
     mov edi, 0x0005CC00
@@ -4027,12 +4027,12 @@ L305:
     mov ebx, 0x00008000
     call setup
     clc
-    add al, [edi+8]
-    cmp ecx, byte 0
+    cmp eax, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L305
-; run 305: A add8 load then test cl,imm
+; run 305: A cmp load then or ecx,edx
     mov ebp, 2
 L306:
     mov edi, 0x0005CC40
@@ -4040,12 +4040,12 @@ L306:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add al, [edi+8]
-    test cl, 1
+    cmp eax, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L306
-; run 306: A add8 load then test edx,imm
+; run 306: A cmp load then xor ecx,edx
     mov ebp, 2
 L307:
     mov edi, 0x0005CC80
@@ -4053,12 +4053,12 @@ L307:
     mov ebx, 0x87654321
     call setup
     clc
-    add al, [edi+8]
-    test edx, 0x80000001
+    cmp eax, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L307
-; run 307: A add8 load then neg ecx
+; run 307: A cmp load then xor ecx,ecx
     mov ebp, 2
 L308:
     mov edi, 0x0005CCC0
@@ -4066,12 +4066,12 @@ L308:
     mov ebx, 0x00008080
     call setup
     stc
-    add al, [edi+8]
-    neg ecx
+    cmp eax, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L308
-; run 308: A add8 load then neg dl
+; run 308: A cmp load then cmp ecx,edx
     mov ebp, 2
 L309:
     mov edi, 0x0005CD00
@@ -4079,12 +4079,12 @@ L309:
     mov ebx, 0x00000001
     call setup
     clc
-    add al, [edi+8]
-    neg dl
+    cmp eax, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L309
-; run 309: A add8 load then inc ecx
+; run 309: A cmp load then cmp edx,ecx 3b
     mov ebp, 2
 L310:
     mov edi, 0x0005CD40
@@ -4092,12 +4092,12 @@ L310:
     mov ebx, 0x80000000
     call setup
     stc
-    add al, [edi+8]
-    inc ecx
+    cmp eax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L310
-; run 310: A add8 load then dec edx
+; run 310: A cmp load then test ecx,edx
     mov ebp, 2
 L311:
     mov edi, 0x0005CD80
@@ -4105,12 +4105,12 @@ L311:
     mov ebx, 0x00000007
     call setup
     clc
-    add al, [edi+8]
-    dec edx
+    cmp eax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L311
-; run 311: A add8 load then inc cl
+; run 311: A cmp load then test edx,edx
     mov ebp, 2
 L312:
     mov edi, 0x0005CDC0
@@ -4118,12 +4118,12 @@ L312:
     mov ebx, 0x00000005
     call setup
     stc
-    add al, [edi+8]
-    inc cl
+    cmp eax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L312
-; run 312: A add8 load then dec dx
+; run 312: A cmp load then add ecx,imm8
     mov ebp, 2
 L313:
     mov edi, 0x0005CE00
@@ -4131,12 +4131,12 @@ L313:
     mov ebx, 0x00000000
     call setup
     clc
-    add al, [edi+8]
-    dec dx
+    cmp eax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L313
-; run 313: A add8 load then dec ecx ff
+; run 313: A cmp load then sub ecx,imm32
     mov ebp, 2
 L314:
     mov edi, 0x0005CE40
@@ -4144,12 +4144,12 @@ L314:
     mov ebx, 0x00000001
     call setup
     stc
-    add al, [edi+8]
-    db 0xFF, 0xC9
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L314
-; run 314: A add8 load then add bx,dx
+; run 314: A cmp load then and cl,imm
     mov ebp, 2
 L315:
     mov edi, 0x0005CE80
@@ -4157,12 +4157,12 @@ L315:
     mov ebx, 0x00000001
     call setup
     clc
-    add al, [edi+8]
-    add bx, dx
+    cmp eax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L315
-; run 315: A add8 load then add bh,dl
+; run 315: A cmp load then or dh,imm
     mov ebp, 2
 L316:
     mov edi, 0x0005CEC0
@@ -4170,12 +4170,12 @@ L316:
     mov ebx, 0x00008000
     call setup
     stc
-    add al, [edi+8]
-    add bh, dl
+    cmp eax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L316
-; run 316: A add8 load then add eax,1
+; run 316: A cmp load then cmp dl,imm
     mov ebp, 2
 L317:
     mov edi, 0x0005CF00
@@ -4183,12 +4183,12 @@ L317:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add al, [edi+8]
-    add eax, 1
+    cmp eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L317
-; run 317: A add8 load then cmp eax,edx
+; run 317: A cmp load then cmp ecx,0
     mov ebp, 2
 L318:
     mov edi, 0x0005CF40
@@ -4196,12 +4196,12 @@ L318:
     mov ebx, 0x87654321
     call setup
     stc
-    add al, [edi+8]
-    cmp eax, edx
+    cmp eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L318
-; run 318: A add8 load then inc eax
+; run 318: A cmp load then test cl,imm
     mov ebp, 2
 L319:
     mov edi, 0x0005CF80
@@ -4209,12 +4209,12 @@ L319:
     mov ebx, 0x00008080
     call setup
     clc
-    add al, [edi+8]
-    inc eax
+    cmp eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L319
-; run 319: A add8 load then test al,al
+; run 319: A cmp load then test edx,imm
     mov ebp, 2
 L320:
     mov edi, 0x0005CFC0
@@ -4222,12 +4222,12 @@ L320:
     mov ebx, 0x00000001
     call setup
     stc
-    add al, [edi+8]
-    test al, al
+    cmp eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L320
-; run 320: A add8 load then add esi,ecx
+; run 320: A cmp load then neg ecx
     mov ebp, 2
 L321:
     mov edi, 0x0005C000
@@ -4235,12 +4235,12 @@ L321:
     mov ebx, 0x80000000
     call setup
     clc
-    add al, [edi+8]
-    add esi, ecx
+    cmp eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L321
-; run 321: A add8 load then adc ecx,edx
+; run 321: A cmp load then neg dl
     mov ebp, 2
 L322:
     mov edi, 0x0005C040
@@ -4248,12 +4248,12 @@ L322:
     mov ebx, 0x00000007
     call setup
     stc
-    add al, [edi+8]
-    adc ecx, edx
+    cmp eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L322
-; run 322: A add8 load then sbb ecx,ecx
+; run 322: A cmp load then inc ecx
     mov ebp, 2
 L323:
     mov edi, 0x0005C080
@@ -4261,12 +4261,12 @@ L323:
     mov ebx, 0x00000005
     call setup
     clc
-    add al, [edi+8]
-    sbb ecx, ecx
+    cmp eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L323
-; run 323: A add8 load then mov ecx,edx
+; run 323: A cmp load then dec edx
     mov ebp, 2
 L324:
     mov edi, 0x0005C0C0
@@ -4274,12 +4274,12 @@ L324:
     mov ebx, 0x00000000
     call setup
     stc
-    add al, [edi+8]
-    mov ecx, edx
+    cmp eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L324
-; run 324: A sub8 high load then add ecx,edx
+; run 324: A cmp load then inc cl
     mov ebp, 2
 L325:
     mov edi, 0x0005C100
@@ -4287,12 +4287,12 @@ L325:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
+    cmp eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L325
-; run 325: A sub8 high load then add ecx,edx 03
+; run 325: A cmp load then dec dx
     mov ebp, 2
 L326:
     mov edi, 0x0005C140
@@ -4300,12 +4300,12 @@ L326:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    db 0x03, 0xCA
+    cmp eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L326
-; run 326: A sub8 high load then sub ecx,edx
+; run 326: A cmp load then dec ecx ff
     mov ebp, 2
 L327:
     mov edi, 0x0005C180
@@ -4313,12 +4313,12 @@ L327:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, edx
+    cmp eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L327
-; run 327: A sub8 high load then and ecx,edx
+; run 327: A cmp load then add bx,dx
     mov ebp, 2
 L328:
     mov edi, 0x0005C1C0
@@ -4326,12 +4326,12 @@ L328:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    and ecx, edx
+    cmp eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L328
-; run 328: A sub8 high load then or ecx,edx
+; run 328: A cmp load then add bh,dl
     mov ebp, 2
 L329:
     mov edi, 0x0005C200
@@ -4339,12 +4339,12 @@ L329:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    or ecx, edx
+    cmp eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L329
-; run 329: A sub8 high load then xor ecx,edx
+; run 329: A cmp load then add eax,1
     mov ebp, 2
 L330:
     mov edi, 0x0005C240
@@ -4352,12 +4352,12 @@ L330:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, edx
+    cmp eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L330
-; run 330: A sub8 high load then xor ecx,ecx
+; run 330: A cmp load then cmp eax,edx
     mov ebp, 2
 L331:
     mov edi, 0x0005C280
@@ -4365,12 +4365,12 @@ L331:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
+    cmp eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L331
-; run 331: A sub8 high load then cmp ecx,edx
+; run 331: A cmp load then inc eax
     mov ebp, 2
 L332:
     mov edi, 0x0005C2C0
@@ -4378,12 +4378,12 @@ L332:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
+    cmp eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L332
-; run 332: A sub8 high load then cmp edx,ecx 3b
+; run 332: A cmp load then test al,al
     mov ebp, 2
 L333:
     mov edi, 0x0005C300
@@ -4391,12 +4391,12 @@ L333:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    db 0x3B, 0xD1
+    cmp eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L333
-; run 333: A sub8 high load then test ecx,edx
+; run 333: A cmp load then add esi,ecx
     mov ebp, 2
 L334:
     mov edi, 0x0005C340
@@ -4404,12 +4404,12 @@ L334:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    test ecx, edx
+    cmp eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L334
-; run 334: A sub8 high load then test edx,edx
+; run 334: A cmp load then add eax,imm32 05
     mov ebp, 2
 L335:
     mov edi, 0x0005C380
@@ -4417,12 +4417,12 @@ L335:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    test edx, edx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L335
-; run 335: A sub8 high load then add ecx,imm8
+; run 335: A cmp load then cmp al,imm 3c
     mov ebp, 2
 L336:
     mov edi, 0x0005C3C0
@@ -4430,12 +4430,12 @@ L336:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, byte 5
+    cmp eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L336
-; run 336: A sub8 high load then sub ecx,imm32
+; run 336: A cmp load then test al,imm a8
     mov ebp, 2
 L337:
     mov edi, 0x0005C400
@@ -4443,12 +4443,12 @@ L337:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L337
-; run 337: A sub8 high load then and cl,imm
+; run 337: A cmp load then test eax,imm a9
     mov ebp, 2
 L338:
     mov edi, 0x0005C440
@@ -4456,12 +4456,12 @@ L338:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    and cl, 0x0F
+    cmp eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L338
-; run 338: A sub8 high load then or dh,imm
+; run 338: A cmp load then and ax,imm 25
     mov ebp, 2
 L339:
     mov edi, 0x0005C480
@@ -4469,12 +4469,12 @@ L339:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    or dh, 0x81
+    cmp eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L339
-; run 339: A sub8 high load then cmp dl,imm
+; run 339: A cmp load then dec eax 48
     mov ebp, 2
 L340:
     mov edi, 0x0005C4C0
@@ -4482,12 +4482,12 @@ L340:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    cmp dl, 0x7F
+    cmp eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L340
-; run 340: A sub8 high load then cmp ecx,0
+; run 340: A cmp load then inc esi 46
     mov ebp, 2
 L341:
     mov edi, 0x0005C500
@@ -4495,12 +4495,12 @@ L341:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, byte 0
+    cmp eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L341
-; run 341: A sub8 high load then test cl,imm
+; run 341: A cmp load then adc ecx,edx
     mov ebp, 2
 L342:
     mov edi, 0x0005C540
@@ -4508,12 +4508,12 @@ L342:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
+    cmp eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L342
-; run 342: A sub8 high load then test edx,imm
+; run 342: A cmp load then sbb ecx,ecx
     mov ebp, 2
 L343:
     mov edi, 0x0005C580
@@ -4521,12 +4521,12 @@ L343:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    test edx, 0x80000001
+    cmp eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L343
-; run 343: A sub8 high load then neg ecx
+; run 343: A cmp load then mov ecx,edx
     mov ebp, 2
 L344:
     mov edi, 0x0005C5C0
@@ -4534,12 +4534,12 @@ L344:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
+    cmp eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L344
-; run 344: A sub8 high load then neg dl
+; run 344: A add8 load then add ecx,edx
     mov ebp, 2
 L345:
     mov edi, 0x0005C600
@@ -4547,12 +4547,12 @@ L345:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    neg dl
+    add al, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L345
-; run 345: A sub8 high load then inc ecx
+; run 345: A add8 load then add ecx,edx 03
     mov ebp, 2
 L346:
     mov edi, 0x0005C640
@@ -4560,12 +4560,12 @@ L346:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
+    add al, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L346
-; run 346: A sub8 high load then dec edx
+; run 346: A add8 load then sub ecx,edx
     mov ebp, 2
 L347:
     mov edi, 0x0005C680
@@ -4573,12 +4573,12 @@ L347:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    dec edx
+    add al, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L347
-; run 347: A sub8 high load then inc cl
+; run 347: A add8 load then and ecx,edx
     mov ebp, 2
 L348:
     mov edi, 0x0005C6C0
@@ -4586,12 +4586,12 @@ L348:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    inc cl
+    add al, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L348
-; run 348: A sub8 high load then dec dx
+; run 348: A add8 load then or ecx,edx
     mov ebp, 2
 L349:
     mov edi, 0x0005C700
@@ -4599,12 +4599,12 @@ L349:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
+    add al, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L349
-; run 349: A sub8 high load then dec ecx ff
+; run 349: A add8 load then xor ecx,edx
     mov ebp, 2
 L350:
     mov edi, 0x0005C740
@@ -4612,12 +4612,12 @@ L350:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    db 0xFF, 0xC9
+    add al, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L350
-; run 350: A sub8 high load then add bx,dx
+; run 350: A add8 load then xor ecx,ecx
     mov ebp, 2
 L351:
     mov edi, 0x0005C780
@@ -4625,12 +4625,12 @@ L351:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    add bx, dx
+    add al, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L351
-; run 351: A sub8 high load then add bh,dl
+; run 351: A add8 load then cmp ecx,edx
     mov ebp, 2
 L352:
     mov edi, 0x0005C7C0
@@ -4638,12 +4638,12 @@ L352:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    add bh, dl
+    add al, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L352
-; run 352: A sub8 high load then add eax,1
+; run 352: A add8 load then cmp edx,ecx 3b
     mov ebp, 2
 L353:
     mov edi, 0x0005C800
@@ -4651,12 +4651,12 @@ L353:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    add eax, 1
+    add al, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L353
-; run 353: A sub8 high load then cmp eax,edx
+; run 353: A add8 load then test ecx,edx
     mov ebp, 2
 L354:
     mov edi, 0x0005C840
@@ -4664,12 +4664,12 @@ L354:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    cmp eax, edx
+    add al, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L354
-; run 354: A sub8 high load then inc eax
+; run 354: A add8 load then test edx,edx
     mov ebp, 2
 L355:
     mov edi, 0x0005C880
@@ -4677,12 +4677,12 @@ L355:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    inc eax
+    add al, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L355
-; run 355: A sub8 high load then test al,al
+; run 355: A add8 load then add ecx,imm8
     mov ebp, 2
 L356:
     mov edi, 0x0005C8C0
@@ -4690,12 +4690,12 @@ L356:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    test al, al
+    add al, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L356
-; run 356: A sub8 high load then add esi,ecx
+; run 356: A add8 load then sub ecx,imm32
     mov ebp, 2
 L357:
     mov edi, 0x0005C900
@@ -4703,12 +4703,12 @@ L357:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    add esi, ecx
+    add al, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L357
-; run 357: A sub8 high load then adc ecx,edx
+; run 357: A add8 load then and cl,imm
     mov ebp, 2
 L358:
     mov edi, 0x0005C940
@@ -4716,12 +4716,12 @@ L358:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    adc ecx, edx
+    add al, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L358
-; run 358: A sub8 high load then sbb ecx,ecx
+; run 358: A add8 load then or dh,imm
     mov ebp, 2
 L359:
     mov edi, 0x0005C980
@@ -4729,12 +4729,12 @@ L359:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    sbb ecx, ecx
+    add al, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L359
-; run 359: A sub8 high load then mov ecx,edx
+; run 359: A add8 load then cmp dl,imm
     mov ebp, 2
 L360:
     mov edi, 0x0005C9C0
@@ -4742,12 +4742,12 @@ L360:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    mov ecx, edx
+    add al, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L360
-; run 360: A add16 load then add ecx,edx
+; run 360: A add8 load then cmp ecx,0
     mov ebp, 2
 L361:
     mov edi, 0x0005CA00
@@ -4755,12 +4755,12 @@ L361:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add ax, [edi+8]
-    add ecx, edx
+    add al, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L361
-; run 361: A add16 load then add ecx,edx 03
+; run 361: A add8 load then test cl,imm
     mov ebp, 2
 L362:
     mov edi, 0x0005CA40
@@ -4768,12 +4768,12 @@ L362:
     mov ebx, 0x87654321
     call setup
     stc
-    add ax, [edi+8]
-    db 0x03, 0xCA
+    add al, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L362
-; run 362: A add16 load then sub ecx,edx
+; run 362: A add8 load then test edx,imm
     mov ebp, 2
 L363:
     mov edi, 0x0005CA80
@@ -4781,12 +4781,12 @@ L363:
     mov ebx, 0x00008080
     call setup
     clc
-    add ax, [edi+8]
-    sub ecx, edx
+    add al, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L363
-; run 363: A add16 load then and ecx,edx
+; run 363: A add8 load then neg ecx
     mov ebp, 2
 L364:
     mov edi, 0x0005CAC0
@@ -4794,12 +4794,12 @@ L364:
     mov ebx, 0x00000001
     call setup
     stc
-    add ax, [edi+8]
-    and ecx, edx
+    add al, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L364
-; run 364: A add16 load then or ecx,edx
+; run 364: A add8 load then neg dl
     mov ebp, 2
 L365:
     mov edi, 0x0005CB00
@@ -4807,12 +4807,12 @@ L365:
     mov ebx, 0x80000000
     call setup
     clc
-    add ax, [edi+8]
-    or ecx, edx
+    add al, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L365
-; run 365: A add16 load then xor ecx,edx
+; run 365: A add8 load then inc ecx
     mov ebp, 2
 L366:
     mov edi, 0x0005CB40
@@ -4820,12 +4820,12 @@ L366:
     mov ebx, 0x00000007
     call setup
     stc
-    add ax, [edi+8]
-    xor ecx, edx
+    add al, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L366
-; run 366: A add16 load then xor ecx,ecx
+; run 366: A add8 load then dec edx
     mov ebp, 2
 L367:
     mov edi, 0x0005CB80
@@ -4833,12 +4833,12 @@ L367:
     mov ebx, 0x00000005
     call setup
     clc
-    add ax, [edi+8]
-    xor ecx, ecx
+    add al, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L367
-; run 367: A add16 load then cmp ecx,edx
+; run 367: A add8 load then inc cl
     mov ebp, 2
 L368:
     mov edi, 0x0005CBC0
@@ -4846,12 +4846,12 @@ L368:
     mov ebx, 0x00000000
     call setup
     stc
-    add ax, [edi+8]
-    cmp ecx, edx
+    add al, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L368
-; run 368: A add16 load then cmp edx,ecx 3b
+; run 368: A add8 load then dec dx
     mov ebp, 2
 L369:
     mov edi, 0x0005CC00
@@ -4859,12 +4859,12 @@ L369:
     mov ebx, 0x00000001
     call setup
     clc
-    add ax, [edi+8]
-    db 0x3B, 0xD1
+    add al, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L369
-; run 369: A add16 load then test ecx,edx
+; run 369: A add8 load then dec ecx ff
     mov ebp, 2
 L370:
     mov edi, 0x0005CC40
@@ -4872,12 +4872,12 @@ L370:
     mov ebx, 0x00000001
     call setup
     stc
-    add ax, [edi+8]
-    test ecx, edx
+    add al, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L370
-; run 370: A add16 load then test edx,edx
+; run 370: A add8 load then add bx,dx
     mov ebp, 2
 L371:
     mov edi, 0x0005CC80
@@ -4885,12 +4885,12 @@ L371:
     mov ebx, 0x00008000
     call setup
     clc
-    add ax, [edi+8]
-    test edx, edx
+    add al, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L371
-; run 371: A add16 load then add ecx,imm8
+; run 371: A add8 load then add bh,dl
     mov ebp, 2
 L372:
     mov edi, 0x0005CCC0
@@ -4898,12 +4898,12 @@ L372:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add ax, [edi+8]
-    add ecx, byte 5
+    add al, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L372
-; run 372: A add16 load then sub ecx,imm32
+; run 372: A add8 load then add eax,1
     mov ebp, 2
 L373:
     mov edi, 0x0005CD00
@@ -4911,12 +4911,12 @@ L373:
     mov ebx, 0x87654321
     call setup
     clc
-    add ax, [edi+8]
-    sub ecx, 0x12345678
+    add al, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L373
-; run 373: A add16 load then and cl,imm
+; run 373: A add8 load then cmp eax,edx
     mov ebp, 2
 L374:
     mov edi, 0x0005CD40
@@ -4924,12 +4924,12 @@ L374:
     mov ebx, 0x00008080
     call setup
     stc
-    add ax, [edi+8]
-    and cl, 0x0F
+    add al, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L374
-; run 374: A add16 load then or dh,imm
+; run 374: A add8 load then inc eax
     mov ebp, 2
 L375:
     mov edi, 0x0005CD80
@@ -4937,12 +4937,12 @@ L375:
     mov ebx, 0x00000001
     call setup
     clc
-    add ax, [edi+8]
-    or dh, 0x81
+    add al, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L375
-; run 375: A add16 load then cmp dl,imm
+; run 375: A add8 load then test al,al
     mov ebp, 2
 L376:
     mov edi, 0x0005CDC0
@@ -4950,12 +4950,12 @@ L376:
     mov ebx, 0x80000000
     call setup
     stc
-    add ax, [edi+8]
-    cmp dl, 0x7F
+    add al, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L376
-; run 376: A add16 load then cmp ecx,0
+; run 376: A add8 load then add esi,ecx
     mov ebp, 2
 L377:
     mov edi, 0x0005CE00
@@ -4963,12 +4963,12 @@ L377:
     mov ebx, 0x00000007
     call setup
     clc
-    add ax, [edi+8]
-    cmp ecx, byte 0
+    add al, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L377
-; run 377: A add16 load then test cl,imm
+; run 377: A add8 load then add eax,imm32 05
     mov ebp, 2
 L378:
     mov edi, 0x0005CE40
@@ -4976,12 +4976,12 @@ L378:
     mov ebx, 0x00000005
     call setup
     stc
-    add ax, [edi+8]
-    test cl, 1
+    add al, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L378
-; run 378: A add16 load then test edx,imm
+; run 378: A add8 load then cmp al,imm 3c
     mov ebp, 2
 L379:
     mov edi, 0x0005CE80
@@ -4989,12 +4989,12 @@ L379:
     mov ebx, 0x00000000
     call setup
     clc
-    add ax, [edi+8]
-    test edx, 0x80000001
+    add al, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L379
-; run 379: A add16 load then neg ecx
+; run 379: A add8 load then test al,imm a8
     mov ebp, 2
 L380:
     mov edi, 0x0005CEC0
@@ -5002,12 +5002,12 @@ L380:
     mov ebx, 0x00000001
     call setup
     stc
-    add ax, [edi+8]
-    neg ecx
+    add al, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L380
-; run 380: A add16 load then neg dl
+; run 380: A add8 load then test eax,imm a9
     mov ebp, 2
 L381:
     mov edi, 0x0005CF00
@@ -5015,12 +5015,12 @@ L381:
     mov ebx, 0x00000001
     call setup
     clc
-    add ax, [edi+8]
-    neg dl
+    add al, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L381
-; run 381: A add16 load then inc ecx
+; run 381: A add8 load then and ax,imm 25
     mov ebp, 2
 L382:
     mov edi, 0x0005CF40
@@ -5028,12 +5028,12 @@ L382:
     mov ebx, 0x00008000
     call setup
     stc
-    add ax, [edi+8]
-    inc ecx
+    add al, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L382
-; run 382: A add16 load then dec edx
+; run 382: A add8 load then dec eax 48
     mov ebp, 2
 L383:
     mov edi, 0x0005CF80
@@ -5041,12 +5041,12 @@ L383:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add ax, [edi+8]
-    dec edx
+    add al, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L383
-; run 383: A add16 load then inc cl
+; run 383: A add8 load then inc esi 46
     mov ebp, 2
 L384:
     mov edi, 0x0005CFC0
@@ -5054,12 +5054,12 @@ L384:
     mov ebx, 0x87654321
     call setup
     stc
-    add ax, [edi+8]
-    inc cl
+    add al, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L384
-; run 384: A add16 load then dec dx
+; run 384: A add8 load then adc ecx,edx
     mov ebp, 2
 L385:
     mov edi, 0x0005C000
@@ -5067,12 +5067,12 @@ L385:
     mov ebx, 0x00008080
     call setup
     clc
-    add ax, [edi+8]
-    dec dx
+    add al, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L385
-; run 385: A add16 load then dec ecx ff
+; run 385: A add8 load then sbb ecx,ecx
     mov ebp, 2
 L386:
     mov edi, 0x0005C040
@@ -5080,12 +5080,12 @@ L386:
     mov ebx, 0x00000001
     call setup
     stc
-    add ax, [edi+8]
-    db 0xFF, 0xC9
+    add al, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L386
-; run 386: A add16 load then add bx,dx
+; run 386: A add8 load then mov ecx,edx
     mov ebp, 2
 L387:
     mov edi, 0x0005C080
@@ -5093,12 +5093,12 @@ L387:
     mov ebx, 0x80000000
     call setup
     clc
-    add ax, [edi+8]
-    add bx, dx
+    add al, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L387
-; run 387: A add16 load then add bh,dl
+; run 387: A sub8 high load then add ecx,edx
     mov ebp, 2
 L388:
     mov edi, 0x0005C0C0
@@ -5106,12 +5106,12 @@ L388:
     mov ebx, 0x00000007
     call setup
     stc
-    add ax, [edi+8]
-    add bh, dl
+    sub ah, [edi+9]
+    add ecx, edx
     call emit
     dec ebp
     jnz L388
-; run 388: A add16 load then add eax,1
+; run 388: A sub8 high load then add ecx,edx 03
     mov ebp, 2
 L389:
     mov edi, 0x0005C100
@@ -5119,12 +5119,12 @@ L389:
     mov ebx, 0x00000005
     call setup
     clc
-    add ax, [edi+8]
-    add eax, 1
+    sub ah, [edi+9]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L389
-; run 389: A add16 load then cmp eax,edx
+; run 389: A sub8 high load then sub ecx,edx
     mov ebp, 2
 L390:
     mov edi, 0x0005C140
@@ -5132,12 +5132,12 @@ L390:
     mov ebx, 0x00000000
     call setup
     stc
-    add ax, [edi+8]
-    cmp eax, edx
+    sub ah, [edi+9]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L390
-; run 390: A add16 load then inc eax
+; run 390: A sub8 high load then and ecx,edx
     mov ebp, 2
 L391:
     mov edi, 0x0005C180
@@ -5145,12 +5145,12 @@ L391:
     mov ebx, 0x00000001
     call setup
     clc
-    add ax, [edi+8]
-    inc eax
+    sub ah, [edi+9]
+    and ecx, edx
     call emit
     dec ebp
     jnz L391
-; run 391: A add16 load then test al,al
+; run 391: A sub8 high load then or ecx,edx
     mov ebp, 2
 L392:
     mov edi, 0x0005C1C0
@@ -5158,12 +5158,12 @@ L392:
     mov ebx, 0x00000001
     call setup
     stc
-    add ax, [edi+8]
-    test al, al
+    sub ah, [edi+9]
+    or ecx, edx
     call emit
     dec ebp
     jnz L392
-; run 392: A add16 load then add esi,ecx
+; run 392: A sub8 high load then xor ecx,edx
     mov ebp, 2
 L393:
     mov edi, 0x0005C200
@@ -5171,12 +5171,12 @@ L393:
     mov ebx, 0x00008000
     call setup
     clc
-    add ax, [edi+8]
-    add esi, ecx
+    sub ah, [edi+9]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L393
-; run 393: A add16 load then adc ecx,edx
+; run 393: A sub8 high load then xor ecx,ecx
     mov ebp, 2
 L394:
     mov edi, 0x0005C240
@@ -5184,12 +5184,12 @@ L394:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add ax, [edi+8]
-    adc ecx, edx
+    sub ah, [edi+9]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L394
-; run 394: A add16 load then sbb ecx,ecx
+; run 394: A sub8 high load then cmp ecx,edx
     mov ebp, 2
 L395:
     mov edi, 0x0005C280
@@ -5197,12 +5197,12 @@ L395:
     mov ebx, 0x87654321
     call setup
     clc
-    add ax, [edi+8]
-    sbb ecx, ecx
+    sub ah, [edi+9]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L395
-; run 395: A add16 load then mov ecx,edx
+; run 395: A sub8 high load then cmp edx,ecx 3b
     mov ebp, 2
 L396:
     mov edi, 0x0005C2C0
@@ -5210,12 +5210,12 @@ L396:
     mov ebx, 0x00008080
     call setup
     stc
-    add ax, [edi+8]
-    mov ecx, edx
+    sub ah, [edi+9]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L396
-; run 396: A adc esi load then add ecx,edx
+; run 396: A sub8 high load then test ecx,edx
     mov ebp, 2
 L397:
     mov edi, 0x0005C300
@@ -5223,12 +5223,12 @@ L397:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
+    sub ah, [edi+9]
+    test ecx, edx
     call emit
     dec ebp
     jnz L397
-; run 397: A adc esi load then add ecx,edx 03
+; run 397: A sub8 high load then test edx,edx
     mov ebp, 2
 L398:
     mov edi, 0x0005C340
@@ -5236,12 +5236,12 @@ L398:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    db 0x03, 0xCA
+    sub ah, [edi+9]
+    test edx, edx
     call emit
     dec ebp
     jnz L398
-; run 398: A adc esi load then sub ecx,edx
+; run 398: A sub8 high load then add ecx,imm8
     mov ebp, 2
 L399:
     mov edi, 0x0005C380
@@ -5249,12 +5249,12 @@ L399:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, edx
+    sub ah, [edi+9]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L399
-; run 399: A adc esi load then and ecx,edx
+; run 399: A sub8 high load then sub ecx,imm32
     mov ebp, 2
 L400:
     mov edi, 0x0005C3C0
@@ -5262,12 +5262,12 @@ L400:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    and ecx, edx
+    sub ah, [edi+9]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L400
-; run 400: A adc esi load then or ecx,edx
+; run 400: A sub8 high load then and cl,imm
     mov ebp, 2
 L401:
     mov edi, 0x0005C400
@@ -5275,12 +5275,12 @@ L401:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    or ecx, edx
+    sub ah, [edi+9]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L401
-; run 401: A adc esi load then xor ecx,edx
+; run 401: A sub8 high load then or dh,imm
     mov ebp, 2
 L402:
     mov edi, 0x0005C440
@@ -5288,12 +5288,12 @@ L402:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, edx
+    sub ah, [edi+9]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L402
-; run 402: A adc esi load then xor ecx,ecx
+; run 402: A sub8 high load then cmp dl,imm
     mov ebp, 2
 L403:
     mov edi, 0x0005C480
@@ -5301,12 +5301,12 @@ L403:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
+    sub ah, [edi+9]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L403
-; run 403: A adc esi load then cmp ecx,edx
+; run 403: A sub8 high load then cmp ecx,0
     mov ebp, 2
 L404:
     mov edi, 0x0005C4C0
@@ -5314,12 +5314,12 @@ L404:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
+    sub ah, [edi+9]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L404
-; run 404: A adc esi load then cmp edx,ecx 3b
+; run 404: A sub8 high load then test cl,imm
     mov ebp, 2
 L405:
     mov edi, 0x0005C500
@@ -5327,12 +5327,12 @@ L405:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    db 0x3B, 0xD1
+    sub ah, [edi+9]
+    test cl, 1
     call emit
     dec ebp
     jnz L405
-; run 405: A adc esi load then test ecx,edx
+; run 405: A sub8 high load then test edx,imm
     mov ebp, 2
 L406:
     mov edi, 0x0005C540
@@ -5340,12 +5340,12 @@ L406:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    test ecx, edx
+    sub ah, [edi+9]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L406
-; run 406: A adc esi load then test edx,edx
+; run 406: A sub8 high load then neg ecx
     mov ebp, 2
 L407:
     mov edi, 0x0005C580
@@ -5353,12 +5353,12 @@ L407:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    test edx, edx
+    sub ah, [edi+9]
+    neg ecx
     call emit
     dec ebp
     jnz L407
-; run 407: A adc esi load then add ecx,imm8
+; run 407: A sub8 high load then neg dl
     mov ebp, 2
 L408:
     mov edi, 0x0005C5C0
@@ -5366,12 +5366,12 @@ L408:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, byte 5
+    sub ah, [edi+9]
+    neg dl
     call emit
     dec ebp
     jnz L408
-; run 408: A adc esi load then sub ecx,imm32
+; run 408: A sub8 high load then inc ecx
     mov ebp, 2
 L409:
     mov edi, 0x0005C600
@@ -5379,12 +5379,12 @@ L409:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
+    sub ah, [edi+9]
+    inc ecx
     call emit
     dec ebp
     jnz L409
-; run 409: A adc esi load then and cl,imm
+; run 409: A sub8 high load then dec edx
     mov ebp, 2
 L410:
     mov edi, 0x0005C640
@@ -5392,12 +5392,12 @@ L410:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    and cl, 0x0F
+    sub ah, [edi+9]
+    dec edx
     call emit
     dec ebp
     jnz L410
-; run 410: A adc esi load then or dh,imm
+; run 410: A sub8 high load then inc cl
     mov ebp, 2
 L411:
     mov edi, 0x0005C680
@@ -5405,12 +5405,12 @@ L411:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    or dh, 0x81
+    sub ah, [edi+9]
+    inc cl
     call emit
     dec ebp
     jnz L411
-; run 411: A adc esi load then cmp dl,imm
+; run 411: A sub8 high load then dec dx
     mov ebp, 2
 L412:
     mov edi, 0x0005C6C0
@@ -5418,12 +5418,12 @@ L412:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp dl, 0x7F
+    sub ah, [edi+9]
+    dec dx
     call emit
     dec ebp
     jnz L412
-; run 412: A adc esi load then cmp ecx,0
+; run 412: A sub8 high load then dec ecx ff
     mov ebp, 2
 L413:
     mov edi, 0x0005C700
@@ -5431,12 +5431,12 @@ L413:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, byte 0
+    sub ah, [edi+9]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L413
-; run 413: A adc esi load then test cl,imm
+; run 413: A sub8 high load then add bx,dx
     mov ebp, 2
 L414:
     mov edi, 0x0005C740
@@ -5444,12 +5444,12 @@ L414:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
+    sub ah, [edi+9]
+    add bx, dx
     call emit
     dec ebp
     jnz L414
-; run 414: A adc esi load then test edx,imm
+; run 414: A sub8 high load then add bh,dl
     mov ebp, 2
 L415:
     mov edi, 0x0005C780
@@ -5457,12 +5457,12 @@ L415:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    test edx, 0x80000001
+    sub ah, [edi+9]
+    add bh, dl
     call emit
     dec ebp
     jnz L415
-; run 415: A adc esi load then neg ecx
+; run 415: A sub8 high load then add eax,1
     mov ebp, 2
 L416:
     mov edi, 0x0005C7C0
@@ -5470,12 +5470,12 @@ L416:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
+    sub ah, [edi+9]
+    add eax, 1
     call emit
     dec ebp
     jnz L416
-; run 416: A adc esi load then neg dl
+; run 416: A sub8 high load then cmp eax,edx
     mov ebp, 2
 L417:
     mov edi, 0x0005C800
@@ -5483,12 +5483,12 @@ L417:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    neg dl
+    sub ah, [edi+9]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L417
-; run 417: A adc esi load then inc ecx
+; run 417: A sub8 high load then inc eax
     mov ebp, 2
 L418:
     mov edi, 0x0005C840
@@ -5496,12 +5496,12 @@ L418:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
+    sub ah, [edi+9]
+    inc eax
     call emit
     dec ebp
     jnz L418
-; run 418: A adc esi load then dec edx
+; run 418: A sub8 high load then test al,al
     mov ebp, 2
 L419:
     mov edi, 0x0005C880
@@ -5509,12 +5509,12 @@ L419:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    dec edx
+    sub ah, [edi+9]
+    test al, al
     call emit
     dec ebp
     jnz L419
-; run 419: A adc esi load then inc cl
+; run 419: A sub8 high load then add esi,ecx
     mov ebp, 2
 L420:
     mov edi, 0x0005C8C0
@@ -5522,12 +5522,12 @@ L420:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    inc cl
+    sub ah, [edi+9]
+    add esi, ecx
     call emit
     dec ebp
     jnz L420
-; run 420: A adc esi load then dec dx
+; run 420: A sub8 high load then add eax,imm32 05
     mov ebp, 2
 L421:
     mov edi, 0x0005C900
@@ -5535,12 +5535,12 @@ L421:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L421
-; run 421: A adc esi load then dec ecx ff
+; run 421: A sub8 high load then cmp al,imm 3c
     mov ebp, 2
 L422:
     mov edi, 0x0005C940
@@ -5548,12 +5548,12 @@ L422:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    db 0xFF, 0xC9
+    sub ah, [edi+9]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L422
-; run 422: A adc esi load then add bx,dx
+; run 422: A sub8 high load then test al,imm a8
     mov ebp, 2
 L423:
     mov edi, 0x0005C980
@@ -5561,12 +5561,12 @@ L423:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    add bx, dx
+    sub ah, [edi+9]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L423
-; run 423: A adc esi load then add bh,dl
+; run 423: A sub8 high load then test eax,imm a9
     mov ebp, 2
 L424:
     mov edi, 0x0005C9C0
@@ -5574,12 +5574,12 @@ L424:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    add bh, dl
+    sub ah, [edi+9]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L424
-; run 424: A adc esi load then add eax,1
+; run 424: A sub8 high load then and ax,imm 25
     mov ebp, 2
 L425:
     mov edi, 0x0005CA00
@@ -5587,12 +5587,12 @@ L425:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    add eax, 1
+    sub ah, [edi+9]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L425
-; run 425: A adc esi load then cmp eax,edx
+; run 425: A sub8 high load then dec eax 48
     mov ebp, 2
 L426:
     mov edi, 0x0005CA40
@@ -5600,12 +5600,12 @@ L426:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp eax, edx
+    sub ah, [edi+9]
+    db 0x48
     call emit
     dec ebp
     jnz L426
-; run 426: A adc esi load then inc eax
+; run 426: A sub8 high load then inc esi 46
     mov ebp, 2
 L427:
     mov edi, 0x0005CA80
@@ -5613,12 +5613,12 @@ L427:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    inc eax
+    sub ah, [edi+9]
+    db 0x46
     call emit
     dec ebp
     jnz L427
-; run 427: A adc esi load then test al,al
+; run 427: A sub8 high load then adc ecx,edx
     mov ebp, 2
 L428:
     mov edi, 0x0005CAC0
@@ -5626,12 +5626,12 @@ L428:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    test al, al
+    sub ah, [edi+9]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L428
-; run 428: A adc esi load then add esi,ecx
+; run 428: A sub8 high load then sbb ecx,ecx
     mov ebp, 2
 L429:
     mov edi, 0x0005CB00
@@ -5639,12 +5639,12 @@ L429:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    add esi, ecx
+    sub ah, [edi+9]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L429
-; run 429: A adc esi load then adc ecx,edx
+; run 429: A sub8 high load then mov ecx,edx
     mov ebp, 2
 L430:
     mov edi, 0x0005CB40
@@ -5652,12 +5652,12 @@ L430:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    adc ecx, edx
+    sub ah, [edi+9]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L430
-; run 430: A adc esi load then sbb ecx,ecx
+; run 430: A add16 load then add ecx,edx
     mov ebp, 2
 L431:
     mov edi, 0x0005CB80
@@ -5665,12 +5665,12 @@ L431:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    sbb ecx, ecx
+    add ax, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L431
-; run 431: A adc esi load then mov ecx,edx
+; run 431: A add16 load then add ecx,edx 03
     mov ebp, 2
 L432:
     mov edi, 0x0005CBC0
@@ -5678,12 +5678,12 @@ L432:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    mov ecx, edx
+    add ax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L432
-; run 432: A cmp mem r then add ecx,edx
+; run 432: A add16 load then sub ecx,edx
     mov ebp, 2
 L433:
     mov edi, 0x0005CC00
@@ -5691,12 +5691,12 @@ L433:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
-    add ecx, edx
+    add ax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L433
-; run 433: A cmp mem r then add ecx,edx 03
+; run 433: A add16 load then and ecx,edx
     mov ebp, 2
 L434:
     mov edi, 0x0005CC40
@@ -5704,12 +5704,12 @@ L434:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
-    db 0x03, 0xCA
+    add ax, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L434
-; run 434: A cmp mem r then sub ecx,edx
+; run 434: A add16 load then or ecx,edx
     mov ebp, 2
 L435:
     mov edi, 0x0005CC80
@@ -5717,12 +5717,12 @@ L435:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    sub ecx, edx
+    add ax, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L435
-; run 435: A cmp mem r then and ecx,edx
+; run 435: A add16 load then xor ecx,edx
     mov ebp, 2
 L436:
     mov edi, 0x0005CCC0
@@ -5730,12 +5730,12 @@ L436:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    and ecx, edx
+    add ax, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L436
-; run 436: A cmp mem r then or ecx,edx
+; run 436: A add16 load then xor ecx,ecx
     mov ebp, 2
 L437:
     mov edi, 0x0005CD00
@@ -5743,12 +5743,12 @@ L437:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
-    or ecx, edx
+    add ax, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L437
-; run 437: A cmp mem r then xor ecx,edx
+; run 437: A add16 load then cmp ecx,edx
     mov ebp, 2
 L438:
     mov edi, 0x0005CD40
@@ -5756,12 +5756,12 @@ L438:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
-    xor ecx, edx
+    add ax, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L438
-; run 438: A cmp mem r then xor ecx,ecx
+; run 438: A add16 load then cmp edx,ecx 3b
     mov ebp, 2
 L439:
     mov edi, 0x0005CD80
@@ -5769,12 +5769,12 @@ L439:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
-    xor ecx, ecx
+    add ax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L439
-; run 439: A cmp mem r then cmp ecx,edx
+; run 439: A add16 load then test ecx,edx
     mov ebp, 2
 L440:
     mov edi, 0x0005CDC0
@@ -5782,12 +5782,12 @@ L440:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
-    cmp ecx, edx
+    add ax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L440
-; run 440: A cmp mem r then cmp edx,ecx 3b
+; run 440: A add16 load then test edx,edx
     mov ebp, 2
 L441:
     mov edi, 0x0005CE00
@@ -5795,12 +5795,12 @@ L441:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    db 0x3B, 0xD1
+    add ax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L441
-; run 441: A cmp mem r then test ecx,edx
+; run 441: A add16 load then add ecx,imm8
     mov ebp, 2
 L442:
     mov edi, 0x0005CE40
@@ -5808,12 +5808,12 @@ L442:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
-    test ecx, edx
+    add ax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L442
-; run 442: A cmp mem r then test edx,edx
+; run 442: A add16 load then sub ecx,imm32
     mov ebp, 2
 L443:
     mov edi, 0x0005CE80
@@ -5821,12 +5821,12 @@ L443:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
-    test edx, edx
+    add ax, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L443
-; run 443: A cmp mem r then add ecx,imm8
+; run 443: A add16 load then and cl,imm
     mov ebp, 2
 L444:
     mov edi, 0x0005CEC0
@@ -5834,12 +5834,12 @@ L444:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
-    add ecx, byte 5
+    add ax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L444
-; run 444: A cmp mem r then sub ecx,imm32
+; run 444: A add16 load then or dh,imm
     mov ebp, 2
 L445:
     mov edi, 0x0005CF00
@@ -5847,12 +5847,12 @@ L445:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
-    sub ecx, 0x12345678
+    add ax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L445
-; run 445: A cmp mem r then and cl,imm
+; run 445: A add16 load then cmp dl,imm
     mov ebp, 2
 L446:
     mov edi, 0x0005CF40
@@ -5860,12 +5860,12 @@ L446:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    and cl, 0x0F
+    add ax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L446
-; run 446: A cmp mem r then or dh,imm
+; run 446: A add16 load then cmp ecx,0
     mov ebp, 2
 L447:
     mov edi, 0x0005CF80
@@ -5873,12 +5873,12 @@ L447:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    or dh, 0x81
+    add ax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L447
-; run 447: A cmp mem r then cmp dl,imm
+; run 447: A add16 load then test cl,imm
     mov ebp, 2
 L448:
     mov edi, 0x0005CFC0
@@ -5886,12 +5886,12 @@ L448:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp [edi+8], eax
-    cmp dl, 0x7F
+    add ax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L448
-; run 448: A cmp mem r then cmp ecx,0
+; run 448: A add16 load then test edx,imm
     mov ebp, 2
 L449:
     mov edi, 0x0005C000
@@ -5899,12 +5899,12 @@ L449:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
-    cmp ecx, byte 0
+    add ax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L449
-; run 449: A cmp mem r then test cl,imm
+; run 449: A add16 load then neg ecx
     mov ebp, 2
 L450:
     mov edi, 0x0005C040
@@ -5912,12 +5912,12 @@ L450:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
-    test cl, 1
+    add ax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L450
-; run 450: A cmp mem r then test edx,imm
+; run 450: A add16 load then neg dl
     mov ebp, 2
 L451:
     mov edi, 0x0005C080
@@ -5925,12 +5925,12 @@ L451:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
-    test edx, 0x80000001
+    add ax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L451
-; run 451: A cmp mem r then neg ecx
+; run 451: A add16 load then inc ecx
     mov ebp, 2
 L452:
     mov edi, 0x0005C0C0
@@ -5938,12 +5938,12 @@ L452:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    neg ecx
+    add ax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L452
-; run 452: A cmp mem r then neg dl
+; run 452: A add16 load then dec edx
     mov ebp, 2
 L453:
     mov edi, 0x0005C100
@@ -5951,12 +5951,12 @@ L453:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
-    neg dl
+    add ax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L453
-; run 453: A cmp mem r then inc ecx
+; run 453: A add16 load then inc cl
     mov ebp, 2
 L454:
     mov edi, 0x0005C140
@@ -5964,12 +5964,12 @@ L454:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
-    inc ecx
+    add ax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L454
-; run 454: A cmp mem r then dec edx
+; run 454: A add16 load then dec dx
     mov ebp, 2
 L455:
     mov edi, 0x0005C180
@@ -5977,12 +5977,12 @@ L455:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
-    dec edx
+    add ax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L455
-; run 455: A cmp mem r then inc cl
+; run 455: A add16 load then dec ecx ff
     mov ebp, 2
 L456:
     mov edi, 0x0005C1C0
@@ -5990,12 +5990,12 @@ L456:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
-    inc cl
+    add ax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L456
-; run 456: A cmp mem r then dec dx
+; run 456: A add16 load then add bx,dx
     mov ebp, 2
 L457:
     mov edi, 0x0005C200
@@ -6003,12 +6003,12 @@ L457:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    dec dx
+    add ax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L457
-; run 457: A cmp mem r then dec ecx ff
+; run 457: A add16 load then add bh,dl
     mov ebp, 2
 L458:
     mov edi, 0x0005C240
@@ -6016,12 +6016,12 @@ L458:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    db 0xFF, 0xC9
+    add ax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L458
-; run 458: A cmp mem r then add bx,dx
+; run 458: A add16 load then add eax,1
     mov ebp, 2
 L459:
     mov edi, 0x0005C280
@@ -6029,12 +6029,12 @@ L459:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
-    add bx, dx
+    add ax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L459
-; run 459: A cmp mem r then add bh,dl
+; run 459: A add16 load then cmp eax,edx
     mov ebp, 2
 L460:
     mov edi, 0x0005C2C0
@@ -6042,12 +6042,12 @@ L460:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
-    add bh, dl
+    add ax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L460
-; run 460: A cmp mem r then add eax,1
+; run 460: A add16 load then inc eax
     mov ebp, 2
 L461:
     mov edi, 0x0005C300
@@ -6055,12 +6055,12 @@ L461:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
-    add eax, 1
+    add ax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L461
-; run 461: A cmp mem r then cmp eax,edx
+; run 461: A add16 load then test al,al
     mov ebp, 2
 L462:
     mov edi, 0x0005C340
@@ -6068,12 +6068,12 @@ L462:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
-    cmp eax, edx
+    add ax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L462
-; run 462: A cmp mem r then inc eax
+; run 462: A add16 load then add esi,ecx
     mov ebp, 2
 L463:
     mov edi, 0x0005C380
@@ -6081,12 +6081,12 @@ L463:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    inc eax
+    add ax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L463
-; run 463: A cmp mem r then test al,al
+; run 463: A add16 load then add eax,imm32 05
     mov ebp, 2
 L464:
     mov edi, 0x0005C3C0
@@ -6094,12 +6094,12 @@ L464:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
-    test al, al
+    add ax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L464
-; run 464: A cmp mem r then add esi,ecx
+; run 464: A add16 load then cmp al,imm 3c
     mov ebp, 2
 L465:
     mov edi, 0x0005C400
@@ -6107,12 +6107,12 @@ L465:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
-    add esi, ecx
+    add ax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L465
-; run 465: A cmp mem r then adc ecx,edx
+; run 465: A add16 load then test al,imm a8
     mov ebp, 2
 L466:
     mov edi, 0x0005C440
@@ -6120,12 +6120,12 @@ L466:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
-    adc ecx, edx
+    add ax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L466
-; run 466: A cmp mem r then sbb ecx,ecx
+; run 466: A add16 load then test eax,imm a9
     mov ebp, 2
 L467:
     mov edi, 0x0005C480
@@ -6133,12 +6133,12 @@ L467:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
-    sbb ecx, ecx
+    add ax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L467
-; run 467: A cmp mem r then mov ecx,edx
+; run 467: A add16 load then and ax,imm 25
     mov ebp, 2
 L468:
     mov edi, 0x0005C4C0
@@ -6146,12 +6146,12 @@ L468:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    mov ecx, edx
+    add ax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L468
-; run 468: A test mem r then add ecx,edx
+; run 468: A add16 load then dec eax 48
     mov ebp, 2
 L469:
     mov edi, 0x0005C500
@@ -6159,12 +6159,12 @@ L469:
     mov ebx, 0x00000001
     call setup
     clc
-    test [edi+8], eax
-    add ecx, edx
+    add ax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L469
-; run 469: A test mem r then add ecx,edx 03
+; run 469: A add16 load then inc esi 46
     mov ebp, 2
 L470:
     mov edi, 0x0005C540
@@ -6172,12 +6172,12 @@ L470:
     mov ebx, 0x00008000
     call setup
     stc
-    test [edi+8], eax
-    db 0x03, 0xCA
+    add ax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L470
-; run 470: A test mem r then sub ecx,edx
+; run 470: A add16 load then adc ecx,edx
     mov ebp, 2
 L471:
     mov edi, 0x0005C580
@@ -6185,12 +6185,12 @@ L471:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    test [edi+8], eax
-    sub ecx, edx
+    add ax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L471
-; run 471: A test mem r then and ecx,edx
+; run 471: A add16 load then sbb ecx,ecx
     mov ebp, 2
 L472:
     mov edi, 0x0005C5C0
@@ -6198,12 +6198,12 @@ L472:
     mov ebx, 0x87654321
     call setup
     stc
-    test [edi+8], eax
-    and ecx, edx
+    add ax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L472
-; run 472: A test mem r then or ecx,edx
+; run 472: A add16 load then mov ecx,edx
     mov ebp, 2
 L473:
     mov edi, 0x0005C600
@@ -6211,12 +6211,12 @@ L473:
     mov ebx, 0x00008080
     call setup
     clc
-    test [edi+8], eax
-    or ecx, edx
+    add ax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L473
-; run 473: A test mem r then xor ecx,edx
+; run 473: A adc esi load then add ecx,edx
     mov ebp, 2
 L474:
     mov edi, 0x0005C640
@@ -6224,12 +6224,12 @@ L474:
     mov ebx, 0x00000001
     call setup
     stc
-    test [edi+8], eax
-    xor ecx, edx
+    adc esi, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L474
-; run 474: A test mem r then xor ecx,ecx
+; run 474: A adc esi load then add ecx,edx 03
     mov ebp, 2
 L475:
     mov edi, 0x0005C680
@@ -6237,12 +6237,12 @@ L475:
     mov ebx, 0x80000000
     call setup
     clc
-    test [edi+8], eax
-    xor ecx, ecx
+    adc esi, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L475
-; run 475: A test mem r then cmp ecx,edx
+; run 475: A adc esi load then sub ecx,edx
     mov ebp, 2
 L476:
     mov edi, 0x0005C6C0
@@ -6250,12 +6250,12 @@ L476:
     mov ebx, 0x00000007
     call setup
     stc
-    test [edi+8], eax
-    cmp ecx, edx
+    adc esi, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L476
-; run 476: A test mem r then cmp edx,ecx 3b
+; run 476: A adc esi load then and ecx,edx
     mov ebp, 2
 L477:
     mov edi, 0x0005C700
@@ -6263,12 +6263,12 @@ L477:
     mov ebx, 0x00000005
     call setup
     clc
-    test [edi+8], eax
-    db 0x3B, 0xD1
+    adc esi, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L477
-; run 477: A test mem r then test ecx,edx
+; run 477: A adc esi load then or ecx,edx
     mov ebp, 2
 L478:
     mov edi, 0x0005C740
@@ -6276,12 +6276,12 @@ L478:
     mov ebx, 0x00000000
     call setup
     stc
-    test [edi+8], eax
-    test ecx, edx
+    adc esi, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L478
-; run 478: A test mem r then test edx,edx
+; run 478: A adc esi load then xor ecx,edx
     mov ebp, 2
 L479:
     mov edi, 0x0005C780
@@ -6289,12 +6289,12 @@ L479:
     mov ebx, 0x00000001
     call setup
     clc
-    test [edi+8], eax
-    test edx, edx
+    adc esi, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L479
-; run 479: A test mem r then add ecx,imm8
+; run 479: A adc esi load then xor ecx,ecx
     mov ebp, 2
 L480:
     mov edi, 0x0005C7C0
@@ -6302,12 +6302,12 @@ L480:
     mov ebx, 0x00000001
     call setup
     stc
-    test [edi+8], eax
-    add ecx, byte 5
+    adc esi, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L480
-; run 480: A test mem r then sub ecx,imm32
+; run 480: A adc esi load then cmp ecx,edx
     mov ebp, 2
 L481:
     mov edi, 0x0005C800
@@ -6315,12 +6315,12 @@ L481:
     mov ebx, 0x00008000
     call setup
     clc
-    test [edi+8], eax
-    sub ecx, 0x12345678
+    adc esi, [edi+8]
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L481
-; run 481: A test mem r then and cl,imm
+; run 481: A adc esi load then cmp edx,ecx 3b
     mov ebp, 2
 L482:
     mov edi, 0x0005C840
@@ -6328,12 +6328,12 @@ L482:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    test [edi+8], eax
-    and cl, 0x0F
+    adc esi, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L482
-; run 482: A test mem r then or dh,imm
+; run 482: A adc esi load then test ecx,edx
     mov ebp, 2
 L483:
     mov edi, 0x0005C880
@@ -6341,12 +6341,12 @@ L483:
     mov ebx, 0x87654321
     call setup
     clc
-    test [edi+8], eax
-    or dh, 0x81
+    adc esi, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L483
-; run 483: A test mem r then cmp dl,imm
+; run 483: A adc esi load then test edx,edx
     mov ebp, 2
 L484:
     mov edi, 0x0005C8C0
@@ -6354,12 +6354,12 @@ L484:
     mov ebx, 0x00008080
     call setup
     stc
-    test [edi+8], eax
-    cmp dl, 0x7F
+    adc esi, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L484
-; run 484: A test mem r then cmp ecx,0
+; run 484: A adc esi load then add ecx,imm8
     mov ebp, 2
 L485:
     mov edi, 0x0005C900
@@ -6367,12 +6367,12 @@ L485:
     mov ebx, 0x00000001
     call setup
     clc
-    test [edi+8], eax
-    cmp ecx, byte 0
+    adc esi, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L485
-; run 485: A test mem r then test cl,imm
+; run 485: A adc esi load then sub ecx,imm32
     mov ebp, 2
 L486:
     mov edi, 0x0005C940
@@ -6380,12 +6380,12 @@ L486:
     mov ebx, 0x80000000
     call setup
     stc
-    test [edi+8], eax
-    test cl, 1
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L486
-; run 486: A test mem r then test edx,imm
+; run 486: A adc esi load then and cl,imm
     mov ebp, 2
 L487:
     mov edi, 0x0005C980
@@ -6393,12 +6393,12 @@ L487:
     mov ebx, 0x00000007
     call setup
     clc
-    test [edi+8], eax
-    test edx, 0x80000001
+    adc esi, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L487
-; run 487: A test mem r then neg ecx
+; run 487: A adc esi load then or dh,imm
     mov ebp, 2
 L488:
     mov edi, 0x0005C9C0
@@ -6406,12 +6406,12 @@ L488:
     mov ebx, 0x00000005
     call setup
     stc
-    test [edi+8], eax
-    neg ecx
+    adc esi, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L488
-; run 488: A test mem r then neg dl
+; run 488: A adc esi load then cmp dl,imm
     mov ebp, 2
 L489:
     mov edi, 0x0005CA00
@@ -6419,12 +6419,12 @@ L489:
     mov ebx, 0x00000000
     call setup
     clc
-    test [edi+8], eax
-    neg dl
+    adc esi, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L489
-; run 489: A test mem r then inc ecx
+; run 489: A adc esi load then cmp ecx,0
     mov ebp, 2
 L490:
     mov edi, 0x0005CA40
@@ -6432,12 +6432,12 @@ L490:
     mov ebx, 0x00000001
     call setup
     stc
-    test [edi+8], eax
-    inc ecx
+    adc esi, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L490
-; run 490: A test mem r then dec edx
+; run 490: A adc esi load then test cl,imm
     mov ebp, 2
 L491:
     mov edi, 0x0005CA80
@@ -6445,12 +6445,12 @@ L491:
     mov ebx, 0x00000001
     call setup
     clc
-    test [edi+8], eax
-    dec edx
+    adc esi, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L491
-; run 491: A test mem r then inc cl
+; run 491: A adc esi load then test edx,imm
     mov ebp, 2
 L492:
     mov edi, 0x0005CAC0
@@ -6458,12 +6458,12 @@ L492:
     mov ebx, 0x00008000
     call setup
     stc
-    test [edi+8], eax
-    inc cl
+    adc esi, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L492
-; run 492: A test mem r then dec dx
+; run 492: A adc esi load then neg ecx
     mov ebp, 2
 L493:
     mov edi, 0x0005CB00
@@ -6471,12 +6471,12 @@ L493:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    test [edi+8], eax
-    dec dx
+    adc esi, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L493
-; run 493: A test mem r then dec ecx ff
+; run 493: A adc esi load then neg dl
     mov ebp, 2
 L494:
     mov edi, 0x0005CB40
@@ -6484,12 +6484,12 @@ L494:
     mov ebx, 0x87654321
     call setup
     stc
-    test [edi+8], eax
-    db 0xFF, 0xC9
+    adc esi, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L494
-; run 494: A test mem r then add bx,dx
+; run 494: A adc esi load then inc ecx
     mov ebp, 2
 L495:
     mov edi, 0x0005CB80
@@ -6497,12 +6497,12 @@ L495:
     mov ebx, 0x00008080
     call setup
     clc
-    test [edi+8], eax
-    add bx, dx
+    adc esi, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L495
-; run 495: A test mem r then add bh,dl
+; run 495: A adc esi load then dec edx
     mov ebp, 2
 L496:
     mov edi, 0x0005CBC0
@@ -6510,12 +6510,12 @@ L496:
     mov ebx, 0x00000001
     call setup
     stc
-    test [edi+8], eax
-    add bh, dl
+    adc esi, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L496
-; run 496: A test mem r then add eax,1
+; run 496: A adc esi load then inc cl
     mov ebp, 2
 L497:
     mov edi, 0x0005CC00
@@ -6523,12 +6523,12 @@ L497:
     mov ebx, 0x80000000
     call setup
     clc
-    test [edi+8], eax
-    add eax, 1
+    adc esi, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L497
-; run 497: A test mem r then cmp eax,edx
+; run 497: A adc esi load then dec dx
     mov ebp, 2
 L498:
     mov edi, 0x0005CC40
@@ -6536,12 +6536,12 @@ L498:
     mov ebx, 0x00000007
     call setup
     stc
-    test [edi+8], eax
-    cmp eax, edx
+    adc esi, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L498
-; run 498: A test mem r then inc eax
+; run 498: A adc esi load then dec ecx ff
     mov ebp, 2
 L499:
     mov edi, 0x0005CC80
@@ -6549,12 +6549,12 @@ L499:
     mov ebx, 0x00000005
     call setup
     clc
-    test [edi+8], eax
-    inc eax
+    adc esi, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L499
-; run 499: A test mem r then test al,al
+; run 499: A adc esi load then add bx,dx
     mov ebp, 2
 L500:
     mov edi, 0x0005CCC0
@@ -6562,12 +6562,12 @@ L500:
     mov ebx, 0x00000000
     call setup
     stc
-    test [edi+8], eax
-    test al, al
+    adc esi, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L500
-; run 500: A test mem r then add esi,ecx
+; run 500: A adc esi load then add bh,dl
     mov ebp, 2
 L501:
     mov edi, 0x0005CD00
@@ -6575,12 +6575,12 @@ L501:
     mov ebx, 0x00000001
     call setup
     clc
-    test [edi+8], eax
-    add esi, ecx
+    adc esi, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L501
-; run 501: A test mem r then adc ecx,edx
+; run 501: A adc esi load then add eax,1
     mov ebp, 2
 L502:
     mov edi, 0x0005CD40
@@ -6588,12 +6588,12 @@ L502:
     mov ebx, 0x00000001
     call setup
     stc
-    test [edi+8], eax
-    adc ecx, edx
+    adc esi, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L502
-; run 502: A test mem r then sbb ecx,ecx
+; run 502: A adc esi load then cmp eax,edx
     mov ebp, 2
 L503:
     mov edi, 0x0005CD80
@@ -6601,12 +6601,12 @@ L503:
     mov ebx, 0x00008000
     call setup
     clc
-    test [edi+8], eax
-    sbb ecx, ecx
+    adc esi, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L503
-; run 503: A test mem r then mov ecx,edx
+; run 503: A adc esi load then inc eax
     mov ebp, 2
 L504:
     mov edi, 0x0005CDC0
@@ -6614,12 +6614,12 @@ L504:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    test [edi+8], eax
-    mov ecx, edx
+    adc esi, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L504
-; run 504: A cmp mem imm8 then add ecx,edx
+; run 504: A adc esi load then test al,al
     mov ebp, 2
 L505:
     mov edi, 0x0005CE00
@@ -6627,12 +6627,12 @@ L505:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    add ecx, edx
+    adc esi, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L505
-; run 505: A cmp mem imm8 then add ecx,edx 03
+; run 505: A adc esi load then add esi,ecx
     mov ebp, 2
 L506:
     mov edi, 0x0005CE40
@@ -6640,12 +6640,12 @@ L506:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    db 0x03, 0xCA
+    adc esi, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L506
-; run 506: A cmp mem imm8 then sub ecx,edx
+; run 506: A adc esi load then add eax,imm32 05
     mov ebp, 2
 L507:
     mov edi, 0x0005CE80
@@ -6653,12 +6653,12 @@ L507:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    sub ecx, edx
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L507
-; run 507: A cmp mem imm8 then and ecx,edx
+; run 507: A adc esi load then cmp al,imm 3c
     mov ebp, 2
 L508:
     mov edi, 0x0005CEC0
@@ -6666,12 +6666,12 @@ L508:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    and ecx, edx
+    adc esi, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L508
-; run 508: A cmp mem imm8 then or ecx,edx
+; run 508: A adc esi load then test al,imm a8
     mov ebp, 2
 L509:
     mov edi, 0x0005CF00
@@ -6679,12 +6679,12 @@ L509:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    or ecx, edx
+    adc esi, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L509
-; run 509: A cmp mem imm8 then xor ecx,edx
+; run 509: A adc esi load then test eax,imm a9
     mov ebp, 2
 L510:
     mov edi, 0x0005CF40
@@ -6692,12 +6692,12 @@ L510:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    xor ecx, edx
+    adc esi, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L510
-; run 510: A cmp mem imm8 then xor ecx,ecx
+; run 510: A adc esi load then and ax,imm 25
     mov ebp, 2
 L511:
     mov edi, 0x0005CF80
@@ -6705,12 +6705,12 @@ L511:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    xor ecx, ecx
+    adc esi, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L511
-; run 511: A cmp mem imm8 then cmp ecx,edx
+; run 511: A adc esi load then dec eax 48
     mov ebp, 2
 L512:
     mov edi, 0x0005CFC0
@@ -6718,12 +6718,12 @@ L512:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    cmp ecx, edx
+    adc esi, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L512
-; run 512: A cmp mem imm8 then cmp edx,ecx 3b
+; run 512: A adc esi load then inc esi 46
     mov ebp, 2
 L513:
     mov edi, 0x0005C000
@@ -6731,12 +6731,12 @@ L513:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    db 0x3B, 0xD1
+    adc esi, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L513
-; run 513: A cmp mem imm8 then test ecx,edx
+; run 513: A adc esi load then adc ecx,edx
     mov ebp, 2
 L514:
     mov edi, 0x0005C040
@@ -6744,12 +6744,12 @@ L514:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    test ecx, edx
+    adc esi, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L514
-; run 514: A cmp mem imm8 then test edx,edx
+; run 514: A adc esi load then sbb ecx,ecx
     mov ebp, 2
 L515:
     mov edi, 0x0005C080
@@ -6757,12 +6757,12 @@ L515:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    test edx, edx
+    adc esi, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L515
-; run 515: A cmp mem imm8 then add ecx,imm8
+; run 515: A adc esi load then mov ecx,edx
     mov ebp, 2
 L516:
     mov edi, 0x0005C0C0
@@ -6770,12 +6770,12 @@ L516:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    add ecx, byte 5
+    adc esi, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L516
-; run 516: A cmp mem imm8 then sub ecx,imm32
+; run 516: A cmp mem r then add ecx,edx
     mov ebp, 2
 L517:
     mov edi, 0x0005C100
@@ -6783,12 +6783,12 @@ L517:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    sub ecx, 0x12345678
+    cmp [edi+8], eax
+    add ecx, edx
     call emit
     dec ebp
     jnz L517
-; run 517: A cmp mem imm8 then and cl,imm
+; run 517: A cmp mem r then add ecx,edx 03
     mov ebp, 2
 L518:
     mov edi, 0x0005C140
@@ -6796,12 +6796,12 @@ L518:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    and cl, 0x0F
+    cmp [edi+8], eax
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L518
-; run 518: A cmp mem imm8 then or dh,imm
+; run 518: A cmp mem r then sub ecx,edx
     mov ebp, 2
 L519:
     mov edi, 0x0005C180
@@ -6809,12 +6809,12 @@ L519:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    or dh, 0x81
+    cmp [edi+8], eax
+    sub ecx, edx
     call emit
     dec ebp
     jnz L519
-; run 519: A cmp mem imm8 then cmp dl,imm
+; run 519: A cmp mem r then and ecx,edx
     mov ebp, 2
 L520:
     mov edi, 0x0005C1C0
@@ -6822,12 +6822,12 @@ L520:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    cmp dl, 0x7F
+    cmp [edi+8], eax
+    and ecx, edx
     call emit
     dec ebp
     jnz L520
-; run 520: A cmp mem imm8 then cmp ecx,0
+; run 520: A cmp mem r then or ecx,edx
     mov ebp, 2
 L521:
     mov edi, 0x0005C200
@@ -6835,12 +6835,12 @@ L521:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    cmp ecx, byte 0
+    cmp [edi+8], eax
+    or ecx, edx
     call emit
     dec ebp
     jnz L521
-; run 521: A cmp mem imm8 then test cl,imm
+; run 521: A cmp mem r then xor ecx,edx
     mov ebp, 2
 L522:
     mov edi, 0x0005C240
@@ -6848,12 +6848,12 @@ L522:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    test cl, 1
+    cmp [edi+8], eax
+    xor ecx, edx
     call emit
     dec ebp
     jnz L522
-; run 522: A cmp mem imm8 then test edx,imm
+; run 522: A cmp mem r then xor ecx,ecx
     mov ebp, 2
 L523:
     mov edi, 0x0005C280
@@ -6861,12 +6861,12 @@ L523:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    test edx, 0x80000001
+    cmp [edi+8], eax
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L523
-; run 523: A cmp mem imm8 then neg ecx
+; run 523: A cmp mem r then cmp ecx,edx
     mov ebp, 2
 L524:
     mov edi, 0x0005C2C0
@@ -6874,12 +6874,12 @@ L524:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    neg ecx
+    cmp [edi+8], eax
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L524
-; run 524: A cmp mem imm8 then neg dl
+; run 524: A cmp mem r then cmp edx,ecx 3b
     mov ebp, 2
 L525:
     mov edi, 0x0005C300
@@ -6887,12 +6887,12 @@ L525:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    neg dl
+    cmp [edi+8], eax
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L525
-; run 525: A cmp mem imm8 then inc ecx
+; run 525: A cmp mem r then test ecx,edx
     mov ebp, 2
 L526:
     mov edi, 0x0005C340
@@ -6900,12 +6900,12 @@ L526:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    inc ecx
+    cmp [edi+8], eax
+    test ecx, edx
     call emit
     dec ebp
     jnz L526
-; run 526: A cmp mem imm8 then dec edx
+; run 526: A cmp mem r then test edx,edx
     mov ebp, 2
 L527:
     mov edi, 0x0005C380
@@ -6913,12 +6913,12 @@ L527:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    dec edx
+    cmp [edi+8], eax
+    test edx, edx
     call emit
     dec ebp
     jnz L527
-; run 527: A cmp mem imm8 then inc cl
+; run 527: A cmp mem r then add ecx,imm8
     mov ebp, 2
 L528:
     mov edi, 0x0005C3C0
@@ -6926,12 +6926,12 @@ L528:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    inc cl
+    cmp [edi+8], eax
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L528
-; run 528: A cmp mem imm8 then dec dx
+; run 528: A cmp mem r then sub ecx,imm32
     mov ebp, 2
 L529:
     mov edi, 0x0005C400
@@ -6939,12 +6939,12 @@ L529:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    dec dx
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L529
-; run 529: A cmp mem imm8 then dec ecx ff
+; run 529: A cmp mem r then and cl,imm
     mov ebp, 2
 L530:
     mov edi, 0x0005C440
@@ -6952,12 +6952,12 @@ L530:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    db 0xFF, 0xC9
+    cmp [edi+8], eax
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L530
-; run 530: A cmp mem imm8 then add bx,dx
+; run 530: A cmp mem r then or dh,imm
     mov ebp, 2
 L531:
     mov edi, 0x0005C480
@@ -6965,12 +6965,12 @@ L531:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    add bx, dx
+    cmp [edi+8], eax
+    or dh, 0x81
     call emit
     dec ebp
     jnz L531
-; run 531: A cmp mem imm8 then add bh,dl
+; run 531: A cmp mem r then cmp dl,imm
     mov ebp, 2
 L532:
     mov edi, 0x0005C4C0
@@ -6978,12 +6978,12 @@ L532:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    add bh, dl
+    cmp [edi+8], eax
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L532
-; run 532: A cmp mem imm8 then add eax,1
+; run 532: A cmp mem r then cmp ecx,0
     mov ebp, 2
 L533:
     mov edi, 0x0005C500
@@ -6991,12 +6991,12 @@ L533:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    add eax, 1
+    cmp [edi+8], eax
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L533
-; run 533: A cmp mem imm8 then cmp eax,edx
+; run 533: A cmp mem r then test cl,imm
     mov ebp, 2
 L534:
     mov edi, 0x0005C540
@@ -7004,12 +7004,12 @@ L534:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    cmp eax, edx
+    cmp [edi+8], eax
+    test cl, 1
     call emit
     dec ebp
     jnz L534
-; run 534: A cmp mem imm8 then inc eax
+; run 534: A cmp mem r then test edx,imm
     mov ebp, 2
 L535:
     mov edi, 0x0005C580
@@ -7017,12 +7017,12 @@ L535:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    inc eax
+    cmp [edi+8], eax
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L535
-; run 535: A cmp mem imm8 then test al,al
+; run 535: A cmp mem r then neg ecx
     mov ebp, 2
 L536:
     mov edi, 0x0005C5C0
@@ -7030,12 +7030,12 @@ L536:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    test al, al
+    cmp [edi+8], eax
+    neg ecx
     call emit
     dec ebp
     jnz L536
-; run 536: A cmp mem imm8 then add esi,ecx
+; run 536: A cmp mem r then neg dl
     mov ebp, 2
 L537:
     mov edi, 0x0005C600
@@ -7043,12 +7043,12 @@ L537:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    add esi, ecx
+    cmp [edi+8], eax
+    neg dl
     call emit
     dec ebp
     jnz L537
-; run 537: A cmp mem imm8 then adc ecx,edx
+; run 537: A cmp mem r then inc ecx
     mov ebp, 2
 L538:
     mov edi, 0x0005C640
@@ -7056,12 +7056,12 @@ L538:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    adc ecx, edx
+    cmp [edi+8], eax
+    inc ecx
     call emit
     dec ebp
     jnz L538
-; run 538: A cmp mem imm8 then sbb ecx,ecx
+; run 538: A cmp mem r then dec edx
     mov ebp, 2
 L539:
     mov edi, 0x0005C680
@@ -7069,12 +7069,12 @@ L539:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp dword [edi+8], byte 5
-    sbb ecx, ecx
+    cmp [edi+8], eax
+    dec edx
     call emit
     dec ebp
     jnz L539
-; run 539: A cmp mem imm8 then mov ecx,edx
+; run 539: A cmp mem r then inc cl
     mov ebp, 2
 L540:
     mov edi, 0x0005C6C0
@@ -7082,12 +7082,12 @@ L540:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp dword [edi+8], byte 5
-    mov ecx, edx
+    cmp [edi+8], eax
+    inc cl
     call emit
     dec ebp
     jnz L540
-; run 540: A add load cold then add ecx,edx
+; run 540: A cmp mem r then dec dx
     mov ebp, 2
 L541:
     mov edi, 0x0005C700
@@ -7095,13 +7095,12 @@ L541:
     mov ebx, 0x80000000
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    add ecx, edx
+    cmp [edi+8], eax
+    dec dx
     call emit
     dec ebp
     jnz L541
-; run 541: A add load cold then add ecx,edx 03
+; run 541: A cmp mem r then dec ecx ff
     mov ebp, 2
 L542:
     mov edi, 0x0005C740
@@ -7109,13 +7108,12 @@ L542:
     mov ebx, 0x00000007
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    db 0x03, 0xCA
+    cmp [edi+8], eax
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L542
-; run 542: A add load cold then sub ecx,edx
+; run 542: A cmp mem r then add bx,dx
     mov ebp, 2
 L543:
     mov edi, 0x0005C780
@@ -7123,13 +7121,12 @@ L543:
     mov ebx, 0x00000005
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    sub ecx, edx
+    cmp [edi+8], eax
+    add bx, dx
     call emit
     dec ebp
     jnz L543
-; run 543: A add load cold then and ecx,edx
+; run 543: A cmp mem r then add bh,dl
     mov ebp, 2
 L544:
     mov edi, 0x0005C7C0
@@ -7137,13 +7134,12 @@ L544:
     mov ebx, 0x00000000
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    and ecx, edx
+    cmp [edi+8], eax
+    add bh, dl
     call emit
     dec ebp
     jnz L544
-; run 544: A add load cold then or ecx,edx
+; run 544: A cmp mem r then add eax,1
     mov ebp, 2
 L545:
     mov edi, 0x0005C800
@@ -7151,13 +7147,12 @@ L545:
     mov ebx, 0x00000001
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    or ecx, edx
+    cmp [edi+8], eax
+    add eax, 1
     call emit
     dec ebp
     jnz L545
-; run 545: A add load cold then xor ecx,edx
+; run 545: A cmp mem r then cmp eax,edx
     mov ebp, 2
 L546:
     mov edi, 0x0005C840
@@ -7165,13 +7160,12 @@ L546:
     mov ebx, 0x00000001
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    xor ecx, edx
+    cmp [edi+8], eax
+    cmp eax, edx
     call emit
     dec ebp
     jnz L546
-; run 546: A add load cold then xor ecx,ecx
+; run 546: A cmp mem r then inc eax
     mov ebp, 2
 L547:
     mov edi, 0x0005C880
@@ -7179,13 +7173,12 @@ L547:
     mov ebx, 0x00008000
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    xor ecx, ecx
+    cmp [edi+8], eax
+    inc eax
     call emit
     dec ebp
     jnz L547
-; run 547: A add load cold then cmp ecx,edx
+; run 547: A cmp mem r then test al,al
     mov ebp, 2
 L548:
     mov edi, 0x0005C8C0
@@ -7193,13 +7186,12 @@ L548:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    cmp ecx, edx
+    cmp [edi+8], eax
+    test al, al
     call emit
     dec ebp
     jnz L548
-; run 548: A add load cold then cmp edx,ecx 3b
+; run 548: A cmp mem r then add esi,ecx
     mov ebp, 2
 L549:
     mov edi, 0x0005C900
@@ -7207,13 +7199,12 @@ L549:
     mov ebx, 0x87654321
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    db 0x3B, 0xD1
+    cmp [edi+8], eax
+    add esi, ecx
     call emit
     dec ebp
     jnz L549
-; run 549: A add load cold then test ecx,edx
+; run 549: A cmp mem r then add eax,imm32 05
     mov ebp, 2
 L550:
     mov edi, 0x0005C940
@@ -7221,13 +7212,12 @@ L550:
     mov ebx, 0x00008080
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    test ecx, edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L550
-; run 550: A add load cold then test edx,edx
+; run 550: A cmp mem r then cmp al,imm 3c
     mov ebp, 2
 L551:
     mov edi, 0x0005C980
@@ -7235,13 +7225,12 @@ L551:
     mov ebx, 0x00000001
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    test edx, edx
+    cmp [edi+8], eax
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L551
-; run 551: A add load cold then add ecx,imm8
+; run 551: A cmp mem r then test al,imm a8
     mov ebp, 2
 L552:
     mov edi, 0x0005C9C0
@@ -7249,13 +7238,12 @@ L552:
     mov ebx, 0x80000000
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    add ecx, byte 5
+    cmp [edi+8], eax
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L552
-; run 552: A add load cold then sub ecx,imm32
+; run 552: A cmp mem r then test eax,imm a9
     mov ebp, 2
 L553:
     mov edi, 0x0005CA00
@@ -7263,13 +7251,12 @@ L553:
     mov ebx, 0x00000007
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    sub ecx, 0x12345678
+    cmp [edi+8], eax
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L553
-; run 553: A add load cold then and cl,imm
+; run 553: A cmp mem r then and ax,imm 25
     mov ebp, 2
 L554:
     mov edi, 0x0005CA40
@@ -7277,13 +7264,12 @@ L554:
     mov ebx, 0x00000005
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    and cl, 0x0F
+    cmp [edi+8], eax
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L554
-; run 554: A add load cold then or dh,imm
+; run 554: A cmp mem r then dec eax 48
     mov ebp, 2
 L555:
     mov edi, 0x0005CA80
@@ -7291,13 +7277,12 @@ L555:
     mov ebx, 0x00000000
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    or dh, 0x81
+    cmp [edi+8], eax
+    db 0x48
     call emit
     dec ebp
     jnz L555
-; run 555: A add load cold then cmp dl,imm
+; run 555: A cmp mem r then inc esi 46
     mov ebp, 2
 L556:
     mov edi, 0x0005CAC0
@@ -7305,13 +7290,12 @@ L556:
     mov ebx, 0x00000001
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    cmp dl, 0x7F
+    cmp [edi+8], eax
+    db 0x46
     call emit
     dec ebp
     jnz L556
-; run 556: A add load cold then cmp ecx,0
+; run 556: A cmp mem r then adc ecx,edx
     mov ebp, 2
 L557:
     mov edi, 0x0005CB00
@@ -7319,13 +7303,12 @@ L557:
     mov ebx, 0x00000001
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    cmp ecx, byte 0
+    cmp [edi+8], eax
+    adc ecx, edx
     call emit
     dec ebp
     jnz L557
-; run 557: A add load cold then test cl,imm
+; run 557: A cmp mem r then sbb ecx,ecx
     mov ebp, 2
 L558:
     mov edi, 0x0005CB40
@@ -7333,13 +7316,12 @@ L558:
     mov ebx, 0x00008000
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    test cl, 1
+    cmp [edi+8], eax
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L558
-; run 558: A add load cold then test edx,imm
+; run 558: A cmp mem r then mov ecx,edx
     mov ebp, 2
 L559:
     mov edi, 0x0005CB80
@@ -7347,13 +7329,12 @@ L559:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    test edx, 0x80000001
+    cmp [edi+8], eax
+    mov ecx, edx
     call emit
     dec ebp
     jnz L559
-; run 559: A add load cold then neg ecx
+; run 559: A test mem r then add ecx,edx
     mov ebp, 2
 L560:
     mov edi, 0x0005CBC0
@@ -7361,13 +7342,12 @@ L560:
     mov ebx, 0x87654321
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    neg ecx
+    test [edi+8], eax
+    add ecx, edx
     call emit
     dec ebp
     jnz L560
-; run 560: A add load cold then neg dl
+; run 560: A test mem r then add ecx,edx 03
     mov ebp, 2
 L561:
     mov edi, 0x0005CC00
@@ -7375,13 +7355,12 @@ L561:
     mov ebx, 0x00008080
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    neg dl
+    test [edi+8], eax
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L561
-; run 561: A add load cold then inc ecx
+; run 561: A test mem r then sub ecx,edx
     mov ebp, 2
 L562:
     mov edi, 0x0005CC40
@@ -7389,13 +7368,12 @@ L562:
     mov ebx, 0x00000001
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    inc ecx
+    test [edi+8], eax
+    sub ecx, edx
     call emit
     dec ebp
     jnz L562
-; run 562: A add load cold then dec edx
+; run 562: A test mem r then and ecx,edx
     mov ebp, 2
 L563:
     mov edi, 0x0005CC80
@@ -7403,13 +7381,12 @@ L563:
     mov ebx, 0x80000000
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    dec edx
+    test [edi+8], eax
+    and ecx, edx
     call emit
     dec ebp
     jnz L563
-; run 563: A add load cold then inc cl
+; run 563: A test mem r then or ecx,edx
     mov ebp, 2
 L564:
     mov edi, 0x0005CCC0
@@ -7417,13 +7394,12 @@ L564:
     mov ebx, 0x00000007
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    inc cl
+    test [edi+8], eax
+    or ecx, edx
     call emit
     dec ebp
     jnz L564
-; run 564: A add load cold then dec dx
+; run 564: A test mem r then xor ecx,edx
     mov ebp, 2
 L565:
     mov edi, 0x0005CD00
@@ -7431,13 +7407,12 @@ L565:
     mov ebx, 0x00000005
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    dec dx
+    test [edi+8], eax
+    xor ecx, edx
     call emit
     dec ebp
     jnz L565
-; run 565: A add load cold then dec ecx ff
+; run 565: A test mem r then xor ecx,ecx
     mov ebp, 2
 L566:
     mov edi, 0x0005CD40
@@ -7445,13 +7420,12 @@ L566:
     mov ebx, 0x00000000
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    db 0xFF, 0xC9
+    test [edi+8], eax
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L566
-; run 566: A add load cold then add bx,dx
+; run 566: A test mem r then cmp ecx,edx
     mov ebp, 2
 L567:
     mov edi, 0x0005CD80
@@ -7459,13 +7433,12 @@ L567:
     mov ebx, 0x00000001
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    add bx, dx
+    test [edi+8], eax
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L567
-; run 567: A add load cold then add bh,dl
+; run 567: A test mem r then cmp edx,ecx 3b
     mov ebp, 2
 L568:
     mov edi, 0x0005CDC0
@@ -7473,13 +7446,12 @@ L568:
     mov ebx, 0x00000001
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    add bh, dl
+    test [edi+8], eax
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L568
-; run 568: A add load cold then add eax,1
+; run 568: A test mem r then test ecx,edx
     mov ebp, 2
 L569:
     mov edi, 0x0005CE00
@@ -7487,13 +7459,12 @@ L569:
     mov ebx, 0x00008000
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    add eax, 1
+    test [edi+8], eax
+    test ecx, edx
     call emit
     dec ebp
     jnz L569
-; run 569: A add load cold then cmp eax,edx
+; run 569: A test mem r then test edx,edx
     mov ebp, 2
 L570:
     mov edi, 0x0005CE40
@@ -7501,13 +7472,12 @@ L570:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    cmp eax, edx
+    test [edi+8], eax
+    test edx, edx
     call emit
     dec ebp
     jnz L570
-; run 570: A add load cold then inc eax
+; run 570: A test mem r then add ecx,imm8
     mov ebp, 2
 L571:
     mov edi, 0x0005CE80
@@ -7515,13 +7485,12 @@ L571:
     mov ebx, 0x87654321
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    inc eax
+    test [edi+8], eax
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L571
-; run 571: A add load cold then test al,al
+; run 571: A test mem r then sub ecx,imm32
     mov ebp, 2
 L572:
     mov edi, 0x0005CEC0
@@ -7529,13 +7498,12 @@ L572:
     mov ebx, 0x00008080
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    test al, al
+    test [edi+8], eax
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L572
-; run 572: A add load cold then add esi,ecx
+; run 572: A test mem r then and cl,imm
     mov ebp, 2
 L573:
     mov edi, 0x0005CF00
@@ -7543,13 +7511,12 @@ L573:
     mov ebx, 0x00000001
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    add esi, ecx
+    test [edi+8], eax
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L573
-; run 573: A add load cold then adc ecx,edx
+; run 573: A test mem r then or dh,imm
     mov ebp, 2
 L574:
     mov edi, 0x0005CF40
@@ -7557,13 +7524,12 @@ L574:
     mov ebx, 0x80000000
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    adc ecx, edx
+    test [edi+8], eax
+    or dh, 0x81
     call emit
     dec ebp
     jnz L574
-; run 574: A add load cold then sbb ecx,ecx
+; run 574: A test mem r then cmp dl,imm
     mov ebp, 2
 L575:
     mov edi, 0x0005CF80
@@ -7571,13 +7537,12 @@ L575:
     mov ebx, 0x00000007
     call setup
     clc
-    wbinvd
-    add eax, [edi+8]
-    sbb ecx, ecx
+    test [edi+8], eax
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L575
-; run 575: A add load cold then mov ecx,edx
+; run 575: A test mem r then cmp ecx,0
     mov ebp, 2
 L576:
     mov edi, 0x0005CFC0
@@ -7585,13 +7550,12 @@ L576:
     mov ebx, 0x00000005
     call setup
     stc
-    wbinvd
-    add eax, [edi+8]
-    mov ecx, edx
+    test [edi+8], eax
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L576
-; run 576: A plain load then add ecx,edx
+; run 576: A test mem r then test cl,imm
     mov ebp, 2
 L577:
     mov edi, 0x0005C000
@@ -7599,12 +7563,12 @@ L577:
     mov ebx, 0x00000000
     call setup
     clc
-    mov eax, [edi+8]
-    add ecx, edx
+    test [edi+8], eax
+    test cl, 1
     call emit
     dec ebp
     jnz L577
-; run 577: A plain load then add ecx,edx 03
+; run 577: A test mem r then test edx,imm
     mov ebp, 2
 L578:
     mov edi, 0x0005C040
@@ -7612,12 +7576,12 @@ L578:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    db 0x03, 0xCA
+    test [edi+8], eax
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L578
-; run 578: A plain load then sub ecx,edx
+; run 578: A test mem r then neg ecx
     mov ebp, 2
 L579:
     mov edi, 0x0005C080
@@ -7625,12 +7589,12 @@ L579:
     mov ebx, 0x00000001
     call setup
     clc
-    mov eax, [edi+8]
-    sub ecx, edx
+    test [edi+8], eax
+    neg ecx
     call emit
     dec ebp
     jnz L579
-; run 579: A plain load then and ecx,edx
+; run 579: A test mem r then neg dl
     mov ebp, 2
 L580:
     mov edi, 0x0005C0C0
@@ -7638,12 +7602,12 @@ L580:
     mov ebx, 0x00008000
     call setup
     stc
-    mov eax, [edi+8]
-    and ecx, edx
+    test [edi+8], eax
+    neg dl
     call emit
     dec ebp
     jnz L580
-; run 580: A plain load then or ecx,edx
+; run 580: A test mem r then inc ecx
     mov ebp, 2
 L581:
     mov edi, 0x0005C100
@@ -7651,12 +7615,12 @@ L581:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    mov eax, [edi+8]
-    or ecx, edx
+    test [edi+8], eax
+    inc ecx
     call emit
     dec ebp
     jnz L581
-; run 581: A plain load then xor ecx,edx
+; run 581: A test mem r then dec edx
     mov ebp, 2
 L582:
     mov edi, 0x0005C140
@@ -7664,12 +7628,12 @@ L582:
     mov ebx, 0x87654321
     call setup
     stc
-    mov eax, [edi+8]
-    xor ecx, edx
+    test [edi+8], eax
+    dec edx
     call emit
     dec ebp
     jnz L582
-; run 582: A plain load then xor ecx,ecx
+; run 582: A test mem r then inc cl
     mov ebp, 2
 L583:
     mov edi, 0x0005C180
@@ -7677,12 +7641,12 @@ L583:
     mov ebx, 0x00008080
     call setup
     clc
-    mov eax, [edi+8]
-    xor ecx, ecx
+    test [edi+8], eax
+    inc cl
     call emit
     dec ebp
     jnz L583
-; run 583: A plain load then cmp ecx,edx
+; run 583: A test mem r then dec dx
     mov ebp, 2
 L584:
     mov edi, 0x0005C1C0
@@ -7690,12 +7654,12 @@ L584:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    cmp ecx, edx
+    test [edi+8], eax
+    dec dx
     call emit
     dec ebp
     jnz L584
-; run 584: A plain load then cmp edx,ecx 3b
+; run 584: A test mem r then dec ecx ff
     mov ebp, 2
 L585:
     mov edi, 0x0005C200
@@ -7703,12 +7667,12 @@ L585:
     mov ebx, 0x80000000
     call setup
     clc
-    mov eax, [edi+8]
-    db 0x3B, 0xD1
+    test [edi+8], eax
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L585
-; run 585: A plain load then test ecx,edx
+; run 585: A test mem r then add bx,dx
     mov ebp, 2
 L586:
     mov edi, 0x0005C240
@@ -7716,12 +7680,12 @@ L586:
     mov ebx, 0x00000007
     call setup
     stc
-    mov eax, [edi+8]
-    test ecx, edx
+    test [edi+8], eax
+    add bx, dx
     call emit
     dec ebp
     jnz L586
-; run 586: A plain load then test edx,edx
+; run 586: A test mem r then add bh,dl
     mov ebp, 2
 L587:
     mov edi, 0x0005C280
@@ -7729,12 +7693,12 @@ L587:
     mov ebx, 0x00000005
     call setup
     clc
-    mov eax, [edi+8]
-    test edx, edx
+    test [edi+8], eax
+    add bh, dl
     call emit
     dec ebp
     jnz L587
-; run 587: A plain load then add ecx,imm8
+; run 587: A test mem r then add eax,1
     mov ebp, 2
 L588:
     mov edi, 0x0005C2C0
@@ -7742,12 +7706,12 @@ L588:
     mov ebx, 0x00000000
     call setup
     stc
-    mov eax, [edi+8]
-    add ecx, byte 5
+    test [edi+8], eax
+    add eax, 1
     call emit
     dec ebp
     jnz L588
-; run 588: A plain load then sub ecx,imm32
+; run 588: A test mem r then cmp eax,edx
     mov ebp, 2
 L589:
     mov edi, 0x0005C300
@@ -7755,12 +7719,12 @@ L589:
     mov ebx, 0x00000001
     call setup
     clc
-    mov eax, [edi+8]
-    sub ecx, 0x12345678
+    test [edi+8], eax
+    cmp eax, edx
     call emit
     dec ebp
     jnz L589
-; run 589: A plain load then and cl,imm
+; run 589: A test mem r then inc eax
     mov ebp, 2
 L590:
     mov edi, 0x0005C340
@@ -7768,12 +7732,12 @@ L590:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    and cl, 0x0F
+    test [edi+8], eax
+    inc eax
     call emit
     dec ebp
     jnz L590
-; run 590: A plain load then or dh,imm
+; run 590: A test mem r then test al,al
     mov ebp, 2
 L591:
     mov edi, 0x0005C380
@@ -7781,12 +7745,12 @@ L591:
     mov ebx, 0x00008000
     call setup
     clc
-    mov eax, [edi+8]
-    or dh, 0x81
+    test [edi+8], eax
+    test al, al
     call emit
     dec ebp
     jnz L591
-; run 591: A plain load then cmp dl,imm
+; run 591: A test mem r then add esi,ecx
     mov ebp, 2
 L592:
     mov edi, 0x0005C3C0
@@ -7794,12 +7758,12 @@ L592:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    mov eax, [edi+8]
-    cmp dl, 0x7F
+    test [edi+8], eax
+    add esi, ecx
     call emit
     dec ebp
     jnz L592
-; run 592: A plain load then cmp ecx,0
+; run 592: A test mem r then add eax,imm32 05
     mov ebp, 2
 L593:
     mov edi, 0x0005C400
@@ -7807,12 +7771,12 @@ L593:
     mov ebx, 0x87654321
     call setup
     clc
-    mov eax, [edi+8]
-    cmp ecx, byte 0
+    test [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L593
-; run 593: A plain load then test cl,imm
+; run 593: A test mem r then cmp al,imm 3c
     mov ebp, 2
 L594:
     mov edi, 0x0005C440
@@ -7820,12 +7784,12 @@ L594:
     mov ebx, 0x00008080
     call setup
     stc
-    mov eax, [edi+8]
-    test cl, 1
+    test [edi+8], eax
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L594
-; run 594: A plain load then test edx,imm
+; run 594: A test mem r then test al,imm a8
     mov ebp, 2
 L595:
     mov edi, 0x0005C480
@@ -7833,12 +7797,12 @@ L595:
     mov ebx, 0x00000001
     call setup
     clc
-    mov eax, [edi+8]
-    test edx, 0x80000001
+    test [edi+8], eax
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L595
-; run 595: A plain load then neg ecx
+; run 595: A test mem r then test eax,imm a9
     mov ebp, 2
 L596:
     mov edi, 0x0005C4C0
@@ -7846,12 +7810,12 @@ L596:
     mov ebx, 0x80000000
     call setup
     stc
-    mov eax, [edi+8]
-    neg ecx
+    test [edi+8], eax
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L596
-; run 596: A plain load then neg dl
+; run 596: A test mem r then and ax,imm 25
     mov ebp, 2
 L597:
     mov edi, 0x0005C500
@@ -7859,12 +7823,12 @@ L597:
     mov ebx, 0x00000007
     call setup
     clc
-    mov eax, [edi+8]
-    neg dl
+    test [edi+8], eax
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L597
-; run 597: A plain load then inc ecx
+; run 597: A test mem r then dec eax 48
     mov ebp, 2
 L598:
     mov edi, 0x0005C540
@@ -7872,12 +7836,12 @@ L598:
     mov ebx, 0x00000005
     call setup
     stc
-    mov eax, [edi+8]
-    inc ecx
+    test [edi+8], eax
+    db 0x48
     call emit
     dec ebp
     jnz L598
-; run 598: A plain load then dec edx
+; run 598: A test mem r then inc esi 46
     mov ebp, 2
 L599:
     mov edi, 0x0005C580
@@ -7885,12 +7849,12 @@ L599:
     mov ebx, 0x00000000
     call setup
     clc
-    mov eax, [edi+8]
-    dec edx
+    test [edi+8], eax
+    db 0x46
     call emit
     dec ebp
     jnz L599
-; run 599: A plain load then inc cl
+; run 599: A test mem r then adc ecx,edx
     mov ebp, 2
 L600:
     mov edi, 0x0005C5C0
@@ -7898,12 +7862,12 @@ L600:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    inc cl
+    test [edi+8], eax
+    adc ecx, edx
     call emit
     dec ebp
     jnz L600
-; run 600: A plain load then dec dx
+; run 600: A test mem r then sbb ecx,ecx
     mov ebp, 2
 L601:
     mov edi, 0x0005C600
@@ -7911,12 +7875,12 @@ L601:
     mov ebx, 0x00000001
     call setup
     clc
-    mov eax, [edi+8]
-    dec dx
+    test [edi+8], eax
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L601
-; run 601: A plain load then dec ecx ff
+; run 601: A test mem r then mov ecx,edx
     mov ebp, 2
 L602:
     mov edi, 0x0005C640
@@ -7924,12 +7888,12 @@ L602:
     mov ebx, 0x00008000
     call setup
     stc
-    mov eax, [edi+8]
-    db 0xFF, 0xC9
+    test [edi+8], eax
+    mov ecx, edx
     call emit
     dec ebp
     jnz L602
-; run 602: A plain load then add bx,dx
+; run 602: A cmp mem imm8 then add ecx,edx
     mov ebp, 2
 L603:
     mov edi, 0x0005C680
@@ -7937,12 +7901,12 @@ L603:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    mov eax, [edi+8]
-    add bx, dx
+    cmp dword [edi+8], byte 5
+    add ecx, edx
     call emit
     dec ebp
     jnz L603
-; run 603: A plain load then add bh,dl
+; run 603: A cmp mem imm8 then add ecx,edx 03
     mov ebp, 2
 L604:
     mov edi, 0x0005C6C0
@@ -7950,12 +7914,12 @@ L604:
     mov ebx, 0x87654321
     call setup
     stc
-    mov eax, [edi+8]
-    add bh, dl
+    cmp dword [edi+8], byte 5
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L604
-; run 604: A plain load then add eax,1
+; run 604: A cmp mem imm8 then sub ecx,edx
     mov ebp, 2
 L605:
     mov edi, 0x0005C700
@@ -7963,12 +7927,12 @@ L605:
     mov ebx, 0x00008080
     call setup
     clc
-    mov eax, [edi+8]
-    add eax, 1
+    cmp dword [edi+8], byte 5
+    sub ecx, edx
     call emit
     dec ebp
     jnz L605
-; run 605: A plain load then cmp eax,edx
+; run 605: A cmp mem imm8 then and ecx,edx
     mov ebp, 2
 L606:
     mov edi, 0x0005C740
@@ -7976,12 +7940,12 @@ L606:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    cmp eax, edx
+    cmp dword [edi+8], byte 5
+    and ecx, edx
     call emit
     dec ebp
     jnz L606
-; run 606: A plain load then inc eax
+; run 606: A cmp mem imm8 then or ecx,edx
     mov ebp, 2
 L607:
     mov edi, 0x0005C780
@@ -7989,12 +7953,12 @@ L607:
     mov ebx, 0x80000000
     call setup
     clc
-    mov eax, [edi+8]
-    inc eax
+    cmp dword [edi+8], byte 5
+    or ecx, edx
     call emit
     dec ebp
     jnz L607
-; run 607: A plain load then test al,al
+; run 607: A cmp mem imm8 then xor ecx,edx
     mov ebp, 2
 L608:
     mov edi, 0x0005C7C0
@@ -8002,12 +7966,12 @@ L608:
     mov ebx, 0x00000007
     call setup
     stc
-    mov eax, [edi+8]
-    test al, al
+    cmp dword [edi+8], byte 5
+    xor ecx, edx
     call emit
     dec ebp
     jnz L608
-; run 608: A plain load then add esi,ecx
+; run 608: A cmp mem imm8 then xor ecx,ecx
     mov ebp, 2
 L609:
     mov edi, 0x0005C800
@@ -8015,12 +7979,12 @@ L609:
     mov ebx, 0x00000005
     call setup
     clc
-    mov eax, [edi+8]
-    add esi, ecx
+    cmp dword [edi+8], byte 5
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L609
-; run 609: A plain load then adc ecx,edx
+; run 609: A cmp mem imm8 then cmp ecx,edx
     mov ebp, 2
 L610:
     mov edi, 0x0005C840
@@ -8028,12 +7992,12 @@ L610:
     mov ebx, 0x00000000
     call setup
     stc
-    mov eax, [edi+8]
-    adc ecx, edx
+    cmp dword [edi+8], byte 5
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L610
-; run 610: A plain load then sbb ecx,ecx
+; run 610: A cmp mem imm8 then cmp edx,ecx 3b
     mov ebp, 2
 L611:
     mov edi, 0x0005C880
@@ -8041,12 +8005,12 @@ L611:
     mov ebx, 0x00000001
     call setup
     clc
-    mov eax, [edi+8]
-    sbb ecx, ecx
+    cmp dword [edi+8], byte 5
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L611
-; run 611: A plain load then mov ecx,edx
+; run 611: A cmp mem imm8 then test ecx,edx
     mov ebp, 2
 L612:
     mov edi, 0x0005C8C0
@@ -8054,12 +8018,12 @@ L612:
     mov ebx, 0x00000001
     call setup
     stc
-    mov eax, [edi+8]
-    mov ecx, edx
+    cmp dword [edi+8], byte 5
+    test ecx, edx
     call emit
     dec ebp
     jnz L612
-; run 612: A add r,r then add ecx,edx
+; run 612: A cmp mem imm8 then test edx,edx
     mov ebp, 2
 L613:
     mov edi, 0x0005C900
@@ -8067,12 +8031,12 @@ L613:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, ebx
-    add ecx, edx
+    cmp dword [edi+8], byte 5
+    test edx, edx
     call emit
     dec ebp
     jnz L613
-; run 613: A add r,r then add ecx,edx 03
+; run 613: A cmp mem imm8 then add ecx,imm8
     mov ebp, 2
 L614:
     mov edi, 0x0005C940
@@ -8080,12 +8044,12 @@ L614:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, ebx
-    db 0x03, 0xCA
+    cmp dword [edi+8], byte 5
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L614
-; run 614: A add r,r then sub ecx,edx
+; run 614: A cmp mem imm8 then sub ecx,imm32
     mov ebp, 2
 L615:
     mov edi, 0x0005C980
@@ -8093,12 +8057,12 @@ L615:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, ebx
-    sub ecx, edx
+    cmp dword [edi+8], byte 5
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L615
-; run 615: A add r,r then and ecx,edx
+; run 615: A cmp mem imm8 then and cl,imm
     mov ebp, 2
 L616:
     mov edi, 0x0005C9C0
@@ -8106,12 +8070,12 @@ L616:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, ebx
-    and ecx, edx
+    cmp dword [edi+8], byte 5
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L616
-; run 616: A add r,r then or ecx,edx
+; run 616: A cmp mem imm8 then or dh,imm
     mov ebp, 2
 L617:
     mov edi, 0x0005CA00
@@ -8119,12 +8083,12 @@ L617:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, ebx
-    or ecx, edx
+    cmp dword [edi+8], byte 5
+    or dh, 0x81
     call emit
     dec ebp
     jnz L617
-; run 617: A add r,r then xor ecx,edx
+; run 617: A cmp mem imm8 then cmp dl,imm
     mov ebp, 2
 L618:
     mov edi, 0x0005CA40
@@ -8132,12 +8096,12 @@ L618:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, ebx
-    xor ecx, edx
+    cmp dword [edi+8], byte 5
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L618
-; run 618: A add r,r then xor ecx,ecx
+; run 618: A cmp mem imm8 then cmp ecx,0
     mov ebp, 2
 L619:
     mov edi, 0x0005CA80
@@ -8145,12 +8109,12 @@ L619:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, ebx
-    xor ecx, ecx
+    cmp dword [edi+8], byte 5
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L619
-; run 619: A add r,r then cmp ecx,edx
+; run 619: A cmp mem imm8 then test cl,imm
     mov ebp, 2
 L620:
     mov edi, 0x0005CAC0
@@ -8158,12 +8122,12 @@ L620:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, ebx
-    cmp ecx, edx
+    cmp dword [edi+8], byte 5
+    test cl, 1
     call emit
     dec ebp
     jnz L620
-; run 620: A add r,r then cmp edx,ecx 3b
+; run 620: A cmp mem imm8 then test edx,imm
     mov ebp, 2
 L621:
     mov edi, 0x0005CB00
@@ -8171,12 +8135,12 @@ L621:
     mov ebx, 0x00000000
     call setup
     clc
-    add eax, ebx
-    db 0x3B, 0xD1
+    cmp dword [edi+8], byte 5
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L621
-; run 621: A add r,r then test ecx,edx
+; run 621: A cmp mem imm8 then neg ecx
     mov ebp, 2
 L622:
     mov edi, 0x0005CB40
@@ -8184,12 +8148,12 @@ L622:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, ebx
-    test ecx, edx
+    cmp dword [edi+8], byte 5
+    neg ecx
     call emit
     dec ebp
     jnz L622
-; run 622: A add r,r then test edx,edx
+; run 622: A cmp mem imm8 then neg dl
     mov ebp, 2
 L623:
     mov edi, 0x0005CB80
@@ -8197,12 +8161,12 @@ L623:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, ebx
-    test edx, edx
+    cmp dword [edi+8], byte 5
+    neg dl
     call emit
     dec ebp
     jnz L623
-; run 623: A add r,r then add ecx,imm8
+; run 623: A cmp mem imm8 then inc ecx
     mov ebp, 2
 L624:
     mov edi, 0x0005CBC0
@@ -8210,12 +8174,12 @@ L624:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, ebx
-    add ecx, byte 5
+    cmp dword [edi+8], byte 5
+    inc ecx
     call emit
     dec ebp
     jnz L624
-; run 624: A add r,r then sub ecx,imm32
+; run 624: A cmp mem imm8 then dec edx
     mov ebp, 2
 L625:
     mov edi, 0x0005CC00
@@ -8223,12 +8187,12 @@ L625:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, ebx
-    sub ecx, 0x12345678
+    cmp dword [edi+8], byte 5
+    dec edx
     call emit
     dec ebp
     jnz L625
-; run 625: A add r,r then and cl,imm
+; run 625: A cmp mem imm8 then inc cl
     mov ebp, 2
 L626:
     mov edi, 0x0005CC40
@@ -8236,12 +8200,12 @@ L626:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, ebx
-    and cl, 0x0F
+    cmp dword [edi+8], byte 5
+    inc cl
     call emit
     dec ebp
     jnz L626
-; run 626: A add r,r then or dh,imm
+; run 626: A cmp mem imm8 then dec dx
     mov ebp, 2
 L627:
     mov edi, 0x0005CC80
@@ -8249,12 +8213,12 @@ L627:
     mov ebx, 0x00008080
     call setup
     clc
-    add eax, ebx
-    or dh, 0x81
+    cmp dword [edi+8], byte 5
+    dec dx
     call emit
     dec ebp
     jnz L627
-; run 627: A add r,r then cmp dl,imm
+; run 627: A cmp mem imm8 then dec ecx ff
     mov ebp, 2
 L628:
     mov edi, 0x0005CCC0
@@ -8262,12 +8226,12 @@ L628:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, ebx
-    cmp dl, 0x7F
+    cmp dword [edi+8], byte 5
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L628
-; run 628: A add r,r then cmp ecx,0
+; run 628: A cmp mem imm8 then add bx,dx
     mov ebp, 2
 L629:
     mov edi, 0x0005CD00
@@ -8275,12 +8239,12 @@ L629:
     mov ebx, 0x80000000
     call setup
     clc
-    add eax, ebx
-    cmp ecx, byte 0
+    cmp dword [edi+8], byte 5
+    add bx, dx
     call emit
     dec ebp
     jnz L629
-; run 629: A add r,r then test cl,imm
+; run 629: A cmp mem imm8 then add bh,dl
     mov ebp, 2
 L630:
     mov edi, 0x0005CD40
@@ -8288,12 +8252,12 @@ L630:
     mov ebx, 0x00000007
     call setup
     stc
-    add eax, ebx
-    test cl, 1
+    cmp dword [edi+8], byte 5
+    add bh, dl
     call emit
     dec ebp
     jnz L630
-; run 630: A add r,r then test edx,imm
+; run 630: A cmp mem imm8 then add eax,1
     mov ebp, 2
 L631:
     mov edi, 0x0005CD80
@@ -8301,12 +8265,12 @@ L631:
     mov ebx, 0x00000005
     call setup
     clc
-    add eax, ebx
-    test edx, 0x80000001
+    cmp dword [edi+8], byte 5
+    add eax, 1
     call emit
     dec ebp
     jnz L631
-; run 631: A add r,r then neg ecx
+; run 631: A cmp mem imm8 then cmp eax,edx
     mov ebp, 2
 L632:
     mov edi, 0x0005CDC0
@@ -8314,12 +8278,12 @@ L632:
     mov ebx, 0x00000000
     call setup
     stc
-    add eax, ebx
-    neg ecx
+    cmp dword [edi+8], byte 5
+    cmp eax, edx
     call emit
     dec ebp
     jnz L632
-; run 632: A add r,r then neg dl
+; run 632: A cmp mem imm8 then inc eax
     mov ebp, 2
 L633:
     mov edi, 0x0005CE00
@@ -8327,12 +8291,12 @@ L633:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, ebx
-    neg dl
+    cmp dword [edi+8], byte 5
+    inc eax
     call emit
     dec ebp
     jnz L633
-; run 633: A add r,r then inc ecx
+; run 633: A cmp mem imm8 then test al,al
     mov ebp, 2
 L634:
     mov edi, 0x0005CE40
@@ -8340,12 +8304,12 @@ L634:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, ebx
-    inc ecx
+    cmp dword [edi+8], byte 5
+    test al, al
     call emit
     dec ebp
     jnz L634
-; run 634: A add r,r then dec edx
+; run 634: A cmp mem imm8 then add esi,ecx
     mov ebp, 2
 L635:
     mov edi, 0x0005CE80
@@ -8353,12 +8317,12 @@ L635:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, ebx
-    dec edx
+    cmp dword [edi+8], byte 5
+    add esi, ecx
     call emit
     dec ebp
     jnz L635
-; run 635: A add r,r then inc cl
+; run 635: A cmp mem imm8 then add eax,imm32 05
     mov ebp, 2
 L636:
     mov edi, 0x0005CEC0
@@ -8366,12 +8330,12 @@ L636:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, ebx
-    inc cl
+    cmp dword [edi+8], byte 5
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L636
-; run 636: A add r,r then dec dx
+; run 636: A cmp mem imm8 then cmp al,imm 3c
     mov ebp, 2
 L637:
     mov edi, 0x0005CF00
@@ -8379,12 +8343,12 @@ L637:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, ebx
-    dec dx
+    cmp dword [edi+8], byte 5
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L637
-; run 637: A add r,r then dec ecx ff
+; run 637: A cmp mem imm8 then test al,imm a8
     mov ebp, 2
 L638:
     mov edi, 0x0005CF40
@@ -8392,12 +8356,12 @@ L638:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, ebx
-    db 0xFF, 0xC9
+    cmp dword [edi+8], byte 5
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L638
-; run 638: A add r,r then add bx,dx
+; run 638: A cmp mem imm8 then test eax,imm a9
     mov ebp, 2
 L639:
     mov edi, 0x0005CF80
@@ -8405,12 +8369,12 @@ L639:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, ebx
-    add bx, dx
+    cmp dword [edi+8], byte 5
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L639
-; run 639: A add r,r then add bh,dl
+; run 639: A cmp mem imm8 then and ax,imm 25
     mov ebp, 2
 L640:
     mov edi, 0x0005CFC0
@@ -8418,12 +8382,12 @@ L640:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, ebx
-    add bh, dl
+    cmp dword [edi+8], byte 5
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L640
-; run 640: A add r,r then add eax,1
+; run 640: A cmp mem imm8 then dec eax 48
     mov ebp, 2
 L641:
     mov edi, 0x0005C000
@@ -8431,12 +8395,12 @@ L641:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, ebx
-    add eax, 1
+    cmp dword [edi+8], byte 5
+    db 0x48
     call emit
     dec ebp
     jnz L641
-; run 641: A add r,r then cmp eax,edx
+; run 641: A cmp mem imm8 then inc esi 46
     mov ebp, 2
 L642:
     mov edi, 0x0005C040
@@ -8444,12 +8408,12 @@ L642:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, ebx
-    cmp eax, edx
+    cmp dword [edi+8], byte 5
+    db 0x46
     call emit
     dec ebp
     jnz L642
-; run 642: A add r,r then inc eax
+; run 642: A cmp mem imm8 then adc ecx,edx
     mov ebp, 2
 L643:
     mov edi, 0x0005C080
@@ -8457,12 +8421,12 @@ L643:
     mov ebx, 0x00000000
     call setup
     clc
-    add eax, ebx
-    inc eax
+    cmp dword [edi+8], byte 5
+    adc ecx, edx
     call emit
     dec ebp
     jnz L643
-; run 643: A add r,r then test al,al
+; run 643: A cmp mem imm8 then sbb ecx,ecx
     mov ebp, 2
 L644:
     mov edi, 0x0005C0C0
@@ -8470,12 +8434,12 @@ L644:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, ebx
-    test al, al
+    cmp dword [edi+8], byte 5
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L644
-; run 644: A add r,r then add esi,ecx
+; run 644: A cmp mem imm8 then mov ecx,edx
     mov ebp, 2
 L645:
     mov edi, 0x0005C100
@@ -8483,12 +8447,12 @@ L645:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, ebx
-    add esi, ecx
+    cmp dword [edi+8], byte 5
+    mov ecx, edx
     call emit
     dec ebp
     jnz L645
-; run 645: A add r,r then adc ecx,edx
+; run 645: A add load cold then add ecx,edx
     mov ebp, 2
 L646:
     mov edi, 0x0005C140
@@ -8496,12 +8460,13 @@ L646:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, ebx
-    adc ecx, edx
+    wbinvd
+    add eax, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L646
-; run 646: A add r,r then sbb ecx,ecx
+; run 646: A add load cold then add ecx,edx 03
     mov ebp, 2
 L647:
     mov edi, 0x0005C180
@@ -8509,12 +8474,13 @@ L647:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, ebx
-    sbb ecx, ecx
+    wbinvd
+    add eax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L647
-; run 647: A add r,r then mov ecx,edx
+; run 647: A add load cold then sub ecx,edx
     mov ebp, 2
 L648:
     mov edi, 0x0005C1C0
@@ -8522,12 +8488,13 @@ L648:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, ebx
-    mov ecx, edx
+    wbinvd
+    add eax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L648
-; run 648: B add load then add ecx,edx then jc
+; run 648: A add load cold then and ecx,edx
     mov ebp, 2
 L649:
     mov edi, 0x0005C200
@@ -8535,14 +8502,13 @@ L649:
     mov ebx, 0x00008080
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    jc $+3
-    inc edx
+    and ecx, edx
     call emit
     dec ebp
     jnz L649
-; run 649: B add load then add ecx,edx then jz
+; run 649: A add load cold then or ecx,edx
     mov ebp, 2
 L650:
     mov edi, 0x0005C240
@@ -8550,14 +8516,13 @@ L650:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    jz $+3
-    inc edx
+    or ecx, edx
     call emit
     dec ebp
     jnz L650
-; run 650: B add load then add ecx,edx then jo
+; run 650: A add load cold then xor ecx,edx
     mov ebp, 2
 L651:
     mov edi, 0x0005C280
@@ -8565,14 +8530,13 @@ L651:
     mov ebx, 0x80000000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    jo $+3
-    inc edx
+    xor ecx, edx
     call emit
     dec ebp
     jnz L651
-; run 651: B add load then add ecx,edx then js
+; run 651: A add load cold then xor ecx,ecx
     mov ebp, 2
 L652:
     mov edi, 0x0005C2C0
@@ -8580,14 +8544,13 @@ L652:
     mov ebx, 0x00000007
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    js $+3
-    inc edx
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L652
-; run 652: B add load then add ecx,edx then jp
+; run 652: A add load cold then cmp ecx,edx
     mov ebp, 2
 L653:
     mov edi, 0x0005C300
@@ -8595,14 +8558,13 @@ L653:
     mov ebx, 0x00000005
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    jp $+3
-    inc edx
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L653
-; run 653: B add load then add ecx,edx then ja
+; run 653: A add load cold then cmp edx,ecx 3b
     mov ebp, 2
 L654:
     mov edi, 0x0005C340
@@ -8610,14 +8572,13 @@ L654:
     mov ebx, 0x00000000
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    ja $+3
-    inc edx
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L654
-; run 654: B add load then add ecx,edx then jl
+; run 654: A add load cold then test ecx,edx
     mov ebp, 2
 L655:
     mov edi, 0x0005C380
@@ -8625,14 +8586,13 @@ L655:
     mov ebx, 0x00000001
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    jl $+3
-    inc edx
+    test ecx, edx
     call emit
     dec ebp
     jnz L655
-; run 655: B add load then add ecx,edx then setc
+; run 655: A add load cold then test edx,edx
     mov ebp, 2
 L656:
     mov edi, 0x0005C3C0
@@ -8640,13 +8600,13 @@ L656:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    setc dl
+    test edx, edx
     call emit
     dec ebp
     jnz L656
-; run 656: B add load then add ecx,edx then setz
+; run 656: A add load cold then add ecx,imm8
     mov ebp, 2
 L657:
     mov edi, 0x0005C400
@@ -8654,13 +8614,13 @@ L657:
     mov ebx, 0x00008000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    setz dl
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L657
-; run 657: B add load then add ecx,edx then seto
+; run 657: A add load cold then sub ecx,imm32
     mov ebp, 2
 L658:
     mov edi, 0x0005C440
@@ -8668,13 +8628,13 @@ L658:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    seto dl
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L658
-; run 658: B add load then add ecx,edx then lahf
+; run 658: A add load cold then and cl,imm
     mov ebp, 2
 L659:
     mov edi, 0x0005C480
@@ -8682,13 +8642,13 @@ L659:
     mov ebx, 0x87654321
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    lahf
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L659
-; run 659: B add load then add ecx,edx then pushfd
+; run 659: A add load cold then or dh,imm
     mov ebp, 2
 L660:
     mov edi, 0x0005C4C0
@@ -8696,14 +8656,13 @@ L660:
     mov ebx, 0x00008080
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    pushfd
-    pop edx
+    or dh, 0x81
     call emit
     dec ebp
     jnz L660
-; run 660: B add load then add ecx,edx then adc
+; run 660: A add load cold then cmp dl,imm
     mov ebp, 2
 L661:
     mov edi, 0x0005C500
@@ -8711,13 +8670,13 @@ L661:
     mov ebx, 0x00000001
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    adc edx, ebx
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L661
-; run 661: B add load then add ecx,edx then sbb
+; run 661: A add load cold then cmp ecx,0
     mov ebp, 2
 L662:
     mov edi, 0x0005C540
@@ -8725,13 +8684,13 @@ L662:
     mov ebx, 0x80000000
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    sbb edx, edx
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L662
-; run 662: B add load then add ecx,edx then rcl
+; run 662: A add load cold then test cl,imm
     mov ebp, 2
 L663:
     mov edi, 0x0005C580
@@ -8739,13 +8698,13 @@ L663:
     mov ebx, 0x00000007
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    rcl edx, 1
+    test cl, 1
     call emit
     dec ebp
     jnz L663
-; run 663: B add load then add ecx,edx then cmc
+; run 663: A add load cold then test edx,imm
     mov ebp, 2
 L664:
     mov edi, 0x0005C5C0
@@ -8753,13 +8712,13 @@ L664:
     mov ebx, 0x00000005
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    add ecx, edx
-    cmc
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L664
-; run 664: B add load then xor ecx,ecx then jc
+; run 664: A add load cold then neg ecx
     mov ebp, 2
 L665:
     mov edi, 0x0005C600
@@ -8767,14 +8726,13 @@ L665:
     mov ebx, 0x00000000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    jc $+3
-    inc edx
+    neg ecx
     call emit
     dec ebp
     jnz L665
-; run 665: B add load then xor ecx,ecx then jz
+; run 665: A add load cold then neg dl
     mov ebp, 2
 L666:
     mov edi, 0x0005C640
@@ -8782,14 +8740,13 @@ L666:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    jz $+3
-    inc edx
+    neg dl
     call emit
     dec ebp
     jnz L666
-; run 666: B add load then xor ecx,ecx then jo
+; run 666: A add load cold then inc ecx
     mov ebp, 2
 L667:
     mov edi, 0x0005C680
@@ -8797,14 +8754,13 @@ L667:
     mov ebx, 0x00000001
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    jo $+3
-    inc edx
+    inc ecx
     call emit
     dec ebp
     jnz L667
-; run 667: B add load then xor ecx,ecx then js
+; run 667: A add load cold then dec edx
     mov ebp, 2
 L668:
     mov edi, 0x0005C6C0
@@ -8812,14 +8768,13 @@ L668:
     mov ebx, 0x00008000
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    js $+3
-    inc edx
+    dec edx
     call emit
     dec ebp
     jnz L668
-; run 668: B add load then xor ecx,ecx then jp
+; run 668: A add load cold then inc cl
     mov ebp, 2
 L669:
     mov edi, 0x0005C700
@@ -8827,14 +8782,13 @@ L669:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    jp $+3
-    inc edx
+    inc cl
     call emit
     dec ebp
     jnz L669
-; run 669: B add load then xor ecx,ecx then ja
+; run 669: A add load cold then dec dx
     mov ebp, 2
 L670:
     mov edi, 0x0005C740
@@ -8842,14 +8796,13 @@ L670:
     mov ebx, 0x87654321
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    ja $+3
-    inc edx
+    dec dx
     call emit
     dec ebp
     jnz L670
-; run 670: B add load then xor ecx,ecx then jl
+; run 670: A add load cold then dec ecx ff
     mov ebp, 2
 L671:
     mov edi, 0x0005C780
@@ -8857,14 +8810,13 @@ L671:
     mov ebx, 0x00008080
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    jl $+3
-    inc edx
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L671
-; run 671: B add load then xor ecx,ecx then setc
+; run 671: A add load cold then add bx,dx
     mov ebp, 2
 L672:
     mov edi, 0x0005C7C0
@@ -8872,13 +8824,13 @@ L672:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    setc dl
+    add bx, dx
     call emit
     dec ebp
     jnz L672
-; run 672: B add load then xor ecx,ecx then setz
+; run 672: A add load cold then add bh,dl
     mov ebp, 2
 L673:
     mov edi, 0x0005C800
@@ -8886,13 +8838,13 @@ L673:
     mov ebx, 0x80000000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    setz dl
+    add bh, dl
     call emit
     dec ebp
     jnz L673
-; run 673: B add load then xor ecx,ecx then seto
+; run 673: A add load cold then add eax,1
     mov ebp, 2
 L674:
     mov edi, 0x0005C840
@@ -8900,13 +8852,13 @@ L674:
     mov ebx, 0x00000007
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    seto dl
+    add eax, 1
     call emit
     dec ebp
     jnz L674
-; run 674: B add load then xor ecx,ecx then lahf
+; run 674: A add load cold then cmp eax,edx
     mov ebp, 2
 L675:
     mov edi, 0x0005C880
@@ -8914,13 +8866,13 @@ L675:
     mov ebx, 0x00000005
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    lahf
+    cmp eax, edx
     call emit
     dec ebp
     jnz L675
-; run 675: B add load then xor ecx,ecx then pushfd
+; run 675: A add load cold then inc eax
     mov ebp, 2
 L676:
     mov edi, 0x0005C8C0
@@ -8928,14 +8880,13 @@ L676:
     mov ebx, 0x00000000
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    pushfd
-    pop edx
+    inc eax
     call emit
     dec ebp
     jnz L676
-; run 676: B add load then xor ecx,ecx then adc
+; run 676: A add load cold then test al,al
     mov ebp, 2
 L677:
     mov edi, 0x0005C900
@@ -8943,13 +8894,13 @@ L677:
     mov ebx, 0x00000001
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    adc edx, ebx
+    test al, al
     call emit
     dec ebp
     jnz L677
-; run 677: B add load then xor ecx,ecx then sbb
+; run 677: A add load cold then add esi,ecx
     mov ebp, 2
 L678:
     mov edi, 0x0005C940
@@ -8957,13 +8908,13 @@ L678:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    sbb edx, edx
+    add esi, ecx
     call emit
     dec ebp
     jnz L678
-; run 678: B add load then xor ecx,ecx then rcl
+; run 678: A add load cold then add eax,imm32 05
     mov ebp, 2
 L679:
     mov edi, 0x0005C980
@@ -8971,13 +8922,13 @@ L679:
     mov ebx, 0x00008000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    rcl edx, 1
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L679
-; run 679: B add load then xor ecx,ecx then cmc
+; run 679: A add load cold then cmp al,imm 3c
     mov ebp, 2
 L680:
     mov edi, 0x0005C9C0
@@ -8985,13 +8936,13 @@ L680:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    xor ecx, ecx
-    cmc
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L680
-; run 680: B add load then cmp ecx,edx then jc
+; run 680: A add load cold then test al,imm a8
     mov ebp, 2
 L681:
     mov edi, 0x0005CA00
@@ -8999,14 +8950,13 @@ L681:
     mov ebx, 0x87654321
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    jc $+3
-    inc edx
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L681
-; run 681: B add load then cmp ecx,edx then jz
+; run 681: A add load cold then test eax,imm a9
     mov ebp, 2
 L682:
     mov edi, 0x0005CA40
@@ -9014,14 +8964,13 @@ L682:
     mov ebx, 0x00008080
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    jz $+3
-    inc edx
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L682
-; run 682: B add load then cmp ecx,edx then jo
+; run 682: A add load cold then and ax,imm 25
     mov ebp, 2
 L683:
     mov edi, 0x0005CA80
@@ -9029,14 +8978,13 @@ L683:
     mov ebx, 0x00000001
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    jo $+3
-    inc edx
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L683
-; run 683: B add load then cmp ecx,edx then js
+; run 683: A add load cold then dec eax 48
     mov ebp, 2
 L684:
     mov edi, 0x0005CAC0
@@ -9044,14 +8992,13 @@ L684:
     mov ebx, 0x80000000
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    js $+3
-    inc edx
+    db 0x48
     call emit
     dec ebp
     jnz L684
-; run 684: B add load then cmp ecx,edx then jp
+; run 684: A add load cold then inc esi 46
     mov ebp, 2
 L685:
     mov edi, 0x0005CB00
@@ -9059,14 +9006,13 @@ L685:
     mov ebx, 0x00000007
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    jp $+3
-    inc edx
+    db 0x46
     call emit
     dec ebp
     jnz L685
-; run 685: B add load then cmp ecx,edx then ja
+; run 685: A add load cold then adc ecx,edx
     mov ebp, 2
 L686:
     mov edi, 0x0005CB40
@@ -9074,14 +9020,13 @@ L686:
     mov ebx, 0x00000005
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    ja $+3
-    inc edx
+    adc ecx, edx
     call emit
     dec ebp
     jnz L686
-; run 686: B add load then cmp ecx,edx then jl
+; run 686: A add load cold then sbb ecx,ecx
     mov ebp, 2
 L687:
     mov edi, 0x0005CB80
@@ -9089,14 +9034,13 @@ L687:
     mov ebx, 0x00000000
     call setup
     clc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    jl $+3
-    inc edx
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L687
-; run 687: B add load then cmp ecx,edx then setc
+; run 687: A add load cold then mov ecx,edx
     mov ebp, 2
 L688:
     mov edi, 0x0005CBC0
@@ -9104,13 +9048,13 @@ L688:
     mov ebx, 0x00000001
     call setup
     stc
+    wbinvd
     add eax, [edi+8]
-    cmp ecx, edx
-    setc dl
+    mov ecx, edx
     call emit
     dec ebp
     jnz L688
-; run 688: B add load then cmp ecx,edx then setz
+; run 688: A plain load then add ecx,edx
     mov ebp, 2
 L689:
     mov edi, 0x0005CC00
@@ -9118,13 +9062,12 @@ L689:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    cmp ecx, edx
-    setz dl
+    mov eax, [edi+8]
+    add ecx, edx
     call emit
     dec ebp
     jnz L689
-; run 689: B add load then cmp ecx,edx then seto
+; run 689: A plain load then add ecx,edx 03
     mov ebp, 2
 L690:
     mov edi, 0x0005CC40
@@ -9132,13 +9075,12 @@ L690:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, [edi+8]
-    cmp ecx, edx
-    seto dl
+    mov eax, [edi+8]
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L690
-; run 690: B add load then cmp ecx,edx then lahf
+; run 690: A plain load then sub ecx,edx
     mov ebp, 2
 L691:
     mov edi, 0x0005CC80
@@ -9146,13 +9088,12 @@ L691:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, [edi+8]
-    cmp ecx, edx
-    lahf
+    mov eax, [edi+8]
+    sub ecx, edx
     call emit
     dec ebp
     jnz L691
-; run 691: B add load then cmp ecx,edx then pushfd
+; run 691: A plain load then and ecx,edx
     mov ebp, 2
 L692:
     mov edi, 0x0005CCC0
@@ -9160,14 +9101,12 @@ L692:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, [edi+8]
-    cmp ecx, edx
-    pushfd
-    pop edx
+    mov eax, [edi+8]
+    and ecx, edx
     call emit
     dec ebp
     jnz L692
-; run 692: B add load then cmp ecx,edx then adc
+; run 692: A plain load then or ecx,edx
     mov ebp, 2
 L693:
     mov edi, 0x0005CD00
@@ -9175,13 +9114,12 @@ L693:
     mov ebx, 0x00008080
     call setup
     clc
-    add eax, [edi+8]
-    cmp ecx, edx
-    adc edx, ebx
+    mov eax, [edi+8]
+    or ecx, edx
     call emit
     dec ebp
     jnz L693
-; run 693: B add load then cmp ecx,edx then sbb
+; run 693: A plain load then xor ecx,edx
     mov ebp, 2
 L694:
     mov edi, 0x0005CD40
@@ -9189,13 +9127,12 @@ L694:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    cmp ecx, edx
-    sbb edx, edx
+    mov eax, [edi+8]
+    xor ecx, edx
     call emit
     dec ebp
     jnz L694
-; run 694: B add load then cmp ecx,edx then rcl
+; run 694: A plain load then xor ecx,ecx
     mov ebp, 2
 L695:
     mov edi, 0x0005CD80
@@ -9203,13 +9140,12 @@ L695:
     mov ebx, 0x80000000
     call setup
     clc
-    add eax, [edi+8]
-    cmp ecx, edx
-    rcl edx, 1
+    mov eax, [edi+8]
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L695
-; run 695: B add load then cmp ecx,edx then cmc
+; run 695: A plain load then cmp ecx,edx
     mov ebp, 2
 L696:
     mov edi, 0x0005CDC0
@@ -9217,13 +9153,12 @@ L696:
     mov ebx, 0x00000007
     call setup
     stc
-    add eax, [edi+8]
+    mov eax, [edi+8]
     cmp ecx, edx
-    cmc
     call emit
     dec ebp
     jnz L696
-; run 696: B add load then sub ecx,imm32 then jc
+; run 696: A plain load then cmp edx,ecx 3b
     mov ebp, 2
 L697:
     mov edi, 0x0005CE00
@@ -9231,14 +9166,12 @@ L697:
     mov ebx, 0x00000005
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    jc $+3
-    inc edx
+    mov eax, [edi+8]
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L697
-; run 697: B add load then sub ecx,imm32 then jz
+; run 697: A plain load then test ecx,edx
     mov ebp, 2
 L698:
     mov edi, 0x0005CE40
@@ -9246,14 +9179,12 @@ L698:
     mov ebx, 0x00000000
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    jz $+3
-    inc edx
+    mov eax, [edi+8]
+    test ecx, edx
     call emit
     dec ebp
     jnz L698
-; run 698: B add load then sub ecx,imm32 then jo
+; run 698: A plain load then test edx,edx
     mov ebp, 2
 L699:
     mov edi, 0x0005CE80
@@ -9261,14 +9192,12 @@ L699:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    jo $+3
-    inc edx
+    mov eax, [edi+8]
+    test edx, edx
     call emit
     dec ebp
     jnz L699
-; run 699: B add load then sub ecx,imm32 then js
+; run 699: A plain load then add ecx,imm8
     mov ebp, 2
 L700:
     mov edi, 0x0005CEC0
@@ -9276,14 +9205,12 @@ L700:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    js $+3
-    inc edx
+    mov eax, [edi+8]
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L700
-; run 700: B add load then sub ecx,imm32 then jp
+; run 700: A plain load then sub ecx,imm32
     mov ebp, 2
 L701:
     mov edi, 0x0005CF00
@@ -9291,14 +9218,12 @@ L701:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, [edi+8]
+    mov eax, [edi+8]
     sub ecx, 0x12345678
-    jp $+3
-    inc edx
     call emit
     dec ebp
     jnz L701
-; run 701: B add load then sub ecx,imm32 then ja
+; run 701: A plain load then and cl,imm
     mov ebp, 2
 L702:
     mov edi, 0x0005CF40
@@ -9306,14 +9231,12 @@ L702:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    mov eax, [edi+8]
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L702
-; run 702: B add load then sub ecx,imm32 then jl
+; run 702: A plain load then or dh,imm
     mov ebp, 2
 L703:
     mov edi, 0x0005CF80
@@ -9321,14 +9244,12 @@ L703:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    mov eax, [edi+8]
+    or dh, 0x81
     call emit
     dec ebp
     jnz L703
-; run 703: B add load then sub ecx,imm32 then setc
+; run 703: A plain load then cmp dl,imm
     mov ebp, 2
 L704:
     mov edi, 0x0005CFC0
@@ -9336,13 +9257,12 @@ L704:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    setc dl
+    mov eax, [edi+8]
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L704
-; run 704: B add load then sub ecx,imm32 then setz
+; run 704: A plain load then cmp ecx,0
     mov ebp, 2
 L705:
     mov edi, 0x0005C000
@@ -9350,13 +9270,12 @@ L705:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    setz dl
+    mov eax, [edi+8]
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L705
-; run 705: B add load then sub ecx,imm32 then seto
+; run 705: A plain load then test cl,imm
     mov ebp, 2
 L706:
     mov edi, 0x0005C040
@@ -9364,13 +9283,12 @@ L706:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    seto dl
+    mov eax, [edi+8]
+    test cl, 1
     call emit
     dec ebp
     jnz L706
-; run 706: B add load then sub ecx,imm32 then lahf
+; run 706: A plain load then test edx,imm
     mov ebp, 2
 L707:
     mov edi, 0x0005C080
@@ -9378,13 +9296,12 @@ L707:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    lahf
+    mov eax, [edi+8]
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L707
-; run 707: B add load then sub ecx,imm32 then pushfd
+; run 707: A plain load then neg ecx
     mov ebp, 2
 L708:
     mov edi, 0x0005C0C0
@@ -9392,14 +9309,12 @@ L708:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    pushfd
-    pop edx
+    mov eax, [edi+8]
+    neg ecx
     call emit
     dec ebp
     jnz L708
-; run 708: B add load then sub ecx,imm32 then adc
+; run 708: A plain load then neg dl
     mov ebp, 2
 L709:
     mov edi, 0x0005C100
@@ -9407,13 +9322,12 @@ L709:
     mov ebx, 0x00000000
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    adc edx, ebx
+    mov eax, [edi+8]
+    neg dl
     call emit
     dec ebp
     jnz L709
-; run 709: B add load then sub ecx,imm32 then sbb
+; run 709: A plain load then inc ecx
     mov ebp, 2
 L710:
     mov edi, 0x0005C140
@@ -9421,13 +9335,12 @@ L710:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    sbb edx, edx
+    mov eax, [edi+8]
+    inc ecx
     call emit
     dec ebp
     jnz L710
-; run 710: B add load then sub ecx,imm32 then rcl
+; run 710: A plain load then dec edx
     mov ebp, 2
 L711:
     mov edi, 0x0005C180
@@ -9435,13 +9348,12 @@ L711:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    mov eax, [edi+8]
+    dec edx
     call emit
     dec ebp
     jnz L711
-; run 711: B add load then sub ecx,imm32 then cmc
+; run 711: A plain load then inc cl
     mov ebp, 2
 L712:
     mov edi, 0x0005C1C0
@@ -9449,13 +9361,12 @@ L712:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, [edi+8]
-    sub ecx, 0x12345678
-    cmc
+    mov eax, [edi+8]
+    inc cl
     call emit
     dec ebp
     jnz L712
-; run 712: B add load then test cl,imm then jc
+; run 712: A plain load then dec dx
     mov ebp, 2
 L713:
     mov edi, 0x0005C200
@@ -9463,14 +9374,12 @@ L713:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    jc $+3
-    inc edx
+    mov eax, [edi+8]
+    dec dx
     call emit
     dec ebp
     jnz L713
-; run 713: B add load then test cl,imm then jz
+; run 713: A plain load then dec ecx ff
     mov ebp, 2
 L714:
     mov edi, 0x0005C240
@@ -9478,14 +9387,12 @@ L714:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    jz $+3
-    inc edx
+    mov eax, [edi+8]
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L714
-; run 714: B add load then test cl,imm then jo
+; run 714: A plain load then add bx,dx
     mov ebp, 2
 L715:
     mov edi, 0x0005C280
@@ -9493,14 +9400,12 @@ L715:
     mov ebx, 0x00008080
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    jo $+3
-    inc edx
+    mov eax, [edi+8]
+    add bx, dx
     call emit
     dec ebp
     jnz L715
-; run 715: B add load then test cl,imm then js
+; run 715: A plain load then add bh,dl
     mov ebp, 2
 L716:
     mov edi, 0x0005C2C0
@@ -9508,14 +9413,12 @@ L716:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    js $+3
-    inc edx
+    mov eax, [edi+8]
+    add bh, dl
     call emit
     dec ebp
     jnz L716
-; run 716: B add load then test cl,imm then jp
+; run 716: A plain load then add eax,1
     mov ebp, 2
 L717:
     mov edi, 0x0005C300
@@ -9523,14 +9426,12 @@ L717:
     mov ebx, 0x80000000
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    jp $+3
-    inc edx
+    mov eax, [edi+8]
+    add eax, 1
     call emit
     dec ebp
     jnz L717
-; run 717: B add load then test cl,imm then ja
+; run 717: A plain load then cmp eax,edx
     mov ebp, 2
 L718:
     mov edi, 0x0005C340
@@ -9538,14 +9439,12 @@ L718:
     mov ebx, 0x00000007
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    ja $+3
-    inc edx
+    mov eax, [edi+8]
+    cmp eax, edx
     call emit
     dec ebp
     jnz L718
-; run 718: B add load then test cl,imm then jl
+; run 718: A plain load then inc eax
     mov ebp, 2
 L719:
     mov edi, 0x0005C380
@@ -9553,14 +9452,12 @@ L719:
     mov ebx, 0x00000005
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    jl $+3
-    inc edx
+    mov eax, [edi+8]
+    inc eax
     call emit
     dec ebp
     jnz L719
-; run 719: B add load then test cl,imm then setc
+; run 719: A plain load then test al,al
     mov ebp, 2
 L720:
     mov edi, 0x0005C3C0
@@ -9568,13 +9465,12 @@ L720:
     mov ebx, 0x00000000
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    setc dl
+    mov eax, [edi+8]
+    test al, al
     call emit
     dec ebp
     jnz L720
-; run 720: B add load then test cl,imm then setz
+; run 720: A plain load then add esi,ecx
     mov ebp, 2
 L721:
     mov edi, 0x0005C400
@@ -9582,13 +9478,12 @@ L721:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    setz dl
+    mov eax, [edi+8]
+    add esi, ecx
     call emit
     dec ebp
     jnz L721
-; run 721: B add load then test cl,imm then seto
+; run 721: A plain load then add eax,imm32 05
     mov ebp, 2
 L722:
     mov edi, 0x0005C440
@@ -9596,13 +9491,12 @@ L722:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    seto dl
+    mov eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L722
-; run 722: B add load then test cl,imm then lahf
+; run 722: A plain load then cmp al,imm 3c
     mov ebp, 2
 L723:
     mov edi, 0x0005C480
@@ -9610,13 +9504,12 @@ L723:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    lahf
+    mov eax, [edi+8]
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L723
-; run 723: B add load then test cl,imm then pushfd
+; run 723: A plain load then test al,imm a8
     mov ebp, 2
 L724:
     mov edi, 0x0005C4C0
@@ -9624,14 +9517,12 @@ L724:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    pushfd
-    pop edx
+    mov eax, [edi+8]
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L724
-; run 724: B add load then test cl,imm then adc
+; run 724: A plain load then test eax,imm a9
     mov ebp, 2
 L725:
     mov edi, 0x0005C500
@@ -9639,13 +9530,12 @@ L725:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    adc edx, ebx
+    mov eax, [edi+8]
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L725
-; run 725: B add load then test cl,imm then sbb
+; run 725: A plain load then and ax,imm 25
     mov ebp, 2
 L726:
     mov edi, 0x0005C540
@@ -9653,13 +9543,12 @@ L726:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    sbb edx, edx
+    mov eax, [edi+8]
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L726
-; run 726: B add load then test cl,imm then rcl
+; run 726: A plain load then dec eax 48
     mov ebp, 2
 L727:
     mov edi, 0x0005C580
@@ -9667,13 +9556,12 @@ L727:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    test cl, 1
-    rcl edx, 1
+    mov eax, [edi+8]
+    db 0x48
     call emit
     dec ebp
     jnz L727
-; run 727: B add load then test cl,imm then cmc
+; run 727: A plain load then inc esi 46
     mov ebp, 2
 L728:
     mov edi, 0x0005C5C0
@@ -9681,13 +9569,12 @@ L728:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, [edi+8]
-    test cl, 1
-    cmc
+    mov eax, [edi+8]
+    db 0x46
     call emit
     dec ebp
     jnz L728
-; run 728: B add load then neg ecx then jc
+; run 728: A plain load then adc ecx,edx
     mov ebp, 2
 L729:
     mov edi, 0x0005C600
@@ -9695,14 +9582,12 @@ L729:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    jc $+3
-    inc edx
+    mov eax, [edi+8]
+    adc ecx, edx
     call emit
     dec ebp
     jnz L729
-; run 729: B add load then neg ecx then jz
+; run 729: A plain load then sbb ecx,ecx
     mov ebp, 2
 L730:
     mov edi, 0x0005C640
@@ -9710,14 +9595,12 @@ L730:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    jz $+3
-    inc edx
+    mov eax, [edi+8]
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L730
-; run 730: B add load then neg ecx then jo
+; run 730: A plain load then mov ecx,edx
     mov ebp, 2
 L731:
     mov edi, 0x0005C680
@@ -9725,14 +9608,12 @@ L731:
     mov ebx, 0x00000000
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    jo $+3
-    inc edx
+    mov eax, [edi+8]
+    mov ecx, edx
     call emit
     dec ebp
     jnz L731
-; run 731: B add load then neg ecx then js
+; run 731: A add r,r then add ecx,edx
     mov ebp, 2
 L732:
     mov edi, 0x0005C6C0
@@ -9740,14 +9621,12 @@ L732:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    js $+3
-    inc edx
+    add eax, ebx
+    add ecx, edx
     call emit
     dec ebp
     jnz L732
-; run 732: B add load then neg ecx then jp
+; run 732: A add r,r then add ecx,edx 03
     mov ebp, 2
 L733:
     mov edi, 0x0005C700
@@ -9755,14 +9634,12 @@ L733:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    jp $+3
-    inc edx
+    add eax, ebx
+    db 0x03, 0xCA
     call emit
     dec ebp
     jnz L733
-; run 733: B add load then neg ecx then ja
+; run 733: A add r,r then sub ecx,edx
     mov ebp, 2
 L734:
     mov edi, 0x0005C740
@@ -9770,14 +9647,12 @@ L734:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    ja $+3
-    inc edx
+    add eax, ebx
+    sub ecx, edx
     call emit
     dec ebp
     jnz L734
-; run 734: B add load then neg ecx then jl
+; run 734: A add r,r then and ecx,edx
     mov ebp, 2
 L735:
     mov edi, 0x0005C780
@@ -9785,14 +9660,12 @@ L735:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    jl $+3
-    inc edx
+    add eax, ebx
+    and ecx, edx
     call emit
     dec ebp
     jnz L735
-; run 735: B add load then neg ecx then setc
+; run 735: A add r,r then or ecx,edx
     mov ebp, 2
 L736:
     mov edi, 0x0005C7C0
@@ -9800,13 +9673,12 @@ L736:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    setc dl
+    add eax, ebx
+    or ecx, edx
     call emit
     dec ebp
     jnz L736
-; run 736: B add load then neg ecx then setz
+; run 736: A add r,r then xor ecx,edx
     mov ebp, 2
 L737:
     mov edi, 0x0005C800
@@ -9814,13 +9686,12 @@ L737:
     mov ebx, 0x00008080
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    setz dl
+    add eax, ebx
+    xor ecx, edx
     call emit
     dec ebp
     jnz L737
-; run 737: B add load then neg ecx then seto
+; run 737: A add r,r then xor ecx,ecx
     mov ebp, 2
 L738:
     mov edi, 0x0005C840
@@ -9828,13 +9699,12 @@ L738:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    seto dl
+    add eax, ebx
+    xor ecx, ecx
     call emit
     dec ebp
     jnz L738
-; run 738: B add load then neg ecx then lahf
+; run 738: A add r,r then cmp ecx,edx
     mov ebp, 2
 L739:
     mov edi, 0x0005C880
@@ -9842,13 +9712,12 @@ L739:
     mov ebx, 0x80000000
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    lahf
+    add eax, ebx
+    cmp ecx, edx
     call emit
     dec ebp
     jnz L739
-; run 739: B add load then neg ecx then pushfd
+; run 739: A add r,r then cmp edx,ecx 3b
     mov ebp, 2
 L740:
     mov edi, 0x0005C8C0
@@ -9856,14 +9725,12 @@ L740:
     mov ebx, 0x00000007
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    pushfd
-    pop edx
+    add eax, ebx
+    db 0x3B, 0xD1
     call emit
     dec ebp
     jnz L740
-; run 740: B add load then neg ecx then adc
+; run 740: A add r,r then test ecx,edx
     mov ebp, 2
 L741:
     mov edi, 0x0005C900
@@ -9871,13 +9738,12 @@ L741:
     mov ebx, 0x00000005
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    adc edx, ebx
+    add eax, ebx
+    test ecx, edx
     call emit
     dec ebp
     jnz L741
-; run 741: B add load then neg ecx then sbb
+; run 741: A add r,r then test edx,edx
     mov ebp, 2
 L742:
     mov edi, 0x0005C940
@@ -9885,13 +9751,12 @@ L742:
     mov ebx, 0x00000000
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    sbb edx, edx
+    add eax, ebx
+    test edx, edx
     call emit
     dec ebp
     jnz L742
-; run 742: B add load then neg ecx then rcl
+; run 742: A add r,r then add ecx,imm8
     mov ebp, 2
 L743:
     mov edi, 0x0005C980
@@ -9899,13 +9764,12 @@ L743:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    neg ecx
-    rcl edx, 1
+    add eax, ebx
+    add ecx, byte 5
     call emit
     dec ebp
     jnz L743
-; run 743: B add load then neg ecx then cmc
+; run 743: A add r,r then sub ecx,imm32
     mov ebp, 2
 L744:
     mov edi, 0x0005C9C0
@@ -9913,13 +9777,12 @@ L744:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    neg ecx
-    cmc
+    add eax, ebx
+    sub ecx, 0x12345678
     call emit
     dec ebp
     jnz L744
-; run 744: B add load then inc ecx then jc
+; run 744: A add r,r then and cl,imm
     mov ebp, 2
 L745:
     mov edi, 0x0005CA00
@@ -9927,14 +9790,12 @@ L745:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    jc $+3
-    inc edx
+    add eax, ebx
+    and cl, 0x0F
     call emit
     dec ebp
     jnz L745
-; run 745: B add load then inc ecx then jz
+; run 745: A add r,r then or dh,imm
     mov ebp, 2
 L746:
     mov edi, 0x0005CA40
@@ -9942,14 +9803,12 @@ L746:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    jz $+3
-    inc edx
+    add eax, ebx
+    or dh, 0x81
     call emit
     dec ebp
     jnz L746
-; run 746: B add load then inc ecx then jo
+; run 746: A add r,r then cmp dl,imm
     mov ebp, 2
 L747:
     mov edi, 0x0005CA80
@@ -9957,14 +9816,12 @@ L747:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    jo $+3
-    inc edx
+    add eax, ebx
+    cmp dl, 0x7F
     call emit
     dec ebp
     jnz L747
-; run 747: B add load then inc ecx then js
+; run 747: A add r,r then cmp ecx,0
     mov ebp, 2
 L748:
     mov edi, 0x0005CAC0
@@ -9972,14 +9829,12 @@ L748:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    js $+3
-    inc edx
+    add eax, ebx
+    cmp ecx, byte 0
     call emit
     dec ebp
     jnz L748
-; run 748: B add load then inc ecx then jp
+; run 748: A add r,r then test cl,imm
     mov ebp, 2
 L749:
     mov edi, 0x0005CB00
@@ -9987,14 +9842,12 @@ L749:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    jp $+3
-    inc edx
+    add eax, ebx
+    test cl, 1
     call emit
     dec ebp
     jnz L749
-; run 749: B add load then inc ecx then ja
+; run 749: A add r,r then test edx,imm
     mov ebp, 2
 L750:
     mov edi, 0x0005CB40
@@ -10002,14 +9855,12 @@ L750:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    ja $+3
-    inc edx
+    add eax, ebx
+    test edx, 0x80000001
     call emit
     dec ebp
     jnz L750
-; run 750: B add load then inc ecx then jl
+; run 750: A add r,r then neg ecx
     mov ebp, 2
 L751:
     mov edi, 0x0005CB80
@@ -10017,14 +9868,12 @@ L751:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    jl $+3
-    inc edx
+    add eax, ebx
+    neg ecx
     call emit
     dec ebp
     jnz L751
-; run 751: B add load then inc ecx then setc
+; run 751: A add r,r then neg dl
     mov ebp, 2
 L752:
     mov edi, 0x0005CBC0
@@ -10032,13 +9881,12 @@ L752:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    setc dl
+    add eax, ebx
+    neg dl
     call emit
     dec ebp
     jnz L752
-; run 752: B add load then inc ecx then setz
+; run 752: A add r,r then inc ecx
     mov ebp, 2
 L753:
     mov edi, 0x0005CC00
@@ -10046,13 +9894,12 @@ L753:
     mov ebx, 0x00000000
     call setup
     clc
-    add eax, [edi+8]
+    add eax, ebx
     inc ecx
-    setz dl
     call emit
     dec ebp
     jnz L753
-; run 753: B add load then inc ecx then seto
+; run 753: A add r,r then dec edx
     mov ebp, 2
 L754:
     mov edi, 0x0005CC40
@@ -10060,13 +9907,12 @@ L754:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    seto dl
+    add eax, ebx
+    dec edx
     call emit
     dec ebp
     jnz L754
-; run 754: B add load then inc ecx then lahf
+; run 754: A add r,r then inc cl
     mov ebp, 2
 L755:
     mov edi, 0x0005CC80
@@ -10074,13 +9920,12 @@ L755:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    lahf
+    add eax, ebx
+    inc cl
     call emit
     dec ebp
     jnz L755
-; run 755: B add load then inc ecx then pushfd
+; run 755: A add r,r then dec dx
     mov ebp, 2
 L756:
     mov edi, 0x0005CCC0
@@ -10088,14 +9933,12 @@ L756:
     mov ebx, 0x00008000
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    pushfd
-    pop edx
+    add eax, ebx
+    dec dx
     call emit
     dec ebp
     jnz L756
-; run 756: B add load then inc ecx then adc
+; run 756: A add r,r then dec ecx ff
     mov ebp, 2
 L757:
     mov edi, 0x0005CD00
@@ -10103,13 +9946,12 @@ L757:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    adc edx, ebx
+    add eax, ebx
+    db 0xFF, 0xC9
     call emit
     dec ebp
     jnz L757
-; run 757: B add load then inc ecx then sbb
+; run 757: A add r,r then add bx,dx
     mov ebp, 2
 L758:
     mov edi, 0x0005CD40
@@ -10117,13 +9959,12 @@ L758:
     mov ebx, 0x87654321
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    sbb edx, edx
+    add eax, ebx
+    add bx, dx
     call emit
     dec ebp
     jnz L758
-; run 758: B add load then inc ecx then rcl
+; run 758: A add r,r then add bh,dl
     mov ebp, 2
 L759:
     mov edi, 0x0005CD80
@@ -10131,13 +9972,12 @@ L759:
     mov ebx, 0x00008080
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    rcl edx, 1
+    add eax, ebx
+    add bh, dl
     call emit
     dec ebp
     jnz L759
-; run 759: B add load then inc ecx then cmc
+; run 759: A add r,r then add eax,1
     mov ebp, 2
 L760:
     mov edi, 0x0005CDC0
@@ -10145,13 +9985,12 @@ L760:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    cmc
+    add eax, ebx
+    add eax, 1
     call emit
     dec ebp
     jnz L760
-; run 760: B add load then dec dx then jc
+; run 760: A add r,r then cmp eax,edx
     mov ebp, 2
 L761:
     mov edi, 0x0005CE00
@@ -10159,14 +9998,12 @@ L761:
     mov ebx, 0x80000000
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    jc $+3
-    inc edx
+    add eax, ebx
+    cmp eax, edx
     call emit
     dec ebp
     jnz L761
-; run 761: B add load then dec dx then jz
+; run 761: A add r,r then inc eax
     mov ebp, 2
 L762:
     mov edi, 0x0005CE40
@@ -10174,14 +10011,12 @@ L762:
     mov ebx, 0x00000007
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    jz $+3
-    inc edx
+    add eax, ebx
+    inc eax
     call emit
     dec ebp
     jnz L762
-; run 762: B add load then dec dx then jo
+; run 762: A add r,r then test al,al
     mov ebp, 2
 L763:
     mov edi, 0x0005CE80
@@ -10189,14 +10024,12 @@ L763:
     mov ebx, 0x00000005
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    jo $+3
-    inc edx
+    add eax, ebx
+    test al, al
     call emit
     dec ebp
     jnz L763
-; run 763: B add load then dec dx then js
+; run 763: A add r,r then add esi,ecx
     mov ebp, 2
 L764:
     mov edi, 0x0005CEC0
@@ -10204,14 +10037,12 @@ L764:
     mov ebx, 0x00000000
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    js $+3
-    inc edx
+    add eax, ebx
+    add esi, ecx
     call emit
     dec ebp
     jnz L764
-; run 764: B add load then dec dx then jp
+; run 764: A add r,r then add eax,imm32 05
     mov ebp, 2
 L765:
     mov edi, 0x0005CF00
@@ -10219,14 +10050,12 @@ L765:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    jp $+3
-    inc edx
+    add eax, ebx
+    db 0x05, 0x78, 0x56, 0x34, 0x12
     call emit
     dec ebp
     jnz L765
-; run 765: B add load then dec dx then ja
+; run 765: A add r,r then cmp al,imm 3c
     mov ebp, 2
 L766:
     mov edi, 0x0005CF40
@@ -10234,14 +10063,12 @@ L766:
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    ja $+3
-    inc edx
+    add eax, ebx
+    db 0x3C, 0x7F
     call emit
     dec ebp
     jnz L766
-; run 766: B add load then dec dx then jl
+; run 766: A add r,r then test al,imm a8
     mov ebp, 2
 L767:
     mov edi, 0x0005CF80
@@ -10249,14 +10076,12 @@ L767:
     mov ebx, 0x00008000
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    jl $+3
-    inc edx
+    add eax, ebx
+    db 0xA8, 0x81
     call emit
     dec ebp
     jnz L767
-; run 767: B add load then dec dx then setc
+; run 767: A add r,r then test eax,imm a9
     mov ebp, 2
 L768:
     mov edi, 0x0005CFC0
@@ -10264,13 +10089,12 @@ L768:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    setc dl
+    add eax, ebx
+    db 0xA9, 0x01, 0x00, 0x00, 0x80
     call emit
     dec ebp
     jnz L768
-; run 768: B add load then dec dx then setz
+; run 768: A add r,r then and ax,imm 25
     mov ebp, 2
 L769:
     mov edi, 0x0005C000
@@ -10278,13 +10102,12 @@ L769:
     mov ebx, 0x87654321
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    setz dl
+    add eax, ebx
+    db 0x66, 0x25, 0xF0, 0x0F
     call emit
     dec ebp
     jnz L769
-; run 769: B add load then dec dx then seto
+; run 769: A add r,r then dec eax 48
     mov ebp, 2
 L770:
     mov edi, 0x0005C040
@@ -10292,13 +10115,12 @@ L770:
     mov ebx, 0x00008080
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    seto dl
+    add eax, ebx
+    db 0x48
     call emit
     dec ebp
     jnz L770
-; run 770: B add load then dec dx then lahf
+; run 770: A add r,r then inc esi 46
     mov ebp, 2
 L771:
     mov edi, 0x0005C080
@@ -10306,13 +10128,12 @@ L771:
     mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    lahf
+    add eax, ebx
+    db 0x46
     call emit
     dec ebp
     jnz L771
-; run 771: B add load then dec dx then pushfd
+; run 771: A add r,r then adc ecx,edx
     mov ebp, 2
 L772:
     mov edi, 0x0005C0C0
@@ -10320,14 +10141,12 @@ L772:
     mov ebx, 0x80000000
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    pushfd
-    pop edx
+    add eax, ebx
+    adc ecx, edx
     call emit
     dec ebp
     jnz L772
-; run 772: B add load then dec dx then adc
+; run 772: A add r,r then sbb ecx,ecx
     mov ebp, 2
 L773:
     mov edi, 0x0005C100
@@ -10335,13 +10154,12 @@ L773:
     mov ebx, 0x00000007
     call setup
     clc
-    add eax, [edi+8]
-    dec dx
-    adc edx, ebx
+    add eax, ebx
+    sbb ecx, ecx
     call emit
     dec ebp
     jnz L773
-; run 773: B add load then dec dx then sbb
+; run 773: A add r,r then mov ecx,edx
     mov ebp, 2
 L774:
     mov edi, 0x0005C140
@@ -10349,13 +10167,12 @@ L774:
     mov ebx, 0x00000005
     call setup
     stc
-    add eax, [edi+8]
-    dec dx
-    sbb edx, edx
+    add eax, ebx
+    mov ecx, edx
     call emit
     dec ebp
     jnz L774
-; run 774: B add load then dec dx then rcl
+; run 774: B add load then add ecx,edx then jc
     mov ebp, 2
 L775:
     mov edi, 0x0005C180
@@ -10364,12 +10181,13 @@ L775:
     call setup
     clc
     add eax, [edi+8]
-    dec dx
-    rcl edx, 1
+    add ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L775
-; run 775: B add load then dec dx then cmc
+; run 775: B add load then add ecx,edx then jz
     mov ebp, 2
 L776:
     mov edi, 0x0005C1C0
@@ -10378,12 +10196,13 @@ L776:
     call setup
     stc
     add eax, [edi+8]
-    dec dx
-    cmc
+    add ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L776
-; run 776: B adc load then add ecx,edx then jc
+; run 776: B add load then add ecx,edx then jo
     mov ebp, 2
 L777:
     mov edi, 0x0005C200
@@ -10391,14 +10210,14 @@ L777:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L777
-; run 777: B adc load then add ecx,edx then jz
+; run 777: B add load then add ecx,edx then js
     mov ebp, 2
 L778:
     mov edi, 0x0005C240
@@ -10406,14 +10225,14 @@ L778:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L778
-; run 778: B adc load then add ecx,edx then jo
+; run 778: B add load then add ecx,edx then jp
     mov ebp, 2
 L779:
     mov edi, 0x0005C280
@@ -10421,14 +10240,14 @@ L779:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L779
-; run 779: B adc load then add ecx,edx then js
+; run 779: B add load then add ecx,edx then ja
     mov ebp, 2
 L780:
     mov edi, 0x0005C2C0
@@ -10436,14 +10255,14 @@ L780:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L780
-; run 780: B adc load then add ecx,edx then jp
+; run 780: B add load then add ecx,edx then jl
     mov ebp, 2
 L781:
     mov edi, 0x0005C300
@@ -10451,14 +10270,14 @@ L781:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L781
-; run 781: B adc load then add ecx,edx then ja
+; run 781: B add load then add ecx,edx then setc
     mov ebp, 2
 L782:
     mov edi, 0x0005C340
@@ -10466,14 +10285,13 @@ L782:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L782
-; run 782: B adc load then add ecx,edx then jl
+; run 782: B add load then add ecx,edx then setz
     mov ebp, 2
 L783:
     mov edi, 0x0005C380
@@ -10481,14 +10299,13 @@ L783:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L783
-; run 783: B adc load then add ecx,edx then setc
+; run 783: B add load then add ecx,edx then seto
     mov ebp, 2
 L784:
     mov edi, 0x0005C3C0
@@ -10496,13 +10313,13 @@ L784:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L784
-; run 784: B adc load then add ecx,edx then setz
+; run 784: B add load then add ecx,edx then lahf
     mov ebp, 2
 L785:
     mov edi, 0x0005C400
@@ -10510,13 +10327,13 @@ L785:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L785
-; run 785: B adc load then add ecx,edx then seto
+; run 785: B add load then add ecx,edx then pushfd
     mov ebp, 2
 L786:
     mov edi, 0x0005C440
@@ -10524,13 +10341,14 @@ L786:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L786
-; run 786: B adc load then add ecx,edx then lahf
+; run 786: B add load then add ecx,edx then adc
     mov ebp, 2
 L787:
     mov edi, 0x0005C480
@@ -10538,13 +10356,13 @@ L787:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L787
-; run 787: B adc load then add ecx,edx then pushfd
+; run 787: B add load then add ecx,edx then sbb
     mov ebp, 2
 L788:
     mov edi, 0x0005C4C0
@@ -10552,14 +10370,13 @@ L788:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L788
-; run 788: B adc load then add ecx,edx then adc
+; run 788: B add load then add ecx,edx then rcl
     mov ebp, 2
 L789:
     mov edi, 0x0005C500
@@ -10567,13 +10384,13 @@ L789:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L789
-; run 789: B adc load then add ecx,edx then sbb
+; run 789: B add load then add ecx,edx then cmc
     mov ebp, 2
 L790:
     mov edi, 0x0005C540
@@ -10581,13 +10398,13 @@ L790:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     add ecx, edx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L790
-; run 790: B adc load then add ecx,edx then rcl
+; run 790: B add load then xor ecx,ecx then jc
     mov ebp, 2
 L791:
     mov edi, 0x0005C580
@@ -10595,13 +10412,14 @@ L791:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
-    add ecx, edx
-    rcl edx, 1
+    add eax, [edi+8]
+    xor ecx, ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L791
-; run 791: B adc load then add ecx,edx then cmc
+; run 791: B add load then xor ecx,ecx then jz
     mov ebp, 2
 L792:
     mov edi, 0x0005C5C0
@@ -10609,13 +10427,14 @@ L792:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
-    add ecx, edx
-    cmc
+    add eax, [edi+8]
+    xor ecx, ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L792
-; run 792: B adc load then xor ecx,ecx then jc
+; run 792: B add load then xor ecx,ecx then jo
     mov ebp, 2
 L793:
     mov edi, 0x0005C600
@@ -10623,14 +10442,14 @@ L793:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L793
-; run 793: B adc load then xor ecx,ecx then jz
+; run 793: B add load then xor ecx,ecx then js
     mov ebp, 2
 L794:
     mov edi, 0x0005C640
@@ -10638,14 +10457,14 @@ L794:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L794
-; run 794: B adc load then xor ecx,ecx then jo
+; run 794: B add load then xor ecx,ecx then jp
     mov ebp, 2
 L795:
     mov edi, 0x0005C680
@@ -10653,14 +10472,14 @@ L795:
     mov ebx, 0x00000007
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L795
-; run 795: B adc load then xor ecx,ecx then js
+; run 795: B add load then xor ecx,ecx then ja
     mov ebp, 2
 L796:
     mov edi, 0x0005C6C0
@@ -10668,14 +10487,14 @@ L796:
     mov ebx, 0x00000005
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L796
-; run 796: B adc load then xor ecx,ecx then jp
+; run 796: B add load then xor ecx,ecx then jl
     mov ebp, 2
 L797:
     mov edi, 0x0005C700
@@ -10683,14 +10502,14 @@ L797:
     mov ebx, 0x00000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L797
-; run 797: B adc load then xor ecx,ecx then ja
+; run 797: B add load then xor ecx,ecx then setc
     mov ebp, 2
 L798:
     mov edi, 0x0005C740
@@ -10698,14 +10517,13 @@ L798:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L798
-; run 798: B adc load then xor ecx,ecx then jl
+; run 798: B add load then xor ecx,ecx then setz
     mov ebp, 2
 L799:
     mov edi, 0x0005C780
@@ -10713,14 +10531,13 @@ L799:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L799
-; run 799: B adc load then xor ecx,ecx then setc
+; run 799: B add load then xor ecx,ecx then seto
     mov ebp, 2
 L800:
     mov edi, 0x0005C7C0
@@ -10728,13 +10545,13 @@ L800:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L800
-; run 800: B adc load then xor ecx,ecx then setz
+; run 800: B add load then xor ecx,ecx then lahf
     mov ebp, 2
 L801:
     mov edi, 0x0005C800
@@ -10742,13 +10559,13 @@ L801:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L801
-; run 801: B adc load then xor ecx,ecx then seto
+; run 801: B add load then xor ecx,ecx then pushfd
     mov ebp, 2
 L802:
     mov edi, 0x0005C840
@@ -10756,13 +10573,14 @@ L802:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L802
-; run 802: B adc load then xor ecx,ecx then lahf
+; run 802: B add load then xor ecx,ecx then adc
     mov ebp, 2
 L803:
     mov edi, 0x0005C880
@@ -10770,13 +10588,13 @@ L803:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L803
-; run 803: B adc load then xor ecx,ecx then pushfd
+; run 803: B add load then xor ecx,ecx then sbb
     mov ebp, 2
 L804:
     mov edi, 0x0005C8C0
@@ -10784,14 +10602,13 @@ L804:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L804
-; run 804: B adc load then xor ecx,ecx then adc
+; run 804: B add load then xor ecx,ecx then rcl
     mov ebp, 2
 L805:
     mov edi, 0x0005C900
@@ -10799,13 +10616,13 @@ L805:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L805
-; run 805: B adc load then xor ecx,ecx then sbb
+; run 805: B add load then xor ecx,ecx then cmc
     mov ebp, 2
 L806:
     mov edi, 0x0005C940
@@ -10813,13 +10630,13 @@ L806:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     xor ecx, ecx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L806
-; run 806: B adc load then xor ecx,ecx then rcl
+; run 806: B add load then cmp ecx,edx then jc
     mov ebp, 2
 L807:
     mov edi, 0x0005C980
@@ -10827,13 +10644,14 @@ L807:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
-    xor ecx, ecx
-    rcl edx, 1
+    add eax, [edi+8]
+    cmp ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L807
-; run 807: B adc load then xor ecx,ecx then cmc
+; run 807: B add load then cmp ecx,edx then jz
     mov ebp, 2
 L808:
     mov edi, 0x0005C9C0
@@ -10841,13 +10659,14 @@ L808:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
-    xor ecx, ecx
-    cmc
+    add eax, [edi+8]
+    cmp ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L808
-; run 808: B adc load then cmp ecx,edx then jc
+; run 808: B add load then cmp ecx,edx then jo
     mov ebp, 2
 L809:
     mov edi, 0x0005CA00
@@ -10855,14 +10674,14 @@ L809:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L809
-; run 809: B adc load then cmp ecx,edx then jz
+; run 809: B add load then cmp ecx,edx then js
     mov ebp, 2
 L810:
     mov edi, 0x0005CA40
@@ -10870,14 +10689,14 @@ L810:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L810
-; run 810: B adc load then cmp ecx,edx then jo
+; run 810: B add load then cmp ecx,edx then jp
     mov ebp, 2
 L811:
     mov edi, 0x0005CA80
@@ -10885,14 +10704,14 @@ L811:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L811
-; run 811: B adc load then cmp ecx,edx then js
+; run 811: B add load then cmp ecx,edx then ja
     mov ebp, 2
 L812:
     mov edi, 0x0005CAC0
@@ -10900,14 +10719,14 @@ L812:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L812
-; run 812: B adc load then cmp ecx,edx then jp
+; run 812: B add load then cmp ecx,edx then jl
     mov ebp, 2
 L813:
     mov edi, 0x0005CB00
@@ -10915,14 +10734,14 @@ L813:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L813
-; run 813: B adc load then cmp ecx,edx then ja
+; run 813: B add load then cmp ecx,edx then setc
     mov ebp, 2
 L814:
     mov edi, 0x0005CB40
@@ -10930,14 +10749,13 @@ L814:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L814
-; run 814: B adc load then cmp ecx,edx then jl
+; run 814: B add load then cmp ecx,edx then setz
     mov ebp, 2
 L815:
     mov edi, 0x0005CB80
@@ -10945,14 +10763,13 @@ L815:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L815
-; run 815: B adc load then cmp ecx,edx then setc
+; run 815: B add load then cmp ecx,edx then seto
     mov ebp, 2
 L816:
     mov edi, 0x0005CBC0
@@ -10960,13 +10777,13 @@ L816:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L816
-; run 816: B adc load then cmp ecx,edx then setz
+; run 816: B add load then cmp ecx,edx then lahf
     mov ebp, 2
 L817:
     mov edi, 0x0005CC00
@@ -10974,13 +10791,13 @@ L817:
     mov ebx, 0x00000007
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L817
-; run 817: B adc load then cmp ecx,edx then seto
+; run 817: B add load then cmp ecx,edx then pushfd
     mov ebp, 2
 L818:
     mov edi, 0x0005CC40
@@ -10988,13 +10805,14 @@ L818:
     mov ebx, 0x00000005
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L818
-; run 818: B adc load then cmp ecx,edx then lahf
+; run 818: B add load then cmp ecx,edx then adc
     mov ebp, 2
 L819:
     mov edi, 0x0005CC80
@@ -11002,13 +10820,13 @@ L819:
     mov ebx, 0x00000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L819
-; run 819: B adc load then cmp ecx,edx then pushfd
+; run 819: B add load then cmp ecx,edx then sbb
     mov ebp, 2
 L820:
     mov edi, 0x0005CCC0
@@ -11016,14 +10834,13 @@ L820:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L820
-; run 820: B adc load then cmp ecx,edx then adc
+; run 820: B add load then cmp ecx,edx then rcl
     mov ebp, 2
 L821:
     mov edi, 0x0005CD00
@@ -11031,13 +10848,13 @@ L821:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L821
-; run 821: B adc load then cmp ecx,edx then sbb
+; run 821: B add load then cmp ecx,edx then cmc
     mov ebp, 2
 L822:
     mov edi, 0x0005CD40
@@ -11045,13 +10862,13 @@ L822:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     cmp ecx, edx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L822
-; run 822: B adc load then cmp ecx,edx then rcl
+; run 822: B add load then sub ecx,imm32 then jc
     mov ebp, 2
 L823:
     mov edi, 0x0005CD80
@@ -11059,13 +10876,14 @@ L823:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
-    cmp ecx, edx
-    rcl edx, 1
+    add eax, [edi+8]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L823
-; run 823: B adc load then cmp ecx,edx then cmc
+; run 823: B add load then sub ecx,imm32 then jz
     mov ebp, 2
 L824:
     mov edi, 0x0005CDC0
@@ -11073,13 +10891,14 @@ L824:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
-    cmp ecx, edx
-    cmc
+    add eax, [edi+8]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L824
-; run 824: B adc load then sub ecx,imm32 then jc
+; run 824: B add load then sub ecx,imm32 then jo
     mov ebp, 2
 L825:
     mov edi, 0x0005CE00
@@ -11087,14 +10906,14 @@ L825:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L825
-; run 825: B adc load then sub ecx,imm32 then jz
+; run 825: B add load then sub ecx,imm32 then js
     mov ebp, 2
 L826:
     mov edi, 0x0005CE40
@@ -11102,14 +10921,14 @@ L826:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L826
-; run 826: B adc load then sub ecx,imm32 then jo
+; run 826: B add load then sub ecx,imm32 then jp
     mov ebp, 2
 L827:
     mov edi, 0x0005CE80
@@ -11117,14 +10936,14 @@ L827:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L827
-; run 827: B adc load then sub ecx,imm32 then js
+; run 827: B add load then sub ecx,imm32 then ja
     mov ebp, 2
 L828:
     mov edi, 0x0005CEC0
@@ -11132,14 +10951,14 @@ L828:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L828
-; run 828: B adc load then sub ecx,imm32 then jp
+; run 828: B add load then sub ecx,imm32 then jl
     mov ebp, 2
 L829:
     mov edi, 0x0005CF00
@@ -11147,14 +10966,14 @@ L829:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L829
-; run 829: B adc load then sub ecx,imm32 then ja
+; run 829: B add load then sub ecx,imm32 then setc
     mov ebp, 2
 L830:
     mov edi, 0x0005CF40
@@ -11162,14 +10981,13 @@ L830:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L830
-; run 830: B adc load then sub ecx,imm32 then jl
+; run 830: B add load then sub ecx,imm32 then setz
     mov ebp, 2
 L831:
     mov edi, 0x0005CF80
@@ -11177,14 +10995,13 @@ L831:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L831
-; run 831: B adc load then sub ecx,imm32 then setc
+; run 831: B add load then sub ecx,imm32 then seto
     mov ebp, 2
 L832:
     mov edi, 0x0005CFC0
@@ -11192,13 +11009,13 @@ L832:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L832
-; run 832: B adc load then sub ecx,imm32 then setz
+; run 832: B add load then sub ecx,imm32 then lahf
     mov ebp, 2
 L833:
     mov edi, 0x0005C000
@@ -11206,13 +11023,13 @@ L833:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L833
-; run 833: B adc load then sub ecx,imm32 then seto
+; run 833: B add load then sub ecx,imm32 then pushfd
     mov ebp, 2
 L834:
     mov edi, 0x0005C040
@@ -11220,13 +11037,14 @@ L834:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L834
-; run 834: B adc load then sub ecx,imm32 then lahf
+; run 834: B add load then sub ecx,imm32 then adc
     mov ebp, 2
 L835:
     mov edi, 0x0005C080
@@ -11234,13 +11052,13 @@ L835:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L835
-; run 835: B adc load then sub ecx,imm32 then pushfd
+; run 835: B add load then sub ecx,imm32 then sbb
     mov ebp, 2
 L836:
     mov edi, 0x0005C0C0
@@ -11248,14 +11066,13 @@ L836:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L836
-; run 836: B adc load then sub ecx,imm32 then adc
+; run 836: B add load then sub ecx,imm32 then rcl
     mov ebp, 2
 L837:
     mov edi, 0x0005C100
@@ -11263,13 +11080,13 @@ L837:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L837
-; run 837: B adc load then sub ecx,imm32 then sbb
+; run 837: B add load then sub ecx,imm32 then cmc
     mov ebp, 2
 L838:
     mov edi, 0x0005C140
@@ -11277,13 +11094,13 @@ L838:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     sub ecx, 0x12345678
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L838
-; run 838: B adc load then sub ecx,imm32 then rcl
+; run 838: B add load then test cl,imm then jc
     mov ebp, 2
 L839:
     mov edi, 0x0005C180
@@ -11291,13 +11108,14 @@ L839:
     mov ebx, 0x00000007
     call setup
     clc
-    adc eax, [edi+8]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    add eax, [edi+8]
+    test cl, 1
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L839
-; run 839: B adc load then sub ecx,imm32 then cmc
+; run 839: B add load then test cl,imm then jz
     mov ebp, 2
 L840:
     mov edi, 0x0005C1C0
@@ -11305,13 +11123,14 @@ L840:
     mov ebx, 0x00000005
     call setup
     stc
-    adc eax, [edi+8]
-    sub ecx, 0x12345678
-    cmc
+    add eax, [edi+8]
+    test cl, 1
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L840
-; run 840: B adc load then test cl,imm then jc
+; run 840: B add load then test cl,imm then jo
     mov ebp, 2
 L841:
     mov edi, 0x0005C200
@@ -11319,14 +11138,14 @@ L841:
     mov ebx, 0x00000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L841
-; run 841: B adc load then test cl,imm then jz
+; run 841: B add load then test cl,imm then js
     mov ebp, 2
 L842:
     mov edi, 0x0005C240
@@ -11334,14 +11153,14 @@ L842:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L842
-; run 842: B adc load then test cl,imm then jo
+; run 842: B add load then test cl,imm then jp
     mov ebp, 2
 L843:
     mov edi, 0x0005C280
@@ -11349,14 +11168,14 @@ L843:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L843
-; run 843: B adc load then test cl,imm then js
+; run 843: B add load then test cl,imm then ja
     mov ebp, 2
 L844:
     mov edi, 0x0005C2C0
@@ -11364,14 +11183,14 @@ L844:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L844
-; run 844: B adc load then test cl,imm then jp
+; run 844: B add load then test cl,imm then jl
     mov ebp, 2
 L845:
     mov edi, 0x0005C300
@@ -11379,14 +11198,14 @@ L845:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L845
-; run 845: B adc load then test cl,imm then ja
+; run 845: B add load then test cl,imm then setc
     mov ebp, 2
 L846:
     mov edi, 0x0005C340
@@ -11394,14 +11213,13 @@ L846:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L846
-; run 846: B adc load then test cl,imm then jl
+; run 846: B add load then test cl,imm then setz
     mov ebp, 2
 L847:
     mov edi, 0x0005C380
@@ -11409,14 +11227,13 @@ L847:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L847
-; run 847: B adc load then test cl,imm then setc
+; run 847: B add load then test cl,imm then seto
     mov ebp, 2
 L848:
     mov edi, 0x0005C3C0
@@ -11424,13 +11241,13 @@ L848:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L848
-; run 848: B adc load then test cl,imm then setz
+; run 848: B add load then test cl,imm then lahf
     mov ebp, 2
 L849:
     mov edi, 0x0005C400
@@ -11438,13 +11255,13 @@ L849:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L849
-; run 849: B adc load then test cl,imm then seto
+; run 849: B add load then test cl,imm then pushfd
     mov ebp, 2
 L850:
     mov edi, 0x0005C440
@@ -11452,13 +11269,14 @@ L850:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L850
-; run 850: B adc load then test cl,imm then lahf
+; run 850: B add load then test cl,imm then adc
     mov ebp, 2
 L851:
     mov edi, 0x0005C480
@@ -11466,13 +11284,13 @@ L851:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L851
-; run 851: B adc load then test cl,imm then pushfd
+; run 851: B add load then test cl,imm then sbb
     mov ebp, 2
 L852:
     mov edi, 0x0005C4C0
@@ -11480,14 +11298,13 @@ L852:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L852
-; run 852: B adc load then test cl,imm then adc
+; run 852: B add load then test cl,imm then rcl
     mov ebp, 2
 L853:
     mov edi, 0x0005C500
@@ -11495,13 +11312,13 @@ L853:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L853
-; run 853: B adc load then test cl,imm then sbb
+; run 853: B add load then test cl,imm then cmc
     mov ebp, 2
 L854:
     mov edi, 0x0005C540
@@ -11509,13 +11326,13 @@ L854:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     test cl, 1
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L854
-; run 854: B adc load then test cl,imm then rcl
+; run 854: B add load then neg ecx then jc
     mov ebp, 2
 L855:
     mov edi, 0x0005C580
@@ -11523,13 +11340,14 @@ L855:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
-    test cl, 1
-    rcl edx, 1
+    add eax, [edi+8]
+    neg ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L855
-; run 855: B adc load then test cl,imm then cmc
+; run 855: B add load then neg ecx then jz
     mov ebp, 2
 L856:
     mov edi, 0x0005C5C0
@@ -11537,13 +11355,14 @@ L856:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
-    test cl, 1
-    cmc
+    add eax, [edi+8]
+    neg ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L856
-; run 856: B adc load then neg ecx then jc
+; run 856: B add load then neg ecx then jo
     mov ebp, 2
 L857:
     mov edi, 0x0005C600
@@ -11551,14 +11370,14 @@ L857:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L857
-; run 857: B adc load then neg ecx then jz
+; run 857: B add load then neg ecx then js
     mov ebp, 2
 L858:
     mov edi, 0x0005C640
@@ -11566,14 +11385,14 @@ L858:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L858
-; run 858: B adc load then neg ecx then jo
+; run 858: B add load then neg ecx then jp
     mov ebp, 2
 L859:
     mov edi, 0x0005C680
@@ -11581,14 +11400,14 @@ L859:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L859
-; run 859: B adc load then neg ecx then js
+; run 859: B add load then neg ecx then ja
     mov ebp, 2
 L860:
     mov edi, 0x0005C6C0
@@ -11596,14 +11415,14 @@ L860:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L860
-; run 860: B adc load then neg ecx then jp
+; run 860: B add load then neg ecx then jl
     mov ebp, 2
 L861:
     mov edi, 0x0005C700
@@ -11611,14 +11430,14 @@ L861:
     mov ebx, 0x00000007
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L861
-; run 861: B adc load then neg ecx then ja
+; run 861: B add load then neg ecx then setc
     mov ebp, 2
 L862:
     mov edi, 0x0005C740
@@ -11626,14 +11445,13 @@ L862:
     mov ebx, 0x00000005
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L862
-; run 862: B adc load then neg ecx then jl
+; run 862: B add load then neg ecx then setz
     mov ebp, 2
 L863:
     mov edi, 0x0005C780
@@ -11641,14 +11459,13 @@ L863:
     mov ebx, 0x00000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L863
-; run 863: B adc load then neg ecx then setc
+; run 863: B add load then neg ecx then seto
     mov ebp, 2
 L864:
     mov edi, 0x0005C7C0
@@ -11656,13 +11473,13 @@ L864:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L864
-; run 864: B adc load then neg ecx then setz
+; run 864: B add load then neg ecx then lahf
     mov ebp, 2
 L865:
     mov edi, 0x0005C800
@@ -11670,13 +11487,13 @@ L865:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L865
-; run 865: B adc load then neg ecx then seto
+; run 865: B add load then neg ecx then pushfd
     mov ebp, 2
 L866:
     mov edi, 0x0005C840
@@ -11684,13 +11501,14 @@ L866:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L866
-; run 866: B adc load then neg ecx then lahf
+; run 866: B add load then neg ecx then adc
     mov ebp, 2
 L867:
     mov edi, 0x0005C880
@@ -11698,13 +11516,13 @@ L867:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L867
-; run 867: B adc load then neg ecx then pushfd
+; run 867: B add load then neg ecx then sbb
     mov ebp, 2
 L868:
     mov edi, 0x0005C8C0
@@ -11712,14 +11530,13 @@ L868:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L868
-; run 868: B adc load then neg ecx then adc
+; run 868: B add load then neg ecx then rcl
     mov ebp, 2
 L869:
     mov edi, 0x0005C900
@@ -11727,13 +11544,13 @@ L869:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L869
-; run 869: B adc load then neg ecx then sbb
+; run 869: B add load then neg ecx then cmc
     mov ebp, 2
 L870:
     mov edi, 0x0005C940
@@ -11741,13 +11558,13 @@ L870:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     neg ecx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L870
-; run 870: B adc load then neg ecx then rcl
+; run 870: B add load then inc ecx then jc
     mov ebp, 2
 L871:
     mov edi, 0x0005C980
@@ -11755,13 +11572,14 @@ L871:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
-    neg ecx
-    rcl edx, 1
+    add eax, [edi+8]
+    inc ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L871
-; run 871: B adc load then neg ecx then cmc
+; run 871: B add load then inc ecx then jz
     mov ebp, 2
 L872:
     mov edi, 0x0005C9C0
@@ -11769,13 +11587,14 @@ L872:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
-    neg ecx
-    cmc
+    add eax, [edi+8]
+    inc ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L872
-; run 872: B adc load then inc ecx then jc
+; run 872: B add load then inc ecx then jo
     mov ebp, 2
 L873:
     mov edi, 0x0005CA00
@@ -11783,14 +11602,14 @@ L873:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L873
-; run 873: B adc load then inc ecx then jz
+; run 873: B add load then inc ecx then js
     mov ebp, 2
 L874:
     mov edi, 0x0005CA40
@@ -11798,14 +11617,14 @@ L874:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L874
-; run 874: B adc load then inc ecx then jo
+; run 874: B add load then inc ecx then jp
     mov ebp, 2
 L875:
     mov edi, 0x0005CA80
@@ -11813,14 +11632,14 @@ L875:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L875
-; run 875: B adc load then inc ecx then js
+; run 875: B add load then inc ecx then ja
     mov ebp, 2
 L876:
     mov edi, 0x0005CAC0
@@ -11828,14 +11647,14 @@ L876:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L876
-; run 876: B adc load then inc ecx then jp
+; run 876: B add load then inc ecx then jl
     mov ebp, 2
 L877:
     mov edi, 0x0005CB00
@@ -11843,14 +11662,14 @@ L877:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L877
-; run 877: B adc load then inc ecx then ja
+; run 877: B add load then inc ecx then setc
     mov ebp, 2
 L878:
     mov edi, 0x0005CB40
@@ -11858,14 +11677,13 @@ L878:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L878
-; run 878: B adc load then inc ecx then jl
+; run 878: B add load then inc ecx then setz
     mov ebp, 2
 L879:
     mov edi, 0x0005CB80
@@ -11873,14 +11691,13 @@ L879:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L879
-; run 879: B adc load then inc ecx then setc
+; run 879: B add load then inc ecx then seto
     mov ebp, 2
 L880:
     mov edi, 0x0005CBC0
@@ -11888,13 +11705,13 @@ L880:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L880
-; run 880: B adc load then inc ecx then setz
+; run 880: B add load then inc ecx then lahf
     mov ebp, 2
 L881:
     mov edi, 0x0005CC00
@@ -11902,13 +11719,13 @@ L881:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L881
-; run 881: B adc load then inc ecx then seto
+; run 881: B add load then inc ecx then pushfd
     mov ebp, 2
 L882:
     mov edi, 0x0005CC40
@@ -11916,13 +11733,14 @@ L882:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L882
-; run 882: B adc load then inc ecx then lahf
+; run 882: B add load then inc ecx then adc
     mov ebp, 2
 L883:
     mov edi, 0x0005CC80
@@ -11930,13 +11748,13 @@ L883:
     mov ebx, 0x00000007
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L883
-; run 883: B adc load then inc ecx then pushfd
+; run 883: B add load then inc ecx then sbb
     mov ebp, 2
 L884:
     mov edi, 0x0005CCC0
@@ -11944,14 +11762,13 @@ L884:
     mov ebx, 0x00000005
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L884
-; run 884: B adc load then inc ecx then adc
+; run 884: B add load then inc ecx then rcl
     mov ebp, 2
 L885:
     mov edi, 0x0005CD00
@@ -11959,13 +11776,13 @@ L885:
     mov ebx, 0x00000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L885
-; run 885: B adc load then inc ecx then sbb
+; run 885: B add load then inc ecx then cmc
     mov ebp, 2
 L886:
     mov edi, 0x0005CD40
@@ -11973,13 +11790,13 @@ L886:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     inc ecx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L886
-; run 886: B adc load then inc ecx then rcl
+; run 886: B add load then dec dx then jc
     mov ebp, 2
 L887:
     mov edi, 0x0005CD80
@@ -11987,13 +11804,14 @@ L887:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
-    inc ecx
-    rcl edx, 1
+    add eax, [edi+8]
+    dec dx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L887
-; run 887: B adc load then inc ecx then cmc
+; run 887: B add load then dec dx then jz
     mov ebp, 2
 L888:
     mov edi, 0x0005CDC0
@@ -12001,13 +11819,14 @@ L888:
     mov ebx, 0x00008000
     call setup
     stc
-    adc eax, [edi+8]
-    inc ecx
-    cmc
+    add eax, [edi+8]
+    dec dx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L888
-; run 888: B adc load then dec dx then jc
+; run 888: B add load then dec dx then jo
     mov ebp, 2
 L889:
     mov edi, 0x0005CE00
@@ -12015,14 +11834,14 @@ L889:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L889
-; run 889: B adc load then dec dx then jz
+; run 889: B add load then dec dx then js
     mov ebp, 2
 L890:
     mov edi, 0x0005CE40
@@ -12030,14 +11849,14 @@ L890:
     mov ebx, 0x87654321
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L890
-; run 890: B adc load then dec dx then jo
+; run 890: B add load then dec dx then jp
     mov ebp, 2
 L891:
     mov edi, 0x0005CE80
@@ -12045,14 +11864,14 @@ L891:
     mov ebx, 0x00008080
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L891
-; run 891: B adc load then dec dx then js
+; run 891: B add load then dec dx then ja
     mov ebp, 2
 L892:
     mov edi, 0x0005CEC0
@@ -12060,14 +11879,14 @@ L892:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L892
-; run 892: B adc load then dec dx then jp
+; run 892: B add load then dec dx then jl
     mov ebp, 2
 L893:
     mov edi, 0x0005CF00
@@ -12075,14 +11894,14 @@ L893:
     mov ebx, 0x80000000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L893
-; run 893: B adc load then dec dx then ja
+; run 893: B add load then dec dx then setc
     mov ebp, 2
 L894:
     mov edi, 0x0005CF40
@@ -12090,14 +11909,13 @@ L894:
     mov ebx, 0x00000007
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L894
-; run 894: B adc load then dec dx then jl
+; run 894: B add load then dec dx then setz
     mov ebp, 2
 L895:
     mov edi, 0x0005CF80
@@ -12105,14 +11923,13 @@ L895:
     mov ebx, 0x00000005
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L895
-; run 895: B adc load then dec dx then setc
+; run 895: B add load then dec dx then seto
     mov ebp, 2
 L896:
     mov edi, 0x0005CFC0
@@ -12120,13 +11937,13 @@ L896:
     mov ebx, 0x00000000
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L896
-; run 896: B adc load then dec dx then setz
+; run 896: B add load then dec dx then lahf
     mov ebp, 2
 L897:
     mov edi, 0x0005C000
@@ -12134,13 +11951,13 @@ L897:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L897
-; run 897: B adc load then dec dx then seto
+; run 897: B add load then dec dx then pushfd
     mov ebp, 2
 L898:
     mov edi, 0x0005C040
@@ -12148,13 +11965,14 @@ L898:
     mov ebx, 0x00000001
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L898
-; run 898: B adc load then dec dx then lahf
+; run 898: B add load then dec dx then adc
     mov ebp, 2
 L899:
     mov edi, 0x0005C080
@@ -12162,13 +11980,13 @@ L899:
     mov ebx, 0x00008000
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L899
-; run 899: B adc load then dec dx then pushfd
+; run 899: B add load then dec dx then sbb
     mov ebp, 2
 L900:
     mov edi, 0x0005C0C0
@@ -12176,14 +11994,13 @@ L900:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L900
-; run 900: B adc load then dec dx then adc
+; run 900: B add load then dec dx then rcl
     mov ebp, 2
 L901:
     mov edi, 0x0005C100
@@ -12191,13 +12008,13 @@ L901:
     mov ebx, 0x87654321
     call setup
     clc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L901
-; run 901: B adc load then dec dx then sbb
+; run 901: B add load then dec dx then cmc
     mov ebp, 2
 L902:
     mov edi, 0x0005C140
@@ -12205,13 +12022,13 @@ L902:
     mov ebx, 0x00008080
     call setup
     stc
-    adc eax, [edi+8]
+    add eax, [edi+8]
     dec dx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L902
-; run 902: B adc load then dec dx then rcl
+; run 902: B add load then add eax,imm32 05 then jc
     mov ebp, 2
 L903:
     mov edi, 0x0005C180
@@ -12219,13 +12036,14 @@ L903:
     mov ebx, 0x00000001
     call setup
     clc
-    adc eax, [edi+8]
-    dec dx
-    rcl edx, 1
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L903
-; run 903: B adc load then dec dx then cmc
+; run 903: B add load then add eax,imm32 05 then jz
     mov ebp, 2
 L904:
     mov edi, 0x0005C1C0
@@ -12233,13 +12051,14 @@ L904:
     mov ebx, 0x80000000
     call setup
     stc
-    adc eax, [edi+8]
-    dec dx
-    cmc
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L904
-; run 904: B and load then add ecx,edx then jc
+; run 904: B add load then add eax,imm32 05 then jo
     mov ebp, 2
 L905:
     mov edi, 0x0005C200
@@ -12247,14 +12066,14 @@ L905:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    jc $+3
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L905
-; run 905: B and load then add ecx,edx then jz
+; run 905: B add load then add eax,imm32 05 then js
     mov ebp, 2
 L906:
     mov edi, 0x0005C240
@@ -12262,14 +12081,14 @@ L906:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    jz $+3
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L906
-; run 906: B and load then add ecx,edx then jo
+; run 906: B add load then add eax,imm32 05 then jp
     mov ebp, 2
 L907:
     mov edi, 0x0005C280
@@ -12277,14 +12096,14 @@ L907:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    jo $+3
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L907
-; run 907: B and load then add ecx,edx then js
+; run 907: B add load then add eax,imm32 05 then ja
     mov ebp, 2
 L908:
     mov edi, 0x0005C2C0
@@ -12292,14 +12111,14 @@ L908:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    js $+3
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L908
-; run 908: B and load then add ecx,edx then jp
+; run 908: B add load then add eax,imm32 05 then jl
     mov ebp, 2
 L909:
     mov edi, 0x0005C300
@@ -12307,14 +12126,14 @@ L909:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    jp $+3
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L909
-; run 909: B and load then add ecx,edx then ja
+; run 909: B add load then add eax,imm32 05 then setc
     mov ebp, 2
 L910:
     mov edi, 0x0005C340
@@ -12322,14 +12141,13 @@ L910:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    ja $+3
-    inc edx
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
     call emit
     dec ebp
     jnz L910
-; run 910: B and load then add ecx,edx then jl
+; run 910: B add load then add eax,imm32 05 then setz
     mov ebp, 2
 L911:
     mov edi, 0x0005C380
@@ -12337,14 +12155,13 @@ L911:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    jl $+3
-    inc edx
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
     call emit
     dec ebp
     jnz L911
-; run 911: B and load then add ecx,edx then setc
+; run 911: B add load then add eax,imm32 05 then seto
     mov ebp, 2
 L912:
     mov edi, 0x0005C3C0
@@ -12352,13 +12169,13 @@ L912:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    setc dl
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
     call emit
     dec ebp
     jnz L912
-; run 912: B and load then add ecx,edx then setz
+; run 912: B add load then add eax,imm32 05 then lahf
     mov ebp, 2
 L913:
     mov edi, 0x0005C400
@@ -12366,13 +12183,13 @@ L913:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    setz dl
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
     call emit
     dec ebp
     jnz L913
-; run 913: B and load then add ecx,edx then seto
+; run 913: B add load then add eax,imm32 05 then pushfd
     mov ebp, 2
 L914:
     mov edi, 0x0005C440
@@ -12380,13 +12197,14 @@ L914:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    seto dl
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L914
-; run 914: B and load then add ecx,edx then lahf
+; run 914: B add load then add eax,imm32 05 then adc
     mov ebp, 2
 L915:
     mov edi, 0x0005C480
@@ -12394,13 +12212,13 @@ L915:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    lahf
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
     call emit
     dec ebp
     jnz L915
-; run 915: B and load then add ecx,edx then pushfd
+; run 915: B add load then add eax,imm32 05 then sbb
     mov ebp, 2
 L916:
     mov edi, 0x0005C4C0
@@ -12408,14 +12226,13 @@ L916:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    pushfd
-    pop edx
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
     call emit
     dec ebp
     jnz L916
-; run 916: B and load then add ecx,edx then adc
+; run 916: B add load then add eax,imm32 05 then rcl
     mov ebp, 2
 L917:
     mov edi, 0x0005C500
@@ -12423,13 +12240,13 @@ L917:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    adc edx, ebx
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
     call emit
     dec ebp
     jnz L917
-; run 917: B and load then add ecx,edx then sbb
+; run 917: B add load then add eax,imm32 05 then cmc
     mov ebp, 2
 L918:
     mov edi, 0x0005C540
@@ -12437,13 +12254,13 @@ L918:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    sbb edx, edx
+    add eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
     call emit
     dec ebp
     jnz L918
-; run 918: B and load then add ecx,edx then rcl
+; run 918: B add load then test al,imm a8 then jc
     mov ebp, 2
 L919:
     mov edi, 0x0005C580
@@ -12451,13 +12268,14 @@ L919:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    rcl edx, 1
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L919
-; run 919: B and load then add ecx,edx then cmc
+; run 919: B add load then test al,imm a8 then jz
     mov ebp, 2
 L920:
     mov edi, 0x0005C5C0
@@ -12465,13 +12283,14 @@ L920:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    cmc
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L920
-; run 920: B and load then xor ecx,ecx then jc
+; run 920: B add load then test al,imm a8 then jo
     mov ebp, 2
 L921:
     mov edi, 0x0005C600
@@ -12479,14 +12298,14 @@ L921:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    jc $+3
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L921
-; run 921: B and load then xor ecx,ecx then jz
+; run 921: B add load then test al,imm a8 then js
     mov ebp, 2
 L922:
     mov edi, 0x0005C640
@@ -12494,14 +12313,14 @@ L922:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    jz $+3
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L922
-; run 922: B and load then xor ecx,ecx then jo
+; run 922: B add load then test al,imm a8 then jp
     mov ebp, 2
 L923:
     mov edi, 0x0005C680
@@ -12509,14 +12328,14 @@ L923:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    jo $+3
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L923
-; run 923: B and load then xor ecx,ecx then js
+; run 923: B add load then test al,imm a8 then ja
     mov ebp, 2
 L924:
     mov edi, 0x0005C6C0
@@ -12524,14 +12343,14 @@ L924:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    js $+3
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L924
-; run 924: B and load then xor ecx,ecx then jp
+; run 924: B add load then test al,imm a8 then jl
     mov ebp, 2
 L925:
     mov edi, 0x0005C700
@@ -12539,14 +12358,14 @@ L925:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    jp $+3
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L925
-; run 925: B and load then xor ecx,ecx then ja
+; run 925: B add load then test al,imm a8 then setc
     mov ebp, 2
 L926:
     mov edi, 0x0005C740
@@ -12554,14 +12373,13 @@ L926:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    ja $+3
-    inc edx
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    setc dl
     call emit
     dec ebp
     jnz L926
-; run 926: B and load then xor ecx,ecx then jl
+; run 926: B add load then test al,imm a8 then setz
     mov ebp, 2
 L927:
     mov edi, 0x0005C780
@@ -12569,14 +12387,13 @@ L927:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    jl $+3
-    inc edx
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    setz dl
     call emit
     dec ebp
     jnz L927
-; run 927: B and load then xor ecx,ecx then setc
+; run 927: B add load then test al,imm a8 then seto
     mov ebp, 2
 L928:
     mov edi, 0x0005C7C0
@@ -12584,13 +12401,13 @@ L928:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    setc dl
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    seto dl
     call emit
     dec ebp
     jnz L928
-; run 928: B and load then xor ecx,ecx then setz
+; run 928: B add load then test al,imm a8 then lahf
     mov ebp, 2
 L929:
     mov edi, 0x0005C800
@@ -12598,13 +12415,13 @@ L929:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    setz dl
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    lahf
     call emit
     dec ebp
     jnz L929
-; run 929: B and load then xor ecx,ecx then seto
+; run 929: B add load then test al,imm a8 then pushfd
     mov ebp, 2
 L930:
     mov edi, 0x0005C840
@@ -12612,13 +12429,14 @@ L930:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    seto dl
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L930
-; run 930: B and load then xor ecx,ecx then lahf
+; run 930: B add load then test al,imm a8 then adc
     mov ebp, 2
 L931:
     mov edi, 0x0005C880
@@ -12626,13 +12444,13 @@ L931:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    lahf
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    adc edx, ebx
     call emit
     dec ebp
     jnz L931
-; run 931: B and load then xor ecx,ecx then pushfd
+; run 931: B add load then test al,imm a8 then sbb
     mov ebp, 2
 L932:
     mov edi, 0x0005C8C0
@@ -12640,14 +12458,13 @@ L932:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    pushfd
-    pop edx
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    sbb edx, edx
     call emit
     dec ebp
     jnz L932
-; run 932: B and load then xor ecx,ecx then adc
+; run 932: B add load then test al,imm a8 then rcl
     mov ebp, 2
 L933:
     mov edi, 0x0005C900
@@ -12655,13 +12472,13 @@ L933:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    adc edx, ebx
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    rcl edx, 1
     call emit
     dec ebp
     jnz L933
-; run 933: B and load then xor ecx,ecx then sbb
+; run 933: B add load then test al,imm a8 then cmc
     mov ebp, 2
 L934:
     mov edi, 0x0005C940
@@ -12669,13 +12486,13 @@ L934:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    sbb edx, edx
+    add eax, [edi+8]
+    db 0xA8, 0x81
+    cmc
     call emit
     dec ebp
     jnz L934
-; run 934: B and load then xor ecx,ecx then rcl
+; run 934: B adc load then add ecx,edx then jc
     mov ebp, 2
 L935:
     mov edi, 0x0005C980
@@ -12683,13 +12500,14 @@ L935:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    xor ecx, ecx
-    rcl edx, 1
+    adc eax, [edi+8]
+    add ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L935
-; run 935: B and load then xor ecx,ecx then cmc
+; run 935: B adc load then add ecx,edx then jz
     mov ebp, 2
 L936:
     mov edi, 0x0005C9C0
@@ -12697,13 +12515,14 @@ L936:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    xor ecx, ecx
-    cmc
+    adc eax, [edi+8]
+    add ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L936
-; run 936: B and load then cmp ecx,edx then jc
+; run 936: B adc load then add ecx,edx then jo
     mov ebp, 2
 L937:
     mov edi, 0x0005CA00
@@ -12711,14 +12530,14 @@ L937:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    jc $+3
+    adc eax, [edi+8]
+    add ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L937
-; run 937: B and load then cmp ecx,edx then jz
+; run 937: B adc load then add ecx,edx then js
     mov ebp, 2
 L938:
     mov edi, 0x0005CA40
@@ -12726,14 +12545,14 @@ L938:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    jz $+3
+    adc eax, [edi+8]
+    add ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L938
-; run 938: B and load then cmp ecx,edx then jo
+; run 938: B adc load then add ecx,edx then jp
     mov ebp, 2
 L939:
     mov edi, 0x0005CA80
@@ -12741,14 +12560,14 @@ L939:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    jo $+3
+    adc eax, [edi+8]
+    add ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L939
-; run 939: B and load then cmp ecx,edx then js
+; run 939: B adc load then add ecx,edx then ja
     mov ebp, 2
 L940:
     mov edi, 0x0005CAC0
@@ -12756,14 +12575,14 @@ L940:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    js $+3
+    adc eax, [edi+8]
+    add ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L940
-; run 940: B and load then cmp ecx,edx then jp
+; run 940: B adc load then add ecx,edx then jl
     mov ebp, 2
 L941:
     mov edi, 0x0005CB00
@@ -12771,14 +12590,14 @@ L941:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    jp $+3
+    adc eax, [edi+8]
+    add ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L941
-; run 941: B and load then cmp ecx,edx then ja
+; run 941: B adc load then add ecx,edx then setc
     mov ebp, 2
 L942:
     mov edi, 0x0005CB40
@@ -12786,14 +12605,13 @@ L942:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    add ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L942
-; run 942: B and load then cmp ecx,edx then jl
+; run 942: B adc load then add ecx,edx then setz
     mov ebp, 2
 L943:
     mov edi, 0x0005CB80
@@ -12801,14 +12619,13 @@ L943:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    add ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L943
-; run 943: B and load then cmp ecx,edx then setc
+; run 943: B adc load then add ecx,edx then seto
     mov ebp, 2
 L944:
     mov edi, 0x0005CBC0
@@ -12816,13 +12633,13 @@ L944:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    setc dl
+    adc eax, [edi+8]
+    add ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L944
-; run 944: B and load then cmp ecx,edx then setz
+; run 944: B adc load then add ecx,edx then lahf
     mov ebp, 2
 L945:
     mov edi, 0x0005CC00
@@ -12830,13 +12647,13 @@ L945:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    setz dl
+    adc eax, [edi+8]
+    add ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L945
-; run 945: B and load then cmp ecx,edx then seto
+; run 945: B adc load then add ecx,edx then pushfd
     mov ebp, 2
 L946:
     mov edi, 0x0005CC40
@@ -12844,13 +12661,14 @@ L946:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    seto dl
+    adc eax, [edi+8]
+    add ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L946
-; run 946: B and load then cmp ecx,edx then lahf
+; run 946: B adc load then add ecx,edx then adc
     mov ebp, 2
 L947:
     mov edi, 0x0005CC80
@@ -12858,13 +12676,13 @@ L947:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    lahf
+    adc eax, [edi+8]
+    add ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L947
-; run 947: B and load then cmp ecx,edx then pushfd
+; run 947: B adc load then add ecx,edx then sbb
     mov ebp, 2
 L948:
     mov edi, 0x0005CCC0
@@ -12872,14 +12690,13 @@ L948:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    add ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L948
-; run 948: B and load then cmp ecx,edx then adc
+; run 948: B adc load then add ecx,edx then rcl
     mov ebp, 2
 L949:
     mov edi, 0x0005CD00
@@ -12887,13 +12704,13 @@ L949:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    adc edx, ebx
+    adc eax, [edi+8]
+    add ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L949
-; run 949: B and load then cmp ecx,edx then sbb
+; run 949: B adc load then add ecx,edx then cmc
     mov ebp, 2
 L950:
     mov edi, 0x0005CD40
@@ -12901,13 +12718,13 @@ L950:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    sbb edx, edx
+    adc eax, [edi+8]
+    add ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L950
-; run 950: B and load then cmp ecx,edx then rcl
+; run 950: B adc load then xor ecx,ecx then jc
     mov ebp, 2
 L951:
     mov edi, 0x0005CD80
@@ -12915,13 +12732,14 @@ L951:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    cmp ecx, edx
-    rcl edx, 1
+    adc eax, [edi+8]
+    xor ecx, ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L951
-; run 951: B and load then cmp ecx,edx then cmc
+; run 951: B adc load then xor ecx,ecx then jz
     mov ebp, 2
 L952:
     mov edi, 0x0005CDC0
@@ -12929,13 +12747,14 @@ L952:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    cmp ecx, edx
-    cmc
+    adc eax, [edi+8]
+    xor ecx, ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L952
-; run 952: B and load then sub ecx,imm32 then jc
+; run 952: B adc load then xor ecx,ecx then jo
     mov ebp, 2
 L953:
     mov edi, 0x0005CE00
@@ -12943,14 +12762,14 @@ L953:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    jc $+3
+    adc eax, [edi+8]
+    xor ecx, ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L953
-; run 953: B and load then sub ecx,imm32 then jz
+; run 953: B adc load then xor ecx,ecx then js
     mov ebp, 2
 L954:
     mov edi, 0x0005CE40
@@ -12958,14 +12777,14 @@ L954:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    jz $+3
+    adc eax, [edi+8]
+    xor ecx, ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L954
-; run 954: B and load then sub ecx,imm32 then jo
+; run 954: B adc load then xor ecx,ecx then jp
     mov ebp, 2
 L955:
     mov edi, 0x0005CE80
@@ -12973,14 +12792,14 @@ L955:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    jo $+3
+    adc eax, [edi+8]
+    xor ecx, ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L955
-; run 955: B and load then sub ecx,imm32 then js
+; run 955: B adc load then xor ecx,ecx then ja
     mov ebp, 2
 L956:
     mov edi, 0x0005CEC0
@@ -12988,14 +12807,14 @@ L956:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    js $+3
+    adc eax, [edi+8]
+    xor ecx, ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L956
-; run 956: B and load then sub ecx,imm32 then jp
+; run 956: B adc load then xor ecx,ecx then jl
     mov ebp, 2
 L957:
     mov edi, 0x0005CF00
@@ -13003,14 +12822,14 @@ L957:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    jp $+3
+    adc eax, [edi+8]
+    xor ecx, ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L957
-; run 957: B and load then sub ecx,imm32 then ja
+; run 957: B adc load then xor ecx,ecx then setc
     mov ebp, 2
 L958:
     mov edi, 0x0005CF40
@@ -13018,14 +12837,13 @@ L958:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    xor ecx, ecx
+    setc dl
     call emit
     dec ebp
     jnz L958
-; run 958: B and load then sub ecx,imm32 then jl
+; run 958: B adc load then xor ecx,ecx then setz
     mov ebp, 2
 L959:
     mov edi, 0x0005CF80
@@ -13033,14 +12851,13 @@ L959:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    xor ecx, ecx
+    setz dl
     call emit
     dec ebp
     jnz L959
-; run 959: B and load then sub ecx,imm32 then setc
+; run 959: B adc load then xor ecx,ecx then seto
     mov ebp, 2
 L960:
     mov edi, 0x0005CFC0
@@ -13048,13 +12865,13 @@ L960:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    setc dl
+    adc eax, [edi+8]
+    xor ecx, ecx
+    seto dl
     call emit
     dec ebp
     jnz L960
-; run 960: B and load then sub ecx,imm32 then setz
+; run 960: B adc load then xor ecx,ecx then lahf
     mov ebp, 2
 L961:
     mov edi, 0x0005C000
@@ -13062,13 +12879,13 @@ L961:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    setz dl
+    adc eax, [edi+8]
+    xor ecx, ecx
+    lahf
     call emit
     dec ebp
     jnz L961
-; run 961: B and load then sub ecx,imm32 then seto
+; run 961: B adc load then xor ecx,ecx then pushfd
     mov ebp, 2
 L962:
     mov edi, 0x0005C040
@@ -13076,13 +12893,14 @@ L962:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    seto dl
+    adc eax, [edi+8]
+    xor ecx, ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L962
-; run 962: B and load then sub ecx,imm32 then lahf
+; run 962: B adc load then xor ecx,ecx then adc
     mov ebp, 2
 L963:
     mov edi, 0x0005C080
@@ -13090,13 +12908,13 @@ L963:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    lahf
+    adc eax, [edi+8]
+    xor ecx, ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L963
-; run 963: B and load then sub ecx,imm32 then pushfd
+; run 963: B adc load then xor ecx,ecx then sbb
     mov ebp, 2
 L964:
     mov edi, 0x0005C0C0
@@ -13104,14 +12922,13 @@ L964:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    xor ecx, ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L964
-; run 964: B and load then sub ecx,imm32 then adc
+; run 964: B adc load then xor ecx,ecx then rcl
     mov ebp, 2
 L965:
     mov edi, 0x0005C100
@@ -13119,13 +12936,13 @@ L965:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    adc edx, ebx
+    adc eax, [edi+8]
+    xor ecx, ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L965
-; run 965: B and load then sub ecx,imm32 then sbb
+; run 965: B adc load then xor ecx,ecx then cmc
     mov ebp, 2
 L966:
     mov edi, 0x0005C140
@@ -13133,13 +12950,13 @@ L966:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    sbb edx, edx
+    adc eax, [edi+8]
+    xor ecx, ecx
+    cmc
     call emit
     dec ebp
     jnz L966
-; run 966: B and load then sub ecx,imm32 then rcl
+; run 966: B adc load then cmp ecx,edx then jc
     mov ebp, 2
 L967:
     mov edi, 0x0005C180
@@ -13147,13 +12964,14 @@ L967:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    adc eax, [edi+8]
+    cmp ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L967
-; run 967: B and load then sub ecx,imm32 then cmc
+; run 967: B adc load then cmp ecx,edx then jz
     mov ebp, 2
 L968:
     mov edi, 0x0005C1C0
@@ -13161,13 +12979,14 @@ L968:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    sub ecx, 0x12345678
-    cmc
+    adc eax, [edi+8]
+    cmp ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L968
-; run 968: B and load then test cl,imm then jc
+; run 968: B adc load then cmp ecx,edx then jo
     mov ebp, 2
 L969:
     mov edi, 0x0005C200
@@ -13175,14 +12994,14 @@ L969:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    jc $+3
+    adc eax, [edi+8]
+    cmp ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L969
-; run 969: B and load then test cl,imm then jz
+; run 969: B adc load then cmp ecx,edx then js
     mov ebp, 2
 L970:
     mov edi, 0x0005C240
@@ -13190,14 +13009,14 @@ L970:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    jz $+3
+    adc eax, [edi+8]
+    cmp ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L970
-; run 970: B and load then test cl,imm then jo
+; run 970: B adc load then cmp ecx,edx then jp
     mov ebp, 2
 L971:
     mov edi, 0x0005C280
@@ -13205,14 +13024,14 @@ L971:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    jo $+3
+    adc eax, [edi+8]
+    cmp ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L971
-; run 971: B and load then test cl,imm then js
+; run 971: B adc load then cmp ecx,edx then ja
     mov ebp, 2
 L972:
     mov edi, 0x0005C2C0
@@ -13220,14 +13039,14 @@ L972:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    js $+3
+    adc eax, [edi+8]
+    cmp ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L972
-; run 972: B and load then test cl,imm then jp
+; run 972: B adc load then cmp ecx,edx then jl
     mov ebp, 2
 L973:
     mov edi, 0x0005C300
@@ -13235,14 +13054,14 @@ L973:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    jp $+3
+    adc eax, [edi+8]
+    cmp ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L973
-; run 973: B and load then test cl,imm then ja
+; run 973: B adc load then cmp ecx,edx then setc
     mov ebp, 2
 L974:
     mov edi, 0x0005C340
@@ -13250,14 +13069,13 @@ L974:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    cmp ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L974
-; run 974: B and load then test cl,imm then jl
+; run 974: B adc load then cmp ecx,edx then setz
     mov ebp, 2
 L975:
     mov edi, 0x0005C380
@@ -13265,14 +13083,13 @@ L975:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    cmp ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L975
-; run 975: B and load then test cl,imm then setc
+; run 975: B adc load then cmp ecx,edx then seto
     mov ebp, 2
 L976:
     mov edi, 0x0005C3C0
@@ -13280,13 +13097,13 @@ L976:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    setc dl
+    adc eax, [edi+8]
+    cmp ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L976
-; run 976: B and load then test cl,imm then setz
+; run 976: B adc load then cmp ecx,edx then lahf
     mov ebp, 2
 L977:
     mov edi, 0x0005C400
@@ -13294,13 +13111,13 @@ L977:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    setz dl
+    adc eax, [edi+8]
+    cmp ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L977
-; run 977: B and load then test cl,imm then seto
+; run 977: B adc load then cmp ecx,edx then pushfd
     mov ebp, 2
 L978:
     mov edi, 0x0005C440
@@ -13308,13 +13125,14 @@ L978:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    seto dl
+    adc eax, [edi+8]
+    cmp ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L978
-; run 978: B and load then test cl,imm then lahf
+; run 978: B adc load then cmp ecx,edx then adc
     mov ebp, 2
 L979:
     mov edi, 0x0005C480
@@ -13322,13 +13140,13 @@ L979:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    lahf
+    adc eax, [edi+8]
+    cmp ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L979
-; run 979: B and load then test cl,imm then pushfd
+; run 979: B adc load then cmp ecx,edx then sbb
     mov ebp, 2
 L980:
     mov edi, 0x0005C4C0
@@ -13336,14 +13154,13 @@ L980:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    cmp ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L980
-; run 980: B and load then test cl,imm then adc
+; run 980: B adc load then cmp ecx,edx then rcl
     mov ebp, 2
 L981:
     mov edi, 0x0005C500
@@ -13351,13 +13168,13 @@ L981:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    adc edx, ebx
+    adc eax, [edi+8]
+    cmp ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L981
-; run 981: B and load then test cl,imm then sbb
+; run 981: B adc load then cmp ecx,edx then cmc
     mov ebp, 2
 L982:
     mov edi, 0x0005C540
@@ -13365,13 +13182,13 @@ L982:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    sbb edx, edx
+    adc eax, [edi+8]
+    cmp ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L982
-; run 982: B and load then test cl,imm then rcl
+; run 982: B adc load then sub ecx,imm32 then jc
     mov ebp, 2
 L983:
     mov edi, 0x0005C580
@@ -13379,13 +13196,14 @@ L983:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    test cl, 1
-    rcl edx, 1
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L983
-; run 983: B and load then test cl,imm then cmc
+; run 983: B adc load then sub ecx,imm32 then jz
     mov ebp, 2
 L984:
     mov edi, 0x0005C5C0
@@ -13393,13 +13211,14 @@ L984:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    test cl, 1
-    cmc
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L984
-; run 984: B and load then neg ecx then jc
+; run 984: B adc load then sub ecx,imm32 then jo
     mov ebp, 2
 L985:
     mov edi, 0x0005C600
@@ -13407,14 +13226,14 @@ L985:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    jc $+3
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L985
-; run 985: B and load then neg ecx then jz
+; run 985: B adc load then sub ecx,imm32 then js
     mov ebp, 2
 L986:
     mov edi, 0x0005C640
@@ -13422,14 +13241,14 @@ L986:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    jz $+3
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L986
-; run 986: B and load then neg ecx then jo
+; run 986: B adc load then sub ecx,imm32 then jp
     mov ebp, 2
 L987:
     mov edi, 0x0005C680
@@ -13437,14 +13256,14 @@ L987:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    jo $+3
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L987
-; run 987: B and load then neg ecx then js
+; run 987: B adc load then sub ecx,imm32 then ja
     mov ebp, 2
 L988:
     mov edi, 0x0005C6C0
@@ -13452,14 +13271,14 @@ L988:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    js $+3
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L988
-; run 988: B and load then neg ecx then jp
+; run 988: B adc load then sub ecx,imm32 then jl
     mov ebp, 2
 L989:
     mov edi, 0x0005C700
@@ -13467,14 +13286,14 @@ L989:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    jp $+3
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L989
-; run 989: B and load then neg ecx then ja
+; run 989: B adc load then sub ecx,imm32 then setc
     mov ebp, 2
 L990:
     mov edi, 0x0005C740
@@ -13482,14 +13301,13 @@ L990:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    setc dl
     call emit
     dec ebp
     jnz L990
-; run 990: B and load then neg ecx then jl
+; run 990: B adc load then sub ecx,imm32 then setz
     mov ebp, 2
 L991:
     mov edi, 0x0005C780
@@ -13497,14 +13315,13 @@ L991:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    setz dl
     call emit
     dec ebp
     jnz L991
-; run 991: B and load then neg ecx then setc
+; run 991: B adc load then sub ecx,imm32 then seto
     mov ebp, 2
 L992:
     mov edi, 0x0005C7C0
@@ -13512,13 +13329,13 @@ L992:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    setc dl
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    seto dl
     call emit
     dec ebp
     jnz L992
-; run 992: B and load then neg ecx then setz
+; run 992: B adc load then sub ecx,imm32 then lahf
     mov ebp, 2
 L993:
     mov edi, 0x0005C800
@@ -13526,13 +13343,13 @@ L993:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    setz dl
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    lahf
     call emit
     dec ebp
     jnz L993
-; run 993: B and load then neg ecx then seto
+; run 993: B adc load then sub ecx,imm32 then pushfd
     mov ebp, 2
 L994:
     mov edi, 0x0005C840
@@ -13540,13 +13357,14 @@ L994:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    seto dl
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L994
-; run 994: B and load then neg ecx then lahf
+; run 994: B adc load then sub ecx,imm32 then adc
     mov ebp, 2
 L995:
     mov edi, 0x0005C880
@@ -13554,13 +13372,13 @@ L995:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    lahf
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    adc edx, ebx
     call emit
     dec ebp
     jnz L995
-; run 995: B and load then neg ecx then pushfd
+; run 995: B adc load then sub ecx,imm32 then sbb
     mov ebp, 2
 L996:
     mov edi, 0x0005C8C0
@@ -13568,14 +13386,13 @@ L996:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    sbb edx, edx
     call emit
     dec ebp
     jnz L996
-; run 996: B and load then neg ecx then adc
+; run 996: B adc load then sub ecx,imm32 then rcl
     mov ebp, 2
 L997:
     mov edi, 0x0005C900
@@ -13583,13 +13400,13 @@ L997:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    adc edx, ebx
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    rcl edx, 1
     call emit
     dec ebp
     jnz L997
-; run 997: B and load then neg ecx then sbb
+; run 997: B adc load then sub ecx,imm32 then cmc
     mov ebp, 2
 L998:
     mov edi, 0x0005C940
@@ -13597,13 +13414,13 @@ L998:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    sbb edx, edx
+    adc eax, [edi+8]
+    sub ecx, 0x12345678
+    cmc
     call emit
     dec ebp
     jnz L998
-; run 998: B and load then neg ecx then rcl
+; run 998: B adc load then test cl,imm then jc
     mov ebp, 2
 L999:
     mov edi, 0x0005C980
@@ -13611,13 +13428,14 @@ L999:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    neg ecx
-    rcl edx, 1
+    adc eax, [edi+8]
+    test cl, 1
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L999
-; run 999: B and load then neg ecx then cmc
+; run 999: B adc load then test cl,imm then jz
     mov ebp, 2
 L1000:
     mov edi, 0x0005C9C0
@@ -13625,13 +13443,14 @@ L1000:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    neg ecx
-    cmc
+    adc eax, [edi+8]
+    test cl, 1
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1000
-; run 1000: B and load then inc ecx then jc
+; run 1000: B adc load then test cl,imm then jo
     mov ebp, 2
 L1001:
     mov edi, 0x0005CA00
@@ -13639,14 +13458,14 @@ L1001:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    jc $+3
+    adc eax, [edi+8]
+    test cl, 1
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1001
-; run 1001: B and load then inc ecx then jz
+; run 1001: B adc load then test cl,imm then js
     mov ebp, 2
 L1002:
     mov edi, 0x0005CA40
@@ -13654,14 +13473,14 @@ L1002:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    jz $+3
+    adc eax, [edi+8]
+    test cl, 1
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1002
-; run 1002: B and load then inc ecx then jo
+; run 1002: B adc load then test cl,imm then jp
     mov ebp, 2
 L1003:
     mov edi, 0x0005CA80
@@ -13669,14 +13488,14 @@ L1003:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    jo $+3
+    adc eax, [edi+8]
+    test cl, 1
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1003
-; run 1003: B and load then inc ecx then js
+; run 1003: B adc load then test cl,imm then ja
     mov ebp, 2
 L1004:
     mov edi, 0x0005CAC0
@@ -13684,14 +13503,14 @@ L1004:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    js $+3
+    adc eax, [edi+8]
+    test cl, 1
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1004
-; run 1004: B and load then inc ecx then jp
+; run 1004: B adc load then test cl,imm then jl
     mov ebp, 2
 L1005:
     mov edi, 0x0005CB00
@@ -13699,14 +13518,14 @@ L1005:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    jp $+3
+    adc eax, [edi+8]
+    test cl, 1
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1005
-; run 1005: B and load then inc ecx then ja
+; run 1005: B adc load then test cl,imm then setc
     mov ebp, 2
 L1006:
     mov edi, 0x0005CB40
@@ -13714,14 +13533,13 @@ L1006:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    test cl, 1
+    setc dl
     call emit
     dec ebp
     jnz L1006
-; run 1006: B and load then inc ecx then jl
+; run 1006: B adc load then test cl,imm then setz
     mov ebp, 2
 L1007:
     mov edi, 0x0005CB80
@@ -13729,14 +13547,13 @@ L1007:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    test cl, 1
+    setz dl
     call emit
     dec ebp
     jnz L1007
-; run 1007: B and load then inc ecx then setc
+; run 1007: B adc load then test cl,imm then seto
     mov ebp, 2
 L1008:
     mov edi, 0x0005CBC0
@@ -13744,13 +13561,13 @@ L1008:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    setc dl
+    adc eax, [edi+8]
+    test cl, 1
+    seto dl
     call emit
     dec ebp
     jnz L1008
-; run 1008: B and load then inc ecx then setz
+; run 1008: B adc load then test cl,imm then lahf
     mov ebp, 2
 L1009:
     mov edi, 0x0005CC00
@@ -13758,13 +13575,13 @@ L1009:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    setz dl
+    adc eax, [edi+8]
+    test cl, 1
+    lahf
     call emit
     dec ebp
     jnz L1009
-; run 1009: B and load then inc ecx then seto
+; run 1009: B adc load then test cl,imm then pushfd
     mov ebp, 2
 L1010:
     mov edi, 0x0005CC40
@@ -13772,13 +13589,14 @@ L1010:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    seto dl
+    adc eax, [edi+8]
+    test cl, 1
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1010
-; run 1010: B and load then inc ecx then lahf
+; run 1010: B adc load then test cl,imm then adc
     mov ebp, 2
 L1011:
     mov edi, 0x0005CC80
@@ -13786,13 +13604,13 @@ L1011:
     mov ebx, 0x87654321
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    lahf
+    adc eax, [edi+8]
+    test cl, 1
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1011
-; run 1011: B and load then inc ecx then pushfd
+; run 1011: B adc load then test cl,imm then sbb
     mov ebp, 2
 L1012:
     mov edi, 0x0005CCC0
@@ -13800,14 +13618,13 @@ L1012:
     mov ebx, 0x00008080
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    test cl, 1
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1012
-; run 1012: B and load then inc ecx then adc
+; run 1012: B adc load then test cl,imm then rcl
     mov ebp, 2
 L1013:
     mov edi, 0x0005CD00
@@ -13815,13 +13632,13 @@ L1013:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    adc edx, ebx
+    adc eax, [edi+8]
+    test cl, 1
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1013
-; run 1013: B and load then inc ecx then sbb
+; run 1013: B adc load then test cl,imm then cmc
     mov ebp, 2
 L1014:
     mov edi, 0x0005CD40
@@ -13829,13 +13646,13 @@ L1014:
     mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    sbb edx, edx
+    adc eax, [edi+8]
+    test cl, 1
+    cmc
     call emit
     dec ebp
     jnz L1014
-; run 1014: B and load then inc ecx then rcl
+; run 1014: B adc load then neg ecx then jc
     mov ebp, 2
 L1015:
     mov edi, 0x0005CD80
@@ -13843,13 +13660,14 @@ L1015:
     mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    rcl edx, 1
+    adc eax, [edi+8]
+    neg ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1015
-; run 1015: B and load then inc ecx then cmc
+; run 1015: B adc load then neg ecx then jz
     mov ebp, 2
 L1016:
     mov edi, 0x0005CDC0
@@ -13857,13 +13675,14 @@ L1016:
     mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    cmc
+    adc eax, [edi+8]
+    neg ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1016
-; run 1016: B and load then dec dx then jc
+; run 1016: B adc load then neg ecx then jo
     mov ebp, 2
 L1017:
     mov edi, 0x0005CE00
@@ -13871,14 +13690,14 @@ L1017:
     mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    jc $+3
+    adc eax, [edi+8]
+    neg ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1017
-; run 1017: B and load then dec dx then jz
+; run 1017: B adc load then neg ecx then js
     mov ebp, 2
 L1018:
     mov edi, 0x0005CE40
@@ -13886,14 +13705,14 @@ L1018:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    jz $+3
+    adc eax, [edi+8]
+    neg ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1018
-; run 1018: B and load then dec dx then jo
+; run 1018: B adc load then neg ecx then jp
     mov ebp, 2
 L1019:
     mov edi, 0x0005CE80
@@ -13901,14 +13720,14 @@ L1019:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    jo $+3
+    adc eax, [edi+8]
+    neg ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1019
-; run 1019: B and load then dec dx then js
+; run 1019: B adc load then neg ecx then ja
     mov ebp, 2
 L1020:
     mov edi, 0x0005CEC0
@@ -13916,14 +13735,14 @@ L1020:
     mov ebx, 0x00008000
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    js $+3
+    adc eax, [edi+8]
+    neg ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1020
-; run 1020: B and load then dec dx then jp
+; run 1020: B adc load then neg ecx then jl
     mov ebp, 2
 L1021:
     mov edi, 0x0005CF00
@@ -13931,14 +13750,14 @@ L1021:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    jp $+3
+    adc eax, [edi+8]
+    neg ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1021
-; run 1021: B and load then dec dx then ja
+; run 1021: B adc load then neg ecx then setc
     mov ebp, 2
 L1022:
     mov edi, 0x0005CF40
@@ -13946,14 +13765,13 @@ L1022:
     mov ebx, 0x87654321
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    neg ecx
+    setc dl
     call emit
     dec ebp
     jnz L1022
-; run 1022: B and load then dec dx then jl
+; run 1022: B adc load then neg ecx then setz
     mov ebp, 2
 L1023:
     mov edi, 0x0005CF80
@@ -13961,14 +13779,13 @@ L1023:
     mov ebx, 0x00008080
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    neg ecx
+    setz dl
     call emit
     dec ebp
     jnz L1023
-; run 1023: B and load then dec dx then setc
+; run 1023: B adc load then neg ecx then seto
     mov ebp, 2
 L1024:
     mov edi, 0x0005CFC0
@@ -13976,13 +13793,13 @@ L1024:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    setc dl
+    adc eax, [edi+8]
+    neg ecx
+    seto dl
     call emit
     dec ebp
     jnz L1024
-; run 1024: B and load then dec dx then setz
+; run 1024: B adc load then neg ecx then lahf
     mov ebp, 2
 L1025:
     mov edi, 0x0005C000
@@ -13990,13 +13807,13 @@ L1025:
     mov ebx, 0x80000000
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    setz dl
+    adc eax, [edi+8]
+    neg ecx
+    lahf
     call emit
     dec ebp
     jnz L1025
-; run 1025: B and load then dec dx then seto
+; run 1025: B adc load then neg ecx then pushfd
     mov ebp, 2
 L1026:
     mov edi, 0x0005C040
@@ -14004,13 +13821,14 @@ L1026:
     mov ebx, 0x00000007
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    seto dl
+    adc eax, [edi+8]
+    neg ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1026
-; run 1026: B and load then dec dx then lahf
+; run 1026: B adc load then neg ecx then adc
     mov ebp, 2
 L1027:
     mov edi, 0x0005C080
@@ -14018,13 +13836,13 @@ L1027:
     mov ebx, 0x00000005
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    lahf
+    adc eax, [edi+8]
+    neg ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1027
-; run 1027: B and load then dec dx then pushfd
+; run 1027: B adc load then neg ecx then sbb
     mov ebp, 2
 L1028:
     mov edi, 0x0005C0C0
@@ -14032,14 +13850,13 @@ L1028:
     mov ebx, 0x00000000
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    neg ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1028
-; run 1028: B and load then dec dx then adc
+; run 1028: B adc load then neg ecx then rcl
     mov ebp, 2
 L1029:
     mov edi, 0x0005C100
@@ -14047,13 +13864,13 @@ L1029:
     mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    adc edx, ebx
+    adc eax, [edi+8]
+    neg ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1029
-; run 1029: B and load then dec dx then sbb
+; run 1029: B adc load then neg ecx then cmc
     mov ebp, 2
 L1030:
     mov edi, 0x0005C140
@@ -14061,13 +13878,13 @@ L1030:
     mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    sbb edx, edx
+    adc eax, [edi+8]
+    neg ecx
+    cmc
     call emit
     dec ebp
     jnz L1030
-; run 1030: B and load then dec dx then rcl
+; run 1030: B adc load then inc ecx then jc
     mov ebp, 2
 L1031:
     mov edi, 0x0005C180
@@ -14075,13 +13892,14 @@ L1031:
     mov ebx, 0x00008000
     call setup
     clc
-    and eax, [edi+8]
-    dec dx
-    rcl edx, 1
+    adc eax, [edi+8]
+    inc ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1031
-; run 1031: B and load then dec dx then cmc
+; run 1031: B adc load then inc ecx then jz
     mov ebp, 2
 L1032:
     mov edi, 0x0005C1C0
@@ -14089,13 +13907,14 @@ L1032:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    and eax, [edi+8]
-    dec dx
-    cmc
+    adc eax, [edi+8]
+    inc ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1032
-; run 1032: B cmp load then add ecx,edx then jc
+; run 1032: B adc load then inc ecx then jo
     mov ebp, 2
 L1033:
     mov edi, 0x0005C200
@@ -14103,14 +13922,14 @@ L1033:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    jc $+3
+    adc eax, [edi+8]
+    inc ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1033
-; run 1033: B cmp load then add ecx,edx then jz
+; run 1033: B adc load then inc ecx then js
     mov ebp, 2
 L1034:
     mov edi, 0x0005C240
@@ -14118,14 +13937,14 @@ L1034:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    jz $+3
+    adc eax, [edi+8]
+    inc ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1034
-; run 1034: B cmp load then add ecx,edx then jo
+; run 1034: B adc load then inc ecx then jp
     mov ebp, 2
 L1035:
     mov edi, 0x0005C280
@@ -14133,14 +13952,14 @@ L1035:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    jo $+3
+    adc eax, [edi+8]
+    inc ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1035
-; run 1035: B cmp load then add ecx,edx then js
+; run 1035: B adc load then inc ecx then ja
     mov ebp, 2
 L1036:
     mov edi, 0x0005C2C0
@@ -14148,14 +13967,14 @@ L1036:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    js $+3
+    adc eax, [edi+8]
+    inc ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1036
-; run 1036: B cmp load then add ecx,edx then jp
+; run 1036: B adc load then inc ecx then jl
     mov ebp, 2
 L1037:
     mov edi, 0x0005C300
@@ -14163,14 +13982,14 @@ L1037:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    jp $+3
+    adc eax, [edi+8]
+    inc ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1037
-; run 1037: B cmp load then add ecx,edx then ja
+; run 1037: B adc load then inc ecx then setc
     mov ebp, 2
 L1038:
     mov edi, 0x0005C340
@@ -14178,14 +13997,13 @@ L1038:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    inc ecx
+    setc dl
     call emit
     dec ebp
     jnz L1038
-; run 1038: B cmp load then add ecx,edx then jl
+; run 1038: B adc load then inc ecx then setz
     mov ebp, 2
 L1039:
     mov edi, 0x0005C380
@@ -14193,14 +14011,13 @@ L1039:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    inc ecx
+    setz dl
     call emit
     dec ebp
     jnz L1039
-; run 1039: B cmp load then add ecx,edx then setc
+; run 1039: B adc load then inc ecx then seto
     mov ebp, 2
 L1040:
     mov edi, 0x0005C3C0
@@ -14208,13 +14025,13 @@ L1040:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    setc dl
+    adc eax, [edi+8]
+    inc ecx
+    seto dl
     call emit
     dec ebp
     jnz L1040
-; run 1040: B cmp load then add ecx,edx then setz
+; run 1040: B adc load then inc ecx then lahf
     mov ebp, 2
 L1041:
     mov edi, 0x0005C400
@@ -14222,13 +14039,13 @@ L1041:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    setz dl
+    adc eax, [edi+8]
+    inc ecx
+    lahf
     call emit
     dec ebp
     jnz L1041
-; run 1041: B cmp load then add ecx,edx then seto
+; run 1041: B adc load then inc ecx then pushfd
     mov ebp, 2
 L1042:
     mov edi, 0x0005C440
@@ -14236,13 +14053,14 @@ L1042:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    seto dl
+    adc eax, [edi+8]
+    inc ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1042
-; run 1042: B cmp load then add ecx,edx then lahf
+; run 1042: B adc load then inc ecx then adc
     mov ebp, 2
 L1043:
     mov edi, 0x0005C480
@@ -14250,13 +14068,13 @@ L1043:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    lahf
+    adc eax, [edi+8]
+    inc ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1043
-; run 1043: B cmp load then add ecx,edx then pushfd
+; run 1043: B adc load then inc ecx then sbb
     mov ebp, 2
 L1044:
     mov edi, 0x0005C4C0
@@ -14264,14 +14082,13 @@ L1044:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    inc ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1044
-; run 1044: B cmp load then add ecx,edx then adc
+; run 1044: B adc load then inc ecx then rcl
     mov ebp, 2
 L1045:
     mov edi, 0x0005C500
@@ -14279,13 +14096,13 @@ L1045:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    adc edx, ebx
+    adc eax, [edi+8]
+    inc ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1045
-; run 1045: B cmp load then add ecx,edx then sbb
+; run 1045: B adc load then inc ecx then cmc
     mov ebp, 2
 L1046:
     mov edi, 0x0005C540
@@ -14293,13 +14110,13 @@ L1046:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    sbb edx, edx
+    adc eax, [edi+8]
+    inc ecx
+    cmc
     call emit
     dec ebp
     jnz L1046
-; run 1046: B cmp load then add ecx,edx then rcl
+; run 1046: B adc load then dec dx then jc
     mov ebp, 2
 L1047:
     mov edi, 0x0005C580
@@ -14307,13 +14124,14 @@ L1047:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    rcl edx, 1
+    adc eax, [edi+8]
+    dec dx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1047
-; run 1047: B cmp load then add ecx,edx then cmc
+; run 1047: B adc load then dec dx then jz
     mov ebp, 2
 L1048:
     mov edi, 0x0005C5C0
@@ -14321,13 +14139,14 @@ L1048:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    cmc
+    adc eax, [edi+8]
+    dec dx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1048
-; run 1048: B cmp load then xor ecx,ecx then jc
+; run 1048: B adc load then dec dx then jo
     mov ebp, 2
 L1049:
     mov edi, 0x0005C600
@@ -14335,14 +14154,14 @@ L1049:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    jc $+3
+    adc eax, [edi+8]
+    dec dx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1049
-; run 1049: B cmp load then xor ecx,ecx then jz
+; run 1049: B adc load then dec dx then js
     mov ebp, 2
 L1050:
     mov edi, 0x0005C640
@@ -14350,14 +14169,14 @@ L1050:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    jz $+3
+    adc eax, [edi+8]
+    dec dx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1050
-; run 1050: B cmp load then xor ecx,ecx then jo
+; run 1050: B adc load then dec dx then jp
     mov ebp, 2
 L1051:
     mov edi, 0x0005C680
@@ -14365,14 +14184,14 @@ L1051:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    jo $+3
+    adc eax, [edi+8]
+    dec dx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1051
-; run 1051: B cmp load then xor ecx,ecx then js
+; run 1051: B adc load then dec dx then ja
     mov ebp, 2
 L1052:
     mov edi, 0x0005C6C0
@@ -14380,14 +14199,14 @@ L1052:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    js $+3
+    adc eax, [edi+8]
+    dec dx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1052
-; run 1052: B cmp load then xor ecx,ecx then jp
+; run 1052: B adc load then dec dx then jl
     mov ebp, 2
 L1053:
     mov edi, 0x0005C700
@@ -14395,14 +14214,14 @@ L1053:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    jp $+3
+    adc eax, [edi+8]
+    dec dx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1053
-; run 1053: B cmp load then xor ecx,ecx then ja
+; run 1053: B adc load then dec dx then setc
     mov ebp, 2
 L1054:
     mov edi, 0x0005C740
@@ -14410,14 +14229,13 @@ L1054:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    dec dx
+    setc dl
     call emit
     dec ebp
     jnz L1054
-; run 1054: B cmp load then xor ecx,ecx then jl
+; run 1054: B adc load then dec dx then setz
     mov ebp, 2
 L1055:
     mov edi, 0x0005C780
@@ -14425,14 +14243,13 @@ L1055:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    dec dx
+    setz dl
     call emit
     dec ebp
     jnz L1055
-; run 1055: B cmp load then xor ecx,ecx then setc
+; run 1055: B adc load then dec dx then seto
     mov ebp, 2
 L1056:
     mov edi, 0x0005C7C0
@@ -14440,13 +14257,13 @@ L1056:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    setc dl
+    adc eax, [edi+8]
+    dec dx
+    seto dl
     call emit
     dec ebp
     jnz L1056
-; run 1056: B cmp load then xor ecx,ecx then setz
+; run 1056: B adc load then dec dx then lahf
     mov ebp, 2
 L1057:
     mov edi, 0x0005C800
@@ -14454,13 +14271,13 @@ L1057:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    setz dl
+    adc eax, [edi+8]
+    dec dx
+    lahf
     call emit
     dec ebp
     jnz L1057
-; run 1057: B cmp load then xor ecx,ecx then seto
+; run 1057: B adc load then dec dx then pushfd
     mov ebp, 2
 L1058:
     mov edi, 0x0005C840
@@ -14468,13 +14285,14 @@ L1058:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    seto dl
+    adc eax, [edi+8]
+    dec dx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1058
-; run 1058: B cmp load then xor ecx,ecx then lahf
+; run 1058: B adc load then dec dx then adc
     mov ebp, 2
 L1059:
     mov edi, 0x0005C880
@@ -14482,13 +14300,13 @@ L1059:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    lahf
+    adc eax, [edi+8]
+    dec dx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1059
-; run 1059: B cmp load then xor ecx,ecx then pushfd
+; run 1059: B adc load then dec dx then sbb
     mov ebp, 2
 L1060:
     mov edi, 0x0005C8C0
@@ -14496,14 +14314,13 @@ L1060:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    dec dx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1060
-; run 1060: B cmp load then xor ecx,ecx then adc
+; run 1060: B adc load then dec dx then rcl
     mov ebp, 2
 L1061:
     mov edi, 0x0005C900
@@ -14511,13 +14328,13 @@ L1061:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    adc edx, ebx
+    adc eax, [edi+8]
+    dec dx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1061
-; run 1061: B cmp load then xor ecx,ecx then sbb
+; run 1061: B adc load then dec dx then cmc
     mov ebp, 2
 L1062:
     mov edi, 0x0005C940
@@ -14525,13 +14342,13 @@ L1062:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    sbb edx, edx
+    adc eax, [edi+8]
+    dec dx
+    cmc
     call emit
     dec ebp
     jnz L1062
-; run 1062: B cmp load then xor ecx,ecx then rcl
+; run 1062: B adc load then add eax,imm32 05 then jc
     mov ebp, 2
 L1063:
     mov edi, 0x0005C980
@@ -14539,13 +14356,14 @@ L1063:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    rcl edx, 1
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1063
-; run 1063: B cmp load then xor ecx,ecx then cmc
+; run 1063: B adc load then add eax,imm32 05 then jz
     mov ebp, 2
 L1064:
     mov edi, 0x0005C9C0
@@ -14553,13 +14371,14 @@ L1064:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    xor ecx, ecx
-    cmc
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1064
-; run 1064: B cmp load then cmp ecx,edx then jc
+; run 1064: B adc load then add eax,imm32 05 then jo
     mov ebp, 2
 L1065:
     mov edi, 0x0005CA00
@@ -14567,14 +14386,14 @@ L1065:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    jc $+3
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1065
-; run 1065: B cmp load then cmp ecx,edx then jz
+; run 1065: B adc load then add eax,imm32 05 then js
     mov ebp, 2
 L1066:
     mov edi, 0x0005CA40
@@ -14582,14 +14401,14 @@ L1066:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    jz $+3
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1066
-; run 1066: B cmp load then cmp ecx,edx then jo
+; run 1066: B adc load then add eax,imm32 05 then jp
     mov ebp, 2
 L1067:
     mov edi, 0x0005CA80
@@ -14597,14 +14416,14 @@ L1067:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    jo $+3
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1067
-; run 1067: B cmp load then cmp ecx,edx then js
+; run 1067: B adc load then add eax,imm32 05 then ja
     mov ebp, 2
 L1068:
     mov edi, 0x0005CAC0
@@ -14612,14 +14431,14 @@ L1068:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    js $+3
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1068
-; run 1068: B cmp load then cmp ecx,edx then jp
+; run 1068: B adc load then add eax,imm32 05 then jl
     mov ebp, 2
 L1069:
     mov edi, 0x0005CB00
@@ -14627,14 +14446,14 @@ L1069:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    jp $+3
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1069
-; run 1069: B cmp load then cmp ecx,edx then ja
+; run 1069: B adc load then add eax,imm32 05 then setc
     mov ebp, 2
 L1070:
     mov edi, 0x0005CB40
@@ -14642,14 +14461,13 @@ L1070:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
     call emit
     dec ebp
     jnz L1070
-; run 1070: B cmp load then cmp ecx,edx then jl
+; run 1070: B adc load then add eax,imm32 05 then setz
     mov ebp, 2
 L1071:
     mov edi, 0x0005CB80
@@ -14657,14 +14475,13 @@ L1071:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
     call emit
     dec ebp
     jnz L1071
-; run 1071: B cmp load then cmp ecx,edx then setc
+; run 1071: B adc load then add eax,imm32 05 then seto
     mov ebp, 2
 L1072:
     mov edi, 0x0005CBC0
@@ -14672,13 +14489,13 @@ L1072:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    setc dl
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
     call emit
     dec ebp
     jnz L1072
-; run 1072: B cmp load then cmp ecx,edx then setz
+; run 1072: B adc load then add eax,imm32 05 then lahf
     mov ebp, 2
 L1073:
     mov edi, 0x0005CC00
@@ -14686,13 +14503,13 @@ L1073:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    setz dl
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
     call emit
     dec ebp
     jnz L1073
-; run 1073: B cmp load then cmp ecx,edx then seto
+; run 1073: B adc load then add eax,imm32 05 then pushfd
     mov ebp, 2
 L1074:
     mov edi, 0x0005CC40
@@ -14700,13 +14517,14 @@ L1074:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    seto dl
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1074
-; run 1074: B cmp load then cmp ecx,edx then lahf
+; run 1074: B adc load then add eax,imm32 05 then adc
     mov ebp, 2
 L1075:
     mov edi, 0x0005CC80
@@ -14714,13 +14532,13 @@ L1075:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    lahf
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1075
-; run 1075: B cmp load then cmp ecx,edx then pushfd
+; run 1075: B adc load then add eax,imm32 05 then sbb
     mov ebp, 2
 L1076:
     mov edi, 0x0005CCC0
@@ -14728,14 +14546,13 @@ L1076:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1076
-; run 1076: B cmp load then cmp ecx,edx then adc
+; run 1076: B adc load then add eax,imm32 05 then rcl
     mov ebp, 2
 L1077:
     mov edi, 0x0005CD00
@@ -14743,13 +14560,13 @@ L1077:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    adc edx, ebx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1077
-; run 1077: B cmp load then cmp ecx,edx then sbb
+; run 1077: B adc load then add eax,imm32 05 then cmc
     mov ebp, 2
 L1078:
     mov edi, 0x0005CD40
@@ -14757,13 +14574,13 @@ L1078:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    sbb edx, edx
+    adc eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
     call emit
     dec ebp
     jnz L1078
-; run 1078: B cmp load then cmp ecx,edx then rcl
+; run 1078: B adc load then test al,imm a8 then jc
     mov ebp, 2
 L1079:
     mov edi, 0x0005CD80
@@ -14771,13 +14588,14 @@ L1079:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    rcl edx, 1
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1079
-; run 1079: B cmp load then cmp ecx,edx then cmc
+; run 1079: B adc load then test al,imm a8 then jz
     mov ebp, 2
 L1080:
     mov edi, 0x0005CDC0
@@ -14785,13 +14603,14 @@ L1080:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    cmp ecx, edx
-    cmc
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1080
-; run 1080: B cmp load then sub ecx,imm32 then jc
+; run 1080: B adc load then test al,imm a8 then jo
     mov ebp, 2
 L1081:
     mov edi, 0x0005CE00
@@ -14799,14 +14618,14 @@ L1081:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    jc $+3
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1081
-; run 1081: B cmp load then sub ecx,imm32 then jz
+; run 1081: B adc load then test al,imm a8 then js
     mov ebp, 2
 L1082:
     mov edi, 0x0005CE40
@@ -14814,14 +14633,14 @@ L1082:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    jz $+3
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1082
-; run 1082: B cmp load then sub ecx,imm32 then jo
+; run 1082: B adc load then test al,imm a8 then jp
     mov ebp, 2
 L1083:
     mov edi, 0x0005CE80
@@ -14829,14 +14648,14 @@ L1083:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    jo $+3
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1083
-; run 1083: B cmp load then sub ecx,imm32 then js
+; run 1083: B adc load then test al,imm a8 then ja
     mov ebp, 2
 L1084:
     mov edi, 0x0005CEC0
@@ -14844,14 +14663,14 @@ L1084:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    js $+3
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1084
-; run 1084: B cmp load then sub ecx,imm32 then jp
+; run 1084: B adc load then test al,imm a8 then jl
     mov ebp, 2
 L1085:
     mov edi, 0x0005CF00
@@ -14859,14 +14678,14 @@ L1085:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    jp $+3
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1085
-; run 1085: B cmp load then sub ecx,imm32 then ja
+; run 1085: B adc load then test al,imm a8 then setc
     mov ebp, 2
 L1086:
     mov edi, 0x0005CF40
@@ -14874,14 +14693,13 @@ L1086:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    setc dl
     call emit
     dec ebp
     jnz L1086
-; run 1086: B cmp load then sub ecx,imm32 then jl
+; run 1086: B adc load then test al,imm a8 then setz
     mov ebp, 2
 L1087:
     mov edi, 0x0005CF80
@@ -14889,14 +14707,13 @@ L1087:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    setz dl
     call emit
     dec ebp
     jnz L1087
-; run 1087: B cmp load then sub ecx,imm32 then setc
+; run 1087: B adc load then test al,imm a8 then seto
     mov ebp, 2
 L1088:
     mov edi, 0x0005CFC0
@@ -14904,13 +14721,13 @@ L1088:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    setc dl
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    seto dl
     call emit
     dec ebp
     jnz L1088
-; run 1088: B cmp load then sub ecx,imm32 then setz
+; run 1088: B adc load then test al,imm a8 then lahf
     mov ebp, 2
 L1089:
     mov edi, 0x0005C000
@@ -14918,13 +14735,13 @@ L1089:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    setz dl
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    lahf
     call emit
     dec ebp
     jnz L1089
-; run 1089: B cmp load then sub ecx,imm32 then seto
+; run 1089: B adc load then test al,imm a8 then pushfd
     mov ebp, 2
 L1090:
     mov edi, 0x0005C040
@@ -14932,13 +14749,14 @@ L1090:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    seto dl
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1090
-; run 1090: B cmp load then sub ecx,imm32 then lahf
+; run 1090: B adc load then test al,imm a8 then adc
     mov ebp, 2
 L1091:
     mov edi, 0x0005C080
@@ -14946,13 +14764,13 @@ L1091:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    lahf
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1091
-; run 1091: B cmp load then sub ecx,imm32 then pushfd
+; run 1091: B adc load then test al,imm a8 then sbb
     mov ebp, 2
 L1092:
     mov edi, 0x0005C0C0
@@ -14960,14 +14778,13 @@ L1092:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    pushfd
-    pop edx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1092
-; run 1092: B cmp load then sub ecx,imm32 then adc
+; run 1092: B adc load then test al,imm a8 then rcl
     mov ebp, 2
 L1093:
     mov edi, 0x0005C100
@@ -14975,13 +14792,13 @@ L1093:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    adc edx, ebx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1093
-; run 1093: B cmp load then sub ecx,imm32 then sbb
+; run 1093: B adc load then test al,imm a8 then cmc
     mov ebp, 2
 L1094:
     mov edi, 0x0005C140
@@ -14989,13 +14806,13 @@ L1094:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    sbb edx, edx
+    adc eax, [edi+8]
+    db 0xA8, 0x81
+    cmc
     call emit
     dec ebp
     jnz L1094
-; run 1094: B cmp load then sub ecx,imm32 then rcl
+; run 1094: B and load then add ecx,edx then jc
     mov ebp, 2
 L1095:
     mov edi, 0x0005C180
@@ -15003,13 +14820,14 @@ L1095:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    and eax, [edi+8]
+    add ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1095
-; run 1095: B cmp load then sub ecx,imm32 then cmc
+; run 1095: B and load then add ecx,edx then jz
     mov ebp, 2
 L1096:
     mov edi, 0x0005C1C0
@@ -15017,13 +14835,14 @@ L1096:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    sub ecx, 0x12345678
-    cmc
+    and eax, [edi+8]
+    add ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1096
-; run 1096: B cmp load then test cl,imm then jc
+; run 1096: B and load then add ecx,edx then jo
     mov ebp, 2
 L1097:
     mov edi, 0x0005C200
@@ -15031,14 +14850,14 @@ L1097:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    jc $+3
+    and eax, [edi+8]
+    add ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1097
-; run 1097: B cmp load then test cl,imm then jz
+; run 1097: B and load then add ecx,edx then js
     mov ebp, 2
 L1098:
     mov edi, 0x0005C240
@@ -15046,14 +14865,14 @@ L1098:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    jz $+3
+    and eax, [edi+8]
+    add ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1098
-; run 1098: B cmp load then test cl,imm then jo
+; run 1098: B and load then add ecx,edx then jp
     mov ebp, 2
 L1099:
     mov edi, 0x0005C280
@@ -15061,14 +14880,14 @@ L1099:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    jo $+3
+    and eax, [edi+8]
+    add ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1099
-; run 1099: B cmp load then test cl,imm then js
+; run 1099: B and load then add ecx,edx then ja
     mov ebp, 2
 L1100:
     mov edi, 0x0005C2C0
@@ -15076,14 +14895,14 @@ L1100:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    js $+3
+    and eax, [edi+8]
+    add ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1100
-; run 1100: B cmp load then test cl,imm then jp
+; run 1100: B and load then add ecx,edx then jl
     mov ebp, 2
 L1101:
     mov edi, 0x0005C300
@@ -15091,14 +14910,14 @@ L1101:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    jp $+3
+    and eax, [edi+8]
+    add ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1101
-; run 1101: B cmp load then test cl,imm then ja
+; run 1101: B and load then add ecx,edx then setc
     mov ebp, 2
 L1102:
     mov edi, 0x0005C340
@@ -15106,14 +14925,13 @@ L1102:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    add ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L1102
-; run 1102: B cmp load then test cl,imm then jl
+; run 1102: B and load then add ecx,edx then setz
     mov ebp, 2
 L1103:
     mov edi, 0x0005C380
@@ -15121,14 +14939,13 @@ L1103:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    add ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L1103
-; run 1103: B cmp load then test cl,imm then setc
+; run 1103: B and load then add ecx,edx then seto
     mov ebp, 2
 L1104:
     mov edi, 0x0005C3C0
@@ -15136,13 +14953,13 @@ L1104:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    setc dl
+    and eax, [edi+8]
+    add ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L1104
-; run 1104: B cmp load then test cl,imm then setz
+; run 1104: B and load then add ecx,edx then lahf
     mov ebp, 2
 L1105:
     mov edi, 0x0005C400
@@ -15150,13 +14967,13 @@ L1105:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    setz dl
+    and eax, [edi+8]
+    add ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L1105
-; run 1105: B cmp load then test cl,imm then seto
+; run 1105: B and load then add ecx,edx then pushfd
     mov ebp, 2
 L1106:
     mov edi, 0x0005C440
@@ -15164,13 +14981,14 @@ L1106:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    seto dl
+    and eax, [edi+8]
+    add ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1106
-; run 1106: B cmp load then test cl,imm then lahf
+; run 1106: B and load then add ecx,edx then adc
     mov ebp, 2
 L1107:
     mov edi, 0x0005C480
@@ -15178,13 +14996,13 @@ L1107:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    lahf
+    and eax, [edi+8]
+    add ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1107
-; run 1107: B cmp load then test cl,imm then pushfd
+; run 1107: B and load then add ecx,edx then sbb
     mov ebp, 2
 L1108:
     mov edi, 0x0005C4C0
@@ -15192,14 +15010,13 @@ L1108:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    add ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1108
-; run 1108: B cmp load then test cl,imm then adc
+; run 1108: B and load then add ecx,edx then rcl
     mov ebp, 2
 L1109:
     mov edi, 0x0005C500
@@ -15207,13 +15024,13 @@ L1109:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    adc edx, ebx
+    and eax, [edi+8]
+    add ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1109
-; run 1109: B cmp load then test cl,imm then sbb
+; run 1109: B and load then add ecx,edx then cmc
     mov ebp, 2
 L1110:
     mov edi, 0x0005C540
@@ -15221,13 +15038,13 @@ L1110:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    sbb edx, edx
+    and eax, [edi+8]
+    add ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L1110
-; run 1110: B cmp load then test cl,imm then rcl
+; run 1110: B and load then xor ecx,ecx then jc
     mov ebp, 2
 L1111:
     mov edi, 0x0005C580
@@ -15235,13 +15052,14 @@ L1111:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    test cl, 1
-    rcl edx, 1
+    and eax, [edi+8]
+    xor ecx, ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1111
-; run 1111: B cmp load then test cl,imm then cmc
+; run 1111: B and load then xor ecx,ecx then jz
     mov ebp, 2
 L1112:
     mov edi, 0x0005C5C0
@@ -15249,13 +15067,14 @@ L1112:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    test cl, 1
-    cmc
+    and eax, [edi+8]
+    xor ecx, ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1112
-; run 1112: B cmp load then neg ecx then jc
+; run 1112: B and load then xor ecx,ecx then jo
     mov ebp, 2
 L1113:
     mov edi, 0x0005C600
@@ -15263,14 +15082,14 @@ L1113:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    jc $+3
+    and eax, [edi+8]
+    xor ecx, ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1113
-; run 1113: B cmp load then neg ecx then jz
+; run 1113: B and load then xor ecx,ecx then js
     mov ebp, 2
 L1114:
     mov edi, 0x0005C640
@@ -15278,14 +15097,14 @@ L1114:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    jz $+3
+    and eax, [edi+8]
+    xor ecx, ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1114
-; run 1114: B cmp load then neg ecx then jo
+; run 1114: B and load then xor ecx,ecx then jp
     mov ebp, 2
 L1115:
     mov edi, 0x0005C680
@@ -15293,14 +15112,14 @@ L1115:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    jo $+3
+    and eax, [edi+8]
+    xor ecx, ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1115
-; run 1115: B cmp load then neg ecx then js
+; run 1115: B and load then xor ecx,ecx then ja
     mov ebp, 2
 L1116:
     mov edi, 0x0005C6C0
@@ -15308,14 +15127,14 @@ L1116:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    js $+3
+    and eax, [edi+8]
+    xor ecx, ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1116
-; run 1116: B cmp load then neg ecx then jp
+; run 1116: B and load then xor ecx,ecx then jl
     mov ebp, 2
 L1117:
     mov edi, 0x0005C700
@@ -15323,14 +15142,14 @@ L1117:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    jp $+3
+    and eax, [edi+8]
+    xor ecx, ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1117
-; run 1117: B cmp load then neg ecx then ja
+; run 1117: B and load then xor ecx,ecx then setc
     mov ebp, 2
 L1118:
     mov edi, 0x0005C740
@@ -15338,14 +15157,13 @@ L1118:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    xor ecx, ecx
+    setc dl
     call emit
     dec ebp
     jnz L1118
-; run 1118: B cmp load then neg ecx then jl
+; run 1118: B and load then xor ecx,ecx then setz
     mov ebp, 2
 L1119:
     mov edi, 0x0005C780
@@ -15353,14 +15171,13 @@ L1119:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    xor ecx, ecx
+    setz dl
     call emit
     dec ebp
     jnz L1119
-; run 1119: B cmp load then neg ecx then setc
+; run 1119: B and load then xor ecx,ecx then seto
     mov ebp, 2
 L1120:
     mov edi, 0x0005C7C0
@@ -15368,13 +15185,13 @@ L1120:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    setc dl
+    and eax, [edi+8]
+    xor ecx, ecx
+    seto dl
     call emit
     dec ebp
     jnz L1120
-; run 1120: B cmp load then neg ecx then setz
+; run 1120: B and load then xor ecx,ecx then lahf
     mov ebp, 2
 L1121:
     mov edi, 0x0005C800
@@ -15382,13 +15199,13 @@ L1121:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    setz dl
+    and eax, [edi+8]
+    xor ecx, ecx
+    lahf
     call emit
     dec ebp
     jnz L1121
-; run 1121: B cmp load then neg ecx then seto
+; run 1121: B and load then xor ecx,ecx then pushfd
     mov ebp, 2
 L1122:
     mov edi, 0x0005C840
@@ -15396,13 +15213,14 @@ L1122:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    seto dl
+    and eax, [edi+8]
+    xor ecx, ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1122
-; run 1122: B cmp load then neg ecx then lahf
+; run 1122: B and load then xor ecx,ecx then adc
     mov ebp, 2
 L1123:
     mov edi, 0x0005C880
@@ -15410,13 +15228,13 @@ L1123:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    lahf
+    and eax, [edi+8]
+    xor ecx, ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1123
-; run 1123: B cmp load then neg ecx then pushfd
+; run 1123: B and load then xor ecx,ecx then sbb
     mov ebp, 2
 L1124:
     mov edi, 0x0005C8C0
@@ -15424,14 +15242,13 @@ L1124:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    xor ecx, ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1124
-; run 1124: B cmp load then neg ecx then adc
+; run 1124: B and load then xor ecx,ecx then rcl
     mov ebp, 2
 L1125:
     mov edi, 0x0005C900
@@ -15439,13 +15256,13 @@ L1125:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    adc edx, ebx
+    and eax, [edi+8]
+    xor ecx, ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1125
-; run 1125: B cmp load then neg ecx then sbb
+; run 1125: B and load then xor ecx,ecx then cmc
     mov ebp, 2
 L1126:
     mov edi, 0x0005C940
@@ -15453,13 +15270,13 @@ L1126:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    sbb edx, edx
+    and eax, [edi+8]
+    xor ecx, ecx
+    cmc
     call emit
     dec ebp
     jnz L1126
-; run 1126: B cmp load then neg ecx then rcl
+; run 1126: B and load then cmp ecx,edx then jc
     mov ebp, 2
 L1127:
     mov edi, 0x0005C980
@@ -15467,13 +15284,14 @@ L1127:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    neg ecx
-    rcl edx, 1
+    and eax, [edi+8]
+    cmp ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1127
-; run 1127: B cmp load then neg ecx then cmc
+; run 1127: B and load then cmp ecx,edx then jz
     mov ebp, 2
 L1128:
     mov edi, 0x0005C9C0
@@ -15481,13 +15299,14 @@ L1128:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    neg ecx
-    cmc
+    and eax, [edi+8]
+    cmp ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1128
-; run 1128: B cmp load then inc ecx then jc
+; run 1128: B and load then cmp ecx,edx then jo
     mov ebp, 2
 L1129:
     mov edi, 0x0005CA00
@@ -15495,14 +15314,14 @@ L1129:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    jc $+3
+    and eax, [edi+8]
+    cmp ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1129
-; run 1129: B cmp load then inc ecx then jz
+; run 1129: B and load then cmp ecx,edx then js
     mov ebp, 2
 L1130:
     mov edi, 0x0005CA40
@@ -15510,14 +15329,14 @@ L1130:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    jz $+3
+    and eax, [edi+8]
+    cmp ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1130
-; run 1130: B cmp load then inc ecx then jo
+; run 1130: B and load then cmp ecx,edx then jp
     mov ebp, 2
 L1131:
     mov edi, 0x0005CA80
@@ -15525,14 +15344,14 @@ L1131:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    jo $+3
+    and eax, [edi+8]
+    cmp ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1131
-; run 1131: B cmp load then inc ecx then js
+; run 1131: B and load then cmp ecx,edx then ja
     mov ebp, 2
 L1132:
     mov edi, 0x0005CAC0
@@ -15540,14 +15359,14 @@ L1132:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    js $+3
+    and eax, [edi+8]
+    cmp ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1132
-; run 1132: B cmp load then inc ecx then jp
+; run 1132: B and load then cmp ecx,edx then jl
     mov ebp, 2
 L1133:
     mov edi, 0x0005CB00
@@ -15555,14 +15374,14 @@ L1133:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    jp $+3
+    and eax, [edi+8]
+    cmp ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1133
-; run 1133: B cmp load then inc ecx then ja
+; run 1133: B and load then cmp ecx,edx then setc
     mov ebp, 2
 L1134:
     mov edi, 0x0005CB40
@@ -15570,14 +15389,13 @@ L1134:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    cmp ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L1134
-; run 1134: B cmp load then inc ecx then jl
+; run 1134: B and load then cmp ecx,edx then setz
     mov ebp, 2
 L1135:
     mov edi, 0x0005CB80
@@ -15585,14 +15403,13 @@ L1135:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    cmp ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L1135
-; run 1135: B cmp load then inc ecx then setc
+; run 1135: B and load then cmp ecx,edx then seto
     mov ebp, 2
 L1136:
     mov edi, 0x0005CBC0
@@ -15600,13 +15417,13 @@ L1136:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    setc dl
+    and eax, [edi+8]
+    cmp ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L1136
-; run 1136: B cmp load then inc ecx then setz
+; run 1136: B and load then cmp ecx,edx then lahf
     mov ebp, 2
 L1137:
     mov edi, 0x0005CC00
@@ -15614,13 +15431,13 @@ L1137:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    setz dl
+    and eax, [edi+8]
+    cmp ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L1137
-; run 1137: B cmp load then inc ecx then seto
+; run 1137: B and load then cmp ecx,edx then pushfd
     mov ebp, 2
 L1138:
     mov edi, 0x0005CC40
@@ -15628,13 +15445,14 @@ L1138:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    seto dl
+    and eax, [edi+8]
+    cmp ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1138
-; run 1138: B cmp load then inc ecx then lahf
+; run 1138: B and load then cmp ecx,edx then adc
     mov ebp, 2
 L1139:
     mov edi, 0x0005CC80
@@ -15642,13 +15460,13 @@ L1139:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    lahf
+    and eax, [edi+8]
+    cmp ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1139
-; run 1139: B cmp load then inc ecx then pushfd
+; run 1139: B and load then cmp ecx,edx then sbb
     mov ebp, 2
 L1140:
     mov edi, 0x0005CCC0
@@ -15656,14 +15474,13 @@ L1140:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    cmp ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1140
-; run 1140: B cmp load then inc ecx then adc
+; run 1140: B and load then cmp ecx,edx then rcl
     mov ebp, 2
 L1141:
     mov edi, 0x0005CD00
@@ -15671,13 +15488,13 @@ L1141:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    adc edx, ebx
+    and eax, [edi+8]
+    cmp ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1141
-; run 1141: B cmp load then inc ecx then sbb
+; run 1141: B and load then cmp ecx,edx then cmc
     mov ebp, 2
 L1142:
     mov edi, 0x0005CD40
@@ -15685,13 +15502,13 @@ L1142:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    sbb edx, edx
+    and eax, [edi+8]
+    cmp ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L1142
-; run 1142: B cmp load then inc ecx then rcl
+; run 1142: B and load then sub ecx,imm32 then jc
     mov ebp, 2
 L1143:
     mov edi, 0x0005CD80
@@ -15699,13 +15516,14 @@ L1143:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    rcl edx, 1
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1143
-; run 1143: B cmp load then inc ecx then cmc
+; run 1143: B and load then sub ecx,imm32 then jz
     mov ebp, 2
 L1144:
     mov edi, 0x0005CDC0
@@ -15713,13 +15531,14 @@ L1144:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    cmc
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1144
-; run 1144: B cmp load then dec dx then jc
+; run 1144: B and load then sub ecx,imm32 then jo
     mov ebp, 2
 L1145:
     mov edi, 0x0005CE00
@@ -15727,14 +15546,14 @@ L1145:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    jc $+3
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1145
-; run 1145: B cmp load then dec dx then jz
+; run 1145: B and load then sub ecx,imm32 then js
     mov ebp, 2
 L1146:
     mov edi, 0x0005CE40
@@ -15742,14 +15561,14 @@ L1146:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    jz $+3
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1146
-; run 1146: B cmp load then dec dx then jo
+; run 1146: B and load then sub ecx,imm32 then jp
     mov ebp, 2
 L1147:
     mov edi, 0x0005CE80
@@ -15757,14 +15576,14 @@ L1147:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    jo $+3
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1147
-; run 1147: B cmp load then dec dx then js
+; run 1147: B and load then sub ecx,imm32 then ja
     mov ebp, 2
 L1148:
     mov edi, 0x0005CEC0
@@ -15772,14 +15591,14 @@ L1148:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    js $+3
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1148
-; run 1148: B cmp load then dec dx then jp
+; run 1148: B and load then sub ecx,imm32 then jl
     mov ebp, 2
 L1149:
     mov edi, 0x0005CF00
@@ -15787,14 +15606,14 @@ L1149:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    jp $+3
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1149
-; run 1149: B cmp load then dec dx then ja
+; run 1149: B and load then sub ecx,imm32 then setc
     mov ebp, 2
 L1150:
     mov edi, 0x0005CF40
@@ -15802,14 +15621,13 @@ L1150:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    setc dl
     call emit
     dec ebp
     jnz L1150
-; run 1150: B cmp load then dec dx then jl
+; run 1150: B and load then sub ecx,imm32 then setz
     mov ebp, 2
 L1151:
     mov edi, 0x0005CF80
@@ -15817,14 +15635,13 @@ L1151:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    setz dl
     call emit
     dec ebp
     jnz L1151
-; run 1151: B cmp load then dec dx then setc
+; run 1151: B and load then sub ecx,imm32 then seto
     mov ebp, 2
 L1152:
     mov edi, 0x0005CFC0
@@ -15832,13 +15649,13 @@ L1152:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    setc dl
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    seto dl
     call emit
     dec ebp
     jnz L1152
-; run 1152: B cmp load then dec dx then setz
+; run 1152: B and load then sub ecx,imm32 then lahf
     mov ebp, 2
 L1153:
     mov edi, 0x0005C000
@@ -15846,13 +15663,13 @@ L1153:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    setz dl
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    lahf
     call emit
     dec ebp
     jnz L1153
-; run 1153: B cmp load then dec dx then seto
+; run 1153: B and load then sub ecx,imm32 then pushfd
     mov ebp, 2
 L1154:
     mov edi, 0x0005C040
@@ -15860,13 +15677,14 @@ L1154:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    seto dl
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1154
-; run 1154: B cmp load then dec dx then lahf
+; run 1154: B and load then sub ecx,imm32 then adc
     mov ebp, 2
 L1155:
     mov edi, 0x0005C080
@@ -15874,13 +15692,13 @@ L1155:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    lahf
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1155
-; run 1155: B cmp load then dec dx then pushfd
+; run 1155: B and load then sub ecx,imm32 then sbb
     mov ebp, 2
 L1156:
     mov edi, 0x0005C0C0
@@ -15888,14 +15706,13 @@ L1156:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1156
-; run 1156: B cmp load then dec dx then adc
+; run 1156: B and load then sub ecx,imm32 then rcl
     mov ebp, 2
 L1157:
     mov edi, 0x0005C100
@@ -15903,13 +15720,13 @@ L1157:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    adc edx, ebx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1157
-; run 1157: B cmp load then dec dx then sbb
+; run 1157: B and load then sub ecx,imm32 then cmc
     mov ebp, 2
 L1158:
     mov edi, 0x0005C140
@@ -15917,13 +15734,13 @@ L1158:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    sbb edx, edx
+    and eax, [edi+8]
+    sub ecx, 0x12345678
+    cmc
     call emit
     dec ebp
     jnz L1158
-; run 1158: B cmp load then dec dx then rcl
+; run 1158: B and load then test cl,imm then jc
     mov ebp, 2
 L1159:
     mov edi, 0x0005C180
@@ -15931,13 +15748,14 @@ L1159:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp eax, [edi+8]
-    dec dx
-    rcl edx, 1
+    and eax, [edi+8]
+    test cl, 1
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1159
-; run 1159: B cmp load then dec dx then cmc
+; run 1159: B and load then test cl,imm then jz
     mov ebp, 2
 L1160:
     mov edi, 0x0005C1C0
@@ -15945,13 +15763,14 @@ L1160:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp eax, [edi+8]
-    dec dx
-    cmc
+    and eax, [edi+8]
+    test cl, 1
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1160
-; run 1160: B sub8 high load then add ecx,edx then jc
+; run 1160: B and load then test cl,imm then jo
     mov ebp, 2
 L1161:
     mov edi, 0x0005C200
@@ -15959,14 +15778,14 @@ L1161:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    jc $+3
+    and eax, [edi+8]
+    test cl, 1
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1161
-; run 1161: B sub8 high load then add ecx,edx then jz
+; run 1161: B and load then test cl,imm then js
     mov ebp, 2
 L1162:
     mov edi, 0x0005C240
@@ -15974,14 +15793,14 @@ L1162:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    jz $+3
+    and eax, [edi+8]
+    test cl, 1
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1162
-; run 1162: B sub8 high load then add ecx,edx then jo
+; run 1162: B and load then test cl,imm then jp
     mov ebp, 2
 L1163:
     mov edi, 0x0005C280
@@ -15989,14 +15808,14 @@ L1163:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    jo $+3
+    and eax, [edi+8]
+    test cl, 1
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1163
-; run 1163: B sub8 high load then add ecx,edx then js
+; run 1163: B and load then test cl,imm then ja
     mov ebp, 2
 L1164:
     mov edi, 0x0005C2C0
@@ -16004,14 +15823,14 @@ L1164:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    js $+3
+    and eax, [edi+8]
+    test cl, 1
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1164
-; run 1164: B sub8 high load then add ecx,edx then jp
+; run 1164: B and load then test cl,imm then jl
     mov ebp, 2
 L1165:
     mov edi, 0x0005C300
@@ -16019,14 +15838,14 @@ L1165:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    jp $+3
+    and eax, [edi+8]
+    test cl, 1
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1165
-; run 1165: B sub8 high load then add ecx,edx then ja
+; run 1165: B and load then test cl,imm then setc
     mov ebp, 2
 L1166:
     mov edi, 0x0005C340
@@ -16034,14 +15853,13 @@ L1166:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    test cl, 1
+    setc dl
     call emit
     dec ebp
     jnz L1166
-; run 1166: B sub8 high load then add ecx,edx then jl
+; run 1166: B and load then test cl,imm then setz
     mov ebp, 2
 L1167:
     mov edi, 0x0005C380
@@ -16049,14 +15867,13 @@ L1167:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    test cl, 1
+    setz dl
     call emit
     dec ebp
     jnz L1167
-; run 1167: B sub8 high load then add ecx,edx then setc
+; run 1167: B and load then test cl,imm then seto
     mov ebp, 2
 L1168:
     mov edi, 0x0005C3C0
@@ -16064,13 +15881,13 @@ L1168:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    setc dl
+    and eax, [edi+8]
+    test cl, 1
+    seto dl
     call emit
     dec ebp
     jnz L1168
-; run 1168: B sub8 high load then add ecx,edx then setz
+; run 1168: B and load then test cl,imm then lahf
     mov ebp, 2
 L1169:
     mov edi, 0x0005C400
@@ -16078,13 +15895,13 @@ L1169:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    setz dl
+    and eax, [edi+8]
+    test cl, 1
+    lahf
     call emit
     dec ebp
     jnz L1169
-; run 1169: B sub8 high load then add ecx,edx then seto
+; run 1169: B and load then test cl,imm then pushfd
     mov ebp, 2
 L1170:
     mov edi, 0x0005C440
@@ -16092,13 +15909,14 @@ L1170:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    seto dl
+    and eax, [edi+8]
+    test cl, 1
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1170
-; run 1170: B sub8 high load then add ecx,edx then lahf
+; run 1170: B and load then test cl,imm then adc
     mov ebp, 2
 L1171:
     mov edi, 0x0005C480
@@ -16106,13 +15924,13 @@ L1171:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    lahf
+    and eax, [edi+8]
+    test cl, 1
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1171
-; run 1171: B sub8 high load then add ecx,edx then pushfd
+; run 1171: B and load then test cl,imm then sbb
     mov ebp, 2
 L1172:
     mov edi, 0x0005C4C0
@@ -16120,14 +15938,13 @@ L1172:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    test cl, 1
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1172
-; run 1172: B sub8 high load then add ecx,edx then adc
+; run 1172: B and load then test cl,imm then rcl
     mov ebp, 2
 L1173:
     mov edi, 0x0005C500
@@ -16135,13 +15952,13 @@ L1173:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    adc edx, ebx
+    and eax, [edi+8]
+    test cl, 1
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1173
-; run 1173: B sub8 high load then add ecx,edx then sbb
+; run 1173: B and load then test cl,imm then cmc
     mov ebp, 2
 L1174:
     mov edi, 0x0005C540
@@ -16149,13 +15966,13 @@ L1174:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    sbb edx, edx
+    and eax, [edi+8]
+    test cl, 1
+    cmc
     call emit
     dec ebp
     jnz L1174
-; run 1174: B sub8 high load then add ecx,edx then rcl
+; run 1174: B and load then neg ecx then jc
     mov ebp, 2
 L1175:
     mov edi, 0x0005C580
@@ -16163,13 +15980,14 @@ L1175:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    add ecx, edx
-    rcl edx, 1
+    and eax, [edi+8]
+    neg ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1175
-; run 1175: B sub8 high load then add ecx,edx then cmc
+; run 1175: B and load then neg ecx then jz
     mov ebp, 2
 L1176:
     mov edi, 0x0005C5C0
@@ -16177,13 +15995,14 @@ L1176:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    add ecx, edx
-    cmc
+    and eax, [edi+8]
+    neg ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1176
-; run 1176: B sub8 high load then xor ecx,ecx then jc
+; run 1176: B and load then neg ecx then jo
     mov ebp, 2
 L1177:
     mov edi, 0x0005C600
@@ -16191,14 +16010,14 @@ L1177:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    jc $+3
+    and eax, [edi+8]
+    neg ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1177
-; run 1177: B sub8 high load then xor ecx,ecx then jz
+; run 1177: B and load then neg ecx then js
     mov ebp, 2
 L1178:
     mov edi, 0x0005C640
@@ -16206,14 +16025,14 @@ L1178:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    jz $+3
+    and eax, [edi+8]
+    neg ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1178
-; run 1178: B sub8 high load then xor ecx,ecx then jo
+; run 1178: B and load then neg ecx then jp
     mov ebp, 2
 L1179:
     mov edi, 0x0005C680
@@ -16221,14 +16040,14 @@ L1179:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    jo $+3
+    and eax, [edi+8]
+    neg ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1179
-; run 1179: B sub8 high load then xor ecx,ecx then js
+; run 1179: B and load then neg ecx then ja
     mov ebp, 2
 L1180:
     mov edi, 0x0005C6C0
@@ -16236,14 +16055,14 @@ L1180:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    js $+3
+    and eax, [edi+8]
+    neg ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1180
-; run 1180: B sub8 high load then xor ecx,ecx then jp
+; run 1180: B and load then neg ecx then jl
     mov ebp, 2
 L1181:
     mov edi, 0x0005C700
@@ -16251,14 +16070,14 @@ L1181:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    jp $+3
+    and eax, [edi+8]
+    neg ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1181
-; run 1181: B sub8 high load then xor ecx,ecx then ja
+; run 1181: B and load then neg ecx then setc
     mov ebp, 2
 L1182:
     mov edi, 0x0005C740
@@ -16266,14 +16085,13 @@ L1182:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    neg ecx
+    setc dl
     call emit
     dec ebp
     jnz L1182
-; run 1182: B sub8 high load then xor ecx,ecx then jl
+; run 1182: B and load then neg ecx then setz
     mov ebp, 2
 L1183:
     mov edi, 0x0005C780
@@ -16281,14 +16099,13 @@ L1183:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    neg ecx
+    setz dl
     call emit
     dec ebp
     jnz L1183
-; run 1183: B sub8 high load then xor ecx,ecx then setc
+; run 1183: B and load then neg ecx then seto
     mov ebp, 2
 L1184:
     mov edi, 0x0005C7C0
@@ -16296,13 +16113,13 @@ L1184:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    setc dl
+    and eax, [edi+8]
+    neg ecx
+    seto dl
     call emit
     dec ebp
     jnz L1184
-; run 1184: B sub8 high load then xor ecx,ecx then setz
+; run 1184: B and load then neg ecx then lahf
     mov ebp, 2
 L1185:
     mov edi, 0x0005C800
@@ -16310,13 +16127,13 @@ L1185:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    setz dl
+    and eax, [edi+8]
+    neg ecx
+    lahf
     call emit
     dec ebp
     jnz L1185
-; run 1185: B sub8 high load then xor ecx,ecx then seto
+; run 1185: B and load then neg ecx then pushfd
     mov ebp, 2
 L1186:
     mov edi, 0x0005C840
@@ -16324,13 +16141,14 @@ L1186:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    seto dl
+    and eax, [edi+8]
+    neg ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1186
-; run 1186: B sub8 high load then xor ecx,ecx then lahf
+; run 1186: B and load then neg ecx then adc
     mov ebp, 2
 L1187:
     mov edi, 0x0005C880
@@ -16338,13 +16156,13 @@ L1187:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    lahf
+    and eax, [edi+8]
+    neg ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1187
-; run 1187: B sub8 high load then xor ecx,ecx then pushfd
+; run 1187: B and load then neg ecx then sbb
     mov ebp, 2
 L1188:
     mov edi, 0x0005C8C0
@@ -16352,14 +16170,13 @@ L1188:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    neg ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1188
-; run 1188: B sub8 high load then xor ecx,ecx then adc
+; run 1188: B and load then neg ecx then rcl
     mov ebp, 2
 L1189:
     mov edi, 0x0005C900
@@ -16367,13 +16184,13 @@ L1189:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    adc edx, ebx
+    and eax, [edi+8]
+    neg ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1189
-; run 1189: B sub8 high load then xor ecx,ecx then sbb
+; run 1189: B and load then neg ecx then cmc
     mov ebp, 2
 L1190:
     mov edi, 0x0005C940
@@ -16381,13 +16198,13 @@ L1190:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    sbb edx, edx
+    and eax, [edi+8]
+    neg ecx
+    cmc
     call emit
     dec ebp
     jnz L1190
-; run 1190: B sub8 high load then xor ecx,ecx then rcl
+; run 1190: B and load then inc ecx then jc
     mov ebp, 2
 L1191:
     mov edi, 0x0005C980
@@ -16395,13 +16212,14 @@ L1191:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    rcl edx, 1
+    and eax, [edi+8]
+    inc ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1191
-; run 1191: B sub8 high load then xor ecx,ecx then cmc
+; run 1191: B and load then inc ecx then jz
     mov ebp, 2
 L1192:
     mov edi, 0x0005C9C0
@@ -16409,13 +16227,14 @@ L1192:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    xor ecx, ecx
-    cmc
+    and eax, [edi+8]
+    inc ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1192
-; run 1192: B sub8 high load then cmp ecx,edx then jc
+; run 1192: B and load then inc ecx then jo
     mov ebp, 2
 L1193:
     mov edi, 0x0005CA00
@@ -16423,14 +16242,14 @@ L1193:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    jc $+3
+    and eax, [edi+8]
+    inc ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1193
-; run 1193: B sub8 high load then cmp ecx,edx then jz
+; run 1193: B and load then inc ecx then js
     mov ebp, 2
 L1194:
     mov edi, 0x0005CA40
@@ -16438,14 +16257,14 @@ L1194:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    jz $+3
+    and eax, [edi+8]
+    inc ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1194
-; run 1194: B sub8 high load then cmp ecx,edx then jo
+; run 1194: B and load then inc ecx then jp
     mov ebp, 2
 L1195:
     mov edi, 0x0005CA80
@@ -16453,14 +16272,14 @@ L1195:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    jo $+3
+    and eax, [edi+8]
+    inc ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1195
-; run 1195: B sub8 high load then cmp ecx,edx then js
+; run 1195: B and load then inc ecx then ja
     mov ebp, 2
 L1196:
     mov edi, 0x0005CAC0
@@ -16468,14 +16287,14 @@ L1196:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    js $+3
+    and eax, [edi+8]
+    inc ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1196
-; run 1196: B sub8 high load then cmp ecx,edx then jp
+; run 1196: B and load then inc ecx then jl
     mov ebp, 2
 L1197:
     mov edi, 0x0005CB00
@@ -16483,14 +16302,14 @@ L1197:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    jp $+3
+    and eax, [edi+8]
+    inc ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1197
-; run 1197: B sub8 high load then cmp ecx,edx then ja
+; run 1197: B and load then inc ecx then setc
     mov ebp, 2
 L1198:
     mov edi, 0x0005CB40
@@ -16498,14 +16317,13 @@ L1198:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    inc ecx
+    setc dl
     call emit
     dec ebp
     jnz L1198
-; run 1198: B sub8 high load then cmp ecx,edx then jl
+; run 1198: B and load then inc ecx then setz
     mov ebp, 2
 L1199:
     mov edi, 0x0005CB80
@@ -16513,14 +16331,13 @@ L1199:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    inc ecx
+    setz dl
     call emit
     dec ebp
     jnz L1199
-; run 1199: B sub8 high load then cmp ecx,edx then setc
+; run 1199: B and load then inc ecx then seto
     mov ebp, 2
 L1200:
     mov edi, 0x0005CBC0
@@ -16528,13 +16345,13 @@ L1200:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    setc dl
+    and eax, [edi+8]
+    inc ecx
+    seto dl
     call emit
     dec ebp
     jnz L1200
-; run 1200: B sub8 high load then cmp ecx,edx then setz
+; run 1200: B and load then inc ecx then lahf
     mov ebp, 2
 L1201:
     mov edi, 0x0005CC00
@@ -16542,13 +16359,13 @@ L1201:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    setz dl
+    and eax, [edi+8]
+    inc ecx
+    lahf
     call emit
     dec ebp
     jnz L1201
-; run 1201: B sub8 high load then cmp ecx,edx then seto
+; run 1201: B and load then inc ecx then pushfd
     mov ebp, 2
 L1202:
     mov edi, 0x0005CC40
@@ -16556,13 +16373,14 @@ L1202:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    seto dl
+    and eax, [edi+8]
+    inc ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1202
-; run 1202: B sub8 high load then cmp ecx,edx then lahf
+; run 1202: B and load then inc ecx then adc
     mov ebp, 2
 L1203:
     mov edi, 0x0005CC80
@@ -16570,13 +16388,13 @@ L1203:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    lahf
+    and eax, [edi+8]
+    inc ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1203
-; run 1203: B sub8 high load then cmp ecx,edx then pushfd
+; run 1203: B and load then inc ecx then sbb
     mov ebp, 2
 L1204:
     mov edi, 0x0005CCC0
@@ -16584,14 +16402,13 @@ L1204:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    inc ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1204
-; run 1204: B sub8 high load then cmp ecx,edx then adc
+; run 1204: B and load then inc ecx then rcl
     mov ebp, 2
 L1205:
     mov edi, 0x0005CD00
@@ -16599,13 +16416,13 @@ L1205:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    adc edx, ebx
+    and eax, [edi+8]
+    inc ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1205
-; run 1205: B sub8 high load then cmp ecx,edx then sbb
+; run 1205: B and load then inc ecx then cmc
     mov ebp, 2
 L1206:
     mov edi, 0x0005CD40
@@ -16613,13 +16430,13 @@ L1206:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    sbb edx, edx
+    and eax, [edi+8]
+    inc ecx
+    cmc
     call emit
     dec ebp
     jnz L1206
-; run 1206: B sub8 high load then cmp ecx,edx then rcl
+; run 1206: B and load then dec dx then jc
     mov ebp, 2
 L1207:
     mov edi, 0x0005CD80
@@ -16627,13 +16444,14 @@ L1207:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    rcl edx, 1
+    and eax, [edi+8]
+    dec dx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1207
-; run 1207: B sub8 high load then cmp ecx,edx then cmc
+; run 1207: B and load then dec dx then jz
     mov ebp, 2
 L1208:
     mov edi, 0x0005CDC0
@@ -16641,13 +16459,14 @@ L1208:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    cmp ecx, edx
-    cmc
+    and eax, [edi+8]
+    dec dx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1208
-; run 1208: B sub8 high load then sub ecx,imm32 then jc
+; run 1208: B and load then dec dx then jo
     mov ebp, 2
 L1209:
     mov edi, 0x0005CE00
@@ -16655,14 +16474,14 @@ L1209:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    jc $+3
+    and eax, [edi+8]
+    dec dx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1209
-; run 1209: B sub8 high load then sub ecx,imm32 then jz
+; run 1209: B and load then dec dx then js
     mov ebp, 2
 L1210:
     mov edi, 0x0005CE40
@@ -16670,14 +16489,14 @@ L1210:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    jz $+3
+    and eax, [edi+8]
+    dec dx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1210
-; run 1210: B sub8 high load then sub ecx,imm32 then jo
+; run 1210: B and load then dec dx then jp
     mov ebp, 2
 L1211:
     mov edi, 0x0005CE80
@@ -16685,14 +16504,14 @@ L1211:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    jo $+3
+    and eax, [edi+8]
+    dec dx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1211
-; run 1211: B sub8 high load then sub ecx,imm32 then js
+; run 1211: B and load then dec dx then ja
     mov ebp, 2
 L1212:
     mov edi, 0x0005CEC0
@@ -16700,14 +16519,14 @@ L1212:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    js $+3
+    and eax, [edi+8]
+    dec dx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1212
-; run 1212: B sub8 high load then sub ecx,imm32 then jp
+; run 1212: B and load then dec dx then jl
     mov ebp, 2
 L1213:
     mov edi, 0x0005CF00
@@ -16715,14 +16534,14 @@ L1213:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    jp $+3
+    and eax, [edi+8]
+    dec dx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1213
-; run 1213: B sub8 high load then sub ecx,imm32 then ja
+; run 1213: B and load then dec dx then setc
     mov ebp, 2
 L1214:
     mov edi, 0x0005CF40
@@ -16730,14 +16549,13 @@ L1214:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    dec dx
+    setc dl
     call emit
     dec ebp
     jnz L1214
-; run 1214: B sub8 high load then sub ecx,imm32 then jl
+; run 1214: B and load then dec dx then setz
     mov ebp, 2
 L1215:
     mov edi, 0x0005CF80
@@ -16745,14 +16563,13 @@ L1215:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    dec dx
+    setz dl
     call emit
     dec ebp
     jnz L1215
-; run 1215: B sub8 high load then sub ecx,imm32 then setc
+; run 1215: B and load then dec dx then seto
     mov ebp, 2
 L1216:
     mov edi, 0x0005CFC0
@@ -16760,13 +16577,13 @@ L1216:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    setc dl
+    and eax, [edi+8]
+    dec dx
+    seto dl
     call emit
     dec ebp
     jnz L1216
-; run 1216: B sub8 high load then sub ecx,imm32 then setz
+; run 1216: B and load then dec dx then lahf
     mov ebp, 2
 L1217:
     mov edi, 0x0005C000
@@ -16774,13 +16591,13 @@ L1217:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    setz dl
+    and eax, [edi+8]
+    dec dx
+    lahf
     call emit
     dec ebp
     jnz L1217
-; run 1217: B sub8 high load then sub ecx,imm32 then seto
+; run 1217: B and load then dec dx then pushfd
     mov ebp, 2
 L1218:
     mov edi, 0x0005C040
@@ -16788,13 +16605,14 @@ L1218:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    seto dl
+    and eax, [edi+8]
+    dec dx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1218
-; run 1218: B sub8 high load then sub ecx,imm32 then lahf
+; run 1218: B and load then dec dx then adc
     mov ebp, 2
 L1219:
     mov edi, 0x0005C080
@@ -16802,13 +16620,13 @@ L1219:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    lahf
+    and eax, [edi+8]
+    dec dx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1219
-; run 1219: B sub8 high load then sub ecx,imm32 then pushfd
+; run 1219: B and load then dec dx then sbb
     mov ebp, 2
 L1220:
     mov edi, 0x0005C0C0
@@ -16816,14 +16634,13 @@ L1220:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    dec dx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1220
-; run 1220: B sub8 high load then sub ecx,imm32 then adc
+; run 1220: B and load then dec dx then rcl
     mov ebp, 2
 L1221:
     mov edi, 0x0005C100
@@ -16831,13 +16648,13 @@ L1221:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    adc edx, ebx
+    and eax, [edi+8]
+    dec dx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1221
-; run 1221: B sub8 high load then sub ecx,imm32 then sbb
+; run 1221: B and load then dec dx then cmc
     mov ebp, 2
 L1222:
     mov edi, 0x0005C140
@@ -16845,13 +16662,13 @@ L1222:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    sbb edx, edx
+    and eax, [edi+8]
+    dec dx
+    cmc
     call emit
     dec ebp
     jnz L1222
-; run 1222: B sub8 high load then sub ecx,imm32 then rcl
+; run 1222: B and load then add eax,imm32 05 then jc
     mov ebp, 2
 L1223:
     mov edi, 0x0005C180
@@ -16859,13 +16676,14 @@ L1223:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1223
-; run 1223: B sub8 high load then sub ecx,imm32 then cmc
+; run 1223: B and load then add eax,imm32 05 then jz
     mov ebp, 2
 L1224:
     mov edi, 0x0005C1C0
@@ -16873,13 +16691,14 @@ L1224:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    sub ecx, 0x12345678
-    cmc
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1224
-; run 1224: B sub8 high load then test cl,imm then jc
+; run 1224: B and load then add eax,imm32 05 then jo
     mov ebp, 2
 L1225:
     mov edi, 0x0005C200
@@ -16887,14 +16706,14 @@ L1225:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    jc $+3
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1225
-; run 1225: B sub8 high load then test cl,imm then jz
+; run 1225: B and load then add eax,imm32 05 then js
     mov ebp, 2
 L1226:
     mov edi, 0x0005C240
@@ -16902,14 +16721,14 @@ L1226:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    jz $+3
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1226
-; run 1226: B sub8 high load then test cl,imm then jo
+; run 1226: B and load then add eax,imm32 05 then jp
     mov ebp, 2
 L1227:
     mov edi, 0x0005C280
@@ -16917,14 +16736,14 @@ L1227:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    jo $+3
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1227
-; run 1227: B sub8 high load then test cl,imm then js
+; run 1227: B and load then add eax,imm32 05 then ja
     mov ebp, 2
 L1228:
     mov edi, 0x0005C2C0
@@ -16932,14 +16751,14 @@ L1228:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    js $+3
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1228
-; run 1228: B sub8 high load then test cl,imm then jp
+; run 1228: B and load then add eax,imm32 05 then jl
     mov ebp, 2
 L1229:
     mov edi, 0x0005C300
@@ -16947,14 +16766,14 @@ L1229:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    jp $+3
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1229
-; run 1229: B sub8 high load then test cl,imm then ja
+; run 1229: B and load then add eax,imm32 05 then setc
     mov ebp, 2
 L1230:
     mov edi, 0x0005C340
@@ -16962,14 +16781,13 @@ L1230:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
     call emit
     dec ebp
     jnz L1230
-; run 1230: B sub8 high load then test cl,imm then jl
+; run 1230: B and load then add eax,imm32 05 then setz
     mov ebp, 2
 L1231:
     mov edi, 0x0005C380
@@ -16977,14 +16795,13 @@ L1231:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
     call emit
     dec ebp
     jnz L1231
-; run 1231: B sub8 high load then test cl,imm then setc
+; run 1231: B and load then add eax,imm32 05 then seto
     mov ebp, 2
 L1232:
     mov edi, 0x0005C3C0
@@ -16992,13 +16809,13 @@ L1232:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    setc dl
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
     call emit
     dec ebp
     jnz L1232
-; run 1232: B sub8 high load then test cl,imm then setz
+; run 1232: B and load then add eax,imm32 05 then lahf
     mov ebp, 2
 L1233:
     mov edi, 0x0005C400
@@ -17006,13 +16823,13 @@ L1233:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    setz dl
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
     call emit
     dec ebp
     jnz L1233
-; run 1233: B sub8 high load then test cl,imm then seto
+; run 1233: B and load then add eax,imm32 05 then pushfd
     mov ebp, 2
 L1234:
     mov edi, 0x0005C440
@@ -17020,13 +16837,14 @@ L1234:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    seto dl
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1234
-; run 1234: B sub8 high load then test cl,imm then lahf
+; run 1234: B and load then add eax,imm32 05 then adc
     mov ebp, 2
 L1235:
     mov edi, 0x0005C480
@@ -17034,13 +16852,13 @@ L1235:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    lahf
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1235
-; run 1235: B sub8 high load then test cl,imm then pushfd
+; run 1235: B and load then add eax,imm32 05 then sbb
     mov ebp, 2
 L1236:
     mov edi, 0x0005C4C0
@@ -17048,14 +16866,13 @@ L1236:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1236
-; run 1236: B sub8 high load then test cl,imm then adc
+; run 1236: B and load then add eax,imm32 05 then rcl
     mov ebp, 2
 L1237:
     mov edi, 0x0005C500
@@ -17063,13 +16880,13 @@ L1237:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    adc edx, ebx
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1237
-; run 1237: B sub8 high load then test cl,imm then sbb
+; run 1237: B and load then add eax,imm32 05 then cmc
     mov ebp, 2
 L1238:
     mov edi, 0x0005C540
@@ -17077,13 +16894,13 @@ L1238:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    sbb edx, edx
+    and eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
     call emit
     dec ebp
     jnz L1238
-; run 1238: B sub8 high load then test cl,imm then rcl
+; run 1238: B and load then test al,imm a8 then jc
     mov ebp, 2
 L1239:
     mov edi, 0x0005C580
@@ -17091,13 +16908,14 @@ L1239:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    test cl, 1
-    rcl edx, 1
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1239
-; run 1239: B sub8 high load then test cl,imm then cmc
+; run 1239: B and load then test al,imm a8 then jz
     mov ebp, 2
 L1240:
     mov edi, 0x0005C5C0
@@ -17105,13 +16923,14 @@ L1240:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    test cl, 1
-    cmc
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1240
-; run 1240: B sub8 high load then neg ecx then jc
+; run 1240: B and load then test al,imm a8 then jo
     mov ebp, 2
 L1241:
     mov edi, 0x0005C600
@@ -17119,14 +16938,14 @@ L1241:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    jc $+3
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1241
-; run 1241: B sub8 high load then neg ecx then jz
+; run 1241: B and load then test al,imm a8 then js
     mov ebp, 2
 L1242:
     mov edi, 0x0005C640
@@ -17134,14 +16953,14 @@ L1242:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    jz $+3
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1242
-; run 1242: B sub8 high load then neg ecx then jo
+; run 1242: B and load then test al,imm a8 then jp
     mov ebp, 2
 L1243:
     mov edi, 0x0005C680
@@ -17149,14 +16968,14 @@ L1243:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    jo $+3
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1243
-; run 1243: B sub8 high load then neg ecx then js
+; run 1243: B and load then test al,imm a8 then ja
     mov ebp, 2
 L1244:
     mov edi, 0x0005C6C0
@@ -17164,14 +16983,14 @@ L1244:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    js $+3
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1244
-; run 1244: B sub8 high load then neg ecx then jp
+; run 1244: B and load then test al,imm a8 then jl
     mov ebp, 2
 L1245:
     mov edi, 0x0005C700
@@ -17179,14 +16998,14 @@ L1245:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    jp $+3
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1245
-; run 1245: B sub8 high load then neg ecx then ja
+; run 1245: B and load then test al,imm a8 then setc
     mov ebp, 2
 L1246:
     mov edi, 0x0005C740
@@ -17194,14 +17013,13 @@ L1246:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    ja $+3
-    inc edx
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    setc dl
     call emit
     dec ebp
     jnz L1246
-; run 1246: B sub8 high load then neg ecx then jl
+; run 1246: B and load then test al,imm a8 then setz
     mov ebp, 2
 L1247:
     mov edi, 0x0005C780
@@ -17209,14 +17027,13 @@ L1247:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    jl $+3
-    inc edx
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    setz dl
     call emit
     dec ebp
     jnz L1247
-; run 1247: B sub8 high load then neg ecx then setc
+; run 1247: B and load then test al,imm a8 then seto
     mov ebp, 2
 L1248:
     mov edi, 0x0005C7C0
@@ -17224,13 +17041,13 @@ L1248:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    setc dl
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    seto dl
     call emit
     dec ebp
     jnz L1248
-; run 1248: B sub8 high load then neg ecx then setz
+; run 1248: B and load then test al,imm a8 then lahf
     mov ebp, 2
 L1249:
     mov edi, 0x0005C800
@@ -17238,13 +17055,13 @@ L1249:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    setz dl
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    lahf
     call emit
     dec ebp
     jnz L1249
-; run 1249: B sub8 high load then neg ecx then seto
+; run 1249: B and load then test al,imm a8 then pushfd
     mov ebp, 2
 L1250:
     mov edi, 0x0005C840
@@ -17252,13 +17069,14 @@ L1250:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    seto dl
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1250
-; run 1250: B sub8 high load then neg ecx then lahf
+; run 1250: B and load then test al,imm a8 then adc
     mov ebp, 2
 L1251:
     mov edi, 0x0005C880
@@ -17266,13 +17084,13 @@ L1251:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    lahf
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1251
-; run 1251: B sub8 high load then neg ecx then pushfd
+; run 1251: B and load then test al,imm a8 then sbb
     mov ebp, 2
 L1252:
     mov edi, 0x0005C8C0
@@ -17280,14 +17098,13 @@ L1252:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    pushfd
-    pop edx
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1252
-; run 1252: B sub8 high load then neg ecx then adc
+; run 1252: B and load then test al,imm a8 then rcl
     mov ebp, 2
 L1253:
     mov edi, 0x0005C900
@@ -17295,13 +17112,13 @@ L1253:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    adc edx, ebx
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1253
-; run 1253: B sub8 high load then neg ecx then sbb
+; run 1253: B and load then test al,imm a8 then cmc
     mov ebp, 2
 L1254:
     mov edi, 0x0005C940
@@ -17309,13 +17126,13 @@ L1254:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    sbb edx, edx
+    and eax, [edi+8]
+    db 0xA8, 0x81
+    cmc
     call emit
     dec ebp
     jnz L1254
-; run 1254: B sub8 high load then neg ecx then rcl
+; run 1254: B cmp load then add ecx,edx then jc
     mov ebp, 2
 L1255:
     mov edi, 0x0005C980
@@ -17323,13 +17140,14 @@ L1255:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    neg ecx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    add ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1255
-; run 1255: B sub8 high load then neg ecx then cmc
+; run 1255: B cmp load then add ecx,edx then jz
     mov ebp, 2
 L1256:
     mov edi, 0x0005C9C0
@@ -17337,13 +17155,14 @@ L1256:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    neg ecx
-    cmc
+    cmp eax, [edi+8]
+    add ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1256
-; run 1256: B sub8 high load then inc ecx then jc
+; run 1256: B cmp load then add ecx,edx then jo
     mov ebp, 2
 L1257:
     mov edi, 0x0005CA00
@@ -17351,14 +17170,14 @@ L1257:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    jc $+3
+    cmp eax, [edi+8]
+    add ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1257
-; run 1257: B sub8 high load then inc ecx then jz
+; run 1257: B cmp load then add ecx,edx then js
     mov ebp, 2
 L1258:
     mov edi, 0x0005CA40
@@ -17366,14 +17185,14 @@ L1258:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    jz $+3
+    cmp eax, [edi+8]
+    add ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1258
-; run 1258: B sub8 high load then inc ecx then jo
+; run 1258: B cmp load then add ecx,edx then jp
     mov ebp, 2
 L1259:
     mov edi, 0x0005CA80
@@ -17381,14 +17200,14 @@ L1259:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    jo $+3
+    cmp eax, [edi+8]
+    add ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1259
-; run 1259: B sub8 high load then inc ecx then js
+; run 1259: B cmp load then add ecx,edx then ja
     mov ebp, 2
 L1260:
     mov edi, 0x0005CAC0
@@ -17396,14 +17215,14 @@ L1260:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    js $+3
+    cmp eax, [edi+8]
+    add ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1260
-; run 1260: B sub8 high load then inc ecx then jp
+; run 1260: B cmp load then add ecx,edx then jl
     mov ebp, 2
 L1261:
     mov edi, 0x0005CB00
@@ -17411,14 +17230,14 @@ L1261:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    jp $+3
+    cmp eax, [edi+8]
+    add ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1261
-; run 1261: B sub8 high load then inc ecx then ja
+; run 1261: B cmp load then add ecx,edx then setc
     mov ebp, 2
 L1262:
     mov edi, 0x0005CB40
@@ -17426,14 +17245,13 @@ L1262:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    add ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L1262
-; run 1262: B sub8 high load then inc ecx then jl
+; run 1262: B cmp load then add ecx,edx then setz
     mov ebp, 2
 L1263:
     mov edi, 0x0005CB80
@@ -17441,14 +17259,13 @@ L1263:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    add ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L1263
-; run 1263: B sub8 high load then inc ecx then setc
+; run 1263: B cmp load then add ecx,edx then seto
     mov ebp, 2
 L1264:
     mov edi, 0x0005CBC0
@@ -17456,13 +17273,13 @@ L1264:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    setc dl
+    cmp eax, [edi+8]
+    add ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L1264
-; run 1264: B sub8 high load then inc ecx then setz
+; run 1264: B cmp load then add ecx,edx then lahf
     mov ebp, 2
 L1265:
     mov edi, 0x0005CC00
@@ -17470,13 +17287,13 @@ L1265:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    setz dl
+    cmp eax, [edi+8]
+    add ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L1265
-; run 1265: B sub8 high load then inc ecx then seto
+; run 1265: B cmp load then add ecx,edx then pushfd
     mov ebp, 2
 L1266:
     mov edi, 0x0005CC40
@@ -17484,13 +17301,14 @@ L1266:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    seto dl
+    cmp eax, [edi+8]
+    add ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1266
-; run 1266: B sub8 high load then inc ecx then lahf
+; run 1266: B cmp load then add ecx,edx then adc
     mov ebp, 2
 L1267:
     mov edi, 0x0005CC80
@@ -17498,13 +17316,13 @@ L1267:
     mov ebx, 0x80000000
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    lahf
+    cmp eax, [edi+8]
+    add ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1267
-; run 1267: B sub8 high load then inc ecx then pushfd
+; run 1267: B cmp load then add ecx,edx then sbb
     mov ebp, 2
 L1268:
     mov edi, 0x0005CCC0
@@ -17512,14 +17330,13 @@ L1268:
     mov ebx, 0x00000007
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    add ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1268
-; run 1268: B sub8 high load then inc ecx then adc
+; run 1268: B cmp load then add ecx,edx then rcl
     mov ebp, 2
 L1269:
     mov edi, 0x0005CD00
@@ -17527,13 +17344,13 @@ L1269:
     mov ebx, 0x00000005
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    add ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1269
-; run 1269: B sub8 high load then inc ecx then sbb
+; run 1269: B cmp load then add ecx,edx then cmc
     mov ebp, 2
 L1270:
     mov edi, 0x0005CD40
@@ -17541,13 +17358,13 @@ L1270:
     mov ebx, 0x00000000
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    add ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L1270
-; run 1270: B sub8 high load then inc ecx then rcl
+; run 1270: B cmp load then xor ecx,ecx then jc
     mov ebp, 2
 L1271:
     mov edi, 0x0005CD80
@@ -17555,13 +17372,14 @@ L1271:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    inc ecx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1271
-; run 1271: B sub8 high load then inc ecx then cmc
+; run 1271: B cmp load then xor ecx,ecx then jz
     mov ebp, 2
 L1272:
     mov edi, 0x0005CDC0
@@ -17569,13 +17387,14 @@ L1272:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    inc ecx
-    cmc
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1272
-; run 1272: B sub8 high load then dec dx then jc
+; run 1272: B cmp load then xor ecx,ecx then jo
     mov ebp, 2
 L1273:
     mov edi, 0x0005CE00
@@ -17583,14 +17402,14 @@ L1273:
     mov ebx, 0x00008000
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    jc $+3
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1273
-; run 1273: B sub8 high load then dec dx then jz
+; run 1273: B cmp load then xor ecx,ecx then js
     mov ebp, 2
 L1274:
     mov edi, 0x0005CE40
@@ -17598,14 +17417,14 @@ L1274:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    jz $+3
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1274
-; run 1274: B sub8 high load then dec dx then jo
+; run 1274: B cmp load then xor ecx,ecx then jp
     mov ebp, 2
 L1275:
     mov edi, 0x0005CE80
@@ -17613,14 +17432,14 @@ L1275:
     mov ebx, 0x87654321
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    jo $+3
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1275
-; run 1275: B sub8 high load then dec dx then js
+; run 1275: B cmp load then xor ecx,ecx then ja
     mov ebp, 2
 L1276:
     mov edi, 0x0005CEC0
@@ -17628,14 +17447,14 @@ L1276:
     mov ebx, 0x00008080
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    js $+3
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1276
-; run 1276: B sub8 high load then dec dx then jp
+; run 1276: B cmp load then xor ecx,ecx then jl
     mov ebp, 2
 L1277:
     mov edi, 0x0005CF00
@@ -17643,14 +17462,14 @@ L1277:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    jp $+3
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1277
-; run 1277: B sub8 high load then dec dx then ja
+; run 1277: B cmp load then xor ecx,ecx then setc
     mov ebp, 2
 L1278:
     mov edi, 0x0005CF40
@@ -17658,14 +17477,13 @@ L1278:
     mov ebx, 0x80000000
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    setc dl
     call emit
     dec ebp
     jnz L1278
-; run 1278: B sub8 high load then dec dx then jl
+; run 1278: B cmp load then xor ecx,ecx then setz
     mov ebp, 2
 L1279:
     mov edi, 0x0005CF80
@@ -17673,14 +17491,13 @@ L1279:
     mov ebx, 0x00000007
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    setz dl
     call emit
     dec ebp
     jnz L1279
-; run 1279: B sub8 high load then dec dx then setc
+; run 1279: B cmp load then xor ecx,ecx then seto
     mov ebp, 2
 L1280:
     mov edi, 0x0005CFC0
@@ -17688,13 +17505,13 @@ L1280:
     mov ebx, 0x00000005
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    setc dl
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    seto dl
     call emit
     dec ebp
     jnz L1280
-; run 1280: B sub8 high load then dec dx then setz
+; run 1280: B cmp load then xor ecx,ecx then lahf
     mov ebp, 2
 L1281:
     mov edi, 0x0005C000
@@ -17702,13 +17519,13 @@ L1281:
     mov ebx, 0x00000000
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    setz dl
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    lahf
     call emit
     dec ebp
     jnz L1281
-; run 1281: B sub8 high load then dec dx then seto
+; run 1281: B cmp load then xor ecx,ecx then pushfd
     mov ebp, 2
 L1282:
     mov edi, 0x0005C040
@@ -17716,13 +17533,14 @@ L1282:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    seto dl
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1282
-; run 1282: B sub8 high load then dec dx then lahf
+; run 1282: B cmp load then xor ecx,ecx then adc
     mov ebp, 2
 L1283:
     mov edi, 0x0005C080
@@ -17730,13 +17548,13 @@ L1283:
     mov ebx, 0x00000001
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    lahf
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1283
-; run 1283: B sub8 high load then dec dx then pushfd
+; run 1283: B cmp load then xor ecx,ecx then sbb
     mov ebp, 2
 L1284:
     mov edi, 0x0005C0C0
@@ -17744,14 +17562,13 @@ L1284:
     mov ebx, 0x00008000
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1284
-; run 1284: B sub8 high load then dec dx then adc
+; run 1284: B cmp load then xor ecx,ecx then rcl
     mov ebp, 2
 L1285:
     mov edi, 0x0005C100
@@ -17759,13 +17576,13 @@ L1285:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1285
-; run 1285: B sub8 high load then dec dx then sbb
+; run 1285: B cmp load then xor ecx,ecx then cmc
     mov ebp, 2
 L1286:
     mov edi, 0x0005C140
@@ -17773,13 +17590,13 @@ L1286:
     mov ebx, 0x87654321
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    xor ecx, ecx
+    cmc
     call emit
     dec ebp
     jnz L1286
-; run 1286: B sub8 high load then dec dx then rcl
+; run 1286: B cmp load then cmp ecx,edx then jc
     mov ebp, 2
 L1287:
     mov edi, 0x0005C180
@@ -17787,13 +17604,14 @@ L1287:
     mov ebx, 0x00008080
     call setup
     clc
-    sub ah, [edi+9]
-    dec dx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1287
-; run 1287: B sub8 high load then dec dx then cmc
+; run 1287: B cmp load then cmp ecx,edx then jz
     mov ebp, 2
 L1288:
     mov edi, 0x0005C1C0
@@ -17801,13 +17619,14 @@ L1288:
     mov ebx, 0x00000001
     call setup
     stc
-    sub ah, [edi+9]
-    dec dx
-    cmc
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1288
-; run 1288: B adc esi load then add ecx,edx then jc
+; run 1288: B cmp load then cmp ecx,edx then jo
     mov ebp, 2
 L1289:
     mov edi, 0x0005C200
@@ -17815,14 +17634,14 @@ L1289:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    jc $+3
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1289
-; run 1289: B adc esi load then add ecx,edx then jz
+; run 1289: B cmp load then cmp ecx,edx then js
     mov ebp, 2
 L1290:
     mov edi, 0x0005C240
@@ -17830,14 +17649,14 @@ L1290:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    jz $+3
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1290
-; run 1290: B adc esi load then add ecx,edx then jo
+; run 1290: B cmp load then cmp ecx,edx then jp
     mov ebp, 2
 L1291:
     mov edi, 0x0005C280
@@ -17845,14 +17664,14 @@ L1291:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    jo $+3
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1291
-; run 1291: B adc esi load then add ecx,edx then js
+; run 1291: B cmp load then cmp ecx,edx then ja
     mov ebp, 2
 L1292:
     mov edi, 0x0005C2C0
@@ -17860,14 +17679,14 @@ L1292:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    js $+3
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1292
-; run 1292: B adc esi load then add ecx,edx then jp
+; run 1292: B cmp load then cmp ecx,edx then jl
     mov ebp, 2
 L1293:
     mov edi, 0x0005C300
@@ -17875,14 +17694,14 @@ L1293:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    jp $+3
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1293
-; run 1293: B adc esi load then add ecx,edx then ja
+; run 1293: B cmp load then cmp ecx,edx then setc
     mov ebp, 2
 L1294:
     mov edi, 0x0005C340
@@ -17890,14 +17709,13 @@ L1294:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    setc dl
     call emit
     dec ebp
     jnz L1294
-; run 1294: B adc esi load then add ecx,edx then jl
+; run 1294: B cmp load then cmp ecx,edx then setz
     mov ebp, 2
 L1295:
     mov edi, 0x0005C380
@@ -17905,14 +17723,13 @@ L1295:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    setz dl
     call emit
     dec ebp
     jnz L1295
-; run 1295: B adc esi load then add ecx,edx then setc
+; run 1295: B cmp load then cmp ecx,edx then seto
     mov ebp, 2
 L1296:
     mov edi, 0x0005C3C0
@@ -17920,13 +17737,13 @@ L1296:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    setc dl
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    seto dl
     call emit
     dec ebp
     jnz L1296
-; run 1296: B adc esi load then add ecx,edx then setz
+; run 1296: B cmp load then cmp ecx,edx then lahf
     mov ebp, 2
 L1297:
     mov edi, 0x0005C400
@@ -17934,13 +17751,13 @@ L1297:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    setz dl
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    lahf
     call emit
     dec ebp
     jnz L1297
-; run 1297: B adc esi load then add ecx,edx then seto
+; run 1297: B cmp load then cmp ecx,edx then pushfd
     mov ebp, 2
 L1298:
     mov edi, 0x0005C440
@@ -17948,13 +17765,14 @@ L1298:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    seto dl
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1298
-; run 1298: B adc esi load then add ecx,edx then lahf
+; run 1298: B cmp load then cmp ecx,edx then adc
     mov ebp, 2
 L1299:
     mov edi, 0x0005C480
@@ -17962,13 +17780,13 @@ L1299:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    lahf
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1299
-; run 1299: B adc esi load then add ecx,edx then pushfd
+; run 1299: B cmp load then cmp ecx,edx then sbb
     mov ebp, 2
 L1300:
     mov edi, 0x0005C4C0
@@ -17976,14 +17794,13 @@ L1300:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1300
-; run 1300: B adc esi load then add ecx,edx then adc
+; run 1300: B cmp load then cmp ecx,edx then rcl
     mov ebp, 2
 L1301:
     mov edi, 0x0005C500
@@ -17991,13 +17808,13 @@ L1301:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1301
-; run 1301: B adc esi load then add ecx,edx then sbb
+; run 1301: B cmp load then cmp ecx,edx then cmc
     mov ebp, 2
 L1302:
     mov edi, 0x0005C540
@@ -18005,13 +17822,13 @@ L1302:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    cmp ecx, edx
+    cmc
     call emit
     dec ebp
     jnz L1302
-; run 1302: B adc esi load then add ecx,edx then rcl
+; run 1302: B cmp load then sub ecx,imm32 then jc
     mov ebp, 2
 L1303:
     mov edi, 0x0005C580
@@ -18019,13 +17836,14 @@ L1303:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    add ecx, edx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1303
-; run 1303: B adc esi load then add ecx,edx then cmc
+; run 1303: B cmp load then sub ecx,imm32 then jz
     mov ebp, 2
 L1304:
     mov edi, 0x0005C5C0
@@ -18033,13 +17851,14 @@ L1304:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    add ecx, edx
-    cmc
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1304
-; run 1304: B adc esi load then xor ecx,ecx then jc
+; run 1304: B cmp load then sub ecx,imm32 then jo
     mov ebp, 2
 L1305:
     mov edi, 0x0005C600
@@ -18047,14 +17866,14 @@ L1305:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    jc $+3
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1305
-; run 1305: B adc esi load then xor ecx,ecx then jz
+; run 1305: B cmp load then sub ecx,imm32 then js
     mov ebp, 2
 L1306:
     mov edi, 0x0005C640
@@ -18062,14 +17881,14 @@ L1306:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    jz $+3
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1306
-; run 1306: B adc esi load then xor ecx,ecx then jo
+; run 1306: B cmp load then sub ecx,imm32 then jp
     mov ebp, 2
 L1307:
     mov edi, 0x0005C680
@@ -18077,14 +17896,14 @@ L1307:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    jo $+3
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1307
-; run 1307: B adc esi load then xor ecx,ecx then js
+; run 1307: B cmp load then sub ecx,imm32 then ja
     mov ebp, 2
 L1308:
     mov edi, 0x0005C6C0
@@ -18092,14 +17911,14 @@ L1308:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    js $+3
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1308
-; run 1308: B adc esi load then xor ecx,ecx then jp
+; run 1308: B cmp load then sub ecx,imm32 then jl
     mov ebp, 2
 L1309:
     mov edi, 0x0005C700
@@ -18107,14 +17926,14 @@ L1309:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    jp $+3
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1309
-; run 1309: B adc esi load then xor ecx,ecx then ja
+; run 1309: B cmp load then sub ecx,imm32 then setc
     mov ebp, 2
 L1310:
     mov edi, 0x0005C740
@@ -18122,14 +17941,13 @@ L1310:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    setc dl
     call emit
     dec ebp
     jnz L1310
-; run 1310: B adc esi load then xor ecx,ecx then jl
+; run 1310: B cmp load then sub ecx,imm32 then setz
     mov ebp, 2
 L1311:
     mov edi, 0x0005C780
@@ -18137,14 +17955,13 @@ L1311:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    setz dl
     call emit
     dec ebp
     jnz L1311
-; run 1311: B adc esi load then xor ecx,ecx then setc
+; run 1311: B cmp load then sub ecx,imm32 then seto
     mov ebp, 2
 L1312:
     mov edi, 0x0005C7C0
@@ -18152,13 +17969,13 @@ L1312:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    setc dl
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    seto dl
     call emit
     dec ebp
     jnz L1312
-; run 1312: B adc esi load then xor ecx,ecx then setz
+; run 1312: B cmp load then sub ecx,imm32 then lahf
     mov ebp, 2
 L1313:
     mov edi, 0x0005C800
@@ -18166,13 +17983,13 @@ L1313:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    setz dl
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    lahf
     call emit
     dec ebp
     jnz L1313
-; run 1313: B adc esi load then xor ecx,ecx then seto
+; run 1313: B cmp load then sub ecx,imm32 then pushfd
     mov ebp, 2
 L1314:
     mov edi, 0x0005C840
@@ -18180,13 +17997,14 @@ L1314:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    seto dl
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1314
-; run 1314: B adc esi load then xor ecx,ecx then lahf
+; run 1314: B cmp load then sub ecx,imm32 then adc
     mov ebp, 2
 L1315:
     mov edi, 0x0005C880
@@ -18194,13 +18012,13 @@ L1315:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    lahf
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1315
-; run 1315: B adc esi load then xor ecx,ecx then pushfd
+; run 1315: B cmp load then sub ecx,imm32 then sbb
     mov ebp, 2
 L1316:
     mov edi, 0x0005C8C0
@@ -18208,14 +18026,13 @@ L1316:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1316
-; run 1316: B adc esi load then xor ecx,ecx then adc
+; run 1316: B cmp load then sub ecx,imm32 then rcl
     mov ebp, 2
 L1317:
     mov edi, 0x0005C900
@@ -18223,13 +18040,13 @@ L1317:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1317
-; run 1317: B adc esi load then xor ecx,ecx then sbb
+; run 1317: B cmp load then sub ecx,imm32 then cmc
     mov ebp, 2
 L1318:
     mov edi, 0x0005C940
@@ -18237,13 +18054,13 @@ L1318:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    sub ecx, 0x12345678
+    cmc
     call emit
     dec ebp
     jnz L1318
-; run 1318: B adc esi load then xor ecx,ecx then rcl
+; run 1318: B cmp load then test cl,imm then jc
     mov ebp, 2
 L1319:
     mov edi, 0x0005C980
@@ -18251,13 +18068,14 @@ L1319:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    test cl, 1
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1319
-; run 1319: B adc esi load then xor ecx,ecx then cmc
+; run 1319: B cmp load then test cl,imm then jz
     mov ebp, 2
 L1320:
     mov edi, 0x0005C9C0
@@ -18265,13 +18083,14 @@ L1320:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    xor ecx, ecx
-    cmc
+    cmp eax, [edi+8]
+    test cl, 1
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1320
-; run 1320: B adc esi load then cmp ecx,edx then jc
+; run 1320: B cmp load then test cl,imm then jo
     mov ebp, 2
 L1321:
     mov edi, 0x0005CA00
@@ -18279,14 +18098,14 @@ L1321:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    jc $+3
+    cmp eax, [edi+8]
+    test cl, 1
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1321
-; run 1321: B adc esi load then cmp ecx,edx then jz
+; run 1321: B cmp load then test cl,imm then js
     mov ebp, 2
 L1322:
     mov edi, 0x0005CA40
@@ -18294,14 +18113,14 @@ L1322:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    jz $+3
+    cmp eax, [edi+8]
+    test cl, 1
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1322
-; run 1322: B adc esi load then cmp ecx,edx then jo
+; run 1322: B cmp load then test cl,imm then jp
     mov ebp, 2
 L1323:
     mov edi, 0x0005CA80
@@ -18309,14 +18128,14 @@ L1323:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    jo $+3
+    cmp eax, [edi+8]
+    test cl, 1
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1323
-; run 1323: B adc esi load then cmp ecx,edx then js
+; run 1323: B cmp load then test cl,imm then ja
     mov ebp, 2
 L1324:
     mov edi, 0x0005CAC0
@@ -18324,14 +18143,14 @@ L1324:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    js $+3
+    cmp eax, [edi+8]
+    test cl, 1
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1324
-; run 1324: B adc esi load then cmp ecx,edx then jp
+; run 1324: B cmp load then test cl,imm then jl
     mov ebp, 2
 L1325:
     mov edi, 0x0005CB00
@@ -18339,14 +18158,14 @@ L1325:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    jp $+3
+    cmp eax, [edi+8]
+    test cl, 1
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1325
-; run 1325: B adc esi load then cmp ecx,edx then ja
+; run 1325: B cmp load then test cl,imm then setc
     mov ebp, 2
 L1326:
     mov edi, 0x0005CB40
@@ -18354,14 +18173,13 @@ L1326:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    test cl, 1
+    setc dl
     call emit
     dec ebp
     jnz L1326
-; run 1326: B adc esi load then cmp ecx,edx then jl
+; run 1326: B cmp load then test cl,imm then setz
     mov ebp, 2
 L1327:
     mov edi, 0x0005CB80
@@ -18369,14 +18187,13 @@ L1327:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    test cl, 1
+    setz dl
     call emit
     dec ebp
     jnz L1327
-; run 1327: B adc esi load then cmp ecx,edx then setc
+; run 1327: B cmp load then test cl,imm then seto
     mov ebp, 2
 L1328:
     mov edi, 0x0005CBC0
@@ -18384,13 +18201,13 @@ L1328:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    setc dl
+    cmp eax, [edi+8]
+    test cl, 1
+    seto dl
     call emit
     dec ebp
     jnz L1328
-; run 1328: B adc esi load then cmp ecx,edx then setz
+; run 1328: B cmp load then test cl,imm then lahf
     mov ebp, 2
 L1329:
     mov edi, 0x0005CC00
@@ -18398,13 +18215,13 @@ L1329:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    setz dl
+    cmp eax, [edi+8]
+    test cl, 1
+    lahf
     call emit
     dec ebp
     jnz L1329
-; run 1329: B adc esi load then cmp ecx,edx then seto
+; run 1329: B cmp load then test cl,imm then pushfd
     mov ebp, 2
 L1330:
     mov edi, 0x0005CC40
@@ -18412,13 +18229,14 @@ L1330:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    seto dl
+    cmp eax, [edi+8]
+    test cl, 1
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1330
-; run 1330: B adc esi load then cmp ecx,edx then lahf
+; run 1330: B cmp load then test cl,imm then adc
     mov ebp, 2
 L1331:
     mov edi, 0x0005CC80
@@ -18426,13 +18244,13 @@ L1331:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    lahf
+    cmp eax, [edi+8]
+    test cl, 1
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1331
-; run 1331: B adc esi load then cmp ecx,edx then pushfd
+; run 1331: B cmp load then test cl,imm then sbb
     mov ebp, 2
 L1332:
     mov edi, 0x0005CCC0
@@ -18440,14 +18258,13 @@ L1332:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    test cl, 1
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1332
-; run 1332: B adc esi load then cmp ecx,edx then adc
+; run 1332: B cmp load then test cl,imm then rcl
     mov ebp, 2
 L1333:
     mov edi, 0x0005CD00
@@ -18455,13 +18272,13 @@ L1333:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    test cl, 1
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1333
-; run 1333: B adc esi load then cmp ecx,edx then sbb
+; run 1333: B cmp load then test cl,imm then cmc
     mov ebp, 2
 L1334:
     mov edi, 0x0005CD40
@@ -18469,13 +18286,13 @@ L1334:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    test cl, 1
+    cmc
     call emit
     dec ebp
     jnz L1334
-; run 1334: B adc esi load then cmp ecx,edx then rcl
+; run 1334: B cmp load then neg ecx then jc
     mov ebp, 2
 L1335:
     mov edi, 0x0005CD80
@@ -18483,13 +18300,14 @@ L1335:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    neg ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1335
-; run 1335: B adc esi load then cmp ecx,edx then cmc
+; run 1335: B cmp load then neg ecx then jz
     mov ebp, 2
 L1336:
     mov edi, 0x0005CDC0
@@ -18497,13 +18315,14 @@ L1336:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    cmp ecx, edx
-    cmc
+    cmp eax, [edi+8]
+    neg ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1336
-; run 1336: B adc esi load then sub ecx,imm32 then jc
+; run 1336: B cmp load then neg ecx then jo
     mov ebp, 2
 L1337:
     mov edi, 0x0005CE00
@@ -18511,14 +18330,14 @@ L1337:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    jc $+3
+    cmp eax, [edi+8]
+    neg ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1337
-; run 1337: B adc esi load then sub ecx,imm32 then jz
+; run 1337: B cmp load then neg ecx then js
     mov ebp, 2
 L1338:
     mov edi, 0x0005CE40
@@ -18526,14 +18345,14 @@ L1338:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    jz $+3
+    cmp eax, [edi+8]
+    neg ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1338
-; run 1338: B adc esi load then sub ecx,imm32 then jo
+; run 1338: B cmp load then neg ecx then jp
     mov ebp, 2
 L1339:
     mov edi, 0x0005CE80
@@ -18541,14 +18360,14 @@ L1339:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    jo $+3
+    cmp eax, [edi+8]
+    neg ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1339
-; run 1339: B adc esi load then sub ecx,imm32 then js
+; run 1339: B cmp load then neg ecx then ja
     mov ebp, 2
 L1340:
     mov edi, 0x0005CEC0
@@ -18556,14 +18375,14 @@ L1340:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    js $+3
+    cmp eax, [edi+8]
+    neg ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1340
-; run 1340: B adc esi load then sub ecx,imm32 then jp
+; run 1340: B cmp load then neg ecx then jl
     mov ebp, 2
 L1341:
     mov edi, 0x0005CF00
@@ -18571,14 +18390,14 @@ L1341:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    jp $+3
+    cmp eax, [edi+8]
+    neg ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1341
-; run 1341: B adc esi load then sub ecx,imm32 then ja
+; run 1341: B cmp load then neg ecx then setc
     mov ebp, 2
 L1342:
     mov edi, 0x0005CF40
@@ -18586,14 +18405,13 @@ L1342:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    neg ecx
+    setc dl
     call emit
     dec ebp
     jnz L1342
-; run 1342: B adc esi load then sub ecx,imm32 then jl
+; run 1342: B cmp load then neg ecx then setz
     mov ebp, 2
 L1343:
     mov edi, 0x0005CF80
@@ -18601,14 +18419,13 @@ L1343:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    neg ecx
+    setz dl
     call emit
     dec ebp
     jnz L1343
-; run 1343: B adc esi load then sub ecx,imm32 then setc
+; run 1343: B cmp load then neg ecx then seto
     mov ebp, 2
 L1344:
     mov edi, 0x0005CFC0
@@ -18616,13 +18433,13 @@ L1344:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    setc dl
+    cmp eax, [edi+8]
+    neg ecx
+    seto dl
     call emit
     dec ebp
     jnz L1344
-; run 1344: B adc esi load then sub ecx,imm32 then setz
+; run 1344: B cmp load then neg ecx then lahf
     mov ebp, 2
 L1345:
     mov edi, 0x0005C000
@@ -18630,13 +18447,13 @@ L1345:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    setz dl
+    cmp eax, [edi+8]
+    neg ecx
+    lahf
     call emit
     dec ebp
     jnz L1345
-; run 1345: B adc esi load then sub ecx,imm32 then seto
+; run 1345: B cmp load then neg ecx then pushfd
     mov ebp, 2
 L1346:
     mov edi, 0x0005C040
@@ -18644,13 +18461,14 @@ L1346:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    seto dl
+    cmp eax, [edi+8]
+    neg ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1346
-; run 1346: B adc esi load then sub ecx,imm32 then lahf
+; run 1346: B cmp load then neg ecx then adc
     mov ebp, 2
 L1347:
     mov edi, 0x0005C080
@@ -18658,13 +18476,13 @@ L1347:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    lahf
+    cmp eax, [edi+8]
+    neg ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1347
-; run 1347: B adc esi load then sub ecx,imm32 then pushfd
+; run 1347: B cmp load then neg ecx then sbb
     mov ebp, 2
 L1348:
     mov edi, 0x0005C0C0
@@ -18672,14 +18490,13 @@ L1348:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    neg ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1348
-; run 1348: B adc esi load then sub ecx,imm32 then adc
+; run 1348: B cmp load then neg ecx then rcl
     mov ebp, 2
 L1349:
     mov edi, 0x0005C100
@@ -18687,13 +18504,13 @@ L1349:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    adc edx, ebx
+    cmp eax, [edi+8]
+    neg ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1349
-; run 1349: B adc esi load then sub ecx,imm32 then sbb
+; run 1349: B cmp load then neg ecx then cmc
     mov ebp, 2
 L1350:
     mov edi, 0x0005C140
@@ -18701,13 +18518,13 @@ L1350:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    sbb edx, edx
+    cmp eax, [edi+8]
+    neg ecx
+    cmc
     call emit
     dec ebp
     jnz L1350
-; run 1350: B adc esi load then sub ecx,imm32 then rcl
+; run 1350: B cmp load then inc ecx then jc
     mov ebp, 2
 L1351:
     mov edi, 0x0005C180
@@ -18715,13 +18532,14 @@ L1351:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    rcl edx, 1
+    cmp eax, [edi+8]
+    inc ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1351
-; run 1351: B adc esi load then sub ecx,imm32 then cmc
+; run 1351: B cmp load then inc ecx then jz
     mov ebp, 2
 L1352:
     mov edi, 0x0005C1C0
@@ -18729,13 +18547,14 @@ L1352:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    sub ecx, 0x12345678
-    cmc
+    cmp eax, [edi+8]
+    inc ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1352
-; run 1352: B adc esi load then test cl,imm then jc
+; run 1352: B cmp load then inc ecx then jo
     mov ebp, 2
 L1353:
     mov edi, 0x0005C200
@@ -18743,14 +18562,14 @@ L1353:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    jc $+3
+    cmp eax, [edi+8]
+    inc ecx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1353
-; run 1353: B adc esi load then test cl,imm then jz
+; run 1353: B cmp load then inc ecx then js
     mov ebp, 2
 L1354:
     mov edi, 0x0005C240
@@ -18758,14 +18577,14 @@ L1354:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    jz $+3
+    cmp eax, [edi+8]
+    inc ecx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1354
-; run 1354: B adc esi load then test cl,imm then jo
+; run 1354: B cmp load then inc ecx then jp
     mov ebp, 2
 L1355:
     mov edi, 0x0005C280
@@ -18773,14 +18592,14 @@ L1355:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    jo $+3
+    cmp eax, [edi+8]
+    inc ecx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1355
-; run 1355: B adc esi load then test cl,imm then js
+; run 1355: B cmp load then inc ecx then ja
     mov ebp, 2
 L1356:
     mov edi, 0x0005C2C0
@@ -18788,14 +18607,14 @@ L1356:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    js $+3
+    cmp eax, [edi+8]
+    inc ecx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1356
-; run 1356: B adc esi load then test cl,imm then jp
+; run 1356: B cmp load then inc ecx then jl
     mov ebp, 2
 L1357:
     mov edi, 0x0005C300
@@ -18803,14 +18622,14 @@ L1357:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    jp $+3
+    cmp eax, [edi+8]
+    inc ecx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1357
-; run 1357: B adc esi load then test cl,imm then ja
+; run 1357: B cmp load then inc ecx then setc
     mov ebp, 2
 L1358:
     mov edi, 0x0005C340
@@ -18818,14 +18637,13 @@ L1358:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    inc ecx
+    setc dl
     call emit
     dec ebp
     jnz L1358
-; run 1358: B adc esi load then test cl,imm then jl
+; run 1358: B cmp load then inc ecx then setz
     mov ebp, 2
 L1359:
     mov edi, 0x0005C380
@@ -18833,14 +18651,13 @@ L1359:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    inc ecx
+    setz dl
     call emit
     dec ebp
     jnz L1359
-; run 1359: B adc esi load then test cl,imm then setc
+; run 1359: B cmp load then inc ecx then seto
     mov ebp, 2
 L1360:
     mov edi, 0x0005C3C0
@@ -18848,13 +18665,13 @@ L1360:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    setc dl
+    cmp eax, [edi+8]
+    inc ecx
+    seto dl
     call emit
     dec ebp
     jnz L1360
-; run 1360: B adc esi load then test cl,imm then setz
+; run 1360: B cmp load then inc ecx then lahf
     mov ebp, 2
 L1361:
     mov edi, 0x0005C400
@@ -18862,13 +18679,13 @@ L1361:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    setz dl
+    cmp eax, [edi+8]
+    inc ecx
+    lahf
     call emit
     dec ebp
     jnz L1361
-; run 1361: B adc esi load then test cl,imm then seto
+; run 1361: B cmp load then inc ecx then pushfd
     mov ebp, 2
 L1362:
     mov edi, 0x0005C440
@@ -18876,13 +18693,14 @@ L1362:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    seto dl
+    cmp eax, [edi+8]
+    inc ecx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1362
-; run 1362: B adc esi load then test cl,imm then lahf
+; run 1362: B cmp load then inc ecx then adc
     mov ebp, 2
 L1363:
     mov edi, 0x0005C480
@@ -18890,13 +18708,13 @@ L1363:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    lahf
+    cmp eax, [edi+8]
+    inc ecx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1363
-; run 1363: B adc esi load then test cl,imm then pushfd
+; run 1363: B cmp load then inc ecx then sbb
     mov ebp, 2
 L1364:
     mov edi, 0x0005C4C0
@@ -18904,14 +18722,13 @@ L1364:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    inc ecx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1364
-; run 1364: B adc esi load then test cl,imm then adc
+; run 1364: B cmp load then inc ecx then rcl
     mov ebp, 2
 L1365:
     mov edi, 0x0005C500
@@ -18919,13 +18736,13 @@ L1365:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    adc edx, ebx
+    cmp eax, [edi+8]
+    inc ecx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1365
-; run 1365: B adc esi load then test cl,imm then sbb
+; run 1365: B cmp load then inc ecx then cmc
     mov ebp, 2
 L1366:
     mov edi, 0x0005C540
@@ -18933,13 +18750,13 @@ L1366:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    sbb edx, edx
+    cmp eax, [edi+8]
+    inc ecx
+    cmc
     call emit
     dec ebp
     jnz L1366
-; run 1366: B adc esi load then test cl,imm then rcl
+; run 1366: B cmp load then dec dx then jc
     mov ebp, 2
 L1367:
     mov edi, 0x0005C580
@@ -18947,13 +18764,14 @@ L1367:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    test cl, 1
-    rcl edx, 1
+    cmp eax, [edi+8]
+    dec dx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1367
-; run 1367: B adc esi load then test cl,imm then cmc
+; run 1367: B cmp load then dec dx then jz
     mov ebp, 2
 L1368:
     mov edi, 0x0005C5C0
@@ -18961,13 +18779,14 @@ L1368:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    test cl, 1
-    cmc
+    cmp eax, [edi+8]
+    dec dx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1368
-; run 1368: B adc esi load then neg ecx then jc
+; run 1368: B cmp load then dec dx then jo
     mov ebp, 2
 L1369:
     mov edi, 0x0005C600
@@ -18975,14 +18794,14 @@ L1369:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    jc $+3
+    cmp eax, [edi+8]
+    dec dx
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1369
-; run 1369: B adc esi load then neg ecx then jz
+; run 1369: B cmp load then dec dx then js
     mov ebp, 2
 L1370:
     mov edi, 0x0005C640
@@ -18990,14 +18809,14 @@ L1370:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    jz $+3
+    cmp eax, [edi+8]
+    dec dx
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1370
-; run 1370: B adc esi load then neg ecx then jo
+; run 1370: B cmp load then dec dx then jp
     mov ebp, 2
 L1371:
     mov edi, 0x0005C680
@@ -19005,14 +18824,14 @@ L1371:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    jo $+3
+    cmp eax, [edi+8]
+    dec dx
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1371
-; run 1371: B adc esi load then neg ecx then js
+; run 1371: B cmp load then dec dx then ja
     mov ebp, 2
 L1372:
     mov edi, 0x0005C6C0
@@ -19020,14 +18839,14 @@ L1372:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    js $+3
+    cmp eax, [edi+8]
+    dec dx
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1372
-; run 1372: B adc esi load then neg ecx then jp
+; run 1372: B cmp load then dec dx then jl
     mov ebp, 2
 L1373:
     mov edi, 0x0005C700
@@ -19035,14 +18854,14 @@ L1373:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    jp $+3
+    cmp eax, [edi+8]
+    dec dx
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1373
-; run 1373: B adc esi load then neg ecx then ja
+; run 1373: B cmp load then dec dx then setc
     mov ebp, 2
 L1374:
     mov edi, 0x0005C740
@@ -19050,14 +18869,13 @@ L1374:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    dec dx
+    setc dl
     call emit
     dec ebp
     jnz L1374
-; run 1374: B adc esi load then neg ecx then jl
+; run 1374: B cmp load then dec dx then setz
     mov ebp, 2
 L1375:
     mov edi, 0x0005C780
@@ -19065,14 +18883,13 @@ L1375:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    dec dx
+    setz dl
     call emit
     dec ebp
     jnz L1375
-; run 1375: B adc esi load then neg ecx then setc
+; run 1375: B cmp load then dec dx then seto
     mov ebp, 2
 L1376:
     mov edi, 0x0005C7C0
@@ -19080,13 +18897,13 @@ L1376:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    setc dl
+    cmp eax, [edi+8]
+    dec dx
+    seto dl
     call emit
     dec ebp
     jnz L1376
-; run 1376: B adc esi load then neg ecx then setz
+; run 1376: B cmp load then dec dx then lahf
     mov ebp, 2
 L1377:
     mov edi, 0x0005C800
@@ -19094,13 +18911,13 @@ L1377:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    setz dl
+    cmp eax, [edi+8]
+    dec dx
+    lahf
     call emit
     dec ebp
     jnz L1377
-; run 1377: B adc esi load then neg ecx then seto
+; run 1377: B cmp load then dec dx then pushfd
     mov ebp, 2
 L1378:
     mov edi, 0x0005C840
@@ -19108,13 +18925,14 @@ L1378:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    seto dl
+    cmp eax, [edi+8]
+    dec dx
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1378
-; run 1378: B adc esi load then neg ecx then lahf
+; run 1378: B cmp load then dec dx then adc
     mov ebp, 2
 L1379:
     mov edi, 0x0005C880
@@ -19122,13 +18940,13 @@ L1379:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    lahf
+    cmp eax, [edi+8]
+    dec dx
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1379
-; run 1379: B adc esi load then neg ecx then pushfd
+; run 1379: B cmp load then dec dx then sbb
     mov ebp, 2
 L1380:
     mov edi, 0x0005C8C0
@@ -19136,14 +18954,13 @@ L1380:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    dec dx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1380
-; run 1380: B adc esi load then neg ecx then adc
+; run 1380: B cmp load then dec dx then rcl
     mov ebp, 2
 L1381:
     mov edi, 0x0005C900
@@ -19151,13 +18968,13 @@ L1381:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    dec dx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1381
-; run 1381: B adc esi load then neg ecx then sbb
+; run 1381: B cmp load then dec dx then cmc
     mov ebp, 2
 L1382:
     mov edi, 0x0005C940
@@ -19165,13 +18982,13 @@ L1382:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    dec dx
+    cmc
     call emit
     dec ebp
     jnz L1382
-; run 1382: B adc esi load then neg ecx then rcl
+; run 1382: B cmp load then add eax,imm32 05 then jc
     mov ebp, 2
 L1383:
     mov edi, 0x0005C980
@@ -19179,13 +18996,14 @@ L1383:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    neg ecx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1383
-; run 1383: B adc esi load then neg ecx then cmc
+; run 1383: B cmp load then add eax,imm32 05 then jz
     mov ebp, 2
 L1384:
     mov edi, 0x0005C9C0
@@ -19193,13 +19011,14 @@ L1384:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    neg ecx
-    cmc
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1384
-; run 1384: B adc esi load then inc ecx then jc
+; run 1384: B cmp load then add eax,imm32 05 then jo
     mov ebp, 2
 L1385:
     mov edi, 0x0005CA00
@@ -19207,14 +19026,14 @@ L1385:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    jc $+3
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1385
-; run 1385: B adc esi load then inc ecx then jz
+; run 1385: B cmp load then add eax,imm32 05 then js
     mov ebp, 2
 L1386:
     mov edi, 0x0005CA40
@@ -19222,14 +19041,14 @@ L1386:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    jz $+3
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1386
-; run 1386: B adc esi load then inc ecx then jo
+; run 1386: B cmp load then add eax,imm32 05 then jp
     mov ebp, 2
 L1387:
     mov edi, 0x0005CA80
@@ -19237,14 +19056,14 @@ L1387:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    jo $+3
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1387
-; run 1387: B adc esi load then inc ecx then js
+; run 1387: B cmp load then add eax,imm32 05 then ja
     mov ebp, 2
 L1388:
     mov edi, 0x0005CAC0
@@ -19252,14 +19071,14 @@ L1388:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    js $+3
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1388
-; run 1388: B adc esi load then inc ecx then jp
+; run 1388: B cmp load then add eax,imm32 05 then jl
     mov ebp, 2
 L1389:
     mov edi, 0x0005CB00
@@ -19267,14 +19086,14 @@ L1389:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    jp $+3
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1389
-; run 1389: B adc esi load then inc ecx then ja
+; run 1389: B cmp load then add eax,imm32 05 then setc
     mov ebp, 2
 L1390:
     mov edi, 0x0005CB40
@@ -19282,14 +19101,13 @@ L1390:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
     call emit
     dec ebp
     jnz L1390
-; run 1390: B adc esi load then inc ecx then jl
+; run 1390: B cmp load then add eax,imm32 05 then setz
     mov ebp, 2
 L1391:
     mov edi, 0x0005CB80
@@ -19297,14 +19115,13 @@ L1391:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
     call emit
     dec ebp
     jnz L1391
-; run 1391: B adc esi load then inc ecx then setc
+; run 1391: B cmp load then add eax,imm32 05 then seto
     mov ebp, 2
 L1392:
     mov edi, 0x0005CBC0
@@ -19312,13 +19129,13 @@ L1392:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    setc dl
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
     call emit
     dec ebp
     jnz L1392
-; run 1392: B adc esi load then inc ecx then setz
+; run 1392: B cmp load then add eax,imm32 05 then lahf
     mov ebp, 2
 L1393:
     mov edi, 0x0005CC00
@@ -19326,13 +19143,13 @@ L1393:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    setz dl
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
     call emit
     dec ebp
     jnz L1393
-; run 1393: B adc esi load then inc ecx then seto
+; run 1393: B cmp load then add eax,imm32 05 then pushfd
     mov ebp, 2
 L1394:
     mov edi, 0x0005CC40
@@ -19340,13 +19157,14 @@ L1394:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    seto dl
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1394
-; run 1394: B adc esi load then inc ecx then lahf
+; run 1394: B cmp load then add eax,imm32 05 then adc
     mov ebp, 2
 L1395:
     mov edi, 0x0005CC80
@@ -19354,13 +19172,13 @@ L1395:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    lahf
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1395
-; run 1395: B adc esi load then inc ecx then pushfd
+; run 1395: B cmp load then add eax,imm32 05 then sbb
     mov ebp, 2
 L1396:
     mov edi, 0x0005CCC0
@@ -19368,14 +19186,13 @@ L1396:
     mov ebx, 0x87654321
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1396
-; run 1396: B adc esi load then inc ecx then adc
+; run 1396: B cmp load then add eax,imm32 05 then rcl
     mov ebp, 2
 L1397:
     mov edi, 0x0005CD00
@@ -19383,13 +19200,13 @@ L1397:
     mov ebx, 0x00008080
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1397
-; run 1397: B adc esi load then inc ecx then sbb
+; run 1397: B cmp load then add eax,imm32 05 then cmc
     mov ebp, 2
 L1398:
     mov edi, 0x0005CD40
@@ -19397,13 +19214,13 @@ L1398:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
     call emit
     dec ebp
     jnz L1398
-; run 1398: B adc esi load then inc ecx then rcl
+; run 1398: B cmp load then test al,imm a8 then jc
     mov ebp, 2
 L1399:
     mov edi, 0x0005CD80
@@ -19411,13 +19228,14 @@ L1399:
     mov ebx, 0x80000000
     call setup
     clc
-    adc esi, [edi+8]
-    inc ecx
-    rcl edx, 1
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1399
-; run 1399: B adc esi load then inc ecx then cmc
+; run 1399: B cmp load then test al,imm a8 then jz
     mov ebp, 2
 L1400:
     mov edi, 0x0005CDC0
@@ -19425,13 +19243,14 @@ L1400:
     mov ebx, 0x00000007
     call setup
     stc
-    adc esi, [edi+8]
-    inc ecx
-    cmc
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1400
-; run 1400: B adc esi load then dec dx then jc
+; run 1400: B cmp load then test al,imm a8 then jo
     mov ebp, 2
 L1401:
     mov edi, 0x0005CE00
@@ -19439,14 +19258,14 @@ L1401:
     mov ebx, 0x00000005
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    jc $+3
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1401
-; run 1401: B adc esi load then dec dx then jz
+; run 1401: B cmp load then test al,imm a8 then js
     mov ebp, 2
 L1402:
     mov edi, 0x0005CE40
@@ -19454,14 +19273,14 @@ L1402:
     mov ebx, 0x00000000
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    jz $+3
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1402
-; run 1402: B adc esi load then dec dx then jo
+; run 1402: B cmp load then test al,imm a8 then jp
     mov ebp, 2
 L1403:
     mov edi, 0x0005CE80
@@ -19469,14 +19288,14 @@ L1403:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    jo $+3
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1403
-; run 1403: B adc esi load then dec dx then js
+; run 1403: B cmp load then test al,imm a8 then ja
     mov ebp, 2
 L1404:
     mov edi, 0x0005CEC0
@@ -19484,14 +19303,14 @@ L1404:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    js $+3
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1404
-; run 1404: B adc esi load then dec dx then jp
+; run 1404: B cmp load then test al,imm a8 then jl
     mov ebp, 2
 L1405:
     mov edi, 0x0005CF00
@@ -19499,14 +19318,14 @@ L1405:
     mov ebx, 0x00008000
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    jp $+3
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1405
-; run 1405: B adc esi load then dec dx then ja
+; run 1405: B cmp load then test al,imm a8 then setc
     mov ebp, 2
 L1406:
     mov edi, 0x0005CF40
@@ -19514,14 +19333,13 @@ L1406:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    ja $+3
-    inc edx
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    setc dl
     call emit
     dec ebp
     jnz L1406
-; run 1406: B adc esi load then dec dx then jl
+; run 1406: B cmp load then test al,imm a8 then setz
     mov ebp, 2
 L1407:
     mov edi, 0x0005CF80
@@ -19529,14 +19347,13 @@ L1407:
     mov ebx, 0x87654321
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    jl $+3
-    inc edx
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    setz dl
     call emit
     dec ebp
     jnz L1407
-; run 1407: B adc esi load then dec dx then setc
+; run 1407: B cmp load then test al,imm a8 then seto
     mov ebp, 2
 L1408:
     mov edi, 0x0005CFC0
@@ -19544,13 +19361,13 @@ L1408:
     mov ebx, 0x00008080
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    setc dl
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    seto dl
     call emit
     dec ebp
     jnz L1408
-; run 1408: B adc esi load then dec dx then setz
+; run 1408: B cmp load then test al,imm a8 then lahf
     mov ebp, 2
 L1409:
     mov edi, 0x0005C000
@@ -19558,13 +19375,13 @@ L1409:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    setz dl
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    lahf
     call emit
     dec ebp
     jnz L1409
-; run 1409: B adc esi load then dec dx then seto
+; run 1409: B cmp load then test al,imm a8 then pushfd
     mov ebp, 2
 L1410:
     mov edi, 0x0005C040
@@ -19572,13 +19389,14 @@ L1410:
     mov ebx, 0x80000000
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    seto dl
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1410
-; run 1410: B adc esi load then dec dx then lahf
+; run 1410: B cmp load then test al,imm a8 then adc
     mov ebp, 2
 L1411:
     mov edi, 0x0005C080
@@ -19586,13 +19404,13 @@ L1411:
     mov ebx, 0x00000007
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    lahf
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1411
-; run 1411: B adc esi load then dec dx then pushfd
+; run 1411: B cmp load then test al,imm a8 then sbb
     mov ebp, 2
 L1412:
     mov edi, 0x0005C0C0
@@ -19600,14 +19418,13 @@ L1412:
     mov ebx, 0x00000005
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    pushfd
-    pop edx
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1412
-; run 1412: B adc esi load then dec dx then adc
+; run 1412: B cmp load then test al,imm a8 then rcl
     mov ebp, 2
 L1413:
     mov edi, 0x0005C100
@@ -19615,13 +19432,13 @@ L1413:
     mov ebx, 0x00000000
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    adc edx, ebx
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1413
-; run 1413: B adc esi load then dec dx then sbb
+; run 1413: B cmp load then test al,imm a8 then cmc
     mov ebp, 2
 L1414:
     mov edi, 0x0005C140
@@ -19629,13 +19446,13 @@ L1414:
     mov ebx, 0x00000001
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    sbb edx, edx
+    cmp eax, [edi+8]
+    db 0xA8, 0x81
+    cmc
     call emit
     dec ebp
     jnz L1414
-; run 1414: B adc esi load then dec dx then rcl
+; run 1414: B sub8 high load then add ecx,edx then jc
     mov ebp, 2
 L1415:
     mov edi, 0x0005C180
@@ -19643,13 +19460,14 @@ L1415:
     mov ebx, 0x00000001
     call setup
     clc
-    adc esi, [edi+8]
-    dec dx
-    rcl edx, 1
+    sub ah, [edi+9]
+    add ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1415
-; run 1415: B adc esi load then dec dx then cmc
+; run 1415: B sub8 high load then add ecx,edx then jz
     mov ebp, 2
 L1416:
     mov edi, 0x0005C1C0
@@ -19657,13 +19475,14 @@ L1416:
     mov ebx, 0x00008000
     call setup
     stc
-    adc esi, [edi+8]
-    dec dx
-    cmc
+    sub ah, [edi+9]
+    add ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1416
-; run 1416: B cmp mem r then add ecx,edx then jc
+; run 1416: B sub8 high load then add ecx,edx then jo
     mov ebp, 2
 L1417:
     mov edi, 0x0005C200
@@ -19671,14 +19490,14 @@ L1417:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1417
-; run 1417: B cmp mem r then add ecx,edx then jz
+; run 1417: B sub8 high load then add ecx,edx then js
     mov ebp, 2
 L1418:
     mov edi, 0x0005C240
@@ -19686,14 +19505,14 @@ L1418:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1418
-; run 1418: B cmp mem r then add ecx,edx then jo
+; run 1418: B sub8 high load then add ecx,edx then jp
     mov ebp, 2
 L1419:
     mov edi, 0x0005C280
@@ -19701,14 +19520,14 @@ L1419:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1419
-; run 1419: B cmp mem r then add ecx,edx then js
+; run 1419: B sub8 high load then add ecx,edx then ja
     mov ebp, 2
 L1420:
     mov edi, 0x0005C2C0
@@ -19716,14 +19535,14 @@ L1420:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1420
-; run 1420: B cmp mem r then add ecx,edx then jp
+; run 1420: B sub8 high load then add ecx,edx then jl
     mov ebp, 2
 L1421:
     mov edi, 0x0005C300
@@ -19731,14 +19550,14 @@ L1421:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1421
-; run 1421: B cmp mem r then add ecx,edx then ja
+; run 1421: B sub8 high load then add ecx,edx then setc
     mov ebp, 2
 L1422:
     mov edi, 0x0005C340
@@ -19746,14 +19565,13 @@ L1422:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1422
-; run 1422: B cmp mem r then add ecx,edx then jl
+; run 1422: B sub8 high load then add ecx,edx then setz
     mov ebp, 2
 L1423:
     mov edi, 0x0005C380
@@ -19761,14 +19579,13 @@ L1423:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1423
-; run 1423: B cmp mem r then add ecx,edx then setc
+; run 1423: B sub8 high load then add ecx,edx then seto
     mov ebp, 2
 L1424:
     mov edi, 0x0005C3C0
@@ -19776,13 +19593,13 @@ L1424:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1424
-; run 1424: B cmp mem r then add ecx,edx then setz
+; run 1424: B sub8 high load then add ecx,edx then lahf
     mov ebp, 2
 L1425:
     mov edi, 0x0005C400
@@ -19790,13 +19607,13 @@ L1425:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1425
-; run 1425: B cmp mem r then add ecx,edx then seto
+; run 1425: B sub8 high load then add ecx,edx then pushfd
     mov ebp, 2
 L1426:
     mov edi, 0x0005C440
@@ -19804,13 +19621,14 @@ L1426:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1426
-; run 1426: B cmp mem r then add ecx,edx then lahf
+; run 1426: B sub8 high load then add ecx,edx then adc
     mov ebp, 2
 L1427:
     mov edi, 0x0005C480
@@ -19818,13 +19636,13 @@ L1427:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1427
-; run 1427: B cmp mem r then add ecx,edx then pushfd
+; run 1427: B sub8 high load then add ecx,edx then sbb
     mov ebp, 2
 L1428:
     mov edi, 0x0005C4C0
@@ -19832,14 +19650,13 @@ L1428:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1428
-; run 1428: B cmp mem r then add ecx,edx then adc
+; run 1428: B sub8 high load then add ecx,edx then rcl
     mov ebp, 2
 L1429:
     mov edi, 0x0005C500
@@ -19847,13 +19664,13 @@ L1429:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1429
-; run 1429: B cmp mem r then add ecx,edx then sbb
+; run 1429: B sub8 high load then add ecx,edx then cmc
     mov ebp, 2
 L1430:
     mov edi, 0x0005C540
@@ -19861,13 +19678,13 @@ L1430:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     add ecx, edx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1430
-; run 1430: B cmp mem r then add ecx,edx then rcl
+; run 1430: B sub8 high load then xor ecx,ecx then jc
     mov ebp, 2
 L1431:
     mov edi, 0x0005C580
@@ -19875,13 +19692,14 @@ L1431:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    add ecx, edx
-    rcl edx, 1
+    sub ah, [edi+9]
+    xor ecx, ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1431
-; run 1431: B cmp mem r then add ecx,edx then cmc
+; run 1431: B sub8 high load then xor ecx,ecx then jz
     mov ebp, 2
 L1432:
     mov edi, 0x0005C5C0
@@ -19889,13 +19707,14 @@ L1432:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
-    add ecx, edx
-    cmc
+    sub ah, [edi+9]
+    xor ecx, ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1432
-; run 1432: B cmp mem r then xor ecx,ecx then jc
+; run 1432: B sub8 high load then xor ecx,ecx then jo
     mov ebp, 2
 L1433:
     mov edi, 0x0005C600
@@ -19903,14 +19722,14 @@ L1433:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1433
-; run 1433: B cmp mem r then xor ecx,ecx then jz
+; run 1433: B sub8 high load then xor ecx,ecx then js
     mov ebp, 2
 L1434:
     mov edi, 0x0005C640
@@ -19918,14 +19737,14 @@ L1434:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1434
-; run 1434: B cmp mem r then xor ecx,ecx then jo
+; run 1434: B sub8 high load then xor ecx,ecx then jp
     mov ebp, 2
 L1435:
     mov edi, 0x0005C680
@@ -19933,14 +19752,14 @@ L1435:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1435
-; run 1435: B cmp mem r then xor ecx,ecx then js
+; run 1435: B sub8 high load then xor ecx,ecx then ja
     mov ebp, 2
 L1436:
     mov edi, 0x0005C6C0
@@ -19948,14 +19767,14 @@ L1436:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1436
-; run 1436: B cmp mem r then xor ecx,ecx then jp
+; run 1436: B sub8 high load then xor ecx,ecx then jl
     mov ebp, 2
 L1437:
     mov edi, 0x0005C700
@@ -19963,14 +19782,14 @@ L1437:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1437
-; run 1437: B cmp mem r then xor ecx,ecx then ja
+; run 1437: B sub8 high load then xor ecx,ecx then setc
     mov ebp, 2
 L1438:
     mov edi, 0x0005C740
@@ -19978,14 +19797,13 @@ L1438:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1438
-; run 1438: B cmp mem r then xor ecx,ecx then jl
+; run 1438: B sub8 high load then xor ecx,ecx then setz
     mov ebp, 2
 L1439:
     mov edi, 0x0005C780
@@ -19993,14 +19811,13 @@ L1439:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1439
-; run 1439: B cmp mem r then xor ecx,ecx then setc
+; run 1439: B sub8 high load then xor ecx,ecx then seto
     mov ebp, 2
 L1440:
     mov edi, 0x0005C7C0
@@ -20008,13 +19825,13 @@ L1440:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1440
-; run 1440: B cmp mem r then xor ecx,ecx then setz
+; run 1440: B sub8 high load then xor ecx,ecx then lahf
     mov ebp, 2
 L1441:
     mov edi, 0x0005C800
@@ -20022,13 +19839,13 @@ L1441:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1441
-; run 1441: B cmp mem r then xor ecx,ecx then seto
+; run 1441: B sub8 high load then xor ecx,ecx then pushfd
     mov ebp, 2
 L1442:
     mov edi, 0x0005C840
@@ -20036,13 +19853,14 @@ L1442:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1442
-; run 1442: B cmp mem r then xor ecx,ecx then lahf
+; run 1442: B sub8 high load then xor ecx,ecx then adc
     mov ebp, 2
 L1443:
     mov edi, 0x0005C880
@@ -20050,13 +19868,13 @@ L1443:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1443
-; run 1443: B cmp mem r then xor ecx,ecx then pushfd
+; run 1443: B sub8 high load then xor ecx,ecx then sbb
     mov ebp, 2
 L1444:
     mov edi, 0x0005C8C0
@@ -20064,14 +19882,13 @@ L1444:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1444
-; run 1444: B cmp mem r then xor ecx,ecx then adc
+; run 1444: B sub8 high load then xor ecx,ecx then rcl
     mov ebp, 2
 L1445:
     mov edi, 0x0005C900
@@ -20079,13 +19896,13 @@ L1445:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1445
-; run 1445: B cmp mem r then xor ecx,ecx then sbb
+; run 1445: B sub8 high load then xor ecx,ecx then cmc
     mov ebp, 2
 L1446:
     mov edi, 0x0005C940
@@ -20093,13 +19910,13 @@ L1446:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     xor ecx, ecx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1446
-; run 1446: B cmp mem r then xor ecx,ecx then rcl
+; run 1446: B sub8 high load then cmp ecx,edx then jc
     mov ebp, 2
 L1447:
     mov edi, 0x0005C980
@@ -20107,13 +19924,14 @@ L1447:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
-    xor ecx, ecx
-    rcl edx, 1
+    sub ah, [edi+9]
+    cmp ecx, edx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1447
-; run 1447: B cmp mem r then xor ecx,ecx then cmc
+; run 1447: B sub8 high load then cmp ecx,edx then jz
     mov ebp, 2
 L1448:
     mov edi, 0x0005C9C0
@@ -20121,13 +19939,14 @@ L1448:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    xor ecx, ecx
-    cmc
+    sub ah, [edi+9]
+    cmp ecx, edx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1448
-; run 1448: B cmp mem r then cmp ecx,edx then jc
+; run 1448: B sub8 high load then cmp ecx,edx then jo
     mov ebp, 2
 L1449:
     mov edi, 0x0005CA00
@@ -20135,14 +19954,14 @@ L1449:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1449
-; run 1449: B cmp mem r then cmp ecx,edx then jz
+; run 1449: B sub8 high load then cmp ecx,edx then js
     mov ebp, 2
 L1450:
     mov edi, 0x0005CA40
@@ -20150,14 +19969,14 @@ L1450:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1450
-; run 1450: B cmp mem r then cmp ecx,edx then jo
+; run 1450: B sub8 high load then cmp ecx,edx then jp
     mov ebp, 2
 L1451:
     mov edi, 0x0005CA80
@@ -20165,14 +19984,14 @@ L1451:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1451
-; run 1451: B cmp mem r then cmp ecx,edx then js
+; run 1451: B sub8 high load then cmp ecx,edx then ja
     mov ebp, 2
 L1452:
     mov edi, 0x0005CAC0
@@ -20180,14 +19999,14 @@ L1452:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1452
-; run 1452: B cmp mem r then cmp ecx,edx then jp
+; run 1452: B sub8 high load then cmp ecx,edx then jl
     mov ebp, 2
 L1453:
     mov edi, 0x0005CB00
@@ -20195,14 +20014,14 @@ L1453:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1453
-; run 1453: B cmp mem r then cmp ecx,edx then ja
+; run 1453: B sub8 high load then cmp ecx,edx then setc
     mov ebp, 2
 L1454:
     mov edi, 0x0005CB40
@@ -20210,14 +20029,13 @@ L1454:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1454
-; run 1454: B cmp mem r then cmp ecx,edx then jl
+; run 1454: B sub8 high load then cmp ecx,edx then setz
     mov ebp, 2
 L1455:
     mov edi, 0x0005CB80
@@ -20225,14 +20043,13 @@ L1455:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1455
-; run 1455: B cmp mem r then cmp ecx,edx then setc
+; run 1455: B sub8 high load then cmp ecx,edx then seto
     mov ebp, 2
 L1456:
     mov edi, 0x0005CBC0
@@ -20240,13 +20057,13 @@ L1456:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1456
-; run 1456: B cmp mem r then cmp ecx,edx then setz
+; run 1456: B sub8 high load then cmp ecx,edx then lahf
     mov ebp, 2
 L1457:
     mov edi, 0x0005CC00
@@ -20254,13 +20071,13 @@ L1457:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1457
-; run 1457: B cmp mem r then cmp ecx,edx then seto
+; run 1457: B sub8 high load then cmp ecx,edx then pushfd
     mov ebp, 2
 L1458:
     mov edi, 0x0005CC40
@@ -20268,13 +20085,14 @@ L1458:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1458
-; run 1458: B cmp mem r then cmp ecx,edx then lahf
+; run 1458: B sub8 high load then cmp ecx,edx then adc
     mov ebp, 2
 L1459:
     mov edi, 0x0005CC80
@@ -20282,13 +20100,13 @@ L1459:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1459
-; run 1459: B cmp mem r then cmp ecx,edx then pushfd
+; run 1459: B sub8 high load then cmp ecx,edx then sbb
     mov ebp, 2
 L1460:
     mov edi, 0x0005CCC0
@@ -20296,14 +20114,13 @@ L1460:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1460
-; run 1460: B cmp mem r then cmp ecx,edx then adc
+; run 1460: B sub8 high load then cmp ecx,edx then rcl
     mov ebp, 2
 L1461:
     mov edi, 0x0005CD00
@@ -20311,13 +20128,13 @@ L1461:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1461
-; run 1461: B cmp mem r then cmp ecx,edx then sbb
+; run 1461: B sub8 high load then cmp ecx,edx then cmc
     mov ebp, 2
 L1462:
     mov edi, 0x0005CD40
@@ -20325,13 +20142,13 @@ L1462:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     cmp ecx, edx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1462
-; run 1462: B cmp mem r then cmp ecx,edx then rcl
+; run 1462: B sub8 high load then sub ecx,imm32 then jc
     mov ebp, 2
 L1463:
     mov edi, 0x0005CD80
@@ -20339,13 +20156,14 @@ L1463:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
-    cmp ecx, edx
-    rcl edx, 1
+    sub ah, [edi+9]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1463
-; run 1463: B cmp mem r then cmp ecx,edx then cmc
+; run 1463: B sub8 high load then sub ecx,imm32 then jz
     mov ebp, 2
 L1464:
     mov edi, 0x0005CDC0
@@ -20353,13 +20171,14 @@ L1464:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    cmp ecx, edx
-    cmc
+    sub ah, [edi+9]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1464
-; run 1464: B cmp mem r then sub ecx,imm32 then jc
+; run 1464: B sub8 high load then sub ecx,imm32 then jo
     mov ebp, 2
 L1465:
     mov edi, 0x0005CE00
@@ -20367,14 +20186,14 @@ L1465:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1465
-; run 1465: B cmp mem r then sub ecx,imm32 then jz
+; run 1465: B sub8 high load then sub ecx,imm32 then js
     mov ebp, 2
 L1466:
     mov edi, 0x0005CE40
@@ -20382,14 +20201,14 @@ L1466:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1466
-; run 1466: B cmp mem r then sub ecx,imm32 then jo
+; run 1466: B sub8 high load then sub ecx,imm32 then jp
     mov ebp, 2
 L1467:
     mov edi, 0x0005CE80
@@ -20397,14 +20216,14 @@ L1467:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1467
-; run 1467: B cmp mem r then sub ecx,imm32 then js
+; run 1467: B sub8 high load then sub ecx,imm32 then ja
     mov ebp, 2
 L1468:
     mov edi, 0x0005CEC0
@@ -20412,14 +20231,14 @@ L1468:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1468
-; run 1468: B cmp mem r then sub ecx,imm32 then jp
+; run 1468: B sub8 high load then sub ecx,imm32 then jl
     mov ebp, 2
 L1469:
     mov edi, 0x0005CF00
@@ -20427,14 +20246,14 @@ L1469:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1469
-; run 1469: B cmp mem r then sub ecx,imm32 then ja
+; run 1469: B sub8 high load then sub ecx,imm32 then setc
     mov ebp, 2
 L1470:
     mov edi, 0x0005CF40
@@ -20442,14 +20261,13 @@ L1470:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1470
-; run 1470: B cmp mem r then sub ecx,imm32 then jl
+; run 1470: B sub8 high load then sub ecx,imm32 then setz
     mov ebp, 2
 L1471:
     mov edi, 0x0005CF80
@@ -20457,14 +20275,13 @@ L1471:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1471
-; run 1471: B cmp mem r then sub ecx,imm32 then setc
+; run 1471: B sub8 high load then sub ecx,imm32 then seto
     mov ebp, 2
 L1472:
     mov edi, 0x0005CFC0
@@ -20472,13 +20289,13 @@ L1472:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1472
-; run 1472: B cmp mem r then sub ecx,imm32 then setz
+; run 1472: B sub8 high load then sub ecx,imm32 then lahf
     mov ebp, 2
 L1473:
     mov edi, 0x0005C000
@@ -20486,13 +20303,13 @@ L1473:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1473
-; run 1473: B cmp mem r then sub ecx,imm32 then seto
+; run 1473: B sub8 high load then sub ecx,imm32 then pushfd
     mov ebp, 2
 L1474:
     mov edi, 0x0005C040
@@ -20500,13 +20317,14 @@ L1474:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1474
-; run 1474: B cmp mem r then sub ecx,imm32 then lahf
+; run 1474: B sub8 high load then sub ecx,imm32 then adc
     mov ebp, 2
 L1475:
     mov edi, 0x0005C080
@@ -20514,13 +20332,13 @@ L1475:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1475
-; run 1475: B cmp mem r then sub ecx,imm32 then pushfd
+; run 1475: B sub8 high load then sub ecx,imm32 then sbb
     mov ebp, 2
 L1476:
     mov edi, 0x0005C0C0
@@ -20528,14 +20346,13 @@ L1476:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1476
-; run 1476: B cmp mem r then sub ecx,imm32 then adc
+; run 1476: B sub8 high load then sub ecx,imm32 then rcl
     mov ebp, 2
 L1477:
     mov edi, 0x0005C100
@@ -20543,13 +20360,13 @@ L1477:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1477
-; run 1477: B cmp mem r then sub ecx,imm32 then sbb
+; run 1477: B sub8 high load then sub ecx,imm32 then cmc
     mov ebp, 2
 L1478:
     mov edi, 0x0005C140
@@ -20557,13 +20374,13 @@ L1478:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     sub ecx, 0x12345678
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1478
-; run 1478: B cmp mem r then sub ecx,imm32 then rcl
+; run 1478: B sub8 high load then test cl,imm then jc
     mov ebp, 2
 L1479:
     mov edi, 0x0005C180
@@ -20571,13 +20388,14 @@ L1479:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
-    sub ecx, 0x12345678
-    rcl edx, 1
+    sub ah, [edi+9]
+    test cl, 1
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1479
-; run 1479: B cmp mem r then sub ecx,imm32 then cmc
+; run 1479: B sub8 high load then test cl,imm then jz
     mov ebp, 2
 L1480:
     mov edi, 0x0005C1C0
@@ -20585,13 +20403,14 @@ L1480:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
-    sub ecx, 0x12345678
-    cmc
+    sub ah, [edi+9]
+    test cl, 1
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1480
-; run 1480: B cmp mem r then test cl,imm then jc
+; run 1480: B sub8 high load then test cl,imm then jo
     mov ebp, 2
 L1481:
     mov edi, 0x0005C200
@@ -20599,14 +20418,14 @@ L1481:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1481
-; run 1481: B cmp mem r then test cl,imm then jz
+; run 1481: B sub8 high load then test cl,imm then js
     mov ebp, 2
 L1482:
     mov edi, 0x0005C240
@@ -20614,14 +20433,14 @@ L1482:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1482
-; run 1482: B cmp mem r then test cl,imm then jo
+; run 1482: B sub8 high load then test cl,imm then jp
     mov ebp, 2
 L1483:
     mov edi, 0x0005C280
@@ -20629,14 +20448,14 @@ L1483:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1483
-; run 1483: B cmp mem r then test cl,imm then js
+; run 1483: B sub8 high load then test cl,imm then ja
     mov ebp, 2
 L1484:
     mov edi, 0x0005C2C0
@@ -20644,14 +20463,14 @@ L1484:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1484
-; run 1484: B cmp mem r then test cl,imm then jp
+; run 1484: B sub8 high load then test cl,imm then jl
     mov ebp, 2
 L1485:
     mov edi, 0x0005C300
@@ -20659,14 +20478,14 @@ L1485:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1485
-; run 1485: B cmp mem r then test cl,imm then ja
+; run 1485: B sub8 high load then test cl,imm then setc
     mov ebp, 2
 L1486:
     mov edi, 0x0005C340
@@ -20674,14 +20493,13 @@ L1486:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1486
-; run 1486: B cmp mem r then test cl,imm then jl
+; run 1486: B sub8 high load then test cl,imm then setz
     mov ebp, 2
 L1487:
     mov edi, 0x0005C380
@@ -20689,14 +20507,13 @@ L1487:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1487
-; run 1487: B cmp mem r then test cl,imm then setc
+; run 1487: B sub8 high load then test cl,imm then seto
     mov ebp, 2
 L1488:
     mov edi, 0x0005C3C0
@@ -20704,13 +20521,13 @@ L1488:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1488
-; run 1488: B cmp mem r then test cl,imm then setz
+; run 1488: B sub8 high load then test cl,imm then lahf
     mov ebp, 2
 L1489:
     mov edi, 0x0005C400
@@ -20718,13 +20535,13 @@ L1489:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1489
-; run 1489: B cmp mem r then test cl,imm then seto
+; run 1489: B sub8 high load then test cl,imm then pushfd
     mov ebp, 2
 L1490:
     mov edi, 0x0005C440
@@ -20732,13 +20549,14 @@ L1490:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1490
-; run 1490: B cmp mem r then test cl,imm then lahf
+; run 1490: B sub8 high load then test cl,imm then adc
     mov ebp, 2
 L1491:
     mov edi, 0x0005C480
@@ -20746,13 +20564,13 @@ L1491:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1491
-; run 1491: B cmp mem r then test cl,imm then pushfd
+; run 1491: B sub8 high load then test cl,imm then sbb
     mov ebp, 2
 L1492:
     mov edi, 0x0005C4C0
@@ -20760,14 +20578,13 @@ L1492:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1492
-; run 1492: B cmp mem r then test cl,imm then adc
+; run 1492: B sub8 high load then test cl,imm then rcl
     mov ebp, 2
 L1493:
     mov edi, 0x0005C500
@@ -20775,13 +20592,13 @@ L1493:
     mov ebx, 0x00008000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1493
-; run 1493: B cmp mem r then test cl,imm then sbb
+; run 1493: B sub8 high load then test cl,imm then cmc
     mov ebp, 2
 L1494:
     mov edi, 0x0005C540
@@ -20789,13 +20606,13 @@ L1494:
     mov ebx, 0xFFFFFFFF
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     test cl, 1
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1494
-; run 1494: B cmp mem r then test cl,imm then rcl
+; run 1494: B sub8 high load then neg ecx then jc
     mov ebp, 2
 L1495:
     mov edi, 0x0005C580
@@ -20803,13 +20620,14 @@ L1495:
     mov ebx, 0x87654321
     call setup
     clc
-    cmp [edi+8], eax
-    test cl, 1
-    rcl edx, 1
+    sub ah, [edi+9]
+    neg ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1495
-; run 1495: B cmp mem r then test cl,imm then cmc
+; run 1495: B sub8 high load then neg ecx then jz
     mov ebp, 2
 L1496:
     mov edi, 0x0005C5C0
@@ -20817,13 +20635,14 @@ L1496:
     mov ebx, 0x00008080
     call setup
     stc
-    cmp [edi+8], eax
-    test cl, 1
-    cmc
+    sub ah, [edi+9]
+    neg ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1496
-; run 1496: B cmp mem r then neg ecx then jc
+; run 1496: B sub8 high load then neg ecx then jo
     mov ebp, 2
 L1497:
     mov edi, 0x0005C600
@@ -20831,14 +20650,14 @@ L1497:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1497
-; run 1497: B cmp mem r then neg ecx then jz
+; run 1497: B sub8 high load then neg ecx then js
     mov ebp, 2
 L1498:
     mov edi, 0x0005C640
@@ -20846,14 +20665,14 @@ L1498:
     mov ebx, 0x80000000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1498
-; run 1498: B cmp mem r then neg ecx then jo
+; run 1498: B sub8 high load then neg ecx then jp
     mov ebp, 2
 L1499:
     mov edi, 0x0005C680
@@ -20861,14 +20680,14 @@ L1499:
     mov ebx, 0x00000007
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    jo $+3
+    jp $+3
     inc edx
     call emit
     dec ebp
     jnz L1499
-; run 1499: B cmp mem r then neg ecx then js
+; run 1499: B sub8 high load then neg ecx then ja
     mov ebp, 2
 L1500:
     mov edi, 0x0005C6C0
@@ -20876,14 +20695,14 @@ L1500:
     mov ebx, 0x00000005
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    js $+3
+    ja $+3
     inc edx
     call emit
     dec ebp
     jnz L1500
-; run 1500: B cmp mem r then neg ecx then jp
+; run 1500: B sub8 high load then neg ecx then jl
     mov ebp, 2
 L1501:
     mov edi, 0x0005C700
@@ -20891,14 +20710,14 @@ L1501:
     mov ebx, 0x00000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    jp $+3
+    jl $+3
     inc edx
     call emit
     dec ebp
     jnz L1501
-; run 1501: B cmp mem r then neg ecx then ja
+; run 1501: B sub8 high load then neg ecx then setc
     mov ebp, 2
 L1502:
     mov edi, 0x0005C740
@@ -20906,14 +20725,13 @@ L1502:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    ja $+3
-    inc edx
+    setc dl
     call emit
     dec ebp
     jnz L1502
-; run 1502: B cmp mem r then neg ecx then jl
+; run 1502: B sub8 high load then neg ecx then setz
     mov ebp, 2
 L1503:
     mov edi, 0x0005C780
@@ -20921,14 +20739,13 @@ L1503:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    jl $+3
-    inc edx
+    setz dl
     call emit
     dec ebp
     jnz L1503
-; run 1503: B cmp mem r then neg ecx then setc
+; run 1503: B sub8 high load then neg ecx then seto
     mov ebp, 2
 L1504:
     mov edi, 0x0005C7C0
@@ -20936,13 +20753,13 @@ L1504:
     mov ebx, 0x00008000
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    setc dl
+    seto dl
     call emit
     dec ebp
     jnz L1504
-; run 1504: B cmp mem r then neg ecx then setz
+; run 1504: B sub8 high load then neg ecx then lahf
     mov ebp, 2
 L1505:
     mov edi, 0x0005C800
@@ -20950,13 +20767,13 @@ L1505:
     mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    setz dl
+    lahf
     call emit
     dec ebp
     jnz L1505
-; run 1505: B cmp mem r then neg ecx then seto
+; run 1505: B sub8 high load then neg ecx then pushfd
     mov ebp, 2
 L1506:
     mov edi, 0x0005C840
@@ -20964,13 +20781,14 @@ L1506:
     mov ebx, 0x87654321
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    seto dl
+    pushfd
+    pop edx
     call emit
     dec ebp
     jnz L1506
-; run 1506: B cmp mem r then neg ecx then lahf
+; run 1506: B sub8 high load then neg ecx then adc
     mov ebp, 2
 L1507:
     mov edi, 0x0005C880
@@ -20978,13 +20796,13 @@ L1507:
     mov ebx, 0x00008080
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    lahf
+    adc edx, ebx
     call emit
     dec ebp
     jnz L1507
-; run 1507: B cmp mem r then neg ecx then pushfd
+; run 1507: B sub8 high load then neg ecx then sbb
     mov ebp, 2
 L1508:
     mov edi, 0x0005C8C0
@@ -20992,14 +20810,13 @@ L1508:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    pushfd
-    pop edx
+    sbb edx, edx
     call emit
     dec ebp
     jnz L1508
-; run 1508: B cmp mem r then neg ecx then adc
+; run 1508: B sub8 high load then neg ecx then rcl
     mov ebp, 2
 L1509:
     mov edi, 0x0005C900
@@ -21007,13 +20824,13 @@ L1509:
     mov ebx, 0x80000000
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    adc edx, ebx
+    rcl edx, 1
     call emit
     dec ebp
     jnz L1509
-; run 1509: B cmp mem r then neg ecx then sbb
+; run 1509: B sub8 high load then neg ecx then cmc
     mov ebp, 2
 L1510:
     mov edi, 0x0005C940
@@ -21021,13 +20838,13 @@ L1510:
     mov ebx, 0x00000007
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     neg ecx
-    sbb edx, edx
+    cmc
     call emit
     dec ebp
     jnz L1510
-; run 1510: B cmp mem r then neg ecx then rcl
+; run 1510: B sub8 high load then inc ecx then jc
     mov ebp, 2
 L1511:
     mov edi, 0x0005C980
@@ -21035,13 +20852,14 @@ L1511:
     mov ebx, 0x00000005
     call setup
     clc
-    cmp [edi+8], eax
-    neg ecx
-    rcl edx, 1
+    sub ah, [edi+9]
+    inc ecx
+    jc $+3
+    inc edx
     call emit
     dec ebp
     jnz L1511
-; run 1511: B cmp mem r then neg ecx then cmc
+; run 1511: B sub8 high load then inc ecx then jz
     mov ebp, 2
 L1512:
     mov edi, 0x0005C9C0
@@ -21049,13 +20867,14 @@ L1512:
     mov ebx, 0x00000000
     call setup
     stc
-    cmp [edi+8], eax
-    neg ecx
-    cmc
+    sub ah, [edi+9]
+    inc ecx
+    jz $+3
+    inc edx
     call emit
     dec ebp
     jnz L1512
-; run 1512: B cmp mem r then inc ecx then jc
+; run 1512: B sub8 high load then inc ecx then jo
     mov ebp, 2
 L1513:
     mov edi, 0x0005CA00
@@ -21063,14 +20882,14 @@ L1513:
     mov ebx, 0x00000001
     call setup
     clc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     inc ecx
-    jc $+3
+    jo $+3
     inc edx
     call emit
     dec ebp
     jnz L1513
-; run 1513: B cmp mem r then inc ecx then jz
+; run 1513: B sub8 high load then inc ecx then js
     mov ebp, 2
 L1514:
     mov edi, 0x0005CA40
@@ -21078,14 +20897,14 @@ L1514:
     mov ebx, 0x00000001
     call setup
     stc
-    cmp [edi+8], eax
+    sub ah, [edi+9]
     inc ecx
-    jz $+3
+    js $+3
     inc edx
     call emit
     dec ebp
     jnz L1514
-; run 1514: B cmp mem r then inc ecx then jo
+; run 1514: B sub8 high load then inc ecx then jp
     mov ebp, 2
 L1515:
     mov edi, 0x0005CA80
@@ -21093,19 +20912,4629 @@ L1515:
     mov ebx, 0x00008000
     call setup
     clc
+    sub ah, [edi+9]
+    inc ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1515
+; run 1515: B sub8 high load then inc ecx then ja
+    mov ebp, 2
+L1516:
+    mov edi, 0x0005CAC0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1516
+; run 1516: B sub8 high load then inc ecx then jl
+    mov ebp, 2
+L1517:
+    mov edi, 0x0005CB00
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1517
+; run 1517: B sub8 high load then inc ecx then setc
+    mov ebp, 2
+L1518:
+    mov edi, 0x0005CB40
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1518
+; run 1518: B sub8 high load then inc ecx then setz
+    mov ebp, 2
+L1519:
+    mov edi, 0x0005CB80
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1519
+; run 1519: B sub8 high load then inc ecx then seto
+    mov ebp, 2
+L1520:
+    mov edi, 0x0005CBC0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1520
+; run 1520: B sub8 high load then inc ecx then lahf
+    mov ebp, 2
+L1521:
+    mov edi, 0x0005CC00
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1521
+; run 1521: B sub8 high load then inc ecx then pushfd
+    mov ebp, 2
+L1522:
+    mov edi, 0x0005CC40
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1522
+; run 1522: B sub8 high load then inc ecx then adc
+    mov ebp, 2
+L1523:
+    mov edi, 0x0005CC80
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1523
+; run 1523: B sub8 high load then inc ecx then sbb
+    mov ebp, 2
+L1524:
+    mov edi, 0x0005CCC0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1524
+; run 1524: B sub8 high load then inc ecx then rcl
+    mov ebp, 2
+L1525:
+    mov edi, 0x0005CD00
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1525
+; run 1525: B sub8 high load then inc ecx then cmc
+    mov ebp, 2
+L1526:
+    mov edi, 0x0005CD40
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1526
+; run 1526: B sub8 high load then dec dx then jc
+    mov ebp, 2
+L1527:
+    mov edi, 0x0005CD80
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1527
+; run 1527: B sub8 high load then dec dx then jz
+    mov ebp, 2
+L1528:
+    mov edi, 0x0005CDC0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1528
+; run 1528: B sub8 high load then dec dx then jo
+    mov ebp, 2
+L1529:
+    mov edi, 0x0005CE00
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1529
+; run 1529: B sub8 high load then dec dx then js
+    mov ebp, 2
+L1530:
+    mov edi, 0x0005CE40
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1530
+; run 1530: B sub8 high load then dec dx then jp
+    mov ebp, 2
+L1531:
+    mov edi, 0x0005CE80
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1531
+; run 1531: B sub8 high load then dec dx then ja
+    mov ebp, 2
+L1532:
+    mov edi, 0x0005CEC0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1532
+; run 1532: B sub8 high load then dec dx then jl
+    mov ebp, 2
+L1533:
+    mov edi, 0x0005CF00
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1533
+; run 1533: B sub8 high load then dec dx then setc
+    mov ebp, 2
+L1534:
+    mov edi, 0x0005CF40
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1534
+; run 1534: B sub8 high load then dec dx then setz
+    mov ebp, 2
+L1535:
+    mov edi, 0x0005CF80
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1535
+; run 1535: B sub8 high load then dec dx then seto
+    mov ebp, 2
+L1536:
+    mov edi, 0x0005CFC0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1536
+; run 1536: B sub8 high load then dec dx then lahf
+    mov ebp, 2
+L1537:
+    mov edi, 0x0005C000
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    lahf
+    call emit
+    dec ebp
+    jnz L1537
+; run 1537: B sub8 high load then dec dx then pushfd
+    mov ebp, 2
+L1538:
+    mov edi, 0x0005C040
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1538
+; run 1538: B sub8 high load then dec dx then adc
+    mov ebp, 2
+L1539:
+    mov edi, 0x0005C080
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1539
+; run 1539: B sub8 high load then dec dx then sbb
+    mov ebp, 2
+L1540:
+    mov edi, 0x0005C0C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1540
+; run 1540: B sub8 high load then dec dx then rcl
+    mov ebp, 2
+L1541:
+    mov edi, 0x0005C100
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    dec dx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1541
+; run 1541: B sub8 high load then dec dx then cmc
+    mov ebp, 2
+L1542:
+    mov edi, 0x0005C140
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    dec dx
+    cmc
+    call emit
+    dec ebp
+    jnz L1542
+; run 1542: B sub8 high load then add eax,imm32 05 then jc
+    mov ebp, 2
+L1543:
+    mov edi, 0x0005C180
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1543
+; run 1543: B sub8 high load then add eax,imm32 05 then jz
+    mov ebp, 2
+L1544:
+    mov edi, 0x0005C1C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1544
+; run 1544: B sub8 high load then add eax,imm32 05 then jo
+    mov ebp, 2
+L1545:
+    mov edi, 0x0005C200
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1545
+; run 1545: B sub8 high load then add eax,imm32 05 then js
+    mov ebp, 2
+L1546:
+    mov edi, 0x0005C240
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1546
+; run 1546: B sub8 high load then add eax,imm32 05 then jp
+    mov ebp, 2
+L1547:
+    mov edi, 0x0005C280
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1547
+; run 1547: B sub8 high load then add eax,imm32 05 then ja
+    mov ebp, 2
+L1548:
+    mov edi, 0x0005C2C0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1548
+; run 1548: B sub8 high load then add eax,imm32 05 then jl
+    mov ebp, 2
+L1549:
+    mov edi, 0x0005C300
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1549
+; run 1549: B sub8 high load then add eax,imm32 05 then setc
+    mov ebp, 2
+L1550:
+    mov edi, 0x0005C340
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
+    call emit
+    dec ebp
+    jnz L1550
+; run 1550: B sub8 high load then add eax,imm32 05 then setz
+    mov ebp, 2
+L1551:
+    mov edi, 0x0005C380
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
+    call emit
+    dec ebp
+    jnz L1551
+; run 1551: B sub8 high load then add eax,imm32 05 then seto
+    mov ebp, 2
+L1552:
+    mov edi, 0x0005C3C0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
+    call emit
+    dec ebp
+    jnz L1552
+; run 1552: B sub8 high load then add eax,imm32 05 then lahf
+    mov ebp, 2
+L1553:
+    mov edi, 0x0005C400
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
+    call emit
+    dec ebp
+    jnz L1553
+; run 1553: B sub8 high load then add eax,imm32 05 then pushfd
+    mov ebp, 2
+L1554:
+    mov edi, 0x0005C440
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1554
+; run 1554: B sub8 high load then add eax,imm32 05 then adc
+    mov ebp, 2
+L1555:
+    mov edi, 0x0005C480
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1555
+; run 1555: B sub8 high load then add eax,imm32 05 then sbb
+    mov ebp, 2
+L1556:
+    mov edi, 0x0005C4C0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1556
+; run 1556: B sub8 high load then add eax,imm32 05 then rcl
+    mov ebp, 2
+L1557:
+    mov edi, 0x0005C500
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1557
+; run 1557: B sub8 high load then add eax,imm32 05 then cmc
+    mov ebp, 2
+L1558:
+    mov edi, 0x0005C540
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
+    call emit
+    dec ebp
+    jnz L1558
+; run 1558: B sub8 high load then test al,imm a8 then jc
+    mov ebp, 2
+L1559:
+    mov edi, 0x0005C580
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1559
+; run 1559: B sub8 high load then test al,imm a8 then jz
+    mov ebp, 2
+L1560:
+    mov edi, 0x0005C5C0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1560
+; run 1560: B sub8 high load then test al,imm a8 then jo
+    mov ebp, 2
+L1561:
+    mov edi, 0x0005C600
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1561
+; run 1561: B sub8 high load then test al,imm a8 then js
+    mov ebp, 2
+L1562:
+    mov edi, 0x0005C640
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1562
+; run 1562: B sub8 high load then test al,imm a8 then jp
+    mov ebp, 2
+L1563:
+    mov edi, 0x0005C680
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1563
+; run 1563: B sub8 high load then test al,imm a8 then ja
+    mov ebp, 2
+L1564:
+    mov edi, 0x0005C6C0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1564
+; run 1564: B sub8 high load then test al,imm a8 then jl
+    mov ebp, 2
+L1565:
+    mov edi, 0x0005C700
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1565
+; run 1565: B sub8 high load then test al,imm a8 then setc
+    mov ebp, 2
+L1566:
+    mov edi, 0x0005C740
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    setc dl
+    call emit
+    dec ebp
+    jnz L1566
+; run 1566: B sub8 high load then test al,imm a8 then setz
+    mov ebp, 2
+L1567:
+    mov edi, 0x0005C780
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    setz dl
+    call emit
+    dec ebp
+    jnz L1567
+; run 1567: B sub8 high load then test al,imm a8 then seto
+    mov ebp, 2
+L1568:
+    mov edi, 0x0005C7C0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    seto dl
+    call emit
+    dec ebp
+    jnz L1568
+; run 1568: B sub8 high load then test al,imm a8 then lahf
+    mov ebp, 2
+L1569:
+    mov edi, 0x0005C800
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    lahf
+    call emit
+    dec ebp
+    jnz L1569
+; run 1569: B sub8 high load then test al,imm a8 then pushfd
+    mov ebp, 2
+L1570:
+    mov edi, 0x0005C840
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1570
+; run 1570: B sub8 high load then test al,imm a8 then adc
+    mov ebp, 2
+L1571:
+    mov edi, 0x0005C880
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1571
+; run 1571: B sub8 high load then test al,imm a8 then sbb
+    mov ebp, 2
+L1572:
+    mov edi, 0x0005C8C0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1572
+; run 1572: B sub8 high load then test al,imm a8 then rcl
+    mov ebp, 2
+L1573:
+    mov edi, 0x0005C900
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1573
+; run 1573: B sub8 high load then test al,imm a8 then cmc
+    mov ebp, 2
+L1574:
+    mov edi, 0x0005C940
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    sub ah, [edi+9]
+    db 0xA8, 0x81
+    cmc
+    call emit
+    dec ebp
+    jnz L1574
+; run 1574: B adc esi load then add ecx,edx then jc
+    mov ebp, 2
+L1575:
+    mov edi, 0x0005C980
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1575
+; run 1575: B adc esi load then add ecx,edx then jz
+    mov ebp, 2
+L1576:
+    mov edi, 0x0005C9C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1576
+; run 1576: B adc esi load then add ecx,edx then jo
+    mov ebp, 2
+L1577:
+    mov edi, 0x0005CA00
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1577
+; run 1577: B adc esi load then add ecx,edx then js
+    mov ebp, 2
+L1578:
+    mov edi, 0x0005CA40
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1578
+; run 1578: B adc esi load then add ecx,edx then jp
+    mov ebp, 2
+L1579:
+    mov edi, 0x0005CA80
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1579
+; run 1579: B adc esi load then add ecx,edx then ja
+    mov ebp, 2
+L1580:
+    mov edi, 0x0005CAC0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1580
+; run 1580: B adc esi load then add ecx,edx then jl
+    mov ebp, 2
+L1581:
+    mov edi, 0x0005CB00
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1581
+; run 1581: B adc esi load then add ecx,edx then setc
+    mov ebp, 2
+L1582:
+    mov edi, 0x0005CB40
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1582
+; run 1582: B adc esi load then add ecx,edx then setz
+    mov ebp, 2
+L1583:
+    mov edi, 0x0005CB80
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1583
+; run 1583: B adc esi load then add ecx,edx then seto
+    mov ebp, 2
+L1584:
+    mov edi, 0x0005CBC0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1584
+; run 1584: B adc esi load then add ecx,edx then lahf
+    mov ebp, 2
+L1585:
+    mov edi, 0x0005CC00
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    lahf
+    call emit
+    dec ebp
+    jnz L1585
+; run 1585: B adc esi load then add ecx,edx then pushfd
+    mov ebp, 2
+L1586:
+    mov edi, 0x0005CC40
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1586
+; run 1586: B adc esi load then add ecx,edx then adc
+    mov ebp, 2
+L1587:
+    mov edi, 0x0005CC80
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1587
+; run 1587: B adc esi load then add ecx,edx then sbb
+    mov ebp, 2
+L1588:
+    mov edi, 0x0005CCC0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1588
+; run 1588: B adc esi load then add ecx,edx then rcl
+    mov ebp, 2
+L1589:
+    mov edi, 0x0005CD00
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1589
+; run 1589: B adc esi load then add ecx,edx then cmc
+    mov ebp, 2
+L1590:
+    mov edi, 0x0005CD40
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    cmc
+    call emit
+    dec ebp
+    jnz L1590
+; run 1590: B adc esi load then xor ecx,ecx then jc
+    mov ebp, 2
+L1591:
+    mov edi, 0x0005CD80
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1591
+; run 1591: B adc esi load then xor ecx,ecx then jz
+    mov ebp, 2
+L1592:
+    mov edi, 0x0005CDC0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1592
+; run 1592: B adc esi load then xor ecx,ecx then jo
+    mov ebp, 2
+L1593:
+    mov edi, 0x0005CE00
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1593
+; run 1593: B adc esi load then xor ecx,ecx then js
+    mov ebp, 2
+L1594:
+    mov edi, 0x0005CE40
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1594
+; run 1594: B adc esi load then xor ecx,ecx then jp
+    mov ebp, 2
+L1595:
+    mov edi, 0x0005CE80
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1595
+; run 1595: B adc esi load then xor ecx,ecx then ja
+    mov ebp, 2
+L1596:
+    mov edi, 0x0005CEC0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1596
+; run 1596: B adc esi load then xor ecx,ecx then jl
+    mov ebp, 2
+L1597:
+    mov edi, 0x0005CF00
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1597
+; run 1597: B adc esi load then xor ecx,ecx then setc
+    mov ebp, 2
+L1598:
+    mov edi, 0x0005CF40
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1598
+; run 1598: B adc esi load then xor ecx,ecx then setz
+    mov ebp, 2
+L1599:
+    mov edi, 0x0005CF80
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1599
+; run 1599: B adc esi load then xor ecx,ecx then seto
+    mov ebp, 2
+L1600:
+    mov edi, 0x0005CFC0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1600
+; run 1600: B adc esi load then xor ecx,ecx then lahf
+    mov ebp, 2
+L1601:
+    mov edi, 0x0005C000
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1601
+; run 1601: B adc esi load then xor ecx,ecx then pushfd
+    mov ebp, 2
+L1602:
+    mov edi, 0x0005C040
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1602
+; run 1602: B adc esi load then xor ecx,ecx then adc
+    mov ebp, 2
+L1603:
+    mov edi, 0x0005C080
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1603
+; run 1603: B adc esi load then xor ecx,ecx then sbb
+    mov ebp, 2
+L1604:
+    mov edi, 0x0005C0C0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1604
+; run 1604: B adc esi load then xor ecx,ecx then rcl
+    mov ebp, 2
+L1605:
+    mov edi, 0x0005C100
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1605
+; run 1605: B adc esi load then xor ecx,ecx then cmc
+    mov ebp, 2
+L1606:
+    mov edi, 0x0005C140
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    xor ecx, ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1606
+; run 1606: B adc esi load then cmp ecx,edx then jc
+    mov ebp, 2
+L1607:
+    mov edi, 0x0005C180
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1607
+; run 1607: B adc esi load then cmp ecx,edx then jz
+    mov ebp, 2
+L1608:
+    mov edi, 0x0005C1C0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1608
+; run 1608: B adc esi load then cmp ecx,edx then jo
+    mov ebp, 2
+L1609:
+    mov edi, 0x0005C200
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1609
+; run 1609: B adc esi load then cmp ecx,edx then js
+    mov ebp, 2
+L1610:
+    mov edi, 0x0005C240
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1610
+; run 1610: B adc esi load then cmp ecx,edx then jp
+    mov ebp, 2
+L1611:
+    mov edi, 0x0005C280
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1611
+; run 1611: B adc esi load then cmp ecx,edx then ja
+    mov ebp, 2
+L1612:
+    mov edi, 0x0005C2C0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1612
+; run 1612: B adc esi load then cmp ecx,edx then jl
+    mov ebp, 2
+L1613:
+    mov edi, 0x0005C300
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1613
+; run 1613: B adc esi load then cmp ecx,edx then setc
+    mov ebp, 2
+L1614:
+    mov edi, 0x0005C340
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1614
+; run 1614: B adc esi load then cmp ecx,edx then setz
+    mov ebp, 2
+L1615:
+    mov edi, 0x0005C380
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1615
+; run 1615: B adc esi load then cmp ecx,edx then seto
+    mov ebp, 2
+L1616:
+    mov edi, 0x0005C3C0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1616
+; run 1616: B adc esi load then cmp ecx,edx then lahf
+    mov ebp, 2
+L1617:
+    mov edi, 0x0005C400
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    lahf
+    call emit
+    dec ebp
+    jnz L1617
+; run 1617: B adc esi load then cmp ecx,edx then pushfd
+    mov ebp, 2
+L1618:
+    mov edi, 0x0005C440
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1618
+; run 1618: B adc esi load then cmp ecx,edx then adc
+    mov ebp, 2
+L1619:
+    mov edi, 0x0005C480
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1619
+; run 1619: B adc esi load then cmp ecx,edx then sbb
+    mov ebp, 2
+L1620:
+    mov edi, 0x0005C4C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1620
+; run 1620: B adc esi load then cmp ecx,edx then rcl
+    mov ebp, 2
+L1621:
+    mov edi, 0x0005C500
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1621
+; run 1621: B adc esi load then cmp ecx,edx then cmc
+    mov ebp, 2
+L1622:
+    mov edi, 0x0005C540
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    cmp ecx, edx
+    cmc
+    call emit
+    dec ebp
+    jnz L1622
+; run 1622: B adc esi load then sub ecx,imm32 then jc
+    mov ebp, 2
+L1623:
+    mov edi, 0x0005C580
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1623
+; run 1623: B adc esi load then sub ecx,imm32 then jz
+    mov ebp, 2
+L1624:
+    mov edi, 0x0005C5C0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1624
+; run 1624: B adc esi load then sub ecx,imm32 then jo
+    mov ebp, 2
+L1625:
+    mov edi, 0x0005C600
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1625
+; run 1625: B adc esi load then sub ecx,imm32 then js
+    mov ebp, 2
+L1626:
+    mov edi, 0x0005C640
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1626
+; run 1626: B adc esi load then sub ecx,imm32 then jp
+    mov ebp, 2
+L1627:
+    mov edi, 0x0005C680
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1627
+; run 1627: B adc esi load then sub ecx,imm32 then ja
+    mov ebp, 2
+L1628:
+    mov edi, 0x0005C6C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1628
+; run 1628: B adc esi load then sub ecx,imm32 then jl
+    mov ebp, 2
+L1629:
+    mov edi, 0x0005C700
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1629
+; run 1629: B adc esi load then sub ecx,imm32 then setc
+    mov ebp, 2
+L1630:
+    mov edi, 0x0005C740
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    setc dl
+    call emit
+    dec ebp
+    jnz L1630
+; run 1630: B adc esi load then sub ecx,imm32 then setz
+    mov ebp, 2
+L1631:
+    mov edi, 0x0005C780
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    setz dl
+    call emit
+    dec ebp
+    jnz L1631
+; run 1631: B adc esi load then sub ecx,imm32 then seto
+    mov ebp, 2
+L1632:
+    mov edi, 0x0005C7C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    seto dl
+    call emit
+    dec ebp
+    jnz L1632
+; run 1632: B adc esi load then sub ecx,imm32 then lahf
+    mov ebp, 2
+L1633:
+    mov edi, 0x0005C800
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    lahf
+    call emit
+    dec ebp
+    jnz L1633
+; run 1633: B adc esi load then sub ecx,imm32 then pushfd
+    mov ebp, 2
+L1634:
+    mov edi, 0x0005C840
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1634
+; run 1634: B adc esi load then sub ecx,imm32 then adc
+    mov ebp, 2
+L1635:
+    mov edi, 0x0005C880
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1635
+; run 1635: B adc esi load then sub ecx,imm32 then sbb
+    mov ebp, 2
+L1636:
+    mov edi, 0x0005C8C0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1636
+; run 1636: B adc esi load then sub ecx,imm32 then rcl
+    mov ebp, 2
+L1637:
+    mov edi, 0x0005C900
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1637
+; run 1637: B adc esi load then sub ecx,imm32 then cmc
+    mov ebp, 2
+L1638:
+    mov edi, 0x0005C940
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    sub ecx, 0x12345678
+    cmc
+    call emit
+    dec ebp
+    jnz L1638
+; run 1638: B adc esi load then test cl,imm then jc
+    mov ebp, 2
+L1639:
+    mov edi, 0x0005C980
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1639
+; run 1639: B adc esi load then test cl,imm then jz
+    mov ebp, 2
+L1640:
+    mov edi, 0x0005C9C0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1640
+; run 1640: B adc esi load then test cl,imm then jo
+    mov ebp, 2
+L1641:
+    mov edi, 0x0005CA00
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1641
+; run 1641: B adc esi load then test cl,imm then js
+    mov ebp, 2
+L1642:
+    mov edi, 0x0005CA40
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1642
+; run 1642: B adc esi load then test cl,imm then jp
+    mov ebp, 2
+L1643:
+    mov edi, 0x0005CA80
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1643
+; run 1643: B adc esi load then test cl,imm then ja
+    mov ebp, 2
+L1644:
+    mov edi, 0x0005CAC0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1644
+; run 1644: B adc esi load then test cl,imm then jl
+    mov ebp, 2
+L1645:
+    mov edi, 0x0005CB00
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1645
+; run 1645: B adc esi load then test cl,imm then setc
+    mov ebp, 2
+L1646:
+    mov edi, 0x0005CB40
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    setc dl
+    call emit
+    dec ebp
+    jnz L1646
+; run 1646: B adc esi load then test cl,imm then setz
+    mov ebp, 2
+L1647:
+    mov edi, 0x0005CB80
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    setz dl
+    call emit
+    dec ebp
+    jnz L1647
+; run 1647: B adc esi load then test cl,imm then seto
+    mov ebp, 2
+L1648:
+    mov edi, 0x0005CBC0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    seto dl
+    call emit
+    dec ebp
+    jnz L1648
+; run 1648: B adc esi load then test cl,imm then lahf
+    mov ebp, 2
+L1649:
+    mov edi, 0x0005CC00
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    lahf
+    call emit
+    dec ebp
+    jnz L1649
+; run 1649: B adc esi load then test cl,imm then pushfd
+    mov ebp, 2
+L1650:
+    mov edi, 0x0005CC40
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1650
+; run 1650: B adc esi load then test cl,imm then adc
+    mov ebp, 2
+L1651:
+    mov edi, 0x0005CC80
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1651
+; run 1651: B adc esi load then test cl,imm then sbb
+    mov ebp, 2
+L1652:
+    mov edi, 0x0005CCC0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1652
+; run 1652: B adc esi load then test cl,imm then rcl
+    mov ebp, 2
+L1653:
+    mov edi, 0x0005CD00
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    test cl, 1
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1653
+; run 1653: B adc esi load then test cl,imm then cmc
+    mov ebp, 2
+L1654:
+    mov edi, 0x0005CD40
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    test cl, 1
+    cmc
+    call emit
+    dec ebp
+    jnz L1654
+; run 1654: B adc esi load then neg ecx then jc
+    mov ebp, 2
+L1655:
+    mov edi, 0x0005CD80
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1655
+; run 1655: B adc esi load then neg ecx then jz
+    mov ebp, 2
+L1656:
+    mov edi, 0x0005CDC0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1656
+; run 1656: B adc esi load then neg ecx then jo
+    mov ebp, 2
+L1657:
+    mov edi, 0x0005CE00
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1657
+; run 1657: B adc esi load then neg ecx then js
+    mov ebp, 2
+L1658:
+    mov edi, 0x0005CE40
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1658
+; run 1658: B adc esi load then neg ecx then jp
+    mov ebp, 2
+L1659:
+    mov edi, 0x0005CE80
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1659
+; run 1659: B adc esi load then neg ecx then ja
+    mov ebp, 2
+L1660:
+    mov edi, 0x0005CEC0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1660
+; run 1660: B adc esi load then neg ecx then jl
+    mov ebp, 2
+L1661:
+    mov edi, 0x0005CF00
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1661
+; run 1661: B adc esi load then neg ecx then setc
+    mov ebp, 2
+L1662:
+    mov edi, 0x0005CF40
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1662
+; run 1662: B adc esi load then neg ecx then setz
+    mov ebp, 2
+L1663:
+    mov edi, 0x0005CF80
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1663
+; run 1663: B adc esi load then neg ecx then seto
+    mov ebp, 2
+L1664:
+    mov edi, 0x0005CFC0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1664
+; run 1664: B adc esi load then neg ecx then lahf
+    mov ebp, 2
+L1665:
+    mov edi, 0x0005C000
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1665
+; run 1665: B adc esi load then neg ecx then pushfd
+    mov ebp, 2
+L1666:
+    mov edi, 0x0005C040
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1666
+; run 1666: B adc esi load then neg ecx then adc
+    mov ebp, 2
+L1667:
+    mov edi, 0x0005C080
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1667
+; run 1667: B adc esi load then neg ecx then sbb
+    mov ebp, 2
+L1668:
+    mov edi, 0x0005C0C0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1668
+; run 1668: B adc esi load then neg ecx then rcl
+    mov ebp, 2
+L1669:
+    mov edi, 0x0005C100
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    neg ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1669
+; run 1669: B adc esi load then neg ecx then cmc
+    mov ebp, 2
+L1670:
+    mov edi, 0x0005C140
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    neg ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1670
+; run 1670: B adc esi load then inc ecx then jc
+    mov ebp, 2
+L1671:
+    mov edi, 0x0005C180
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1671
+; run 1671: B adc esi load then inc ecx then jz
+    mov ebp, 2
+L1672:
+    mov edi, 0x0005C1C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1672
+; run 1672: B adc esi load then inc ecx then jo
+    mov ebp, 2
+L1673:
+    mov edi, 0x0005C200
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1673
+; run 1673: B adc esi load then inc ecx then js
+    mov ebp, 2
+L1674:
+    mov edi, 0x0005C240
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1674
+; run 1674: B adc esi load then inc ecx then jp
+    mov ebp, 2
+L1675:
+    mov edi, 0x0005C280
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1675
+; run 1675: B adc esi load then inc ecx then ja
+    mov ebp, 2
+L1676:
+    mov edi, 0x0005C2C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1676
+; run 1676: B adc esi load then inc ecx then jl
+    mov ebp, 2
+L1677:
+    mov edi, 0x0005C300
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1677
+; run 1677: B adc esi load then inc ecx then setc
+    mov ebp, 2
+L1678:
+    mov edi, 0x0005C340
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1678
+; run 1678: B adc esi load then inc ecx then setz
+    mov ebp, 2
+L1679:
+    mov edi, 0x0005C380
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1679
+; run 1679: B adc esi load then inc ecx then seto
+    mov ebp, 2
+L1680:
+    mov edi, 0x0005C3C0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1680
+; run 1680: B adc esi load then inc ecx then lahf
+    mov ebp, 2
+L1681:
+    mov edi, 0x0005C400
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1681
+; run 1681: B adc esi load then inc ecx then pushfd
+    mov ebp, 2
+L1682:
+    mov edi, 0x0005C440
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1682
+; run 1682: B adc esi load then inc ecx then adc
+    mov ebp, 2
+L1683:
+    mov edi, 0x0005C480
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1683
+; run 1683: B adc esi load then inc ecx then sbb
+    mov ebp, 2
+L1684:
+    mov edi, 0x0005C4C0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1684
+; run 1684: B adc esi load then inc ecx then rcl
+    mov ebp, 2
+L1685:
+    mov edi, 0x0005C500
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1685
+; run 1685: B adc esi load then inc ecx then cmc
+    mov ebp, 2
+L1686:
+    mov edi, 0x0005C540
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1686
+; run 1686: B adc esi load then dec dx then jc
+    mov ebp, 2
+L1687:
+    mov edi, 0x0005C580
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1687
+; run 1687: B adc esi load then dec dx then jz
+    mov ebp, 2
+L1688:
+    mov edi, 0x0005C5C0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1688
+; run 1688: B adc esi load then dec dx then jo
+    mov ebp, 2
+L1689:
+    mov edi, 0x0005C600
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1689
+; run 1689: B adc esi load then dec dx then js
+    mov ebp, 2
+L1690:
+    mov edi, 0x0005C640
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1690
+; run 1690: B adc esi load then dec dx then jp
+    mov ebp, 2
+L1691:
+    mov edi, 0x0005C680
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1691
+; run 1691: B adc esi load then dec dx then ja
+    mov ebp, 2
+L1692:
+    mov edi, 0x0005C6C0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1692
+; run 1692: B adc esi load then dec dx then jl
+    mov ebp, 2
+L1693:
+    mov edi, 0x0005C700
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1693
+; run 1693: B adc esi load then dec dx then setc
+    mov ebp, 2
+L1694:
+    mov edi, 0x0005C740
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1694
+; run 1694: B adc esi load then dec dx then setz
+    mov ebp, 2
+L1695:
+    mov edi, 0x0005C780
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1695
+; run 1695: B adc esi load then dec dx then seto
+    mov ebp, 2
+L1696:
+    mov edi, 0x0005C7C0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1696
+; run 1696: B adc esi load then dec dx then lahf
+    mov ebp, 2
+L1697:
+    mov edi, 0x0005C800
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    lahf
+    call emit
+    dec ebp
+    jnz L1697
+; run 1697: B adc esi load then dec dx then pushfd
+    mov ebp, 2
+L1698:
+    mov edi, 0x0005C840
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1698
+; run 1698: B adc esi load then dec dx then adc
+    mov ebp, 2
+L1699:
+    mov edi, 0x0005C880
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1699
+; run 1699: B adc esi load then dec dx then sbb
+    mov ebp, 2
+L1700:
+    mov edi, 0x0005C8C0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1700
+; run 1700: B adc esi load then dec dx then rcl
+    mov ebp, 2
+L1701:
+    mov edi, 0x0005C900
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    dec dx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1701
+; run 1701: B adc esi load then dec dx then cmc
+    mov ebp, 2
+L1702:
+    mov edi, 0x0005C940
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    dec dx
+    cmc
+    call emit
+    dec ebp
+    jnz L1702
+; run 1702: B adc esi load then add eax,imm32 05 then jc
+    mov ebp, 2
+L1703:
+    mov edi, 0x0005C980
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1703
+; run 1703: B adc esi load then add eax,imm32 05 then jz
+    mov ebp, 2
+L1704:
+    mov edi, 0x0005C9C0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1704
+; run 1704: B adc esi load then add eax,imm32 05 then jo
+    mov ebp, 2
+L1705:
+    mov edi, 0x0005CA00
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1705
+; run 1705: B adc esi load then add eax,imm32 05 then js
+    mov ebp, 2
+L1706:
+    mov edi, 0x0005CA40
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1706
+; run 1706: B adc esi load then add eax,imm32 05 then jp
+    mov ebp, 2
+L1707:
+    mov edi, 0x0005CA80
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1707
+; run 1707: B adc esi load then add eax,imm32 05 then ja
+    mov ebp, 2
+L1708:
+    mov edi, 0x0005CAC0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1708
+; run 1708: B adc esi load then add eax,imm32 05 then jl
+    mov ebp, 2
+L1709:
+    mov edi, 0x0005CB00
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1709
+; run 1709: B adc esi load then add eax,imm32 05 then setc
+    mov ebp, 2
+L1710:
+    mov edi, 0x0005CB40
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
+    call emit
+    dec ebp
+    jnz L1710
+; run 1710: B adc esi load then add eax,imm32 05 then setz
+    mov ebp, 2
+L1711:
+    mov edi, 0x0005CB80
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
+    call emit
+    dec ebp
+    jnz L1711
+; run 1711: B adc esi load then add eax,imm32 05 then seto
+    mov ebp, 2
+L1712:
+    mov edi, 0x0005CBC0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
+    call emit
+    dec ebp
+    jnz L1712
+; run 1712: B adc esi load then add eax,imm32 05 then lahf
+    mov ebp, 2
+L1713:
+    mov edi, 0x0005CC00
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
+    call emit
+    dec ebp
+    jnz L1713
+; run 1713: B adc esi load then add eax,imm32 05 then pushfd
+    mov ebp, 2
+L1714:
+    mov edi, 0x0005CC40
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1714
+; run 1714: B adc esi load then add eax,imm32 05 then adc
+    mov ebp, 2
+L1715:
+    mov edi, 0x0005CC80
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1715
+; run 1715: B adc esi load then add eax,imm32 05 then sbb
+    mov ebp, 2
+L1716:
+    mov edi, 0x0005CCC0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1716
+; run 1716: B adc esi load then add eax,imm32 05 then rcl
+    mov ebp, 2
+L1717:
+    mov edi, 0x0005CD00
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1717
+; run 1717: B adc esi load then add eax,imm32 05 then cmc
+    mov ebp, 2
+L1718:
+    mov edi, 0x0005CD40
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
+    call emit
+    dec ebp
+    jnz L1718
+; run 1718: B adc esi load then test al,imm a8 then jc
+    mov ebp, 2
+L1719:
+    mov edi, 0x0005CD80
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1719
+; run 1719: B adc esi load then test al,imm a8 then jz
+    mov ebp, 2
+L1720:
+    mov edi, 0x0005CDC0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1720
+; run 1720: B adc esi load then test al,imm a8 then jo
+    mov ebp, 2
+L1721:
+    mov edi, 0x0005CE00
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1721
+; run 1721: B adc esi load then test al,imm a8 then js
+    mov ebp, 2
+L1722:
+    mov edi, 0x0005CE40
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1722
+; run 1722: B adc esi load then test al,imm a8 then jp
+    mov ebp, 2
+L1723:
+    mov edi, 0x0005CE80
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1723
+; run 1723: B adc esi load then test al,imm a8 then ja
+    mov ebp, 2
+L1724:
+    mov edi, 0x0005CEC0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1724
+; run 1724: B adc esi load then test al,imm a8 then jl
+    mov ebp, 2
+L1725:
+    mov edi, 0x0005CF00
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1725
+; run 1725: B adc esi load then test al,imm a8 then setc
+    mov ebp, 2
+L1726:
+    mov edi, 0x0005CF40
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    setc dl
+    call emit
+    dec ebp
+    jnz L1726
+; run 1726: B adc esi load then test al,imm a8 then setz
+    mov ebp, 2
+L1727:
+    mov edi, 0x0005CF80
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    setz dl
+    call emit
+    dec ebp
+    jnz L1727
+; run 1727: B adc esi load then test al,imm a8 then seto
+    mov ebp, 2
+L1728:
+    mov edi, 0x0005CFC0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    seto dl
+    call emit
+    dec ebp
+    jnz L1728
+; run 1728: B adc esi load then test al,imm a8 then lahf
+    mov ebp, 2
+L1729:
+    mov edi, 0x0005C000
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    lahf
+    call emit
+    dec ebp
+    jnz L1729
+; run 1729: B adc esi load then test al,imm a8 then pushfd
+    mov ebp, 2
+L1730:
+    mov edi, 0x0005C040
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1730
+; run 1730: B adc esi load then test al,imm a8 then adc
+    mov ebp, 2
+L1731:
+    mov edi, 0x0005C080
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1731
+; run 1731: B adc esi load then test al,imm a8 then sbb
+    mov ebp, 2
+L1732:
+    mov edi, 0x0005C0C0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1732
+; run 1732: B adc esi load then test al,imm a8 then rcl
+    mov ebp, 2
+L1733:
+    mov edi, 0x0005C100
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1733
+; run 1733: B adc esi load then test al,imm a8 then cmc
+    mov ebp, 2
+L1734:
+    mov edi, 0x0005C140
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    db 0xA8, 0x81
+    cmc
+    call emit
+    dec ebp
+    jnz L1734
+; run 1734: B cmp mem r then add ecx,edx then jc
+    mov ebp, 2
+L1735:
+    mov edi, 0x0005C180
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1735
+; run 1735: B cmp mem r then add ecx,edx then jz
+    mov ebp, 2
+L1736:
+    mov edi, 0x0005C1C0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1736
+; run 1736: B cmp mem r then add ecx,edx then jo
+    mov ebp, 2
+L1737:
+    mov edi, 0x0005C200
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1737
+; run 1737: B cmp mem r then add ecx,edx then js
+    mov ebp, 2
+L1738:
+    mov edi, 0x0005C240
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1738
+; run 1738: B cmp mem r then add ecx,edx then jp
+    mov ebp, 2
+L1739:
+    mov edi, 0x0005C280
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1739
+; run 1739: B cmp mem r then add ecx,edx then ja
+    mov ebp, 2
+L1740:
+    mov edi, 0x0005C2C0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1740
+; run 1740: B cmp mem r then add ecx,edx then jl
+    mov ebp, 2
+L1741:
+    mov edi, 0x0005C300
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1741
+; run 1741: B cmp mem r then add ecx,edx then setc
+    mov ebp, 2
+L1742:
+    mov edi, 0x0005C340
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1742
+; run 1742: B cmp mem r then add ecx,edx then setz
+    mov ebp, 2
+L1743:
+    mov edi, 0x0005C380
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1743
+; run 1743: B cmp mem r then add ecx,edx then seto
+    mov ebp, 2
+L1744:
+    mov edi, 0x0005C3C0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1744
+; run 1744: B cmp mem r then add ecx,edx then lahf
+    mov ebp, 2
+L1745:
+    mov edi, 0x0005C400
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    lahf
+    call emit
+    dec ebp
+    jnz L1745
+; run 1745: B cmp mem r then add ecx,edx then pushfd
+    mov ebp, 2
+L1746:
+    mov edi, 0x0005C440
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1746
+; run 1746: B cmp mem r then add ecx,edx then adc
+    mov ebp, 2
+L1747:
+    mov edi, 0x0005C480
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1747
+; run 1747: B cmp mem r then add ecx,edx then sbb
+    mov ebp, 2
+L1748:
+    mov edi, 0x0005C4C0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1748
+; run 1748: B cmp mem r then add ecx,edx then rcl
+    mov ebp, 2
+L1749:
+    mov edi, 0x0005C500
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1749
+; run 1749: B cmp mem r then add ecx,edx then cmc
+    mov ebp, 2
+L1750:
+    mov edi, 0x0005C540
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    add ecx, edx
+    cmc
+    call emit
+    dec ebp
+    jnz L1750
+; run 1750: B cmp mem r then xor ecx,ecx then jc
+    mov ebp, 2
+L1751:
+    mov edi, 0x0005C580
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1751
+; run 1751: B cmp mem r then xor ecx,ecx then jz
+    mov ebp, 2
+L1752:
+    mov edi, 0x0005C5C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1752
+; run 1752: B cmp mem r then xor ecx,ecx then jo
+    mov ebp, 2
+L1753:
+    mov edi, 0x0005C600
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1753
+; run 1753: B cmp mem r then xor ecx,ecx then js
+    mov ebp, 2
+L1754:
+    mov edi, 0x0005C640
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1754
+; run 1754: B cmp mem r then xor ecx,ecx then jp
+    mov ebp, 2
+L1755:
+    mov edi, 0x0005C680
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1755
+; run 1755: B cmp mem r then xor ecx,ecx then ja
+    mov ebp, 2
+L1756:
+    mov edi, 0x0005C6C0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1756
+; run 1756: B cmp mem r then xor ecx,ecx then jl
+    mov ebp, 2
+L1757:
+    mov edi, 0x0005C700
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1757
+; run 1757: B cmp mem r then xor ecx,ecx then setc
+    mov ebp, 2
+L1758:
+    mov edi, 0x0005C740
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1758
+; run 1758: B cmp mem r then xor ecx,ecx then setz
+    mov ebp, 2
+L1759:
+    mov edi, 0x0005C780
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1759
+; run 1759: B cmp mem r then xor ecx,ecx then seto
+    mov ebp, 2
+L1760:
+    mov edi, 0x0005C7C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1760
+; run 1760: B cmp mem r then xor ecx,ecx then lahf
+    mov ebp, 2
+L1761:
+    mov edi, 0x0005C800
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1761
+; run 1761: B cmp mem r then xor ecx,ecx then pushfd
+    mov ebp, 2
+L1762:
+    mov edi, 0x0005C840
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1762
+; run 1762: B cmp mem r then xor ecx,ecx then adc
+    mov ebp, 2
+L1763:
+    mov edi, 0x0005C880
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1763
+; run 1763: B cmp mem r then xor ecx,ecx then sbb
+    mov ebp, 2
+L1764:
+    mov edi, 0x0005C8C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1764
+; run 1764: B cmp mem r then xor ecx,ecx then rcl
+    mov ebp, 2
+L1765:
+    mov edi, 0x0005C900
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1765
+; run 1765: B cmp mem r then xor ecx,ecx then cmc
+    mov ebp, 2
+L1766:
+    mov edi, 0x0005C940
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    xor ecx, ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1766
+; run 1766: B cmp mem r then cmp ecx,edx then jc
+    mov ebp, 2
+L1767:
+    mov edi, 0x0005C980
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1767
+; run 1767: B cmp mem r then cmp ecx,edx then jz
+    mov ebp, 2
+L1768:
+    mov edi, 0x0005C9C0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1768
+; run 1768: B cmp mem r then cmp ecx,edx then jo
+    mov ebp, 2
+L1769:
+    mov edi, 0x0005CA00
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1769
+; run 1769: B cmp mem r then cmp ecx,edx then js
+    mov ebp, 2
+L1770:
+    mov edi, 0x0005CA40
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1770
+; run 1770: B cmp mem r then cmp ecx,edx then jp
+    mov ebp, 2
+L1771:
+    mov edi, 0x0005CA80
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1771
+; run 1771: B cmp mem r then cmp ecx,edx then ja
+    mov ebp, 2
+L1772:
+    mov edi, 0x0005CAC0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1772
+; run 1772: B cmp mem r then cmp ecx,edx then jl
+    mov ebp, 2
+L1773:
+    mov edi, 0x0005CB00
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1773
+; run 1773: B cmp mem r then cmp ecx,edx then setc
+    mov ebp, 2
+L1774:
+    mov edi, 0x0005CB40
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1774
+; run 1774: B cmp mem r then cmp ecx,edx then setz
+    mov ebp, 2
+L1775:
+    mov edi, 0x0005CB80
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1775
+; run 1775: B cmp mem r then cmp ecx,edx then seto
+    mov ebp, 2
+L1776:
+    mov edi, 0x0005CBC0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1776
+; run 1776: B cmp mem r then cmp ecx,edx then lahf
+    mov ebp, 2
+L1777:
+    mov edi, 0x0005CC00
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    lahf
+    call emit
+    dec ebp
+    jnz L1777
+; run 1777: B cmp mem r then cmp ecx,edx then pushfd
+    mov ebp, 2
+L1778:
+    mov edi, 0x0005CC40
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1778
+; run 1778: B cmp mem r then cmp ecx,edx then adc
+    mov ebp, 2
+L1779:
+    mov edi, 0x0005CC80
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1779
+; run 1779: B cmp mem r then cmp ecx,edx then sbb
+    mov ebp, 2
+L1780:
+    mov edi, 0x0005CCC0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1780
+; run 1780: B cmp mem r then cmp ecx,edx then rcl
+    mov ebp, 2
+L1781:
+    mov edi, 0x0005CD00
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1781
+; run 1781: B cmp mem r then cmp ecx,edx then cmc
+    mov ebp, 2
+L1782:
+    mov edi, 0x0005CD40
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    cmp ecx, edx
+    cmc
+    call emit
+    dec ebp
+    jnz L1782
+; run 1782: B cmp mem r then sub ecx,imm32 then jc
+    mov ebp, 2
+L1783:
+    mov edi, 0x0005CD80
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1783
+; run 1783: B cmp mem r then sub ecx,imm32 then jz
+    mov ebp, 2
+L1784:
+    mov edi, 0x0005CDC0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1784
+; run 1784: B cmp mem r then sub ecx,imm32 then jo
+    mov ebp, 2
+L1785:
+    mov edi, 0x0005CE00
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1785
+; run 1785: B cmp mem r then sub ecx,imm32 then js
+    mov ebp, 2
+L1786:
+    mov edi, 0x0005CE40
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1786
+; run 1786: B cmp mem r then sub ecx,imm32 then jp
+    mov ebp, 2
+L1787:
+    mov edi, 0x0005CE80
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1787
+; run 1787: B cmp mem r then sub ecx,imm32 then ja
+    mov ebp, 2
+L1788:
+    mov edi, 0x0005CEC0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1788
+; run 1788: B cmp mem r then sub ecx,imm32 then jl
+    mov ebp, 2
+L1789:
+    mov edi, 0x0005CF00
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1789
+; run 1789: B cmp mem r then sub ecx,imm32 then setc
+    mov ebp, 2
+L1790:
+    mov edi, 0x0005CF40
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    setc dl
+    call emit
+    dec ebp
+    jnz L1790
+; run 1790: B cmp mem r then sub ecx,imm32 then setz
+    mov ebp, 2
+L1791:
+    mov edi, 0x0005CF80
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    setz dl
+    call emit
+    dec ebp
+    jnz L1791
+; run 1791: B cmp mem r then sub ecx,imm32 then seto
+    mov ebp, 2
+L1792:
+    mov edi, 0x0005CFC0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    seto dl
+    call emit
+    dec ebp
+    jnz L1792
+; run 1792: B cmp mem r then sub ecx,imm32 then lahf
+    mov ebp, 2
+L1793:
+    mov edi, 0x0005C000
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    lahf
+    call emit
+    dec ebp
+    jnz L1793
+; run 1793: B cmp mem r then sub ecx,imm32 then pushfd
+    mov ebp, 2
+L1794:
+    mov edi, 0x0005C040
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1794
+; run 1794: B cmp mem r then sub ecx,imm32 then adc
+    mov ebp, 2
+L1795:
+    mov edi, 0x0005C080
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1795
+; run 1795: B cmp mem r then sub ecx,imm32 then sbb
+    mov ebp, 2
+L1796:
+    mov edi, 0x0005C0C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1796
+; run 1796: B cmp mem r then sub ecx,imm32 then rcl
+    mov ebp, 2
+L1797:
+    mov edi, 0x0005C100
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1797
+; run 1797: B cmp mem r then sub ecx,imm32 then cmc
+    mov ebp, 2
+L1798:
+    mov edi, 0x0005C140
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    sub ecx, 0x12345678
+    cmc
+    call emit
+    dec ebp
+    jnz L1798
+; run 1798: B cmp mem r then test cl,imm then jc
+    mov ebp, 2
+L1799:
+    mov edi, 0x0005C180
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1799
+; run 1799: B cmp mem r then test cl,imm then jz
+    mov ebp, 2
+L1800:
+    mov edi, 0x0005C1C0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1800
+; run 1800: B cmp mem r then test cl,imm then jo
+    mov ebp, 2
+L1801:
+    mov edi, 0x0005C200
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1801
+; run 1801: B cmp mem r then test cl,imm then js
+    mov ebp, 2
+L1802:
+    mov edi, 0x0005C240
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1802
+; run 1802: B cmp mem r then test cl,imm then jp
+    mov ebp, 2
+L1803:
+    mov edi, 0x0005C280
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1803
+; run 1803: B cmp mem r then test cl,imm then ja
+    mov ebp, 2
+L1804:
+    mov edi, 0x0005C2C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1804
+; run 1804: B cmp mem r then test cl,imm then jl
+    mov ebp, 2
+L1805:
+    mov edi, 0x0005C300
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1805
+; run 1805: B cmp mem r then test cl,imm then setc
+    mov ebp, 2
+L1806:
+    mov edi, 0x0005C340
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    setc dl
+    call emit
+    dec ebp
+    jnz L1806
+; run 1806: B cmp mem r then test cl,imm then setz
+    mov ebp, 2
+L1807:
+    mov edi, 0x0005C380
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    setz dl
+    call emit
+    dec ebp
+    jnz L1807
+; run 1807: B cmp mem r then test cl,imm then seto
+    mov ebp, 2
+L1808:
+    mov edi, 0x0005C3C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    seto dl
+    call emit
+    dec ebp
+    jnz L1808
+; run 1808: B cmp mem r then test cl,imm then lahf
+    mov ebp, 2
+L1809:
+    mov edi, 0x0005C400
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    lahf
+    call emit
+    dec ebp
+    jnz L1809
+; run 1809: B cmp mem r then test cl,imm then pushfd
+    mov ebp, 2
+L1810:
+    mov edi, 0x0005C440
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1810
+; run 1810: B cmp mem r then test cl,imm then adc
+    mov ebp, 2
+L1811:
+    mov edi, 0x0005C480
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1811
+; run 1811: B cmp mem r then test cl,imm then sbb
+    mov ebp, 2
+L1812:
+    mov edi, 0x0005C4C0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1812
+; run 1812: B cmp mem r then test cl,imm then rcl
+    mov ebp, 2
+L1813:
+    mov edi, 0x0005C500
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    cmp [edi+8], eax
+    test cl, 1
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1813
+; run 1813: B cmp mem r then test cl,imm then cmc
+    mov ebp, 2
+L1814:
+    mov edi, 0x0005C540
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    cmp [edi+8], eax
+    test cl, 1
+    cmc
+    call emit
+    dec ebp
+    jnz L1814
+; run 1814: B cmp mem r then neg ecx then jc
+    mov ebp, 2
+L1815:
+    mov edi, 0x0005C580
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1815
+; run 1815: B cmp mem r then neg ecx then jz
+    mov ebp, 2
+L1816:
+    mov edi, 0x0005C5C0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1816
+; run 1816: B cmp mem r then neg ecx then jo
+    mov ebp, 2
+L1817:
+    mov edi, 0x0005C600
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    jo $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1817
+; run 1817: B cmp mem r then neg ecx then js
+    mov ebp, 2
+L1818:
+    mov edi, 0x0005C640
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    js $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1818
+; run 1818: B cmp mem r then neg ecx then jp
+    mov ebp, 2
+L1819:
+    mov edi, 0x0005C680
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1819
+; run 1819: B cmp mem r then neg ecx then ja
+    mov ebp, 2
+L1820:
+    mov edi, 0x0005C6C0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1820
+; run 1820: B cmp mem r then neg ecx then jl
+    mov ebp, 2
+L1821:
+    mov edi, 0x0005C700
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1821
+; run 1821: B cmp mem r then neg ecx then setc
+    mov ebp, 2
+L1822:
+    mov edi, 0x0005C740
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    setc dl
+    call emit
+    dec ebp
+    jnz L1822
+; run 1822: B cmp mem r then neg ecx then setz
+    mov ebp, 2
+L1823:
+    mov edi, 0x0005C780
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    setz dl
+    call emit
+    dec ebp
+    jnz L1823
+; run 1823: B cmp mem r then neg ecx then seto
+    mov ebp, 2
+L1824:
+    mov edi, 0x0005C7C0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    seto dl
+    call emit
+    dec ebp
+    jnz L1824
+; run 1824: B cmp mem r then neg ecx then lahf
+    mov ebp, 2
+L1825:
+    mov edi, 0x0005C800
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    lahf
+    call emit
+    dec ebp
+    jnz L1825
+; run 1825: B cmp mem r then neg ecx then pushfd
+    mov ebp, 2
+L1826:
+    mov edi, 0x0005C840
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1826
+; run 1826: B cmp mem r then neg ecx then adc
+    mov ebp, 2
+L1827:
+    mov edi, 0x0005C880
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1827
+; run 1827: B cmp mem r then neg ecx then sbb
+    mov ebp, 2
+L1828:
+    mov edi, 0x0005C8C0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1828
+; run 1828: B cmp mem r then neg ecx then rcl
+    mov ebp, 2
+L1829:
+    mov edi, 0x0005C900
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    cmp [edi+8], eax
+    neg ecx
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1829
+; run 1829: B cmp mem r then neg ecx then cmc
+    mov ebp, 2
+L1830:
+    mov edi, 0x0005C940
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    cmp [edi+8], eax
+    neg ecx
+    cmc
+    call emit
+    dec ebp
+    jnz L1830
+; run 1830: B cmp mem r then inc ecx then jc
+    mov ebp, 2
+L1831:
+    mov edi, 0x0005C980
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    cmp [edi+8], eax
+    inc ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1831
+; run 1831: B cmp mem r then inc ecx then jz
+    mov ebp, 2
+L1832:
+    mov edi, 0x0005C9C0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    inc ecx
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1832
+; run 1832: B cmp mem r then inc ecx then jo
+    mov ebp, 2
+L1833:
+    mov edi, 0x0005CA00
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
     cmp [edi+8], eax
     inc ecx
     jo $+3
     inc edx
     call emit
     dec ebp
-    jnz L1515
-; run 1515: B cmp mem r then inc ecx then js
+    jnz L1833
+; run 1833: B cmp mem r then inc ecx then js
     mov ebp, 2
-L1516:
-    mov edi, 0x0005CAC0
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
+L1834:
+    mov edi, 0x0005CA40
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
     call setup
     stc
     cmp [edi+8], eax
@@ -21114,13 +25543,13 @@ L1516:
     inc edx
     call emit
     dec ebp
-    jnz L1516
-; run 1516: B cmp mem r then inc ecx then jp
+    jnz L1834
+; run 1834: B cmp mem r then inc ecx then jp
     mov ebp, 2
-L1517:
-    mov edi, 0x0005CB00
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
+L1835:
+    mov edi, 0x0005CA80
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
     call setup
     clc
     cmp [edi+8], eax
@@ -21129,13 +25558,13 @@ L1517:
     inc edx
     call emit
     dec ebp
-    jnz L1517
-; run 1517: B cmp mem r then inc ecx then ja
+    jnz L1835
+; run 1835: B cmp mem r then inc ecx then ja
     mov ebp, 2
-L1518:
-    mov edi, 0x0005CB40
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
+L1836:
+    mov edi, 0x0005CAC0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
     call setup
     stc
     cmp [edi+8], eax
@@ -21144,13 +25573,13 @@ L1518:
     inc edx
     call emit
     dec ebp
-    jnz L1518
-; run 1518: B cmp mem r then inc ecx then jl
+    jnz L1836
+; run 1836: B cmp mem r then inc ecx then jl
     mov ebp, 2
-L1519:
-    mov edi, 0x0005CB80
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
+L1837:
+    mov edi, 0x0005CB00
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
     call setup
     clc
     cmp [edi+8], eax
@@ -21159,13 +25588,13 @@ L1519:
     inc edx
     call emit
     dec ebp
-    jnz L1519
-; run 1519: B cmp mem r then inc ecx then setc
+    jnz L1837
+; run 1837: B cmp mem r then inc ecx then setc
     mov ebp, 2
-L1520:
-    mov edi, 0x0005CBC0
-    mov eax, 0x80000000
-    mov ebx, 0x80000000
+L1838:
+    mov edi, 0x0005CB40
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     stc
     cmp [edi+8], eax
@@ -21173,13 +25602,13 @@ L1520:
     setc dl
     call emit
     dec ebp
-    jnz L1520
-; run 1520: B cmp mem r then inc ecx then setz
+    jnz L1838
+; run 1838: B cmp mem r then inc ecx then setz
     mov ebp, 2
-L1521:
-    mov edi, 0x0005CC00
-    mov eax, 0x00000005
-    mov ebx, 0x00000007
+L1839:
+    mov edi, 0x0005CB80
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
     call setup
     clc
     cmp [edi+8], eax
@@ -21187,13 +25616,13 @@ L1521:
     setz dl
     call emit
     dec ebp
-    jnz L1521
-; run 1521: B cmp mem r then inc ecx then seto
+    jnz L1839
+; run 1839: B cmp mem r then inc ecx then seto
     mov ebp, 2
-L1522:
-    mov edi, 0x0005CC40
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
+L1840:
+    mov edi, 0x0005CBC0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
     call setup
     stc
     cmp [edi+8], eax
@@ -21201,13 +25630,13 @@ L1522:
     seto dl
     call emit
     dec ebp
-    jnz L1522
-; run 1522: B cmp mem r then inc ecx then lahf
+    jnz L1840
+; run 1840: B cmp mem r then inc ecx then lahf
     mov ebp, 2
-L1523:
-    mov edi, 0x0005CC80
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
+L1841:
+    mov edi, 0x0005CC00
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
     call setup
     clc
     cmp [edi+8], eax
@@ -21215,13 +25644,13 @@ L1523:
     lahf
     call emit
     dec ebp
-    jnz L1523
-; run 1523: B cmp mem r then inc ecx then pushfd
+    jnz L1841
+; run 1841: B cmp mem r then inc ecx then pushfd
     mov ebp, 2
-L1524:
-    mov edi, 0x0005CCC0
-    mov eax, 0x7FFFFFFF
-    mov ebx, 0x00000001
+L1842:
+    mov edi, 0x0005CC40
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
     call setup
     stc
     cmp [edi+8], eax
@@ -21230,12 +25659,12 @@ L1524:
     pop edx
     call emit
     dec ebp
-    jnz L1524
-; run 1524: B cmp mem r then inc ecx then adc
+    jnz L1842
+; run 1842: B cmp mem r then inc ecx then adc
     mov ebp, 2
-L1525:
-    mov edi, 0x0005CD00
-    mov eax, 0x000000FF
+L1843:
+    mov edi, 0x0005CC80
+    mov eax, 0x7FFFFFFF
     mov ebx, 0x00000001
     call setup
     clc
@@ -21244,13 +25673,13 @@ L1525:
     adc edx, ebx
     call emit
     dec ebp
-    jnz L1525
-; run 1525: B cmp mem r then inc ecx then sbb
+    jnz L1843
+; run 1843: B cmp mem r then inc ecx then sbb
     mov ebp, 2
-L1526:
-    mov edi, 0x0005CD40
-    mov eax, 0x00008000
-    mov ebx, 0x00008000
+L1844:
+    mov edi, 0x0005CCC0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
     call setup
     stc
     cmp [edi+8], eax
@@ -21258,13 +25687,13 @@ L1526:
     sbb edx, edx
     call emit
     dec ebp
-    jnz L1526
-; run 1526: B cmp mem r then inc ecx then rcl
+    jnz L1844
+; run 1844: B cmp mem r then inc ecx then rcl
     mov ebp, 2
-L1527:
-    mov edi, 0x0005CD80
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
+L1845:
+    mov edi, 0x0005CD00
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
     call setup
     clc
     cmp [edi+8], eax
@@ -21272,13 +25701,13 @@ L1527:
     rcl edx, 1
     call emit
     dec ebp
-    jnz L1527
-; run 1527: B cmp mem r then inc ecx then cmc
+    jnz L1845
+; run 1845: B cmp mem r then inc ecx then cmc
     mov ebp, 2
-L1528:
-    mov edi, 0x0005CDC0
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
+L1846:
+    mov edi, 0x0005CD40
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
     call setup
     stc
     cmp [edi+8], eax
@@ -21286,13 +25715,13 @@ L1528:
     cmc
     call emit
     dec ebp
-    jnz L1528
-; run 1528: B cmp mem r then dec dx then jc
+    jnz L1846
+; run 1846: B cmp mem r then dec dx then jc
     mov ebp, 2
-L1529:
-    mov edi, 0x0005CE00
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
+L1847:
+    mov edi, 0x0005CD80
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
     call setup
     clc
     cmp [edi+8], eax
@@ -21301,13 +25730,13 @@ L1529:
     inc edx
     call emit
     dec ebp
-    jnz L1529
-; run 1529: B cmp mem r then dec dx then jz
+    jnz L1847
+; run 1847: B cmp mem r then dec dx then jz
     mov ebp, 2
-L1530:
-    mov edi, 0x0005CE40
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
+L1848:
+    mov edi, 0x0005CDC0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
     call setup
     stc
     cmp [edi+8], eax
@@ -21316,13 +25745,13 @@ L1530:
     inc edx
     call emit
     dec ebp
-    jnz L1530
-; run 1530: B cmp mem r then dec dx then jo
+    jnz L1848
+; run 1848: B cmp mem r then dec dx then jo
     mov ebp, 2
-L1531:
-    mov edi, 0x0005CE80
-    mov eax, 0x80000000
-    mov ebx, 0x80000000
+L1849:
+    mov edi, 0x0005CE00
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     clc
     cmp [edi+8], eax
@@ -21331,13 +25760,13 @@ L1531:
     inc edx
     call emit
     dec ebp
-    jnz L1531
-; run 1531: B cmp mem r then dec dx then js
+    jnz L1849
+; run 1849: B cmp mem r then dec dx then js
     mov ebp, 2
-L1532:
-    mov edi, 0x0005CEC0
-    mov eax, 0x00000005
-    mov ebx, 0x00000007
+L1850:
+    mov edi, 0x0005CE40
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
     call setup
     stc
     cmp [edi+8], eax
@@ -21346,13 +25775,13 @@ L1532:
     inc edx
     call emit
     dec ebp
-    jnz L1532
-; run 1532: B cmp mem r then dec dx then jp
+    jnz L1850
+; run 1850: B cmp mem r then dec dx then jp
     mov ebp, 2
-L1533:
-    mov edi, 0x0005CF00
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
+L1851:
+    mov edi, 0x0005CE80
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
     call setup
     clc
     cmp [edi+8], eax
@@ -21361,13 +25790,13 @@ L1533:
     inc edx
     call emit
     dec ebp
-    jnz L1533
-; run 1533: B cmp mem r then dec dx then ja
+    jnz L1851
+; run 1851: B cmp mem r then dec dx then ja
     mov ebp, 2
-L1534:
-    mov edi, 0x0005CF40
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
+L1852:
+    mov edi, 0x0005CEC0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
     call setup
     stc
     cmp [edi+8], eax
@@ -21376,13 +25805,13 @@ L1534:
     inc edx
     call emit
     dec ebp
-    jnz L1534
-; run 1534: B cmp mem r then dec dx then jl
+    jnz L1852
+; run 1852: B cmp mem r then dec dx then jl
     mov ebp, 2
-L1535:
-    mov edi, 0x0005CF80
-    mov eax, 0x7FFFFFFF
-    mov ebx, 0x00000001
+L1853:
+    mov edi, 0x0005CF00
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
     call setup
     clc
     cmp [edi+8], eax
@@ -21391,12 +25820,12 @@ L1535:
     inc edx
     call emit
     dec ebp
-    jnz L1535
-; run 1535: B cmp mem r then dec dx then setc
+    jnz L1853
+; run 1853: B cmp mem r then dec dx then setc
     mov ebp, 2
-L1536:
-    mov edi, 0x0005CFC0
-    mov eax, 0x000000FF
+L1854:
+    mov edi, 0x0005CF40
+    mov eax, 0x7FFFFFFF
     mov ebx, 0x00000001
     call setup
     stc
@@ -21405,13 +25834,13 @@ L1536:
     setc dl
     call emit
     dec ebp
-    jnz L1536
-; run 1536: B cmp mem r then dec dx then setz
+    jnz L1854
+; run 1854: B cmp mem r then dec dx then setz
     mov ebp, 2
-L1537:
-    mov edi, 0x0005C000
-    mov eax, 0x00008000
-    mov ebx, 0x00008000
+L1855:
+    mov edi, 0x0005CF80
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
     call setup
     clc
     cmp [edi+8], eax
@@ -21419,13 +25848,13 @@ L1537:
     setz dl
     call emit
     dec ebp
-    jnz L1537
-; run 1537: B cmp mem r then dec dx then seto
+    jnz L1855
+; run 1855: B cmp mem r then dec dx then seto
     mov ebp, 2
-L1538:
-    mov edi, 0x0005C040
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
+L1856:
+    mov edi, 0x0005CFC0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
     call setup
     stc
     cmp [edi+8], eax
@@ -21433,13 +25862,13 @@ L1538:
     seto dl
     call emit
     dec ebp
-    jnz L1538
-; run 1538: B cmp mem r then dec dx then lahf
+    jnz L1856
+; run 1856: B cmp mem r then dec dx then lahf
     mov ebp, 2
-L1539:
-    mov edi, 0x0005C080
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
+L1857:
+    mov edi, 0x0005C000
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
     call setup
     clc
     cmp [edi+8], eax
@@ -21447,13 +25876,13 @@ L1539:
     lahf
     call emit
     dec ebp
-    jnz L1539
-; run 1539: B cmp mem r then dec dx then pushfd
+    jnz L1857
+; run 1857: B cmp mem r then dec dx then pushfd
     mov ebp, 2
-L1540:
-    mov edi, 0x0005C0C0
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
+L1858:
+    mov edi, 0x0005C040
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
     call setup
     stc
     cmp [edi+8], eax
@@ -21462,13 +25891,13 @@ L1540:
     pop edx
     call emit
     dec ebp
-    jnz L1540
-; run 1540: B cmp mem r then dec dx then adc
+    jnz L1858
+; run 1858: B cmp mem r then dec dx then adc
     mov ebp, 2
-L1541:
-    mov edi, 0x0005C100
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
+L1859:
+    mov edi, 0x0005C080
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
     call setup
     clc
     cmp [edi+8], eax
@@ -21476,13 +25905,13 @@ L1541:
     adc edx, ebx
     call emit
     dec ebp
-    jnz L1541
-; run 1541: B cmp mem r then dec dx then sbb
+    jnz L1859
+; run 1859: B cmp mem r then dec dx then sbb
     mov ebp, 2
-L1542:
-    mov edi, 0x0005C140
-    mov eax, 0x80000000
-    mov ebx, 0x80000000
+L1860:
+    mov edi, 0x0005C0C0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     stc
     cmp [edi+8], eax
@@ -21490,13 +25919,13 @@ L1542:
     sbb edx, edx
     call emit
     dec ebp
-    jnz L1542
-; run 1542: B cmp mem r then dec dx then rcl
+    jnz L1860
+; run 1860: B cmp mem r then dec dx then rcl
     mov ebp, 2
-L1543:
-    mov edi, 0x0005C180
-    mov eax, 0x00000005
-    mov ebx, 0x00000007
+L1861:
+    mov edi, 0x0005C100
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
     call setup
     clc
     cmp [edi+8], eax
@@ -21504,13 +25933,13 @@ L1543:
     rcl edx, 1
     call emit
     dec ebp
-    jnz L1543
-; run 1543: B cmp mem r then dec dx then cmc
+    jnz L1861
+; run 1861: B cmp mem r then dec dx then cmc
     mov ebp, 2
-L1544:
-    mov edi, 0x0005C1C0
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
+L1862:
+    mov edi, 0x0005C140
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
     call setup
     stc
     cmp [edi+8], eax
@@ -21518,606 +25947,1070 @@ L1544:
     cmc
     call emit
     dec ebp
-    jnz L1544
-; run 1544: C add load then add ecx,edx then a store, pf absent
+    jnz L1862
+; run 1862: B cmp mem r then add eax,imm32 05 then jc
     mov ebp, 2
-L1545:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1863:
+    mov edi, 0x0005C180
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1863
+; run 1863: B cmp mem r then add eax,imm32 05 then jz
+    mov ebp, 2
+L1864:
+    mov edi, 0x0005C1C0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jz $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1864
+; run 1864: B cmp mem r then add eax,imm32 05 then jo
+    mov ebp, 2
+L1865:
     mov edi, 0x0005C200
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
     call setup
     clc
-    add eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jo $+3
     inc edx
     call emit
     dec ebp
-    jnz L1545
-; run 1545: C add load then add ecx,edx then a store, pf read-only
+    jnz L1865
+; run 1865: B cmp mem r then add eax,imm32 05 then js
     mov ebp, 2
-L1546:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1866:
     mov edi, 0x0005C240
-    mov eax, 0x7FFFFFFF
+    mov eax, 0x000000FF
     mov ebx, 0x00000001
     call setup
     stc
-    add eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    js $+3
     inc edx
     call emit
     dec ebp
-    jnz L1546
-; run 1546: C add load then add ecx,edx then a store, gp limit
+    jnz L1866
+; run 1866: B cmp mem r then add eax,imm32 05 then jp
     mov ebp, 2
-L1547:
-    mov dword [RESUME], R1547
+L1867:
     mov edi, 0x0005C280
-    mov eax, 0x000000FF
-    mov ebx, 0x00000001
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
     call setup
     clc
-    add eax, [edi+8]
-    add ecx, edx
-    mov [gs:0x00060010], ecx
-R1547:
-    jc $+3
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jp $+3
     inc edx
     call emit
     dec ebp
-    jnz L1547
-; run 1547: C add load then inc ecx then a store, pf absent
+    jnz L1867
+; run 1867: B cmp mem r then add eax,imm32 05 then ja
     mov ebp, 2
-L1548:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1868:
     mov edi, 0x0005C2C0
-    mov eax, 0x00008000
-    mov ebx, 0x00008000
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    ja $+3
     inc edx
     call emit
     dec ebp
-    jnz L1548
-; run 1548: C add load then inc ecx then a store, pf read-only
+    jnz L1868
+; run 1868: B cmp mem r then add eax,imm32 05 then jl
     mov ebp, 2
-L1549:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1869:
     mov edi, 0x0005C300
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
     call setup
     clc
-    add eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    jl $+3
     inc edx
     call emit
     dec ebp
-    jnz L1549
-; run 1549: C add load then inc ecx then a store, gp limit
+    jnz L1869
+; run 1869: B cmp mem r then add eax,imm32 05 then setc
     mov ebp, 2
-L1550:
-    mov dword [RESUME], R1550
+L1870:
     mov edi, 0x0005C340
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
     call setup
     stc
-    add eax, [edi+8]
-    inc ecx
-    mov [gs:0x00060010], ecx
-R1550:
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setc dl
     call emit
     dec ebp
-    jnz L1550
-; run 1550: C and load then add ecx,edx then a store, pf absent
+    jnz L1870
+; run 1870: B cmp mem r then add eax,imm32 05 then setz
     mov ebp, 2
-L1551:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1871:
     mov edi, 0x0005C380
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    setz dl
     call emit
     dec ebp
-    jnz L1551
-; run 1551: C and load then add ecx,edx then a store, pf read-only
+    jnz L1871
+; run 1871: B cmp mem r then add eax,imm32 05 then seto
     mov ebp, 2
-L1552:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1872:
     mov edi, 0x0005C3C0
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
     call setup
     stc
-    and eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    seto dl
     call emit
     dec ebp
-    jnz L1552
-; run 1552: C and load then add ecx,edx then a store, gp limit
+    jnz L1872
+; run 1872: B cmp mem r then add eax,imm32 05 then lahf
     mov ebp, 2
-L1553:
-    mov dword [RESUME], R1553
+L1873:
     mov edi, 0x0005C400
-    mov eax, 0x80000000
-    mov ebx, 0x80000000
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
     call setup
     clc
-    and eax, [edi+8]
-    add ecx, edx
-    mov [gs:0x00060010], ecx
-R1553:
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    lahf
     call emit
     dec ebp
-    jnz L1553
-; run 1553: C and load then inc ecx then a store, pf absent
+    jnz L1873
+; run 1873: B cmp mem r then add eax,imm32 05 then pushfd
     mov ebp, 2
-L1554:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1874:
     mov edi, 0x0005C440
-    mov eax, 0x00000005
-    mov ebx, 0x00000007
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    pushfd
+    pop edx
     call emit
     dec ebp
-    jnz L1554
-; run 1554: C and load then inc ecx then a store, pf read-only
+    jnz L1874
+; run 1874: B cmp mem r then add eax,imm32 05 then adc
     mov ebp, 2
-L1555:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1875:
     mov edi, 0x0005C480
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
     call setup
     clc
-    and eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    adc edx, ebx
     call emit
     dec ebp
-    jnz L1555
-; run 1555: C and load then inc ecx then a store, gp limit
+    jnz L1875
+; run 1875: B cmp mem r then add eax,imm32 05 then sbb
     mov ebp, 2
-L1556:
-    mov dword [RESUME], R1556
+L1876:
     mov edi, 0x0005C4C0
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
     call setup
     stc
-    and eax, [edi+8]
-    inc ecx
-    mov [gs:0x00060010], ecx
-R1556:
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    sbb edx, edx
     call emit
     dec ebp
-    jnz L1556
-; run 1556: C cmp load then add ecx,edx then a store, pf absent
+    jnz L1876
+; run 1876: B cmp mem r then add eax,imm32 05 then rcl
     mov ebp, 2
-L1557:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1877:
     mov edi, 0x0005C500
-    mov eax, 0x7FFFFFFF
+    mov eax, 0x000000FF
     mov ebx, 0x00000001
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    rcl edx, 1
     call emit
     dec ebp
-    jnz L1557
-; run 1557: C cmp load then add ecx,edx then a store, pf read-only
+    jnz L1877
+; run 1877: B cmp mem r then add eax,imm32 05 then cmc
     mov ebp, 2
-L1558:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1878:
     mov edi, 0x0005C540
-    mov eax, 0x000000FF
-    mov ebx, 0x00000001
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
     call setup
     stc
-    cmp eax, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
+    cmp [edi+8], eax
+    db 0x05, 0x78, 0x56, 0x34, 0x12
+    cmc
     call emit
     dec ebp
-    jnz L1558
-; run 1558: C cmp load then add ecx,edx then a store, gp limit
+    jnz L1878
+; run 1878: B cmp mem r then test al,imm a8 then jc
     mov ebp, 2
-L1559:
-    mov dword [RESUME], R1559
+L1879:
     mov edi, 0x0005C580
-    mov eax, 0x00008000
-    mov ebx, 0x00008000
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
     call setup
     clc
-    cmp eax, [edi+8]
-    add ecx, edx
-    mov [gs:0x00060010], ecx
-R1559:
+    cmp [edi+8], eax
+    db 0xA8, 0x81
     jc $+3
     inc edx
     call emit
     dec ebp
-    jnz L1559
-; run 1559: C cmp load then inc ecx then a store, pf absent
+    jnz L1879
+; run 1879: B cmp mem r then test al,imm a8 then jz
     mov ebp, 2
-L1560:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1880:
     mov edi, 0x0005C5C0
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    jz $+3
     inc edx
     call emit
     dec ebp
-    jnz L1560
-; run 1560: C cmp load then inc ecx then a store, pf read-only
+    jnz L1880
+; run 1880: B cmp mem r then test al,imm a8 then jo
     mov ebp, 2
-L1561:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
+L1881:
     mov edi, 0x0005C600
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
     call setup
     clc
-    cmp eax, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    jo $+3
     inc edx
     call emit
     dec ebp
-    jnz L1561
-; run 1561: C cmp load then inc ecx then a store, gp limit
+    jnz L1881
+; run 1881: B cmp mem r then test al,imm a8 then js
     mov ebp, 2
-L1562:
-    mov dword [RESUME], R1562
+L1882:
     mov edi, 0x0005C640
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     stc
-    cmp eax, [edi+8]
-    inc ecx
-    mov [gs:0x00060010], ecx
-R1562:
-    jc $+3
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    js $+3
     inc edx
     call emit
     dec ebp
-    jnz L1562
-; run 1562: C sub8 high load then add ecx,edx then a store, pf absent
+    jnz L1882
+; run 1882: B cmp mem r then test al,imm a8 then jp
     mov ebp, 2
-L1563:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
+L1883:
     mov edi, 0x0005C680
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
-    call setup
-    clc
-    sub ah, [edi+9]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1563
-; run 1563: C sub8 high load then add ecx,edx then a store, pf read-only
-    mov ebp, 2
-L1564:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
-    mov edi, 0x0005C6C0
-    mov eax, 0x80000000
-    mov ebx, 0x80000000
-    call setup
-    stc
-    sub ah, [edi+9]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1564
-; run 1564: C sub8 high load then add ecx,edx then a store, gp limit
-    mov ebp, 2
-L1565:
-    mov dword [RESUME], R1565
-    mov edi, 0x0005C700
-    mov eax, 0x00000005
-    mov ebx, 0x00000007
-    call setup
-    clc
-    sub ah, [edi+9]
-    add ecx, edx
-    mov [gs:0x00060010], ecx
-R1565:
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1565
-; run 1565: C sub8 high load then inc ecx then a store, pf absent
-    mov ebp, 2
-L1566:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
-    mov edi, 0x0005C740
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
-    call setup
-    stc
-    sub ah, [edi+9]
-    inc ecx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1566
-; run 1566: C sub8 high load then inc ecx then a store, pf read-only
-    mov ebp, 2
-L1567:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
-    mov edi, 0x0005C780
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
-    call setup
-    clc
-    sub ah, [edi+9]
-    inc ecx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1567
-; run 1567: C sub8 high load then inc ecx then a store, gp limit
-    mov ebp, 2
-L1568:
-    mov dword [RESUME], R1568
-    mov edi, 0x0005C7C0
-    mov eax, 0x7FFFFFFF
-    mov ebx, 0x00000001
-    call setup
-    stc
-    sub ah, [edi+9]
-    inc ecx
-    mov [gs:0x00060010], ecx
-R1568:
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1568
-; run 1568: C adc esi load then add ecx,edx then a store, pf absent
-    mov ebp, 2
-L1569:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
-    mov edi, 0x0005C800
-    mov eax, 0x000000FF
-    mov ebx, 0x00000001
-    call setup
-    clc
-    adc esi, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1569
-; run 1569: C adc esi load then add ecx,edx then a store, pf read-only
-    mov ebp, 2
-L1570:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
-    mov edi, 0x0005C840
-    mov eax, 0x00008000
-    mov ebx, 0x00008000
-    call setup
-    stc
-    adc esi, [edi+8]
-    add ecx, edx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1570
-; run 1570: C adc esi load then add ecx,edx then a store, gp limit
-    mov ebp, 2
-L1571:
-    mov dword [RESUME], R1571
-    mov edi, 0x0005C880
-    mov eax, 0x00000001
-    mov ebx, 0xFFFFFFFF
-    call setup
-    clc
-    adc esi, [edi+8]
-    add ecx, edx
-    mov [gs:0x00060010], ecx
-R1571:
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1571
-; run 1571: C adc esi load then inc ecx then a store, pf absent
-    mov ebp, 2
-L1572:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
-    mov edi, 0x0005C8C0
-    mov eax, 0x12345678
-    mov ebx, 0x87654321
-    call setup
-    stc
-    adc esi, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x10], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1572
-; run 1572: C adc esi load then inc ecx then a store, pf read-only
-    mov ebp, 2
-L1573:
-    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
-    mov eax, cr3
-    mov cr3, eax
-    mov eax, [FAULT_PAGE]
-    mov edi, 0x0005C900
-    mov eax, 0x0000FF80
-    mov ebx, 0x00008080
-    call setup
-    clc
-    adc esi, [edi+8]
-    inc ecx
-    mov [FAULT_PAGE + 0x14], ecx
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1573
-; run 1573: C adc esi load then inc ecx then a store, gp limit
-    mov ebp, 2
-L1574:
-    mov dword [RESUME], R1574
-    mov edi, 0x0005C940
-    mov eax, 0xFFFFFFFF
-    mov ebx, 0x00000001
-    call setup
-    stc
-    adc esi, [edi+8]
-    inc ecx
-    mov [gs:0x00060010], ecx
-R1574:
-    jc $+3
-    inc edx
-    call emit
-    dec ebp
-    jnz L1574
-; run 1574: C cmp mem r then add ecx,edx then a store, pf absent
-    mov ebp, 2
-L1575:
-    mov dword [PTE_FAULT], 0            ; the page absent
-    mov eax, cr3
-    mov cr3, eax
-    mov edi, 0x0005C980
     mov eax, 0x80000000
     mov ebx, 0x80000000
     call setup
     clc
     cmp [edi+8], eax
+    db 0xA8, 0x81
+    jp $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1883
+; run 1883: B cmp mem r then test al,imm a8 then ja
+    mov ebp, 2
+L1884:
+    mov edi, 0x0005C6C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    ja $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1884
+; run 1884: B cmp mem r then test al,imm a8 then jl
+    mov ebp, 2
+L1885:
+    mov edi, 0x0005C700
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    jl $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1885
+; run 1885: B cmp mem r then test al,imm a8 then setc
+    mov ebp, 2
+L1886:
+    mov edi, 0x0005C740
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    setc dl
+    call emit
+    dec ebp
+    jnz L1886
+; run 1886: B cmp mem r then test al,imm a8 then setz
+    mov ebp, 2
+L1887:
+    mov edi, 0x0005C780
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    setz dl
+    call emit
+    dec ebp
+    jnz L1887
+; run 1887: B cmp mem r then test al,imm a8 then seto
+    mov ebp, 2
+L1888:
+    mov edi, 0x0005C7C0
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    seto dl
+    call emit
+    dec ebp
+    jnz L1888
+; run 1888: B cmp mem r then test al,imm a8 then lahf
+    mov ebp, 2
+L1889:
+    mov edi, 0x0005C800
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    lahf
+    call emit
+    dec ebp
+    jnz L1889
+; run 1889: B cmp mem r then test al,imm a8 then pushfd
+    mov ebp, 2
+L1890:
+    mov edi, 0x0005C840
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    pushfd
+    pop edx
+    call emit
+    dec ebp
+    jnz L1890
+; run 1890: B cmp mem r then test al,imm a8 then adc
+    mov ebp, 2
+L1891:
+    mov edi, 0x0005C880
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    adc edx, ebx
+    call emit
+    dec ebp
+    jnz L1891
+; run 1891: B cmp mem r then test al,imm a8 then sbb
+    mov ebp, 2
+L1892:
+    mov edi, 0x0005C8C0
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    sbb edx, edx
+    call emit
+    dec ebp
+    jnz L1892
+; run 1892: B cmp mem r then test al,imm a8 then rcl
+    mov ebp, 2
+L1893:
+    mov edi, 0x0005C900
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    rcl edx, 1
+    call emit
+    dec ebp
+    jnz L1893
+; run 1893: B cmp mem r then test al,imm a8 then cmc
+    mov ebp, 2
+L1894:
+    mov edi, 0x0005C940
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    cmp [edi+8], eax
+    db 0xA8, 0x81
+    cmc
+    call emit
+    dec ebp
+    jnz L1894
+; run 1894: C add load then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1895:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005C980
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    add eax, [edi+8]
     add ecx, edx
     mov [FAULT_PAGE + 0x10], ecx
     jc $+3
     inc edx
     call emit
     dec ebp
-    jnz L1575
-; run 1575: C cmp mem r then add ecx,edx then a store, pf read-only
+    jnz L1895
+; run 1895: C add load then add ecx,edx then a store, pf read-only
     mov ebp, 2
-L1576:
+L1896:
     mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
     mov eax, cr3
     mov cr3, eax
     mov eax, [FAULT_PAGE]
     mov edi, 0x0005C9C0
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    add eax, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1896
+; run 1896: C add load then add ecx,edx then a store, gp limit
+    mov ebp, 2
+L1897:
+    mov dword [RESUME], R1897
+    mov edi, 0x0005CA00
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    add eax, [edi+8]
+    add ecx, edx
+    mov [gs:0x00060010], ecx
+R1897:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1897
+; run 1897: C add load then inc ecx then a store, pf absent
+    mov ebp, 2
+L1898:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CA40
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    add eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1898
+; run 1898: C add load then inc ecx then a store, pf read-only
+    mov ebp, 2
+L1899:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CA80
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    add eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1899
+; run 1899: C add load then inc ecx then a store, gp limit
+    mov ebp, 2
+L1900:
+    mov dword [RESUME], R1900
+    mov edi, 0x0005CAC0
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    add eax, [edi+8]
+    inc ecx
+    mov [gs:0x00060010], ecx
+R1900:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1900
+; run 1900: C and load then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1901:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CB00
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    and eax, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1901
+; run 1901: C and load then add ecx,edx then a store, pf read-only
+    mov ebp, 2
+L1902:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CB40
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    and eax, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1902
+; run 1902: C and load then add ecx,edx then a store, gp limit
+    mov ebp, 2
+L1903:
+    mov dword [RESUME], R1903
+    mov edi, 0x0005CB80
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    and eax, [edi+8]
+    add ecx, edx
+    mov [gs:0x00060010], ecx
+R1903:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1903
+; run 1903: C and load then inc ecx then a store, pf absent
+    mov ebp, 2
+L1904:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CBC0
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    and eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1904
+; run 1904: C and load then inc ecx then a store, pf read-only
+    mov ebp, 2
+L1905:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CC00
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    clc
+    and eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1905
+; run 1905: C and load then inc ecx then a store, gp limit
+    mov ebp, 2
+L1906:
+    mov dword [RESUME], R1906
+    mov edi, 0x0005CC40
     mov eax, 0x00000005
     mov ebx, 0x00000007
+    call setup
+    stc
+    and eax, [edi+8]
+    inc ecx
+    mov [gs:0x00060010], ecx
+R1906:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1906
+; run 1906: C cmp load then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1907:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CC80
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    clc
+    cmp eax, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1907
+; run 1907: C cmp load then add ecx,edx then a store, pf read-only
+    mov ebp, 2
+L1908:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CCC0
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    stc
+    cmp eax, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1908
+; run 1908: C cmp load then add ecx,edx then a store, gp limit
+    mov ebp, 2
+L1909:
+    mov dword [RESUME], R1909
+    mov edi, 0x0005CD00
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    cmp eax, [edi+8]
+    add ecx, edx
+    mov [gs:0x00060010], ecx
+R1909:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1909
+; run 1909: C cmp load then inc ecx then a store, pf absent
+    mov ebp, 2
+L1910:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CD40
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    cmp eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1910
+; run 1910: C cmp load then inc ecx then a store, pf read-only
+    mov ebp, 2
+L1911:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CD80
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    clc
+    cmp eax, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1911
+; run 1911: C cmp load then inc ecx then a store, gp limit
+    mov ebp, 2
+L1912:
+    mov dword [RESUME], R1912
+    mov edi, 0x0005CDC0
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    stc
+    cmp eax, [edi+8]
+    inc ecx
+    mov [gs:0x00060010], ecx
+R1912:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1912
+; run 1912: C sub8 high load then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1913:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CE00
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    clc
+    sub ah, [edi+9]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1913
+; run 1913: C sub8 high load then add ecx,edx then a store, pf read-only
+    mov ebp, 2
+L1914:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CE40
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    stc
+    sub ah, [edi+9]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1914
+; run 1914: C sub8 high load then add ecx,edx then a store, gp limit
+    mov ebp, 2
+L1915:
+    mov dword [RESUME], R1915
+    mov edi, 0x0005CE80
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    sub ah, [edi+9]
+    add ecx, edx
+    mov [gs:0x00060010], ecx
+R1915:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1915
+; run 1915: C sub8 high load then inc ecx then a store, pf absent
+    mov ebp, 2
+L1916:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CEC0
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1916
+; run 1916: C sub8 high load then inc ecx then a store, pf read-only
+    mov ebp, 2
+L1917:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CF00
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
+    call setup
+    clc
+    sub ah, [edi+9]
+    inc ecx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1917
+; run 1917: C sub8 high load then inc ecx then a store, gp limit
+    mov ebp, 2
+L1918:
+    mov dword [RESUME], R1918
+    mov edi, 0x0005CF40
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
+    call setup
+    stc
+    sub ah, [edi+9]
+    inc ecx
+    mov [gs:0x00060010], ecx
+R1918:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1918
+; run 1918: C adc esi load then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1919:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005CF80
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1919
+; run 1919: C adc esi load then add ecx,edx then a store, pf read-only
+    mov ebp, 2
+L1920:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005CFC0
+    mov eax, 0x7FFFFFFF
+    mov ebx, 0x00000001
+    call setup
+    stc
+    adc esi, [edi+8]
+    add ecx, edx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1920
+; run 1920: C adc esi load then add ecx,edx then a store, gp limit
+    mov ebp, 2
+L1921:
+    mov dword [RESUME], R1921
+    mov edi, 0x0005C000
+    mov eax, 0x000000FF
+    mov ebx, 0x00000001
+    call setup
+    clc
+    adc esi, [edi+8]
+    add ecx, edx
+    mov [gs:0x00060010], ecx
+R1921:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1921
+; run 1921: C adc esi load then inc ecx then a store, pf absent
+    mov ebp, 2
+L1922:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005C040
+    mov eax, 0x00008000
+    mov ebx, 0x00008000
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1922
+; run 1922: C adc esi load then inc ecx then a store, pf read-only
+    mov ebp, 2
+L1923:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005C080
+    mov eax, 0x00000001
+    mov ebx, 0xFFFFFFFF
+    call setup
+    clc
+    adc esi, [edi+8]
+    inc ecx
+    mov [FAULT_PAGE + 0x14], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1923
+; run 1923: C adc esi load then inc ecx then a store, gp limit
+    mov ebp, 2
+L1924:
+    mov dword [RESUME], R1924
+    mov edi, 0x0005C0C0
+    mov eax, 0x12345678
+    mov ebx, 0x87654321
+    call setup
+    stc
+    adc esi, [edi+8]
+    inc ecx
+    mov [gs:0x00060010], ecx
+R1924:
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1924
+; run 1924: C cmp mem r then add ecx,edx then a store, pf absent
+    mov ebp, 2
+L1925:
+    mov dword [PTE_FAULT], 0            ; the page absent
+    mov eax, cr3
+    mov cr3, eax
+    mov edi, 0x0005C100
+    mov eax, 0x0000FF80
+    mov ebx, 0x00008080
+    call setup
+    clc
+    cmp [edi+8], eax
+    add ecx, edx
+    mov [FAULT_PAGE + 0x10], ecx
+    jc $+3
+    inc edx
+    call emit
+    dec ebp
+    jnz L1925
+; run 1925: C cmp mem r then add ecx,edx then a store, pf read-only
+    mov ebp, 2
+L1926:
+    mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
+    mov eax, cr3
+    mov cr3, eax
+    mov eax, [FAULT_PAGE]
+    mov edi, 0x0005C140
+    mov eax, 0xFFFFFFFF
+    mov ebx, 0x00000001
     call setup
     stc
     cmp [edi+8], eax
@@ -22127,34 +27020,34 @@ L1576:
     inc edx
     call emit
     dec ebp
-    jnz L1576
-; run 1576: C cmp mem r then add ecx,edx then a store, gp limit
+    jnz L1926
+; run 1926: C cmp mem r then add ecx,edx then a store, gp limit
     mov ebp, 2
-L1577:
-    mov dword [RESUME], R1577
-    mov edi, 0x0005CA00
-    mov eax, 0x00000007
-    mov ebx, 0x00000005
+L1927:
+    mov dword [RESUME], R1927
+    mov edi, 0x0005C180
+    mov eax, 0x80000000
+    mov ebx, 0x80000000
     call setup
     clc
     cmp [edi+8], eax
     add ecx, edx
     mov [gs:0x00060010], ecx
-R1577:
+R1927:
     jc $+3
     inc edx
     call emit
     dec ebp
-    jnz L1577
-; run 1577: C cmp mem r then inc ecx then a store, pf absent
+    jnz L1927
+; run 1927: C cmp mem r then inc ecx then a store, pf absent
     mov ebp, 2
-L1578:
+L1928:
     mov dword [PTE_FAULT], 0            ; the page absent
     mov eax, cr3
     mov cr3, eax
-    mov edi, 0x0005CA40
-    mov eax, 0x00000000
-    mov ebx, 0x00000000
+    mov edi, 0x0005C1C0
+    mov eax, 0x00000005
+    mov ebx, 0x00000007
     call setup
     stc
     cmp [edi+8], eax
@@ -22164,17 +27057,17 @@ L1578:
     inc edx
     call emit
     dec ebp
-    jnz L1578
-; run 1578: C cmp mem r then inc ecx then a store, pf read-only
+    jnz L1928
+; run 1928: C cmp mem r then inc ecx then a store, pf read-only
     mov ebp, 2
-L1579:
+L1929:
     mov dword [PTE_FAULT], PTE_RO       ; the page read-only, its translation in the TLB
     mov eax, cr3
     mov cr3, eax
     mov eax, [FAULT_PAGE]
-    mov edi, 0x0005CA80
-    mov eax, 0x7FFFFFFF
-    mov ebx, 0x00000001
+    mov edi, 0x0005C200
+    mov eax, 0x00000007
+    mov ebx, 0x00000005
     call setup
     clc
     cmp [edi+8], eax
@@ -22184,25 +27077,25 @@ L1579:
     inc edx
     call emit
     dec ebp
-    jnz L1579
-; run 1579: C cmp mem r then inc ecx then a store, gp limit
+    jnz L1929
+; run 1929: C cmp mem r then inc ecx then a store, gp limit
     mov ebp, 2
-L1580:
-    mov dword [RESUME], R1580
-    mov edi, 0x0005CAC0
-    mov eax, 0x000000FF
-    mov ebx, 0x00000001
+L1930:
+    mov dword [RESUME], R1930
+    mov edi, 0x0005C240
+    mov eax, 0x00000000
+    mov ebx, 0x00000000
     call setup
     stc
     cmp [edi+8], eax
     inc ecx
     mov [gs:0x00060010], ecx
-R1580:
+R1930:
     jc $+3
     inc edx
     call emit
     dec ebp
-    jnz L1580
+    jnz L1930
     mov eax, [FAULT_PAGE + 0x10]
     mov dx, DATA_PORT
     out dx, eax

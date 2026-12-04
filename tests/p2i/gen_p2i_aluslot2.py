@@ -10,7 +10,9 @@ register ALU operation for reference) then right after it a SUCCESSOR: the flag 
 through, on independent registers (every operation, the 01 / 03 and 39 / 3B directions, 80 / 81 / 83
 immediates, a high byte, a word with 66h, TEST of a register and an immediate, NEG, INC / DEC of a dword,
 a byte and a word, FF /1), the readers of the ALU load's destination (they keep waiting for the retire
-word), ADC / SBB (flag readers keep waiting) and a MOV for reference.
+word), the accumulator forms 05 / 3C / A8 / A9 / 25 and INC / DEC 46 / 48 (the register not in a ModR/M
+byte: readers behind an EAX / AL / ESI destination, slot takers behind the others), ADC / SBB (flag
+readers keep waiting) and a MOV for reference.
 Part B: a producer, a flag writer that takes the slot, then a FOLLOWER that reads the flags: Jcc on each
 flag (JC, JZ, JO, JS, JP, JA, JL), SETC / SETZ / SETO, LAHF, PUSHFD, ADC, SBB, RCL, CMC (the follower must
 see the slot taker's flags, with the ALU load's carry behind INC / DEC).
@@ -88,6 +90,11 @@ SUCCESSORS = [
     ("dec ecx ff", ["db 0xFF, 0xC9"]), ("add bx,dx", ["add bx, dx"]), ("add bh,dl", ["add bh, dl"]),
     ("add eax,1", ["add eax, 1"]), ("cmp eax,edx", ["cmp eax, edx"]), ("inc eax", ["inc eax"]),
     ("test al,al", ["test al, al"]), ("add esi,ecx", ["add esi, ecx"]),
+    # the accumulator forms (the register is not in a ModR/M byte) and INC / DEC with the register in the
+    # opcode: readers of an EAX / AL / ESI destination, independent slot takers behind the other loads
+    ("add eax,imm32 05", ["db 0x05, 0x78, 0x56, 0x34, 0x12"]), ("cmp al,imm 3c", ["db 0x3C, 0x7F"]),
+    ("test al,imm a8", ["db 0xA8, 0x81"]), ("test eax,imm a9", ["db 0xA9, 0x01, 0x00, 0x00, 0x80"]),
+    ("and ax,imm 25", ["db 0x66, 0x25, 0xF0, 0x0F"]), ("dec eax 48", ["db 0x48"]), ("inc esi 46", ["db 0x46"]),
     ("adc ecx,edx", ["adc ecx, edx"]), ("sbb ecx,ecx", ["sbb ecx, ecx"]), ("mov ecx,edx", ["mov ecx, edx"]),
 ]
 
@@ -95,7 +102,7 @@ PRODUCERS_B = [p for p in PRODUCERS if p[0] in
                ("add load", "adc load", "sub8 high load", "cmp load", "adc esi load", "and load", "cmp mem r")]
 SUCCESSORS_B = [s for s in SUCCESSORS if s[0] in
                 ("add ecx,edx", "sub ecx,imm32", "xor ecx,ecx", "cmp ecx,edx", "test cl,imm", "neg ecx",
-                 "inc ecx", "dec dx")]
+                 "inc ecx", "dec dx", "test al,imm a8", "add eax,imm32 05")]
 FOLLOWERS = [
     ("jc", ["jc $+3", "inc edx"]), ("jz", ["jz $+3", "inc edx"]), ("jo", ["jo $+3", "inc edx"]),
     ("js", ["js $+3", "inc edx"]), ("jp", ["jp $+3", "inc edx"]), ("ja", ["ja $+3", "inc edx"]),
