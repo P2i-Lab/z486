@@ -354,6 +354,19 @@ reg m4_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_m4_break")) m4_break_sim = 1'b1;
 // synthesis translate_on
+// R11 (P2i Lab, simulation switches): +p2i_r11_off, 65 quotient / root bits at every precision (as
+// before R11); +p2i_r11_break=N, a broken version for the checks: 1 a shortened division or root
+// without the remainder in its sticky bit, 2 one bit fewer (the rounding bit lost), 3 a shortened
+// root without the radicand bits not yet read in its sticky bit
+reg       r11_off_sim = 1'b0;
+reg [1:0] r11_break_sim = 2'd0;
+// synthesis translate_off
+integer r11_bv;
+initial begin
+    if ($test$plusargs("p2i_r11_off")) r11_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r11_break=%d", r11_bv)) r11_break_sim = r11_bv[1:0];
+end
+// synthesis translate_on
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -410,6 +423,23 @@ wire [67:0] rnd_mask = p80 ? 68'h7 : p32 ? 68'h7FFFFFFFFFF : 68'h3FFF;
 wire [67:0] rnd_half = p80 ? 68'h4 : p32 ? 68'h40000000000 : 68'h2000;
 wire [67:0] rnd_lsb  = p80 ? 68'h8 : p32 ? 68'h80000000000 : 68'h4000;
 wire [67:0] rnd_inc  = rn ? rnd_half : (rdir ? rnd_mask : 68'd0);
+
+// R11 (P2i Lab): a division or a square root stops at the precision control: 25 quotient / root
+// bits at PC = 24 (the 24 bits and the rounding bit), 54 at PC = 53, 65 at 64 bits and at the
+// reserved PC = 1 (as before). S_DIV_END / S_SQRT_END put them at the top of the significand,
+// zeros below, and the rest in the sticky bit: the remainder not zero, and for a root also the
+// radicand bits not read yet (X[66:0]; zero after 65 steps). The exact quotient or root is above
+// the bits computed exactly when that sticky bit is set, and every bit below the rounding bit
+// only counts through that OR (rounding, a tiny result's shift with sticky, PE, C1): the same
+// results as the 65 bits, 40 steps fewer at PC = 24, 11 at PC = 53. FPREM / FPREM1 / TRED keep
+// their own count (op_prem); the microcode and the conversions run at PC = 3.
+wire        r11_24   = !r11_off_sim && (r_pc == 2'd0);
+wire        r11_53   = !r11_off_sim && (r_pc == 2'd2);
+wire        r11_b2   = (r11_break_sim == 2'd2);
+wire [6:0]  r11_last = r11_24 ? (r11_b2 ? 7'd23 : 7'd24) : r11_53 ? (r11_b2 ? 7'd52 : 7'd53) : 7'd64;
+wire        r11_rem  = (R != 68'd0) && !((r11_break_sim == 2'd1) && (r11_24 || r11_53));
+wire        r11_rad  = (state == S_SQRT_END) && (X[66:0] != 67'd0) && (r11_break_sim != 2'd3);
+wire        r11_st   = r11_rem || r11_rad;
 wire        x_half   = |(X & rnd_half);
 wire        x_below  = |(X & (rnd_mask >> 1));
 wire        x_lsb    = |(X & rnd_lsb);
@@ -1172,7 +1202,7 @@ always @(posedge clk) begin
             count <= count + 7'd1;
             if (op_prem) begin
                 if (count == { 1'b0, r_steps }) state <= S_PREM_END;
-            end else if (count == 7'd64) state <= S_DIV_END;
+            end else if (count == r11_last) state <= S_DIV_END;     // R11: 25, 54 or 65 bits
         end
 
         S_PREMSET: begin
@@ -1236,8 +1266,14 @@ always @(posedge clk) begin
         end
 
         S_DIV_END, S_SQRT_END: begin
-            // 65 quotient / root bits: 64 significand bits and the half bit
-            X     <= { 1'b0, Q[64:1], Q[0], (R != 68'd0), 1'b0 };
+            // 65 quotient / root bits: 64 significand bits and the half bit; R11: 25 or 54 bits
+            // (24 or 53 and the rounding bit) at the top, zeros below, r11_st the sticky bit
+            // (+p2i_r11_break=2: 24 or 53 bits, no rounding bit)
+            if (r11_last == 7'd24)      X <= { 1'b0, Q[24:0], 39'd0, 1'b0, r11_st, 1'b0 };
+            else if (r11_last == 7'd53) X <= { 1'b0, Q[53:0], 10'd0, 1'b0, r11_st, 1'b0 };
+            else if (r11_last == 7'd23) X <= { 1'b0, Q[23:0], 40'd0, 1'b0, r11_st, 1'b0 };
+            else if (r11_last == 7'd52) X <= { 1'b0, Q[52:0], 11'd0, 1'b0, r11_st, 1'b0 };
+            else                        X <= { 1'b0, Q[64:1], Q[0], r11_st, 1'b0 };
             state <= S_RND1;
         end
 
@@ -1267,7 +1303,7 @@ always @(posedge clk) begin
             end
             X     <= { X[65:0], 2'b00 };
             count <= count + 7'd1;
-            if (count == 7'd64) state <= S_SQRT_END;
+            if (count == r11_last) state <= S_SQRT_END;             // R11: 25, 54 or 65 bits
         end
 
         S_DEN: begin
