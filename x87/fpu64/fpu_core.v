@@ -502,6 +502,17 @@ always @(posedge clk) begin
 end
 wire        fwd2  = acc_d && ram_we && (ram_wa_s == ra_sd) && (r19_break_sim != 3'd1);
 wire [79:0] ram_q = fwd2 ? ram_wd : fwd_hit ? fwd_d : ram_rd;   // the register read (every use of ram_rd)
+// M1 (timing, P2i Lab): the read without fwd2 for the 486 durations that depend on an operand (notes
+// 1, 2, 7, FPREM: is_zero, pi4_bits, prem_half into t_dur). fwd2 only meets the first state of a
+// command taken in the last state of the instruction before (acc_pre: t_rate 0 and no 486 duration,
+// so t_on is 0 for that instruction and nothing reads its t_dur: t_done, t_free, late, t_idle and
+// the overshoots are all gated by t_on). Keeps the write slot's compare (ram_wa through the map)
+// off t_dur. +p2i_m1_break: ram_rd alone there (no forwarding at all: a broken version).
+reg m1_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m1_break")) m1_break_sim = 1'b1;
+// synthesis translate_on
+wire [79:0] ram_qt = (fwd_hit && !m1_break_sim) ? fwd_d : ram_rd;
 
 //------------------------------------------------------------------------------ arithmetic unit
 
@@ -540,7 +551,10 @@ wire        e_start;
 wire [4:0]  e_op;
 wire [1:0]  e_pc;
 wire        e_keep, e_dein, e_rev;
-wire [79:0] e_x0, e_x1;              // ST(0)'s side and the other operand (a, b; exchanged by e_rev)
+// M3 (area, P2i Lab): fpu_arith's operands as ST(0)'s side (x0) and the other side (x1), for both
+// starts (set below), exchanged once (x_rev)
+wire [79:0] x0, x1;
+wire        x_rev;
 
 // microcode (see fpu_micro.py for the micro-instruction format)
 reg  [9:0]  upc;                     // micro-program counter
@@ -605,8 +619,8 @@ wire [63:0] cvt_in = a_jx ? { {48{mj[15]}}, mj } :
                      (d_mfmt == MF_F32) ? { 32'd0, obuf[79:48] } :
                      (d_mfmt == MF_I16) ? { {48{obuf[79]}}, obuf[79:64] } :
                      (d_mfmt == MF_I32) ? { {32{obuf[79]}}, obuf[79:48] } : obuf[79:16];
-wire [79:0] a_in = e_start ? (e_rev ? e_x1 : e_x0) : a_cvt ? { 16'd0, cvt_in } : a_rev ? opb : st0;
-wire [79:0] b_in = e_start ? (e_rev ? e_x0 : e_x1) : a_cvt ? 80'd0 : a_rev ? st0 : opb;
+wire [79:0] a_in = x_rev ? x1 : x0;   // (M3)
+wire [79:0] b_in = x_rev ? x0 : x1;
 
 fpu_arith u_arith (
     .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .op(e_start ? e_op : a_op), .a(a_in),
@@ -972,7 +986,44 @@ wire [17:0] t_sum    = { 2'b00, t_acc } + { 1'b0, t_rate };
 wire [10:0] t_half_a = { 1'b0, t_half } + { 9'd0, t_sum[17:16] };
 wire [9:0]  t_half_n = t_half_a[10] ? 10'h3FF : t_half_a[9:0];                         // after this cycle
 wire        t_done   = !t_on || (t_half_n >= t_dur);
-wire        t_free   = ({ 1'b0, t_half_n } + { 3'd0, t_conc }) >= { 1'b0, t_dur };
+// M2 (timing, P2i Lab): t_free (the CPU's release: hold, which the pacer's debt follows in the
+// same cycle) without the two adders of t_half_n and of t_conc in front of its comparison.
+// t_half_n + t_conc >= t_dur is t_half + c >= t_dur - t_conc, c = t_sum[17:16] the half clocks
+// of this cycle (0, 1 or 2: t_acc < 2^16, t_rate < 2^17); where t_half + c saturates at 3FFh it
+// is still >= t_dur - t_conc (t_dur <= 3FFh). t_need0 / 1 / 2 hold t_dur - t_conc - 0 / 1 / 2,
+// written with t_dur and t_conc (an adjustment adds the same to t_dur and to them: the
+// durations stay far below 3FFh, t_dur never wraps); the three comparisons with t_half run
+// side by side with the sum that gives c. Simulation switches: +p2i_m2_off, the old t_free;
+// +p2i_m2_break, a broken version for the checks: t_need0 for c = 1. The simulation checks at
+// every cycle t_need0 = t_dur - t_conc, t_need1 = t_need0 - 1, t_need2 = t_need0 - 2 and the new
+// t_free against the old one ("M2-MISMATCH", the first five).
+reg m2_off_sim = 1'b0;
+reg m2_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_m2_off")) m2_off_sim = 1'b1;
+    if ($test$plusargs("p2i_m2_break")) m2_break_sim = 1'b1;
+end
+// synthesis translate_on
+reg  signed [11:0] t_need0, t_need1, t_need2;
+wire signed [11:0] t_half_s = $signed({ 2'b00, t_half });
+wire        t_free_m2 = (t_sum[17:16] == 2'd0) ? (t_half_s >= t_need0) :
+                        (t_sum[17:16] == 2'd1) ? (t_half_s >= (m2_break_sim ? t_need0 : t_need1)) :
+                                                 (t_half_s >= t_need2);
+wire        t_free_old = ({ 1'b0, t_half_n } + { 3'd0, t_conc }) >= { 1'b0, t_dur };   // before M2
+wire        t_free   = m2_off_sim ? t_free_old : t_free_m2;
+// synthesis translate_off
+integer m2_mis = 0;
+always @(posedge clk)
+    if (rst_n && ((t_need0 != ($signed({ 2'b00, t_dur }) - $signed({ 4'b0000, t_conc }))) ||
+                  (t_need1 != t_need0 - 12'sd1) || (t_need2 != t_need0 - 12'sd2) ||
+                  (t_free_m2 != t_free_old))) begin
+        m2_mis = m2_mis + 1;
+        if (m2_mis <= 5)
+            $display("M2-MISMATCH %0d t=%0t t_need0=%0d t_need1=%0d t_need2=%0d t_dur=%0d t_conc=%0d c=%0d free=%0d/%0d",
+                     m2_mis, $time, t_need0, t_need1, t_need2, t_dur, t_conc, t_sum[17:16], t_free_m2, t_free_old);
+    end
+// synthesis translate_on
 // a state that ends the instruction: wait for its 486 duration, else idle at once
 wire [4:0]  s_fin    = t_done ? S_IDLE : S_FIN;
 
@@ -1123,14 +1174,27 @@ assign e_pc    = (e_cvt || e_rd0w_st) ? 2'd3 : pcf;
 assign e_keep  = e_cvt && (d_cls != CLS_LOAD);
 assign e_dein  = e_rd0w_ac && i_mem && cvt_fl[1];
 assign e_rev   = !(e_cvt || e_rd0w_st || e_rd0w_un) && d_rev;
-// ST(0)'s side: the conversion input (a_zx, a_jx are clear from the command on), ST(0) read in
-// this state (S_FCVT, S_RD0W) or before it (S_RDIW: st0)
-assign e_x0    = e_cvt ? { 16'd0, cvt_in } :
-                 ((state == S_RDIW) || (r14l_break_sim && (state == S_FCVT))) ? st0 : ram_q;
-// the other operand: the converted memory operand (S_FCVT), ST(i) (S_RDIW), 0 (conversion, FTST),
-// opb (S_RD0W: the converted memory operand)
-assign e_x1    = (state == S_FCVT) ? f_cv[79:0] : (state == S_RDIW) ? ram_q :
-                 (e_cvt || i_ftst) ? 80'd0 : opb;
+// M3 (area, P2i Lab): both starts share two narrow multiplexers and one exchange (before M3 the
+// start in the operand state had its own two, e_x0 and e_x1, and a_in and b_in each chose among
+// five inputs). Simulation switch +p2i_m3_break, a broken version for the checks: ST(i) is not
+// read in S_RDIW (x1 takes opb there)
+reg m3_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m3_break")) m3_break_sim = 1'b1;
+// synthesis translate_on
+// ST(0)'s side. A start in the operand state: the conversion input (a_zx, a_jx are clear from the
+// command on), ST(0) read in this state (S_FCVT, S_RD0W) or before it (S_RDIW: st0). A start from
+// the registers (a_start): the conversion input (a_cvt) or st0.
+assign x0    = (e_start ? e_cvt : a_cvt) ? { 16'd0, cvt_in } :
+               (e_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? ram_q : st0;
+// the other operand. In the operand state: the converted memory operand (S_FCVT), ST(i) (S_RDIW),
+// 0 (conversion, FTST), opb (S_RD0W: the converted memory operand). From the registers: 0 (a_cvt)
+// or opb.
+assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
+               (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
+               (e_cvt || i_ftst) ? 80'd0 : opb;
+// exchanged for a reversed operation (never a conversion: a_in is then its input, b_in 0)
+assign x_rev = e_start ? e_rev : (a_rev && !a_cvt);
 // synthesis translate_off
 // checks: a start meets fpu_arith idle, and an early start goes on to the state that waits for it
 reg e_prev = 1'b0;
@@ -1179,6 +1243,9 @@ always @(posedge clk) begin
         t_half  <= 10'd0;
         t_dur   <= 10'd0;
         t_conc  <= 8'd0;
+        t_need0 <= 12'sd0;
+        t_need1 <= -12'sd1;
+        t_need2 <= -12'sd2;
         es_hold <= 1'b0;
         aborted_r <= 1'b0;
         t_idle  <= 25'd0;
@@ -1448,12 +1515,23 @@ always @(posedge clk) begin
             e0  <= empty[top];
             if (i_ftst) opb <= 80'd0;                               // FTST compares with 0
             // 486 durations that depend on ST(0): FST / FSTP m32, m64 of a zero (notes 1, 2);
-            // FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4 (note 7)
-            if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_q) &&
-                (d_mfmt == MF_F32 || d_mfmt == MF_F64))
-                t_dur <= ((d_mfmt == MF_F32) ? 10'd54 : 10'd52) + { 6'd0, t_extra };
-            if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top])
-                t_dur <= t_dur + { 2'd0, pi4_bits(ram_q), 1'b0 };
+            // FSIN, FCOS, FSINCOS, FPTAN of |x| > pi/4 (note 7); ram_qt: M1 above
+            if ((d_cls == CLS_STORE) && i_mem && !empty[top] && is_zero(ram_qt) &&
+                (d_mfmt == MF_F32 || d_mfmt == MF_F64)) begin
+                t_dur   <= ((d_mfmt == MF_F32) ? 10'd54 : 10'd52) + { 6'd0, t_extra };
+                t_need0 <= $signed(((d_mfmt == MF_F32) ? 12'd54 : 12'd52) + { 8'd0, t_extra }) -
+                           $signed({ 4'd0, t_conc });                                  // (M2)
+                t_need1 <= $signed(((d_mfmt == MF_F32) ? 12'd53 : 12'd51) + { 8'd0, t_extra }) -
+                           $signed({ 4'd0, t_conc });
+                t_need2 <= $signed(((d_mfmt == MF_F32) ? 12'd52 : 12'd50) + { 8'd0, t_extra }) -
+                           $signed({ 4'd0, t_conc });
+            end
+            if ((d_cls == CLS_UNARY) && (d_sub >= 4'd6) && (d_sub <= 4'd9) && !empty[top]) begin
+                t_dur   <= t_dur + { 2'd0, pi4_bits(ram_qt), 1'b0 };
+                t_need0 <= t_need0 + $signed({ 4'd0, pi4_bits(ram_qt), 1'b0 });               // (M2)
+                t_need1 <= t_need1 + $signed({ 4'd0, pi4_bits(ram_qt), 1'b0 });
+                t_need2 <= t_need2 + $signed({ 4'd0, pi4_bits(ram_qt), 1'b0 });
+            end
             // FST / FSTP m32, m64: the image of ST(0), stored when it is exact (st_ex below);
             // otherwise the write-back puts the result of fpu_arith (or an indefinite) in its place
             if ((d_cls == CLS_STORE) && i_mem && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64)))
@@ -1535,8 +1613,12 @@ always @(posedge clk) begin
             opb <= ram_q;
             ei  <= empty[(d_cls == CLS_BINARY) ? p_st1 : p_sti];
             // FPREM, FPREM1: the quotient bits of the step
-            if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1])
-                t_dur <= t_dur + { 1'b0, prem_half(st0, ram_q, d_sub[0]) };
+            if ((d_cls == CLS_BINARY) && (d_sub <= 4'd1) && !e0 && !empty[p_st1]) begin
+                t_dur   <= t_dur + { 1'b0, prem_half(st0, ram_qt, d_sub[0]) };   // (M1)
+                t_need0 <= t_need0 + $signed({ 3'd0, prem_half(st0, ram_qt, d_sub[0]) });   // (M2)
+                t_need1 <= t_need1 + $signed({ 3'd0, prem_half(st0, ram_qt, d_sub[0]) });
+                t_need2 <= t_need2 + $signed({ 3'd0, prem_half(st0, ram_qt, d_sub[0]) });
+            end
             // FLD ST(i), FXCH: nothing to run; FPREM ... FPATAN: S_EXEC
             if (d_cls == CLS_LOAD || d_cls == CLS_XCH) state <= S_WB;
             else if (d_cls == CLS_BINARY) state <= S_EXEC;
@@ -2314,6 +2396,13 @@ always @(posedge clk) begin
             t_dur      <= c_dur[9:0] + { 6'd0, cmd_extra, 1'b0 };
             t_extra    <= { cmd_extra, 1'b0 };
             t_conc     <= c_dur[17:10];
+            // M2: t_dur - t_conc - 0 / 1 / 2
+            t_need0    <= $signed({ 2'd0, c_dur[9:0] }) + $signed({ 8'd0, cmd_extra, 1'b0 }) -
+                          $signed({ 4'd0, c_dur[17:10] });
+            t_need1    <= $signed({ 2'd0, c_dur[9:0] }) + $signed({ 8'd0, cmd_extra, 1'b0 }) -
+                          $signed({ 4'd0, c_dur[17:10] }) - 12'sd1;
+            t_need2    <= $signed({ 2'd0, c_dur[9:0] }) + $signed({ 8'd0, cmd_extra, 1'b0 }) -
+                          $signed({ 4'd0, c_dur[17:10] }) - 12'sd2;
             es_hold    <= es_live;
             aborted_r  <= 1'b0;
             // R14-lite: FXTRACT's and the microcode's conversion inputs off (S_CVT starts

@@ -348,6 +348,12 @@ initial begin
     if ($value$plusargs("p2i_r20_break=%d", r20_bv)) r20_break_sim = r20_bv[1:0];
 end
 // synthesis translate_on
+// M4 (area, P2i Lab, simulation switch): +p2i_m4_break, a broken version for the checks: the shared
+// packer (pk, below) leaves out the shift of a value that S_NORM's left shift normalizes
+reg m4_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m4_break")) m4_break_sim = 1'b1;
+// synthesis translate_on
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -499,6 +505,24 @@ wire [67:0] lsh_out  = lsh_g3 ? { lsh_in[19:0], 48'd0 } : lsh_g2 ? { lsh_in[35:0
                        lsh_g1 ? { lsh_in[51:0], 16'd0 } : (lsh_in << lsh_f);
 wire        lsh_go   = !r17_off_sim || lsh_top0 || lz_ok;      // shift this cycle (else count)
 wire        lsh_fine = !r17_off_sim && !lsh_g1;                // R17: this shift normalizes
+
+// M4 (area, P2i Lab): one packer for S_NORM's three packs (R17: an exact zero, an exact value with
+// its leading one at bit 66, a value that this cycle's left shift normalizes) and for S_OUT's, in
+// place of four: z's input multiplexer had each of them in its three formats. S_RND2's pack (R5)
+// is z_n (R20: the same value, its exponent r_expp = r_exp + 1 from S_RND1 when the rounding
+// carries). In S_NORM a zero X is the zero branch (X[67] clear), and the left shift of a zero
+// is zero.
+wire        pk_norm = (state == S_NORM);
+wire        pk_zero = pk_norm && (X == 68'd0);
+wire        pk_s    = pk_zero ? ((r17_break_sim == 3'd5) ? 1'b0 : r_sub ? (r_rc == 2'd1) : r_sign) : r_sign;
+wire [14:0] pk_e    = !pk_norm ? r_exp[14:0] :
+                      pk_zero  ? 15'd0 :
+                      X[66]    ? (((r_op == OP_XTRACT) ? 15'h3FFF : r_exp[14:0]) +
+                                  ((r17_break_sim == 3'd1) ? 15'd1 : 15'd0)) :
+                                 (r_exp[14:0] - (m4_break_sim ? 15'd0 : { 11'd0, lsh_cnt }) +
+                                  ((r17_break_sim == 3'd2) ? 15'd1 : 15'd0));
+wire [63:0] pk_m    = (pk_norm && !X[66]) ? lsh_out[66:3] : X[66:3];
+wire [79:0] pk      = pack(r_fmt, pk_s, pk_e, pk_m);
 
 // multiplier: significand x 16 bits of the multiplier, as three DSP products. The multiplier's
 // significand Y[66:3] is read in chunks of 16 bits, chunk k = Y[16k+18:16k+3] (the guard bits
@@ -984,9 +1008,8 @@ always @(posedge clk) begin
                 { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
                 if (r17_off_sim) state <= S_OUT;
                 else begin
-                    // R17 (P2i Lab): S_OUT's work here, with the sign and exponent just set
-                    z     <= pack(r_fmt, (r17_break_sim == 3'd5) ? 1'b0 : r_sub ? (r_rc == 2'd1) : r_sign,
-                                  15'd0, 64'd0);
+                    // R17 (P2i Lab): S_OUT's work here, with the sign and exponent just set (M4: pk)
+                    z     <= pk;
                     f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
                     busy  <= 1'b0;
                     done  <= 1'b1;
@@ -1003,9 +1026,8 @@ always @(posedge clk) begin
                     end
                     if (r17_off_sim) state <= S_OUT;
                     else begin
-                        // R17 (P2i Lab): S_OUT's work here (op_prem rounds: no quotient bits)
-                        z     <= pack(r_fmt, r_sign, ((r_op == OP_XTRACT) ? 15'h3FFF : r_exp[14:0])
-                                      + ((r17_break_sim == 3'd1) ? 15'd1 : 15'd0), X[66:3]);
+                        // R17 (P2i Lab): S_OUT's work here (op_prem rounds: no quotient bits; M4: pk)
+                        z     <= pk;
                         f_q   <= 5'd0;
                         busy  <= 1'b0;
                         done  <= 1'b1;
@@ -1022,8 +1044,7 @@ always @(posedge clk) begin
                     if (norm_round) state <= S_RND1;
                     else if (r_op != OP_XTRACT) begin
                         { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
-                        z     <= pack(r_fmt, r_sign, r_exp[14:0] - { 11'd0, lsh_cnt }
-                                      + ((r17_break_sim == 3'd2) ? 15'd1 : 15'd0), lsh_out[66:3]);
+                        z     <= pk;                                // (M4)
                         f_q   <= 5'd0;
                         busy  <= 1'b0;
                         done  <= 1'b1;
@@ -1353,7 +1374,10 @@ always @(posedge clk) begin
                     // synthesis translate_off
                     if (!r20_off_sim && !early) $display("R20-MISS %t: a result in range without early", $time);
                     // synthesis translate_on
-                    z     <= pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf);
+                    // M4: z_n, the same value (R20's broken version 1 keeps this pack: its check
+                    // compares z_n with z)
+                    z     <= (r20_break_sim == 2'd1) ?
+                             pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf) : z_n;
                     f_q   <= 5'd0;
                     busy  <= 1'b0;
                     done  <= 1'b1;
@@ -1407,7 +1431,7 @@ always @(posedge clk) begin
         end
 
         S_OUT: begin
-            z     <= pack(r_fmt, r_sign, r_exp[14:0], X[66:3]);
+            z     <= pk;                                            // (M4: r_exp, X[66:3])
             f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
             busy  <= 1'b0;
             done  <= 1'b1;
