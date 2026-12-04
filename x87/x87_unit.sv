@@ -434,8 +434,8 @@ always_ff @(posedge clk) begin
             dcmd_pending_r <= 1'b0;
         // P2i Lab (R13): an interrupt during the hold: the command, not taken by the bridge,
         // is withdrawn and the held first word falls back to the 80386 routine. The same when
-        // CR0 no longer allows the x87 (an LMSW / MOV CR0 just before, whose write came after
-        // the issue): the routine raises #NM.
+        // CR0 no longer allows the x87 (a guard: z486.sv already refuses the direct paths when
+        // the issue falls in the cycle of a CR0 write, x87_cr0_ok): the routine raises #NM.
         if (reg_hold && (int_pending || !direct_allowed)) begin
             dcmd_pending_r <= 1'b0;
             direct_reg_r   <= 1'b0;

@@ -595,6 +595,7 @@ logic      fast_off_sim = 1'b0;           // simulation plusargs below
 logic      ldf_off_sim = 1'b0;            // +p2i_ldf_off: the 386's descriptor load (always writes Accessed)
 logic      ldf_w_off_sim = 1'b0;          // +p2i_ldf_w_off: only the shortcut of DS, ES, FS, GS loads
 logic      call16_off_sim = 1'b0;         // +p2i_call16_off: a 16-bit CALL rel keeps its microcode flush
+logic      ts_race_off_sim = 1'b0;        // +p2i_ts_race_off: the direct x87 paths read CR0 alone (x87_cr0_ok)
 // Caches off takes effect per request: a disabled L1 still patches store hits,
 // so it stays coherent and can come back on at any time.
 logic      cache_off_sim = 1'b0;
@@ -632,6 +633,8 @@ initial begin
         ldf_w_off_sim = 1'b1;
     if ($test$plusargs("p2i_call16_off"))
         call16_off_sim = 1'b1;
+    if ($test$plusargs("p2i_ts_race_off"))
+        ts_race_off_sim = 1'b1;
     if ($test$plusargs("z486_x87_off"))
         x87_off_sim = 1'b1;
     void'($value$plusargs("z486_fast_toggle=%d", fast_toggle_period));
@@ -4205,6 +4208,12 @@ wire x87_fnst_m16  = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modr
 wire x87_fldcw     = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modrm[5:3] == 3'd5) &&
                      (i_bus.opcode == 8'hD9);
 
+// P2i Lab: the direct x87 paths decide at the issue, and the issue overlaps the last word of the
+// instruction before. When that word writes CR0 (LMSW, CLTS, MOV CR0, a task switch) the issue still
+// sees CR0 before the write: the x87 instruction then takes its 80386 routine, whose test reads the
+// new CR0 (#NM when TS or EM is set, as on a 486).
+wire x87_cr0_ok    = !CR0[3] && !CR0[2] && !x87_off && ((uc_dest != DEST_CR0) || ts_race_off_sim);
+
 x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .clk(clk),
     .reset_n(reset_n),
@@ -4219,7 +4228,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .req_rdata(x87_rdata),
     .direct_launch(i_issue),
     .direct_candidate(x87_direct_candidate),
-    .direct_allowed(!CR0[3] && !CR0[2] && !x87_off),
+    .direct_allowed(x87_cr0_ok),
     .direct_fop(i.fop),
     .direct_reg((i_bus.modrm[7:6] == 2'b11) && !x87_fnstsw_ax),
     .direct_status(x87_fnstsw_ax || x87_fnst_m16),
@@ -4317,7 +4326,7 @@ if (ENABLE_X87) begin : x87_fb_stats
                       ((((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
                         ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
                        ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)));
-    wire    allowed = !CR0[3] && !CR0[2] && !x87_off;
+    wire    allowed = x87_cr0_ok;
     wire    er      = !x87_error_n;
     wire    pp      = x87.posted_pending;
     wire    dp      = x87.dcmd_pending_r;
