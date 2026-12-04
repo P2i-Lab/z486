@@ -852,10 +852,41 @@ logic b1a_break2_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_b1a_break")) b1a_break2_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (aluslot, the Fast core): beside a direct ALU load's token (ADD r,[m], ADC r,[m] and the
+// like) a hardwired successor that neither reads nor writes flags (the MOV family, MOVZX / MOVSX,
+// LEA, PUSH, JMP / CALL rel, NOP, CBW) may take the load's first word, as beside a plain load: MOV
+// [EDI],AL behind ADC ESI,[m] in Quake's span loop, one clock less. Its EX cycle is the ALU load's
+// write-back cycle. A reader of the load's destination still waits for the retire word
+// (pbn_load_alu_conf: B1a), a D2 address on it for the register (d2_vipt_ea_hazard). A flag reader
+// would read the flags before the load's M3 flags reach flag2, a flag writer would lose its flags to
+// them (the load's commit has priority in flag2): both keep waiting for the retire word. A register the
+// successor writes lands after the load's (data_unit writes the producers in order, byte by byte). The
+// instruction after the successor sees the load's flags as behind a flag writer (alu_tok_ex, in
+// hardwired_control). +p2i_aluslot_off (simulation) keeps the rule; broken versions for the check:
+// +p2i_aluslot_break lets the flag users take the slot, +p2i_aluslot_break2 drops alu_tok_ex. The
+// other cores keep the rule.
+logic aluslot_off_sim = 1'b0;
+logic aluslot_break_sim = 1'b0;
+logic aluslot_break2_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_aluslot_off")) aluslot_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_aluslot_break")) aluslot_break_sim = 1'b1;
+initial if ($test$plusargs("p2i_aluslot_break2")) aluslot_break2_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire       d2_alu_slot_ok = !aluslot_off_sim && i_bus.recipe.hardwired &&
+                            ((!i_bus.recipe.reads_flags && !i_bus.recipe.writes_flags) ||
+                             aluslot_break_sim);
+wire       alu_tok_ex = !aluslot_off_sim && !aluslot_break2_sim &&
+                        vipt_load_ex_r.valid && vipt_load_ex_r.is_alu;
+`else
+wire       d2_alu_slot_ok = 1'b0;
+wire       alu_tok_ex = 1'b0;
+`endif
 // A dead slot takes port B's word only when the instruction can issue now.
 wire       pb_load_ready = !x87_direct_candidate && !d2_vipt_ea_hazard &&
     (!vipt_load_ex_r.valid || d2_vipt_candidate ||
-     (vipt_load_ex_probed_r && (!vipt_load_ex_r.is_alu || b1a_break2_sim))) &&
+     (vipt_load_ex_probed_r && (!vipt_load_ex_r.is_alu || b1a_break2_sim || d2_alu_slot_ok))) &&
     (!d2_vipt_rmw_candidate ||
      (dcache_vipt_probe_ready && !vipt_load_replay_r.valid && !vipt_load_slow_busy &&
       !rmw_fast_active_r && !mem_servicing)) &&
@@ -1592,6 +1623,7 @@ hardwired_control hardwired_control_inst (
     .pb_valid(pb_valid),
     .tf_issue(EFLAGS[8]),
     .pb_load_ready(pb_load_ready),
+    .alu_tok_ex(alu_tok_ex),
     .pb_load(pb_load),
     .pb_next_instr(pb_next_instr),
     .pb_next_ea(skel_load_ea_dec),
@@ -2759,6 +2791,7 @@ data_access data_access_inst (
     .i_issue(i_issue),
     .single_step(single_step),
     .d2_plain_load_overlap_ready(d2_plain_load_overlap_ready),
+    .d2_alu_slot_ok(d2_alu_slot_ok),
     .d2_vipt_candidate(d2_vipt_candidate),
     .d2_vipt_load(d2_vipt_load),
     .d2_vipt_pipe_ready(d2_vipt_pipe_ready),

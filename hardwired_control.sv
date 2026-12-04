@@ -46,6 +46,7 @@ module hardwired_control
     input  logic        pb_valid,            // ROM port B holds the skeleton's first word
     input  logic        tf_issue,            // TF of the instruction issuing now (live EFLAGS)
     input  logic        pb_load_ready,       // a load skeleton could issue now (registered terms)
+    input  logic        alu_tok_ex,          // P2i Lab (aluslot): a direct ALU load's token is in EX
     input  logic        pb_load,             // the skeleton takes a new instruction this edge
     input  dec_entry_t  pb_next_instr,       //   that instruction (D1 handoff)
     input  ea_dec_t     pb_next_ea,          //   and its EA decode
@@ -337,7 +338,14 @@ wire pbn_cfrd = !flagfwd_off_sim && !pb_next_instr.has_0f &&
 `else
 wire pbn_cfrd = 1'b0;
 `endif
-wire pbn_safe = (!pbn_reads_flags || !issue_recipe.writes_flags || pbn_jcc || pbn_cfrd) &&
+// P2i Lab (aluslot, the Fast core): an instruction issuing beside a direct ALU load's token
+// (alu_tok_ex: it took the load's first word, z486.sv) executes in the load's write-back cycle,
+// whose ending edge loads the load's flags into flag2; EFLAGS has them an edge later. For the
+// instruction after it, it is a flag writer: no flag reader but a Jcc or an ADC / SBB (which take
+// the forwarded flags) in its slot, and only a microcode instruction whose first word neither reads
+// nor writes EFLAGS (B1m). Always 0 in the other cores.
+wire pred_writes_flags = issue_recipe.writes_flags || alu_tok_ex;
+wire pbn_safe = (!pbn_reads_flags || !pred_writes_flags || pbn_jcc || pbn_cfrd) &&
     (!pbn_uses_ea ||
      !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                   issue_recipe.commit_sel == RECIPE_COMMIT_ESP)) &&
@@ -431,7 +439,7 @@ wire pred_store = !b1m_st_off_sim && !load_pipe_issue &&
 wire pbn_safe_m = (pred_regonly || pred_store) && !mem_hazard && !shift_hazard &&
     !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                  issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
-    (!issue_recipe.writes_flags || pb_b1m_noflag(pb_next_instr));
+    (!pred_writes_flags || pb_b1m_noflag(pb_next_instr));
 wire pb_b1_from_issue = i_issue && issue_hardwired &&
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
     !tf_issue &&

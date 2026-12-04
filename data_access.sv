@@ -120,6 +120,7 @@ module data_access
     input  logic                    i_issue,
     input  logic                    single_step,
     output logic                    d2_plain_load_overlap_ready,
+    input  logic                    d2_alu_slot_ok,   // P2i Lab (aluslot): the D2 successor may overlap an ALU load
     output logic                    d2_vipt_candidate,
     output logic                    d2_vipt_load,
     output logic                    d2_vipt_pipe_ready,
@@ -328,10 +329,12 @@ initial if ($test$plusargs("p2i_b1a_break")) b1a_break3_sim = 1'b1;
 // same edge. Data operands consume the following WB value through forwarding;
 // an EA dependency is held by d2_vipt_ea_hazard for exactly one hit cycle.
 // Misses retain the precise slow-path interlock.
+// P2i Lab (aluslot, the Fast core): an ALU load's too, for a hardwired successor that neither reads
+// nor writes flags and does not read the load's destination (d2_alu_slot_ok, in z486.sv).
 assign d2_plain_load_overlap_ready = vipt_load_ex_r.valid &&
                                 vipt_load_ex_probed_r &&
                                 vipt_load_ex_hit &&
-                                (!vipt_load_ex_r.is_alu || b1a_break3_sim) && !vipt_load_ex_r.is_ret &&
+                                (!vipt_load_ex_r.is_alu || b1a_break3_sim || d2_alu_slot_ok) && !vipt_load_ex_r.is_ret &&
                                 !d2_vipt_candidate &&
                                 !d2_vipt_ea_hazard &&
                                 !vipt_load_replay_r.valid &&
