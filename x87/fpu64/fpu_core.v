@@ -497,9 +497,26 @@ reg         a_rev;                   // a = opb, b = ST(0) (else a = ST(0), b = 
 reg  [1:0]  a_pc;
 reg         a_keep;
 reg         a_dein;
-wire        a_busy, a_done;
-wire [79:0] a_z;                     // held until the next start
-wire        a_ie, a_ze, a_oe, a_ue, a_pe, a_de, a_c1;
+wire        a_busy, a_done_r;
+wire [79:0] a_z_r;                   // held until the next start
+wire        a_ie_r, a_ze_r, a_oe_r, a_ue_r, a_pe_r, a_de_r, a_c1_r;
+// R20 (P2i Lab): fpu_arith's early result (a rounded result in range, in S_RND2 itself): done, z
+// and the flags one cycle sooner; the done that follows it is skipped (fpu_arith holds the same
+// z and flags from then on)
+wire        a_early;
+wire [79:0] a_zn;
+wire [6:0]  a_fln;
+reg         a_early_d;
+always @(posedge clk) a_early_d <= rst_n && a_early;
+wire        a_done = a_early || (a_done_r && !a_early_d);
+wire [79:0] a_z = a_early ? a_zn : a_z_r;
+wire        a_ie = a_early ? a_fln[6] : a_ie_r;
+wire        a_ze = a_early ? a_fln[5] : a_ze_r;
+wire        a_oe = a_early ? a_fln[4] : a_oe_r;
+wire        a_ue = a_early ? a_fln[3] : a_ue_r;
+wire        a_pe = a_early ? a_fln[2] : a_pe_r;
+wire        a_de = a_early ? a_fln[1] : a_de_r;
+wire        a_c1 = a_early ? a_fln[0] : a_c1_r;
 wire [4:0]  a_q;                     // FPREM: { quotient valid, C2, Q2, Q1, Q0 }
 wire [15:0] a_zexp;                  // FXTRACT: the exponent
 // R14-lite (P2i Lab): fpu_arith started in the operand state itself (e_start, set below)
@@ -579,9 +596,9 @@ fpu_arith u_arith (
     .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .op(e_start ? e_op : a_op), .a(a_in),
     .b(b_in), .rc(a_rc), .pc(e_start ? e_pc : a_pc), .om(a_om), .um(a_um),
     .keep_snan(e_start ? e_keep : a_keep), .de_in(e_start ? e_dein : a_dein),
-    .busy(a_busy), .done(a_done), .z(a_z),
-    .f_ie(a_ie), .f_ze(a_ze), .f_oe(a_oe), .f_ue(a_ue), .f_pe(a_pe), .f_de(a_de), .f_c1(a_c1),
-    .f_q(a_q), .zexp(a_zexp)
+    .busy(a_busy), .done(a_done_r), .z(a_z_r),
+    .f_ie(a_ie_r), .f_ze(a_ze_r), .f_oe(a_oe_r), .f_ue(a_ue_r), .f_pe(a_pe_r), .f_de(a_de_r), .f_c1(a_c1_r),
+    .f_q(a_q), .zexp(a_zexp), .early(a_early), .z_n(a_zn), .fl_n(a_fln)
 );
 wire [5:0] a_flags = { a_pe, a_ue, a_oe, a_ze, a_de, a_ie };
 

@@ -89,7 +89,13 @@ module fpu_arith (
     output reg        f_c1,
     output reg [4:0]  f_q,         // FPREM, FPREM1: { quotient valid (not a NaN, invalid, unsupported
                                    // operand), C2 (partial remainder), Q2, Q1, Q0 }
-    output reg [15:0] zexp         // FXTRACT: the true exponent of the operand (signed)
+    output reg [15:0] zexp,        // FXTRACT: the true exponent of the operand (signed)
+    // R20 (P2i Lab): a rounded result in range is ready in S_RND2 itself: early = 1 in that
+    // cycle, with z_n and fl_n = { IE ZE OE UE PE DE C1 }, what z and the flags hold from the
+    // next cycle on, where done still pulses (fpu_core takes the early result and skips that done)
+    output            early,
+    output     [79:0] z_n,
+    output     [6:0]  fl_n
 );
 
 localparam [4:0] OP_ADD    = 5'd0;
@@ -250,6 +256,9 @@ reg        r_pass2;               // FRNDINT: second pass (normalization of the 
 reg        r_tiny;                // the rounding found a tiny result
 reg        r_den;                 // second rounding of a tiny result, after its denormalization
 reg        r_rnz, r_tie, r_c1r;   // last rounding increment: inexact, tie, rounded up
+reg        r_in2;                 // R20: the state is S_RND2
+reg        r_ea0, r_ea1;          // R20: S_RND2's result is early, without / with a rounding carry
+reg [14:0] r_expp;                // R20: r_exp + 1, the exponent after a rounding carry
 reg        r_ovf;                 // FIST: invalid (integer indefinite)
 reg        r_cun, r_bz, r_egt, r_eeq, r_cie, r_cde;   // compare: unordered, both zero, exponents, IE, DE
 reg        r_cge, r_caz;          // significand compare in S_SETUP: first >= second, equal
@@ -325,6 +334,18 @@ reg r18_break_sim = 1'b0;
 initial begin
     if ($test$plusargs("p2i_r18_off")) r18_off_sim = 1'b1;
     if ($test$plusargs("p2i_r18_break")) r18_break_sim = 1'b1;
+end
+// synthesis translate_on
+// R20 (P2i Lab, simulation switches): +p2i_r20_off, no early result (early stays 0, as before
+// R20); +p2i_r20_break=N, a broken version for the checks: 1 z_n packs the exponent before the
+// rounding carry, 2 fl_n without PE, 3 early also for a result that the carry takes out of range
+reg       r20_off_sim = 1'b0;
+reg [1:0] r20_break_sim = 2'd0;
+// synthesis translate_off
+integer r20_bv;
+initial begin
+    if ($test$plusargs("p2i_r20_off")) r20_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r20_break=%d", r20_bv)) r20_break_sim = r20_bv[1:0];
 end
 // synthesis translate_on
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
@@ -404,6 +425,16 @@ wire signed [17:0] r_emax = (r_fmt == FMT_F32) ? 18'sh000FE :
 // unmasked overflow or underflow to a register: exponent moved by 24576
 wire        wrap_ok = (r_fmt == FMT_EXT) && ((r_op <= OP_SQRT) || (r_op == OP_SCALE) || op_prem);
 wire [17:0] den_dist = clamp68(18'sd1 - r_exp);
+// R20 (P2i Lab): the early result of S_RND2, for a result in range (S_RND2's last branch, where R5
+// packs it). S_RND1 registers the decisions that do not depend on the rounding carry: in range
+// without a carry when 0 < r_exp <= emax, with a carry (exponent + 1) when 0 <= r_exp < emax; never
+// for FIST, the first pass of FRNDINT, the second rounding of a tiny result, FPREM (S_OUT)
+wire        e20_other = is_toi || ((r_op == OP_RNDINT) && !r_pass2) || r_den || op_prem ||
+                        r5_off_sim || r20_off_sim;
+assign early = r_in2 && (rnd_carry ? r_ea1 : r_ea0);
+assign z_n   = pack(r_fmt, r_sign,
+                    (rnd_carry && !r5_break_sim && (r20_break_sim != 2'd1)) ? r_expp : r_exp[14:0], r_sigf);
+assign fl_n  = { r_ie, r_ze, 1'b0, 1'b0, (r_rnz || r_pe1) && (r20_break_sim != 2'd2), r_de, r_c1r || r_c1 };
 
 //------------------------------------------------------------------------------ shared units
 
@@ -530,8 +561,10 @@ always @(posedge clk) begin
         { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= 7'd0;
         f_q   <= 5'd0;
         zexp  <= 16'd0;
+        r_in2 <= 1'b0;
     end else begin
-        done <= 1'b0;
+        done  <= 1'b0;
+        r_in2 <= 1'b0;
         case (state)
         S_IDLE: if (start) begin
             // register the operands and their classes
@@ -1231,6 +1264,11 @@ always @(posedge clk) begin
             r_rnz <= x_rnz;
             r_tie <= x_tie;
             r_c1r <= x_c1;
+            // R20 (P2i Lab): S_RND2's decisions that do not depend on the carry (its early result)
+            r_in2  <= 1'b1;
+            r_ea0  <= !e20_other && (r_exp > 18'sd0) && (r_exp <= r_emax);
+            r_ea1  <= !e20_other && (r_exp >= 18'sd0) && ((r_exp < r_emax) || (r20_break_sim == 2'd3));
+            r_expp <= r_exp[14:0] + 15'd1;
             state <= S_RND2;
         end
 
@@ -1312,6 +1350,9 @@ always @(posedge clk) begin
                 else begin
                     // R5 (P2i Lab): a result in range is done here, with S_OUT's work: the value
                     // that S_OUT would pack from r_exp and X, both written above
+                    // synthesis translate_off
+                    if (!r20_off_sim && !early) $display("R20-MISS %t: a result in range without early", $time);
+                    // synthesis translate_on
                     z     <= pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf);
                     f_q   <= 5'd0;
                     busy  <= 1'b0;
@@ -1377,5 +1418,21 @@ always @(posedge clk) begin
         endcase
     end
 end
+
+// R20 (P2i Lab, simulation check): an early result is followed, in the next cycle, by the done of
+// S_RND2 with the same z and flags (a line R20-CHECK otherwise)
+// synthesis translate_off
+reg        r20_chk = 1'b0;
+reg [79:0] r20_z;
+reg [6:0]  r20_fl;
+always @(posedge clk) begin
+    r20_chk <= rst_n && early;
+    r20_z   <= z_n;
+    r20_fl  <= fl_n;
+    if (rst_n && r20_chk && (!done || (z != r20_z) || ({ f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } != r20_fl)))
+        $display("R20-CHECK %t: early z %h flags %b, then done %b z %h flags %b", $time, r20_z, r20_fl,
+                 done, z, { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 });
+end
+// synthesis translate_on
 
 endmodule
