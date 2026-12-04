@@ -600,6 +600,7 @@ logic      ldf_off_sim = 1'b0;            // +p2i_ldf_off: the 386's descriptor 
 logic      ldf_w_off_sim = 1'b0;          // +p2i_ldf_w_off: only the shortcut of DS, ES, FS, GS loads
 logic      call16_off_sim = 1'b0;         // +p2i_call16_off: a 16-bit CALL rel keeps its microcode flush
 logic      ts_race_off_sim = 1'b0;        // +p2i_ts_race_off: the direct x87 paths read CR0 alone (x87_cr0_ok)
+logic      regform_off_sim = 1'b0;        // +p2i_regform_off: (Fast) the D2 hold reads a register form's r/m as an EA
 // Caches off takes effect per request: a disabled L1 still patches store hits,
 // so it stays coherent and can come back on at any time.
 logic      cache_off_sim = 1'b0;
@@ -639,6 +640,8 @@ initial begin
         call16_off_sim = 1'b1;
     if ($test$plusargs("p2i_ts_race_off"))
         ts_race_off_sim = 1'b1;
+    if ($test$plusargs("p2i_regform_off"))
+        regform_off_sim = 1'b1;
     if ($test$plusargs("z486_x87_off"))
         x87_off_sim = 1'b1;
     void'($value$plusargs("z486_fast_toggle=%d", fast_toggle_period));
@@ -818,8 +821,19 @@ ea_dec_t    skel_load_ea_dec; // Its EA decode, latched by the Address Unit
 dec_entry_t i;                // Current instruction (latched at i_issue; written far below)
 
 // Hold a successor whose base/index (or ESP) is a pending direct-load destination.
-wire [7:0] d2_ea_read_mask = i_bus.ea_base_onehot |
-                             i_bus.ea_index_onehot |
+// P2i Lab (regform, the Fast core): not the base / index of a hardwired recipe that uses no EA at
+// its issue (uses_ea clear: a register form, ModR/M mod = 11, for which dec_ea_onehots still names
+// the r/m register, or BX / SI / DI / BP with a 16-bit address size). Its registers are EX-cycle
+// data operands (reads_dst / reads_src / reads_ecx), which take a load's WB value through the
+// bypass, as the same recipe naming the register in its reg field already did: MOV EAX,[m] then
+// TEST EAX,EAX, CMP EAX,imm or ADD EAX,EBX (01 D8) no longer lose the load's dead slot. The
+// stack bit stays. The other cores keep the hold.
+`ifdef P2I_CORE_FAST
+wire       d2_ea_none = i_bus.recipe.hardwired && !i_bus.recipe.uses_ea && !regform_off_sim;
+`else
+wire       d2_ea_none = 1'b0;
+`endif
+wire [7:0] d2_ea_read_mask = (d2_ea_none ? 8'h00 : (i_bus.ea_base_onehot | i_bus.ea_index_onehot)) |
                              (i_bus.stack_op ? 8'h10 : 8'h00);
 // Plain-load WB data forwards into the D2 EA reader; ALU-load results do not.
 wire [7:0] vipt_load_wb_alu_dst_mask =
