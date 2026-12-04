@@ -369,6 +369,22 @@ initial begin
     if ($value$plusargs("p2i_r19_break=%d", r19_bv)) r19_break_sim = r19_bv[2:0];
 end
 // synthesis translate_on
+// R21 (z486, P2i Lab): a load converted by fpu_arith (FILD, FBLD, FLD m32 / m64 of a denormal) is
+// written back in S_CVTW at fpu_arith's done (S_WB's work there, no S_RD0W / S_WB), a last state
+// for R19; an exact FST / FSTP m32 / m64 (its image from ST(0)) goes from S_RD0W to S_STOUT (no
+// S_OPW) when its destination is checked. Simulation switches: +p2i_r21_off (as before),
+// +p2i_r21_break=N (broken versions for the checks: 1 a command taken in S_CVTW sees the stack
+// before the push, 2 the write-back of S_CVTW without FBLD's -0, 3 the exact store goes on
+// before its destination is checked, 4 the write-back of S_CVTW ignores an unmasked IE / DE)
+reg       r21_off_sim = 1'b0;
+reg [2:0] r21_break_sim = 3'd0;
+// synthesis translate_off
+integer r21_bv;
+initial begin
+    if ($test$plusargs("p2i_r21_off")) r21_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r21_break=%d", r21_bv)) r21_break_sim = r21_bv[2:0];
+end
+// synthesis translate_on
 wire       acc_ok;                   // R19: a command may be taken in this last state
 wire       acc_take;                 // ...and one is
 wire [2:0] top_c;                    // the top a command taken in this cycle sees
@@ -980,11 +996,13 @@ wire        acc_cls    = (d_cls == CLS_ARITH) || (d_cls == CLS_CMP) || (d_cls ==
 wire        acc_wb     = (((state == S_OPW) && a_done) || (state == S_WB)) && acc_cls;
 wire        acc_fcvt   = (state == S_FCVT) && (d_cls == CLS_LOAD);
 wire        acc_fin    = (state == S_FIN) && (d_cls != CLS_CTRL);
+// R21: S_CVTW of a load at fpu_arith's done (its write-back, below)
+wire        cvtw_wb    = (state == S_CVTW) && a_done && (d_cls == CLS_LOAD) && !r21_off_sim;
 // acc_pre: the stack (top_c, empty_c) and the read address follow the last state without the
 // conversion's denormal check (an FLD m32 / m64 of a denormal goes on to S_CVT, which does not
 // use this cycle's read): the check stays off the RAM address path
 wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && acc_masked && !i_spec &&
-                         (acc_wb || acc_fcvt || acc_fin);
+                         (acc_wb || acc_fcvt || acc_fin || cvtw_wb);
 assign      acc_ok     = acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && f_cv[81]);
 assign      acc_take   = acc_ok && cmd_valid;
 // the stack after this cycle's write-back (as S_OPW / S_WB and S_FCVT change it, every exception
@@ -994,7 +1012,7 @@ reg  [7:0]  empty_n;
 always @(*) begin
     top_n   = top;
     empty_n = empty;
-    if (state == S_FCVT) begin
+    if ((state == S_FCVT) || ((state == S_CVTW) && (r21_break_sim != 3'd1))) begin
         top_n = top - 3'd1;
         empty_n[top - 3'd1] = 1'b0;
     end else if ((state == S_OPW) || (state == S_WB)) begin
@@ -1387,7 +1405,35 @@ always @(posedge clk) begin
             end
         end
 
-        S_CVTW: if (a_done) begin
+        S_CVTW: if (cvtw_wb) begin : cvtw_load
+            // R21: FILD, FBLD, FLD m32 / m64 of a denormal: S_WB's work for a memory load, here,
+            // on the converted value (FBLD of a negative zero: -0); what S_RD0W did for it too
+            reg [2:0]  nt;
+            reg [79:0] v;
+            nt = top - 3'd1;
+            v  = ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0) && (r21_break_sim != 3'd2)) ?
+                 { 1'b1, 79'd0 } : a_z;
+            st0 <= ram_q;
+            e0  <= empty[top];
+            a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+            if (!empty[nt]) begin
+                // stack overflow
+                flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b1;
+                if (im) begin
+                    top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= INDEF; empty[nt] <= 1'b0;
+                end
+            end else if (((a_ie && !im) || (a_de && !dm)) && (r21_break_sim != 3'd4)) begin
+                // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0
+                // (nothing pushed; see S_WB)
+                if (a_ie && !im) flags[0] <= 1'b1; else flags[1] <= 1'b1;
+                cc[1] <= 1'b0;
+            end else begin
+                flags <= flags | a_flags;
+                cc[1] <= 1'b0;
+                top <= nt; ram_we <= 1'b1; ram_wa <= nt; ram_wd <= v; empty[nt] <= 1'b0;
+            end
+            state <= s_fin;
+        end else if (a_done) begin
             // FBLD of a negative zero: -0
             opb    <= ((d_mfmt == MF_BCD) && bcd_neg && (opb[63:0] == 64'd0)) ? { 1'b1, 79'd0 } : a_z;
             cvt_fl <= a_flags;
@@ -1454,7 +1500,15 @@ always @(posedge clk) begin
                         a_dein  <= 1'b0;
                         a_start <= !st_x_ok && !e_start;            // R14-lite: integers started here
                         st_ex   <= st_x_ok;
-                        state   <= S_OPW;
+                        if (st_x_ok && (!i_spec || spec_go || (r21_break_sim == 3'd3)) && !r21_off_sim) begin
+                            // R21: the exact image goes out from the next cycle on (S_OPW's
+                            // write-back of st_ex: no flag, C1 = 0), once the destination is
+                            // checked
+                            m_off <= 7'd0;
+                            cc[1] <= 1'b0;
+                            state <= S_STOUT;
+                        end else
+                            state <= S_OPW;
                     end
                 end
                 CLS_UNARY: begin

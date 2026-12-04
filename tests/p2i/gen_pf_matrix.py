@@ -13,9 +13,12 @@ Scenarios:
 Before the instruction: FNINIT, FLD1, FLDPI (ST0 = pi, ST1 = 1.0, TOP = 6). The operand is in
 the absent page, or starts 4 bytes before it (forms *_x). The handler accepts any fault
 address inside the absent page (the 386 microcode probes the last byte of the operand first).
+Forms *_c1 (P2i Lab, R21): an exact store (FXCH, FCHS, FXAM before it: ST0 = -1.0, ST1 = pi,
+C1 = 1, the sign): restart stores it and clears C1; abandon leaves C1 = 1 (an exact FST m32 /
+m64 changes nothing before its destination is checked).
 Status codes: 01 pass, F1 wrong stored value or memory changed, F2 wrong TOP, F3 wrong
-control word, F4 wrong register contents or FPU not usable, F9 wrong fault count, FE
-unexpected fault (address, error code or EIP); a hang ends as TIMEOUT.
+control word, F4 wrong register contents or FPU not usable, F5 wrong C1, F9 wrong fault
+count, FE unexpected fault (address, error code or EIP); a hang ends as TIMEOUT.
 """
 import json
 import os
@@ -114,7 +117,7 @@ a1:
     hlt
 """
 
-FAILS = "".join("fail%d:\n    mov al, 0xf%d\n    out STATUS_PORT, al\n    hlt\n" % (n, n) for n in (1, 2, 3, 4, 9))
+FAILS = "".join("fail%d:\n    mov al, 0xf%d\n    out STATUS_PORT, al\n    hlt\n" % (n, n) for n in (1, 2, 3, 4, 5, 9))
 
 MAP = """    mov dword [fs:PTE_ADDR], PTE_VALUE  ; map the page, return to the instruction
     mov eax, cr3
@@ -208,6 +211,18 @@ STORES = {
 }
 MARK = 0x5A5AA5A5
 
+# exact store forms (R21): (instruction, pops, checks of the stored value after a completed store)
+STORES_C1 = {
+    "fstp_m32_c1": ("fstp dword [%s]" % A, 1, ["    cmp dword [%s], 0xBF800000" % A, "    jne fail1"]),
+    "fst_m64_c1":  ("fst qword [%s]" % A, 0, ["    cmp dword [%s], 0" % A, "    jne fail1",
+                                              "    cmp dword [%s + 4], 0xBFF00000" % A, "    jne fail1"]),
+}
+MINUS_ONE = (0, 0xBFF00000)
+
+
+def c1_is(b):
+    return ["    fnstsw ax", "    test ax, 0x0200", "    %s fail5" % ("jz" if b else "jnz")]
+
 # load forms: (instruction, init lines, kind, value after a completed load)
 #   kind push: ST0 = value, then pi, 1.0 (TOP 5); arith: ST0 = value, ST1 = 1.0 (TOP 6)
 LOADS = {
@@ -255,6 +270,17 @@ def store_program(form, scen):
     return dict(ins=ins, pre=pre, init="\n".join(init), checks="\n".join(c), err=2)
 
 
+def store_c1_program(form, scen):
+    ins, pops, stored = STORES_C1[form]
+    init = ["    fxch st1", "    fchs", "    fxam"]                 # ST0 = -1.0, ST1 = pi, C1 = 1
+    if scen == "restart":
+        c = stored + top_is(6 + pops) + c1_is(0)
+        c += pop_is(PI64) if pops else pop_is(MINUS_ONE) + pop_is(PI64)
+    else:
+        c = top_is(6) + c1_is(1) + pop_is(MINUS_ONE) + pop_is(PI64)
+    return dict(ins=ins, pre="", init="\n".join(init), checks="\n".join(c), err=2)
+
+
 def load_program(form, scen):
     ins, init, kind, val = LOADS[form]
     c = []
@@ -294,8 +320,9 @@ def main():
     }
     names = []
     for scen in ("restart", "abandon"):
-        for form in list(STORES) + list(LOADS):
-            d = store_program(form, scen) if form in STORES else load_program(form, scen)
+        for form in list(STORES) + list(STORES_C1) + list(LOADS):
+            d = store_program(form, scen) if form in STORES else \
+                store_c1_program(form, scen) if form in STORES_C1 else load_program(form, scen)
             name = "p2i_pf_%s_%s" % (scen, form)
             d.update(scen=scen, form=form, handler=MAP if scen == "restart" else SKIP)
             open(os.path.join(out, name + ".asm"), "w", newline="\n").write(HEADER % d + "\n" + FAILS)
