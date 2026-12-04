@@ -131,6 +131,14 @@ initial if ($test$plusargs("p2i_popsr_off")) popsr_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_lxs_off")) lxs_off_sim = 1'b1;
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
+// P2i Lab (sh1c, the Fast core, 2026-12-05): +p2i_sh1c_off (simulation) keeps the register shifts
+// by an immediate or by 1 on their two words (instr_sh1w below).
+logic      sh1c_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sh1c_off")) sh1c_off_sim = 1'b1;
+// synthesis translate_on
+`endif
+`ifdef P2I_CORE_FAST
 // P2i Lab (fmul, the Fast core, 2026-12-05): +p2i_fmul_off (simulation) enters the 386's IMUL /
 // MUL routines (instr_fmul below).
 logic      fmul_off_sim = 1'b0;
@@ -720,9 +728,11 @@ assign pop_len = skel.entry.length;
 // synthesis translate_off
 // Focused recipe legality checks. The generated inventory is authoritative;
 // these assertions verify that its early role agrees with its hazard metadata.
-wire [2:0] push_recipe_early = recipe_early_kind(push_entry.entry_point);
+// P2i Lab (sh1c): a one-word shift is specified as 0F9 / 105 with multi_ustep clear (z486_pkg.sv
+// sh1c_spec_*; the identity for every other entry and in the other cores).
+wire [2:0] push_recipe_early = recipe_early_kind(sh1c_spec_ep(push_entry));
 recipe_meta_t push_recipe_fc;
-assign push_recipe_fc = recipe_metadata(push_entry);
+assign push_recipe_fc = sh1c_spec_recipe(push_entry);
 reg recipe_cov_en = 1'b0;
 initial recipe_cov_en = $test$plusargs("recipe_cov");
 // The decode-ROM recipe (gen_recipe_rom.py) must equal the specification.
@@ -730,16 +740,17 @@ always @(posedge clk) begin
     if (reset_n && d2_done &&
         ((push_entry.recipe !== push_recipe_fc) ||
          (push_entry.recipe_early !== push_recipe_early) ||
-         (push_entry.ucode_action !== recipe_action(push_entry.entry_point)) ||
+         (push_entry.ucode_action !== recipe_action(sh1c_spec_ep(push_entry))) ||
          (push_recipe_fc.hardwired &&
           (push_entry.recipe_gpr_read_mask !==
-           (recipe_gpr_read_mask(push_entry) | cmpd_read_mask(push_entry))))))
+           (recipe_gpr_read_mask(sh1c_spec_entry(push_entry)) | cmpd_read_mask(push_entry))))))
         $fatal(1, "decode-ROM recipe mismatch: entry=%03x opcode=%02x modrm=%02x 0f=%b rl=%0d rom=%04x/%0d/%0d/%02x spec=%04x/%0d/%0d/%02x",
                push_entry.entry_point, push_entry.opcode, push_entry.modrm,
                push_entry.has_0f, push_entry.rep_lock, push_entry.recipe,
                push_entry.recipe_early, push_entry.ucode_action,
                push_entry.recipe_gpr_read_mask, push_recipe_fc, push_recipe_early,
-               recipe_action(push_entry.entry_point), recipe_gpr_read_mask(push_entry));
+               recipe_action(sh1c_spec_ep(push_entry)),
+               recipe_gpr_read_mask(sh1c_spec_entry(push_entry)));
 end
 always @(posedge clk) begin
     if (reset_n && d2_done && push_recipe_fc.hardwired) begin
@@ -927,7 +938,8 @@ task automatic build_struct_work(
     logic        instr_pusha, instr_popa;    // P2i Lab: entered at their unrolled routines
     logic        instr_popsr_rm;             // P2i Lab: POP ES / POP DS in real mode, no mode jump
     logic        instr_lxs_rm;               // P2i Lab: LDS / LES m in real / V86 mode, no mode jump
-    logic [11:0] entry_rm;                   // P2i Lab: the entry of either, from the opcode bits
+    logic        instr_sh1w;                 // P2i Lab (sh1c): a register shift by imm8 / 1 on one word
+    logic [11:0] entry_rm;                   // P2i Lab: the entry of any of them, from the opcode bits
     logic        instr_xadd;
     logic        instr_cmpxchg;
     logic        instr_invd;
@@ -994,10 +1006,32 @@ task automatic build_struct_work(
         // register form keeps the group ROM's #UD entry (82B), LOCK the invalid-LOCK entry.
         instr_lxs_rm = !prefix_0f && ((opcode == 8'hC4) || (opcode == 8'hC5)) &&
                        (modrm[7:6] != 2'b11) && !pe_enable && !fast_off && !lxs_off_sim;
-        // Both real-mode overrides as one select beside entry_final (one mux level on the group
-        // ROM path), the entry from the opcode alone: 07 / 17 / 1F have bit 7 clear, C4 / C5 set.
+`ifdef P2I_CORE_FAST
+        // P2i Lab (sh1c, the Fast core, 2026-12-05): ROL / ROR / SHL / SHR / SAR of a register by
+        // an immediate (C0 / C1) or by 1 (D0 / D1) enter at their SHIFT2 word (0FA / 106) as a
+        // one-uStep recipe, their SHIFT1 state loaded at the issue (shifter.sv sh1c_load): one
+        // word, and the successor may take the dead slot (B1). RCL / RCR / SAL (/2 /3 /6: no
+        // hardwired recipe at 0F9 / 105), the memory forms, REP / LOCK, the other cores, the
+        // fast-off switch and +p2i_sh1c_off keep the two words.
+        instr_sh1w = !prefix_0f && (opcode[7:5] == 3'b110) && (opcode[3:1] == 3'b000) &&
+                     (modrm[7:6] == 2'b11) && (modrm[5:3] != 3'd2) && (modrm[5:3] != 3'd3) &&
+                     (modrm[5:3] != 3'd6) && (prefix_rep_lock == PREFIX_NOREPLOCK) &&
+                     !fast_off && !sh1c_off_sim;
+`else
+        instr_sh1w = 1'b0;
+`endif
+        // The real-mode overrides and the one-word shifts as one select beside entry_final (one
+        // mux level on the group ROM path), the entry from the opcode alone: 07 / 17 / 1F have bit
+        // 7 clear; C4 / C5 bits 7 and 2 set; C0 / C1 / D0 / D1 bit 7 set and bit 2 clear, bit 4
+        // picking 106 (by 1) over 0FA (by an immediate).
+`ifdef P2I_CORE_FAST
+        entry_rm = (opcode[7] && !opcode[2]) ? (opcode[4] ? 12'h106 : 12'h0FA) :
+                   opcode[7] ? (opcode[0] ? UADDR_LDS_RM : UADDR_LES_RM)
+                             : ((opcode[4:3] == 2'b10) ? UADDR_POPSS_RM : UADDR_POPSR_RM);
+`else
         entry_rm = opcode[7] ? (opcode[0] ? UADDR_LDS_RM : UADDR_LES_RM)
                              : ((opcode[4:3] == 2'b10) ? UADDR_POPSS_RM : UADDR_POPSR_RM);
+`endif
         entry_486 = instr_bswap ? UADDR_BSWAP :
                     instr_xadd ? ((modrm[7:6] == 2'b11) ? UADDR_XADD_R : UADDR_XADD_M) :
                     instr_cmpxchg ? ((modrm[7:6] == 2'b11) ? UADDR_CMPXCHG_R
@@ -1076,7 +1110,7 @@ task automatic build_struct_work(
                                   ? entry_486 :
                               instr_pusha ? UADDR_PUSHA486 :
                               instr_popa ? UADDR_POPA486 :
-                              (instr_popsr_rm || instr_lxs_rm) ? entry_rm :
+                              (instr_popsr_rm || instr_lxs_rm || instr_sh1w) ? entry_rm :
                               instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
                               entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
@@ -1096,6 +1130,13 @@ task automatic build_struct_work(
              ((w.entry.decoded_alu_op == ALU_ADC) ||
               (w.entry.decoded_alu_op == ALU_SBB)));
         w.entry.recipe.op_byte = recipe_op_byte(prefix_0f, opcode);
+`ifdef P2I_CORE_FAST
+        // P2i Lab (sh1c): a one-word shift keeps the recipe of 0F9 / 105 (entry_final's ROM slot)
+        // as one uStep: its only word, 0FA / 106, is the recipe's RNI word.
+        if (instr_sh1w)
+            w.entry.recipe.multi_ustep = 1'b0;
+        w.entry.sh1w = instr_sh1w;
+`endif
         w.entry.recipe_early = invalid_lock ? RECIPE_EARLY_SEQ : rom_recipe.early;
         w.entry.ucode_action = invalid_lock ? RECIPE_ACTION_NONE : rom_recipe.action;
         // BSWAP has a fixed r32 operand even in a 16-bit code segment.

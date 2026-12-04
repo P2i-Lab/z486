@@ -319,8 +319,23 @@ wire [7:0] pbn_merge_mask = pb_merge_mask(pb_next_instr);
 // The slot is the predecessor's RNI word, a clock after this decision. A shift
 // older than the predecessor has committed by then (D2 EA reads forward it),
 // so only a shifting predecessor's own result conflicts.
+// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift (decoder.sv instr_sh1w) is the first
+// single-uStep recipe with the SHIFT commit, so this term is live behind it: the successor takes
+// the B1 slot unless it reads the shifted register as data or as a D2 base / index (its first word
+// would read the register in the clock that ends with the deferred commit's write).
+// +p2i_sh1c_brkdep (simulation, a broken version for the check) drops the term behind a one-word
+// shift. The other cores have no such predecessor.
+`ifdef P2I_CORE_FAST
+logic sh1c_brkdep_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sh1c_brkdep")) sh1c_brkdep_sim = 1'b1;
+// synthesis translate_on
+wire sh1c_brkdep = sh1c_brkdep_sim && issue_instr.sh1w;
+`else
+wire sh1c_brkdep = 1'b0;
+`endif
 wire [2:0] pred_shift_widx = wide_widx(issue_instr.dst_reg_sel, issue_instr.operand_size == 2'd0);
-wire pbn_shift_conf = (issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) &&
+wire pbn_shift_conf = (issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) && !sh1c_brkdep &&
     (pb_next_ea.base_sel[pred_shift_widx] || pb_next_ea.index_sel[pred_shift_widx] ||
      pbn_read_mask[pred_shift_widx]);
 // The successor's recipe class, from its opcode and ModR/M fields alone
@@ -628,8 +643,9 @@ end
 //=============================================================================
 
 // synthesis translate_off
+// P2i Lab (sh1c): a one-word shift is specified as 0F9 / 105 with multi_ustep clear (z486_pkg.sv).
 recipe_meta_t pbn_recipe;
-assign pbn_recipe = recipe_metadata(pb_next_instr);
+assign pbn_recipe = sh1c_spec_recipe(pb_next_instr);
 wire pbn_type_exact = pb_b1_type(pb_next_instr, pbn_recipe);
 always @(posedge clk)
     if (reset_n && pb_load &&
@@ -641,10 +657,10 @@ always @(posedge clk)
                pbn_class, pbn_type_exact);
 always @(posedge clk)
     if (reset_n && pb_load && pbn_type &&
-        |(recipe_gpr_read_mask(pb_next_instr) & ~pbn_read_mask))
+        |(recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)) & ~pbn_read_mask))
         $fatal(1, "pb_read_mask misses a GPR read: entry %03x opcode %02x mask %02x exact %02x",
                pb_next_instr.entry_point, pb_next_instr.opcode, pbn_read_mask,
-               recipe_gpr_read_mask(pb_next_instr));
+               recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)));
 
 // A dead slot that took port B's word without an issue must not execute it:
 // the word belongs to an instruction still in D2.

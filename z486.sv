@@ -1724,6 +1724,22 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (sh1c, the Fast core, 2026-12-05): the word in q is a one-word shift's (decoder.sv
+// instr_sh1w: C0 / C1 / D0 / D1 on a register, entered at its SHIFT2 word 0FA / 106, its SHIFT1
+// state loaded at the issue): set by the issue that loads the word, cleared when it executes and by
+// a fault or an interrupt entry, which replace it. Not by q_flush: the issued word stays in q and
+// executes. The shifter then takes its operand from the register (shifter.sv sh1c_fast).
+`ifdef P2I_CORE_FAST
+logic sh1c_fw_r;
+always_ff @(posedge clk)
+    if (!reset_n || any_fault || interrupt_entry)
+        sh1c_fw_r <= 1'b0;
+    else if (i_issue)
+        sh1c_fw_r <= i_bus.sh1w;
+    else if (uc_exec)
+        sh1c_fw_r <= 1'b0;
+`endif
+
 
 // synthesis translate_off
 always_ff @(posedge clk) begin
@@ -3588,6 +3604,71 @@ final $display("[z486] LDSLES coverage: LDS %0d, LES %0d on the real / V86 copie
                p2i_lxs_n_ds, p2i_lxs_n_es, p2i_lxs_n_old);
 // synthesis translate_on
 
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2i Lab (sh1c, the Fast core, 2026-12-05): check of the one-word shifts ("P2I SH1C MISMATCH"):
+// decoder.sv instr_sh1w enters ROL / ROR / SHL / SHR / SAR of a register by imm8 (C0 / C1) or by
+// 1 (D0 / D1) at its SHIFT2 word (0FA / 106) as a one-uStep recipe; sh1c_fw_r marks that word.
+//  (entry) every issue: an instruction marked sh1w or entering at 0FA / 106 is such a shift
+//          without 0F, REP or LOCK, on its own word (106 by 1, 0FA by imm8), with the recipe of
+//          0F9 / 105 as one uStep, the fast paths on and no +p2i_sh1c_off; and every such shift
+//          issued with the fast paths on and no +p2i_sh1c_off is marked.
+//  (word)  every word executed with sh1c_fw_r is the RNI word 0FA / 106 of the instruction latched
+//          at the issue (i), a SHIFT2 word of a one-uStep SHIFT recipe, with the count the decoder
+//          gave (imm8[4:0], or 1); and the first word of a marked shift never runs without it.
+// shifter.sv checks the state, the barrel input, the result and the flags; data_unit.sv the
+// register read. Every term is a core register or an issue / execute strobe (as LDSLES above).
+logic        p2i_sh1c_off_chk = 1'b0;  // +p2i_sh1c_off (the decoder reads its own copy)
+initial if ($test$plusargs("p2i_sh1c_off")) p2i_sh1c_off_chk = 1'b1;
+wire         p2i_sh1c_form = !i_bus.has_0f && (i_bus.opcode[7:5] == 3'b110) &&
+                             (i_bus.opcode[3:1] == 3'b000) && (i_bus.modrm[7:6] == 2'b11) &&
+                             (i_bus.modrm[5:3] != 3'd2) && (i_bus.modrm[5:3] != 3'd3) &&
+                             (i_bus.modrm[5:3] != 3'd6) && (i_bus.rep_lock == PREFIX_NOREPLOCK);
+wire  [11:0] p2i_sh1c_own = i_bus.opcode[4] ? 12'h106 : 12'h0FA;
+wire         p2i_sh1c_new = (i_bus.entry_point == 12'h0FA) || (i_bus.entry_point == 12'h106);
+int          p2i_sh1c_n_imm = 0;       // coverage: one-word shifts issued, by imm8
+int          p2i_sh1c_n_one = 0;       //   by 1
+int          p2i_sh1c_n_word = 0;      //   their words executed
+always @(posedge clk) begin
+    if (reset_n && i_issue && !q_flush &&
+        (^{i_bus.entry_point, i_bus.opcode, i_bus.modrm, i_bus.rep_lock, i_bus.sh1w} !== 1'bx)) begin
+        if ((i_bus.sh1w || p2i_sh1c_new) &&
+            (!i_bus.sh1w || !p2i_sh1c_form || (i_bus.entry_point != p2i_sh1c_own) ||
+             !i_bus.recipe.hardwired || i_bus.recipe.multi_ustep ||
+             (i_bus.recipe.commit_sel != RECIPE_COMMIT_SHIFT) || hardwired_off ||
+             p2i_sh1c_off_chk))
+            $fatal(1, "P2I SH1C MISMATCH (entry): entry %03x sh1w %0d op %02x 0f %0d modrm %02x rep_lock %0d recipe %04x (fast_off %0d sh1c_off %0d)",
+                   i_bus.entry_point, i_bus.sh1w, i_bus.opcode, i_bus.has_0f, i_bus.modrm,
+                   i_bus.rep_lock, i_bus.recipe, hardwired_off, p2i_sh1c_off_chk);
+        if (p2i_sh1c_form && !i_bus.sh1w && !hardwired_off && !p2i_sh1c_off_chk)
+            $fatal(1, "P2I SH1C MISMATCH (entry): op %02x modrm %02x issued on two words (entry %03x) with the fast paths on",
+                   i_bus.opcode, i_bus.modrm, i_bus.entry_point);
+        if (i_bus.sh1w && i_bus.opcode[4])
+            p2i_sh1c_n_one <= p2i_sh1c_n_one + 1;
+        else if (i_bus.sh1w)
+            p2i_sh1c_n_imm <= p2i_sh1c_n_imm + 1;
+    end
+    if (reset_n && uc_exec && sh1c_fw_r) begin
+        if ((uc_addr != (i.opcode[4] ? 12'h106 : 12'h0FA)) || !i.sh1w || !uc_is_shift2 ||
+            !recipe_state.hardwired || recipe_state.multi_ustep ||
+            (recipe_state.commit_sel != RECIPE_COMMIT_SHIFT) || !recipe_rni ||
+            (data_unit_inst.shifter_inst.count_raw_r != (i.opcode[4] ? 5'd1 : i.immediate[4:0])))
+            $fatal(1, "P2I SH1C MISMATCH (word): word %03x op %02x sh1w %0d shift2 %0d hardwired %0d multi %0d commit %0d rni %0d count %0d imm %02x",
+                   uc_addr, i.opcode, i.sh1w, uc_is_shift2, recipe_state.hardwired,
+                   recipe_state.multi_ustep, recipe_state.commit_sel, recipe_rni,
+                   data_unit_inst.shifter_inst.count_raw_r, i.immediate[7:0]);
+        p2i_sh1c_n_word <= p2i_sh1c_n_word + 1;
+    end
+    if (reset_n && uc_exec && i_first && !sh1c_fw_r && i.sh1w &&
+        ((uc_addr == 12'h0FA) || (uc_addr == 12'h106)))
+        $fatal(1, "P2I SH1C MISMATCH (word): word %03x, the first of a one-word shift (op %02x), runs without sh1c_fw_r",
+               uc_addr, i.opcode);
+end
+final $display("[z486] SH1C coverage: one-word shifts issued: %0d by imm8, %0d by 1; %0d of their words executed",
+               p2i_sh1c_n_imm, p2i_sh1c_n_one, p2i_sh1c_n_word);
+// synthesis translate_on
+`endif
+
 // Instruction Signals (latched at i_issue)
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -4157,6 +4238,9 @@ data_unit data_unit_inst (
     .shift2_next_source_b(uc_next_b_shift2_source),
     .shift2_next_sel_b(pb_slot),
     .shift_uc_carry(uc_shift_uc_carry),
+`ifdef P2I_CORE_FAST
+    .sh1c_fw(sh1c_fw_r),                // P2i Lab (sh1c): the word in q is a one-word shift's
+`endif
     // Event control: instruction lifecycle, faults and interrupt delivery
     .instr_start(i_issue),
     .uc_active(uc_active),

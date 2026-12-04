@@ -23,6 +23,14 @@ module shifter
 
     input  logic        instr_start,        // Capture per-instruction shift state
     input  logic        instr_is_shxd_next, // D2 lookahead for SHLD/SHRD
+`ifdef P2I_CORE_FAST
+    // P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift (decoder.sv instr_sh1w)
+    input  logic        sh1c_load,          // instr_start of a one-word shift
+    input  logic [4:0]  sh1c_raw_next,      //   its raw count: imm8[4:0], or 1 (D0 / D1)
+    input  logic [2:0]  sh1c_op_next,       //   its operation (ModR/M.reg)
+    input  logic [1:0]  sh1c_size_next,     //   its operand size
+    input  logic        sh1c_fw,            // the word in q is such a shift's only word (z486.sv)
+`endif
     input  logic        carry_in,           // Carry captured at instruction start
     input  logic        shift_right,
     input  logic [2:0]  shift_operation,
@@ -87,7 +95,20 @@ logic [31:0] alu_value;
 logic [31:0] shift2_operand_r;
 
 // P2i Lab: registered in ucode_rom with the word (the same decode of the same fields).
+// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift's only word (its SHIFT2 word 0FA / 106
+// with sh1c_fw: decoder.sv instr_sh1w, z486.sv sh1c_fw_r) has no SHIFT1 result to capture: its
+// operands are the register itself, the ALU operand being DSTREG in that word. ROL / ROR take
+// DSTREG as the source too (class 2), SHL / SHR / SAR take 0 (class 0; SAR's sign fill joins at
+// shift_input). Every other word, and the other cores, as before.
+`ifdef P2I_CORE_FAST
+wire sh1c_fast = sh1c_fw && is_shift2;
+wire use_captured_source = captured && !sh1c_fast;
+wire [3:0] src_class = sh1c_fast ? ((operation[2:1] == 2'b00) ? 4'd2 : 4'd0) : source_class;
+`else
+wire sh1c_fast = 1'b0;
 wire use_captured_source = captured;
+wire [3:0] src_class = source_class;
+`endif
 // synthesis translate_off
 logic p2i_cap_on = 1'b0;    // from the first executed word on (the ROM registers are loaded)
 always @(posedge clk) begin
@@ -104,7 +125,14 @@ wire [5:0] width = op_size == 2'd0 ? 6'd8 :
 wire dst_sign = op_size == 2'd0 ? alu_dst[7] :
                 op_size == 2'd1 ? alu_dst[15] : alu_dst[31];
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (sh1c): captured, not use_captured_source: in a one-word shift's word shift1_size is its
+// op_size (both loaded on its issue edge; check "P2I SH1C MISMATCH (state)"), so data_size stays one
+// LUT of flops in front of the shpack enables and the size taps.
+assign data_size = captured ? shift1_size : op_size;
+`else
 assign data_size = use_captured_source ? shift1_size : op_size;
+`endif
 assign count_nonzero = count_raw_r != 5'd0;
 
 always_ff @(posedge clk) begin
@@ -129,16 +157,16 @@ end
 // level of high_word / low_word below; src_other is the old case with that entry removed (class
 // 2 falls to the default), so source_value = src_is_gpr ? gpr_dst_shift_size : src_other is the
 // old value for every class and captured. Checked in simulation ("P2I SHOP MISMATCH").
-wire src_is_gpr = !use_captured_source && (source_class == 4'd2);
+wire src_is_gpr = !use_captured_source && (src_class == 4'd2);
 // P2i Lab (timing study 8, shopr): class 9 (OPR_R) leaves the case too and is picked by src_is_opr
 // in the swap select below (src_mem_other).
-wire src_is_opr = !use_captured_source && (source_class == 4'd9);
+wire src_is_opr = !use_captured_source && (src_class == 4'd9);
 logic [31:0] src_other;
 always_comb begin
     if (use_captured_source) begin
         src_other = shift2_operand_r;
     end else begin
-        case (source_class)
+        case (src_class)
             4'd1:    src_other = sigma;
             // The only DSTREG source sites are BITTST, whose operand width is
             // the same width already selected for the shifter ALU operand.
@@ -244,7 +272,7 @@ always_comb begin
     if (use_captured_source) begin
         p2i_shop_sv_ref = shift2_operand_r;
     end else begin
-        case (source_class)
+        case (src_class)
             4'd1:    p2i_shop_sv_ref = sigma;
             // The only DSTREG source sites are BITTST, whose operand width is
             // the same width already selected for the shifter ALU operand.
@@ -300,11 +328,11 @@ initial
         $fatal(1, "P2I SHOP MISMATCH: ALUSRC_DSTREG (%02x) / ALUSRC_SRCREG (%02x) share a code with another shifter ALU source",
                ALUSRC_DSTREG, ALUSRC_SRCREG);
 always @(posedge clk)
-    if (!$isunknown({swap, use_captured_source, source_class, alu_source}) &&
+    if (!$isunknown({swap, use_captured_source, src_class, alu_source}) &&
         ((high_word !== p2i_shop_hi_ref) || (low_word !== p2i_shop_lo_ref) ||
          (alu_value !== p2i_shop_av_ref) || (source_value !== p2i_shop_sv_ref)))
         $fatal(1, "P2I SHOP MISMATCH: swap=%0d captured=%0d class=%0d alusrc=%02x high=%08x ref=%08x low=%08x ref=%08x alu=%08x ref=%08x src=%08x ref=%08x",
-               swap, use_captured_source, source_class, alu_source,
+               swap, use_captured_source, src_class, alu_source,
                high_word, p2i_shop_hi_ref, low_word, p2i_shop_lo_ref,
                alu_value, p2i_shop_av_ref, source_value, p2i_shop_sv_ref);
 longint p2i_shop_edges = 0, p2i_shop_hd = 0, p2i_shop_hs = 0, p2i_shop_ld = 0, p2i_shop_ls = 0;
@@ -969,7 +997,22 @@ assign shpk_input[63] = (shpk_e30 && gpr_dst_hi[15]) ||
                         (shpk_e36 && gpr_src_hi[31]) ||
                         (shpk_e37 && gpr_src_lo[15]) ||
                         (shpk_e38 && gpr_src_lo[31]);
+`ifdef P2I_CORE_FAST
+// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word SAR has 0 in the high part (class 0) where
+// the two-word recipe had SHIFT1's {32{sign}}: the sign of the register at the operand size
+// (shpk_sgn, a kept node on the register views; the AND-OR above is unchanged, check SHPACK) is
+// ORed into the high part at that size. 0 in every other word.
+`Z486_KEEP_NODE wire shpk_sgn = shpk_b ? (shpk_r2d ? gpr_dst_lo[15] : gpr_dst_lo[7]) :
+                               shpk_w ? (shpk_r2d ? gpr_dst_hi[15] : gpr_dst_lo[15]) :
+                                        (shpk_r2d ? gpr_dst_hi[31] : gpr_dst_lo[31]);
+wire        sh1c_sar = sh1c_fast && (operation == SAR);
+wire [63:0] shpk_sar_rgn = !sh1c_sar ? 64'd0 :
+                           shpk_b ? 64'h0000_00ff_ffff_ff00 :
+                           shpk_w ? 64'h0000_ffff_ffff_0000 : 64'hffff_ffff_0000_0000;
+wire [63:0] shift_input = shpk_input | ({64{shpk_sgn}} & shpk_sar_rgn);
+`else
 wire [63:0] shift_input = shpk_input;
+`endif
 // synthesis translate_off
 // P2i Lab: SHPACK check (shpack), every clock edge out of reset with known controls: the AND-OR is
 // the old barrel input. A combinational identity on the current signals.
@@ -1055,11 +1098,26 @@ assign bit_test_cf = alu_value[count[4:0]];
 // has the fill as its sign. Check FVRAW below.
 logic [31:0] flags_value_r;
 logic        fv_ovf_r, fv_fill_r;
-wire fv_zf_raw = shift1_size == 2'd0 ? flags_value_r[7:0] == 8'd0 :
-                 shift1_size == 2'd1 ? flags_value_r[15:0] == 16'd0 :
-                                            flags_value_r[31:0] == 32'd0;
-wire fv_sf_raw = shift1_size == 2'd0 ? flags_value_r[7] :
-                 shift1_size == 2'd1 ? flags_value_r[15] : flags_value_r[31];
+// P2i Lab (sh1c, the Fast core, 2026-12-05): Z / S at the size of the shift whose value
+// flags_value_r holds (fv_size_r, written with it): a one-word shift issued on an older shift's RNI
+// edge loads shift1_size on the edge that starts the older shift's flag retirement.
+// +p2i_sh1c_brksize (simulation, a broken version for the check) takes shift1_size again. The
+// other cores load no SHIFT1 state at an issue and keep shift1_size.
+`ifdef P2I_CORE_FAST
+logic [1:0]  fv_size_r;
+logic        sh1c_brksize_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sh1c_brksize")) sh1c_brksize_sim = 1'b1;
+// synthesis translate_on
+wire  [1:0]  fv_size = sh1c_brksize_sim ? shift1_size : fv_size_r;
+`else
+wire  [1:0]  fv_size = shift1_size;
+`endif
+wire fv_zf_raw = fv_size == 2'd0 ? flags_value_r[7:0] == 8'd0 :
+                 fv_size == 2'd1 ? flags_value_r[15:0] == 16'd0 :
+                                        flags_value_r[31:0] == 32'd0;
+wire fv_sf_raw = fv_size == 2'd0 ? flags_value_r[7] :
+                 fv_size == 2'd1 ? flags_value_r[15] : flags_value_r[31];
 assign flags_pf = fv_ovf_r ? 1'b1 : ~^flags_value_r[7:0];
 assign flags_zf = fv_ovf_r ? !fv_fill_r : fv_zf_raw;
 assign flags_sf = fv_ovf_r ? fv_fill_r : fv_sf_raw;
@@ -1084,6 +1142,43 @@ always_comb begin
 end
 
 always_ff @(posedge clk) begin
+`ifdef P2I_CORE_FAST
+    // P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift's SHIFT1 state, loaded on its
+    // issue edge (sh1c_load) from the D2 instruction as the SHIFT1 case below loads it from its
+    // word: the count from imm8 or 1, the size, the operation and the terms derived from them.
+    // eq_width_cf needs the register, not known here: the one-word SHIFT2 forms it from the
+    // register (eq_width_cf_eff). No SHIFT1 or LDBS* word executes on an issue edge (none is at
+    // or after an RNI; check "P2I SH1C MISMATCH (load)").
+    if (sh1c_load) begin
+        automatic logic [5:0] sh1c_w;
+        automatic logic [5:0] sh1c_raw;
+        automatic logic [5:0] sh1c_red;
+        automatic logic       sh1c_shf;
+        sh1c_w = (sh1c_size_next == 2'd0) ? 6'd8 : (sh1c_size_next == 2'd1) ? 6'd16 : 6'd32;
+        sh1c_raw = {1'b0, sh1c_raw_next};
+        case (sh1c_size_next)
+            2'd0:    sh1c_red = {3'd0, sh1c_raw[2:0]};
+            2'd1:    sh1c_red = {2'd0, sh1c_raw[3:0]};
+            default: sh1c_red = sh1c_raw;
+        endcase
+        sh1c_shf = (sh1c_op_next == SHL) || (sh1c_op_next == SAL) ||
+                   (sh1c_op_next == SHR) || (sh1c_op_next == SAR);
+        count_raw_r <= sh1c_raw_next;
+        shift1_size <= sh1c_size_next;
+        swap <= !sh1c_op_next[0];
+        overflow <= (sh1c_raw >= sh1c_w) && sh1c_shf;
+        eq_width <= (sh1c_raw == sh1c_w) && sh1c_shf;
+        case (sh1c_op_next)
+            ROL:     count <= sh1c_w - sh1c_red;
+            ROR:     count <= sh1c_red[4:0];
+            SHL,
+            SAL:     count <= (sh1c_raw >= sh1c_w) ? 5'd31 : sh1c_w - sh1c_raw;
+            default: count <= (sh1c_raw >= sh1c_w) ? 5'd31 : sh1c_raw;
+        endcase
+        operation <= sh1c_op_next;
+        set_zsp <= sh1c_shf;
+    end else
+`endif
     if (exec) begin
         case (shift_aluop)
             ALUJMP_SHIFT1: begin
@@ -1163,6 +1258,15 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift's eq_width_cf (SHIFT1 took it from
+// the register: SHR its sign, SHL its bit 0) from the barrel's operand, the register: low_sign for
+// SHR (the low word is the register), high_word[0] for SHL (the high word is).
+`ifdef P2I_CORE_FAST
+wire eq_width_cf_eff = sh1c_fast ? (operation[0] ? low_sign : high_word[0]) : eq_width_cf;
+`else
+wire eq_width_cf_eff = eq_width_cf;
+`endif
+
 // P2i Lab: the SHIFT2 carry flag's next value as one AND-OR of the barrel taps (timing study
 // 5, fwd5-shflags). The old statements picked one of last_out_msb, last_out_lsb, shifted[0],
 // shifted_sign, low_sign, eq_width_cf or 0 by instr_is_shxd, shift_right, operation, overflow
@@ -1182,7 +1286,7 @@ wire cf_t_lsb = instr_is_shxd ?  shift_right :
 wire cf_t_s0  = !instr_is_shxd && (operation == ROL);
 wire cf_t_sg  = !instr_is_shxd && (operation == ROR);
 wire cf_c     = !instr_is_shxd && overflow &&
-                (((cf_shl || (operation == SHR)) && eq_width && eq_width_cf) ||
+                (((cf_shl || (operation == SHR)) && eq_width && eq_width_cf_eff) ||
                  ((operation == SAR) && low_sign));
 `Z486_KEEP_NODE wire cf_g1 = (cf_t_msb && cf_ds0 && shifted[8]) ||
                              (cf_t_msb && cf_ds1 && shifted[16]) ||
@@ -1234,9 +1338,9 @@ always_comb begin
     end else begin
         case (operation)
             SHL,
-            SAL: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_msb;
+            SAL: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf_eff : 1'b0) : last_out_msb;
             RCL: p2i_shflags_old = last_out_msb;
-            SHR: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf : 1'b0) : last_out_lsb;
+            SHR: p2i_shflags_old = overflow ? (eq_width ? eq_width_cf_eff : 1'b0) : last_out_lsb;
             SAR: p2i_shflags_old = overflow ? low_sign : last_out_lsb;
             RCR: p2i_shflags_old = last_out_lsb;
             ROL: p2i_shflags_old = shifted[0];
@@ -1254,7 +1358,7 @@ always @(posedge clk) begin
     if (p2i_shflags_known && (flags_cf_next !== p2i_shflags_old))
         $fatal(1, "P2I SHFLAGS MISMATCH: next new=%b old=%b (shxd=%b right=%b op=%0d ovf=%b eqw=%b eqcf=%b ds=%0d)",
                flags_cf_next, p2i_shflags_old, instr_is_shxd, shift_right, operation, overflow,
-               eq_width, eq_width_cf, data_size);
+               eq_width, eq_width_cf_eff, data_size);
     if (p2i_shflags_known && !$onehot0({cf_t_msb, cf_t_lsb, cf_t_s0, cf_t_sg, cf_c}))
         $fatal(1, "P2I SHFLAGS MISMATCH: select terms not exclusive: msb=%b lsb=%b s0=%b sg=%b c=%b (shxd=%b right=%b op=%0d ovf=%b)",
                cf_t_msb, cf_t_lsb, cf_t_s0, cf_t_sg, cf_c, instr_is_shxd, shift_right,
@@ -1276,13 +1380,14 @@ logic [31:0] p2i_fv_old;
 logic        p2i_fv_on = 1'b0;
 wire  [31:0] p2i_fv_val = fv_ovf_r ? {32{fv_fill_r}} : flags_value_r;
 wire         p2i_fv_pf = ~^p2i_fv_old[7:0];
-wire         p2i_fv_zf = shift1_size == 2'd0 ? p2i_fv_old[7:0] == 8'd0 :
-                         shift1_size == 2'd1 ? p2i_fv_old[15:0] == 16'd0 :
-                                                    p2i_fv_old[31:0] == 32'd0;
-wire         p2i_fv_sf = shift1_size == 2'd0 ? p2i_fv_old[7] :
-                         shift1_size == 2'd1 ? p2i_fv_old[15] : p2i_fv_old[31];
+// P2i Lab (sh1c): at the size of the stored value (fv_size), as flags_zf / flags_sf.
+wire         p2i_fv_zf = fv_size == 2'd0 ? p2i_fv_old[7:0] == 8'd0 :
+                         fv_size == 2'd1 ? p2i_fv_old[15:0] == 16'd0 :
+                                                p2i_fv_old[31:0] == 32'd0;
+wire         p2i_fv_sf = fv_size == 2'd0 ? p2i_fv_old[7] :
+                         fv_size == 2'd1 ? p2i_fv_old[15] : p2i_fv_old[31];
 always @(posedge clk) begin
-    if (p2i_fv_on && (^{p2i_fv_old, shift1_size} !== 1'bx) &&
+    if (p2i_fv_on && (^{p2i_fv_old, fv_size} !== 1'bx) &&
         ((p2i_fv_val !== p2i_fv_old) || (flags_pf !== p2i_fv_pf) || (flags_zf !== p2i_fv_zf) ||
          (flags_sf !== p2i_fv_sf)))
         $fatal(1, "P2I FVRAW MISMATCH: value %08x old %08x (raw %08x ovf %b fill %b) flags p%b z%b s%b old p%b z%b s%b",
@@ -1339,6 +1444,9 @@ always_ff @(posedge clk) begin
             flags_value_r <= shifted[31:0];     // P2i Lab (fvraw): the raw barrel, and
             fv_ovf_r <= overflow;               //   the overflow select's inputs
             fv_fill_r <= is_sar && low_sign;
+`ifdef P2I_CORE_FAST
+            fv_size_r <= shift1_size;           // P2i Lab (sh1c): and the size of the value
+`endif
             flags_we_zsp <= set_zsp;
             flags_we_of <= 1'b0;
             // P2i Lab (flraw): flags_cf_next's inputs (flags_cf is formed after these flops)
@@ -1415,8 +1523,9 @@ always_comb begin
         default: shift2_live_reference = 32'd0;
     endcase
 end
+// P2i Lab (sh1c): a one-word shift's word reads no captured operand (none is set up for it).
 always @(posedge clk)
-    if (reset_n && exec && is_shift2 &&
+    if (reset_n && exec && is_shift2 && !sh1c_fast &&
         (shift2_operand_r !== shift2_live_reference))
         $fatal(1, "SHIFT2 OPERAND CAPTURE MISMATCH: captured=%08x live=%08x source=%0d",
                shift2_operand_r, shift2_live_reference, shift2_source);
@@ -1431,5 +1540,138 @@ always @(posedge clk)
         $fatal(1, "BITTST DIRECT CARRY MISMATCH: direct=%b barrel=%b",
                bit_test_cf, result[0]);
 // synthesis translate_on
+
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2i Lab (sh1c, the Fast core, 2026-12-05): check of the one-word shifts ("P2I SH1C MISMATCH")
+// against a model of the instruction on the register it reads, on every word executed with sh1c_fw:
+//  (state)  the SHIFT1 state loaded at the issue is the one the SHIFT1 word computes from the same
+//           count, operation and size, and the word is a plain register SHIFT2;
+//  (input)  the barrel input is {register, register} (ROL / ROR), {register, 0} (SHL),
+//           {0, register} (SHR) or {sign, register} (SAR), packed at the operand size;
+//  (result) the barrel result is the instruction's;
+//  (flags)  on the next edge, the deferred flags and their write enables are the instruction's (CF;
+//           OF for ROL and for a count of 1; Z / S / P for the shifts);
+// and on every edge:
+//  (size)   a flag retirement uses the size of the SHIFT2 that stored its value (+p2i_sh1c_brksize);
+//  (load)   no SHIFT1 or LDBS* word executes on a one-word shift's issue edge.
+// Coverage by operation and of the counts of the width or more, printed by a final block.
+logic        p2i_sh1c_ret = 1'b0;      // a one-word shift's deferred flags retire now
+logic        p2i_sh1c_wz, p2i_sh1c_wo, p2i_sh1c_cf, p2i_sh1c_of, p2i_sh1c_zf, p2i_sh1c_sf, p2i_sh1c_pf;
+logic [1:0]  p2i_sh1c_fvsize;          // data_size of the last SHIFT2 that stored flags
+longint      p2i_sh1c_n_rol = 0, p2i_sh1c_n_ror = 0, p2i_sh1c_n_shl = 0, p2i_sh1c_n_shr = 0;
+longint      p2i_sh1c_n_sar = 0, p2i_sh1c_n_wide = 0;
+always @(posedge clk) begin
+    if (reset_n && p2i_sh1c_ret &&
+        (!flags_commit || (flags_we_zsp !== p2i_sh1c_wz) || (flags_we_of !== p2i_sh1c_wo) ||
+         (flags_cf !== p2i_sh1c_cf) || (p2i_sh1c_wo && (flags_of !== p2i_sh1c_of)) ||
+         (p2i_sh1c_wz && ({flags_zf, flags_sf, flags_pf} !== {p2i_sh1c_zf, p2i_sh1c_sf, p2i_sh1c_pf}))))
+        $fatal(1, "P2I SH1C MISMATCH (flags): commit %b we zsp %b of %b, cf %b of %b zsp %b%b%b; model we %b %b, cf %b of %b zsp %b%b%b",
+               flags_commit, flags_we_zsp, flags_we_of, flags_cf, flags_of, flags_zf, flags_sf,
+               flags_pf, p2i_sh1c_wz, p2i_sh1c_wo, p2i_sh1c_cf, p2i_sh1c_of, p2i_sh1c_zf,
+               p2i_sh1c_sf, p2i_sh1c_pf);
+    if (reset_n && flags_commit && (fv_size !== p2i_sh1c_fvsize))
+        $fatal(1, "P2I SH1C MISMATCH (size): the flags of a SHIFT2 of size %0d retire at size %0d",
+               p2i_sh1c_fvsize, fv_size);
+    if (reset_n && sh1c_load && exec &&
+        ((shift_aluop == ALUJMP_SHIFT1) || (shift_aluop == ALUJMP_LDBSRM) ||
+         (shift_aluop == ALUJMP_LDBSRU) || (shift_aluop == ALUJMP_LDBSLM) ||
+         (shift_aluop == ALUJMP_LDBSLU)))
+        $fatal(1, "P2I SH1C MISMATCH (load): a one-word shift issues on the edge of a word %02x",
+               shift_aluop);
+    if (reset_n && exec && is_shift2 && count_nonzero)
+        p2i_sh1c_fvsize <= data_size;
+    p2i_sh1c_ret <= 1'b0;
+    if (reset_n && exec && sh1c_fw) begin : p2i_sh1c_word
+        logic [5:0]  vw, vc, vk, vec;
+        logic [31:0] vm, vd, vfill, vhi, vlo, vr;
+        logic [63:0] vinp;
+        logic signed [31:0] vs;
+        logic        vsg, vshf, vcf, vof;
+        vw = (op_size == 2'd0) ? 6'd8 : (op_size == 2'd1) ? 6'd16 : 6'd32;
+        vm = (op_size == 2'd0) ? 32'h0000_00ff : (op_size == 2'd1) ? 32'h0000_ffff : 32'hffff_ffff;
+        vd = gpr_dst_shift_size & vm;
+        vsg = vd[vw - 6'd1];
+        vc = {1'b0, count_raw_r};
+        vk = (op_size == 2'd0) ? {3'd0, vc[2:0]} : (op_size == 2'd1) ? {2'd0, vc[3:0]} : vc;
+        vshf = (operation == SHL) || (operation == SHR) || (operation == SAR);
+        case (operation)
+            ROL:     vec = vw - vk;
+            ROR:     vec = vk;
+            SHL:     vec = (vc >= vw) ? 6'd31 : vw - vc;
+            default: vec = (vc >= vw) ? 6'd31 : vc;
+        endcase
+        if (!is_shift2 || instr_is_shxd || use_captured_source || (data_size != op_size) ||
+            (shift1_size != op_size) || (operation != shift_operation) ||
+            !((operation == ROL) || (operation == ROR) || vshf) || (count != vec) ||
+            (swap != !operation[0]) || (overflow != ((vc >= vw) && vshf)) ||
+            (eq_width != ((vc == vw) && vshf)) || (set_zsp != vshf))
+            $fatal(1, "P2I SH1C MISMATCH (state): op %0d/%0d size %0d/%0d/%0d raw %0d count %0d/%0d swap %b ovf %b eqw %b zsp %b shift2 %b shxd %b captured %b",
+                   operation, shift_operation, op_size, shift1_size, data_size, count_raw_r,
+                   count, vec, swap, overflow, eq_width, set_zsp, is_shift2, instr_is_shxd,
+                   use_captured_source);
+        vfill = (operation == SAR) ? {32{vsg}} : (operation[2:1] == 2'b00) ? vd : 32'd0;
+        vhi = operation[0] ? vfill : vd;
+        vlo = operation[0] ? vd : vfill;
+        vinp = (op_size == 2'd0) ? {24'd0, vhi, vlo[7:0]} :
+               (op_size == 2'd1) ? {16'd0, vhi, vlo[15:0]} : {vhi, vlo};
+        if ((shift_input !== vinp) || (shpk_sgn !== vsg))
+            $fatal(1, "P2I SH1C MISMATCH (input): op %0d size %0d register %08x: input %016x, model %016x; sign %b, model %b",
+                   operation, op_size, vd, shift_input, vinp, shpk_sgn, vsg);
+        case (operation)
+            ROL:     vr = ((vd << vk) | (vd >> (vw - vk))) & vm;
+            ROR:     vr = ((vd >> vk) | (vd << (vw - vk))) & vm;
+            SHL:     vr = (vc >= vw) ? 32'd0 : ((vd << vc) & vm);
+            SHR:     vr = (vc >= vw) ? 32'd0 : (vd >> vc);
+            default: begin                 // SAR: three statements, the shift in a signed context
+                vs = vsg ? (vd | ~vm) : vd;
+                vs = vs >>> vc;
+                vr = vs & vm;
+            end
+        endcase
+        if ((result & vm) !== vr)
+            $fatal(1, "P2I SH1C MISMATCH (result): op %0d size %0d register %08x count %0d: result %08x, model %08x",
+                   operation, op_size, vd, vc, result & vm, vr);
+        case (operation)
+            ROL:     begin vcf = vr[0]; vof = vr[vw - 6'd1] ^ vr[0]; end
+            ROR:     begin vcf = vr[vw - 6'd1]; vof = vr[vw - 6'd1] ^ vr[vw - 6'd2]; end
+            SHL:     begin
+                vcf = ((vc == 6'd0) || (vc > vw)) ? 1'b0 : vd[vw - vc];
+                vof = vr[vw - 6'd1] ^ vcf;
+            end
+            SHR:     begin
+                vcf = ((vc == 6'd0) || (vc > vw)) ? 1'b0 : vd[vc - 6'd1];
+                vof = vsg;
+            end
+            default: begin
+                vcf = (vc == 6'd0) ? 1'b0 : (vc >= vw) ? vsg : vd[vc - 6'd1];
+                vof = 1'b0;
+            end
+        endcase
+        p2i_sh1c_ret <= (vc != 6'd0);
+        p2i_sh1c_wz <= vshf;
+        p2i_sh1c_wo <= (operation == ROL) || (vc == 6'd1);
+        p2i_sh1c_cf <= vcf;
+        p2i_sh1c_of <= vof;
+        p2i_sh1c_zf <= (vr == 32'd0);
+        p2i_sh1c_sf <= vr[vw - 6'd1];
+        p2i_sh1c_pf <= ~^vr[7:0];
+        case (operation)
+            ROL:     p2i_sh1c_n_rol <= p2i_sh1c_n_rol + 1;
+            ROR:     p2i_sh1c_n_ror <= p2i_sh1c_n_ror + 1;
+            SHL:     p2i_sh1c_n_shl <= p2i_sh1c_n_shl + 1;
+            SHR:     p2i_sh1c_n_shr <= p2i_sh1c_n_shr + 1;
+            default: p2i_sh1c_n_sar <= p2i_sh1c_n_sar + 1;
+        endcase
+        if (vshf && (vc >= vw))
+            p2i_sh1c_n_wide <= p2i_sh1c_n_wide + 1;
+    end
+end
+final $display("[shifter] sh1c coverage: %0d one-word shift words: ROL %0d, ROR %0d, SHL %0d, SHR %0d, SAR %0d; %0d shifts by the width or more",
+               p2i_sh1c_n_rol + p2i_sh1c_n_ror + p2i_sh1c_n_shl + p2i_sh1c_n_shr + p2i_sh1c_n_sar,
+               p2i_sh1c_n_rol, p2i_sh1c_n_ror, p2i_sh1c_n_shl, p2i_sh1c_n_shr, p2i_sh1c_n_sar,
+               p2i_sh1c_n_wide);
+// synthesis translate_on
+`endif
 
 endmodule

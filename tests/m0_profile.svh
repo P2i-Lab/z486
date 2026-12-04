@@ -379,7 +379,7 @@ always @(posedge clk) begin : m0_profile_sample
                 else begin
                     m0_d2late[0] += 1;
                     m0_d2late_kind[dut.hardwired_control_inst.issue_recipe.hardwired
-                        ? z486_pkg::recipe_early_kind(dut.i_bus.entry_point) : 3'd0] += 1;
+                        ? z486_pkg::recipe_early_kind(z486_pkg::sh1c_spec_ep(dut.i_bus)) : 3'd0] += 1;
                     if (dut.hardwired_control_inst.head_issue_safe)
                         m0_d2late_safe += 1;
                 end

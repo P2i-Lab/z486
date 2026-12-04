@@ -300,6 +300,10 @@ typedef struct packed {
     logic        vipt_rev;             //   memory is the left operand: CMP [m],r / CMP [m],imm
     logic        vipt_imm;             //   the other operand is the immediate (80/81/83 /7, F6/F7 /0)
     logic        vipt_srcreg;          //   the register is src_reg_sel (38/39, 84/85), else dst_reg_sel
+    // P2i Lab (sh1c, the Fast core only: decoder.sv sets it under P2I_CORE_FAST, 2026-12-05): a
+    // register ROL / ROR / SHL / SHR / SAR by imm8 (C0 / C1) or by 1 (D0 / D1) entered at its SHIFT2
+    // word (0FA / 106) as a one-uStep recipe, its SHIFT1 state loaded at the issue (shifter.sv).
+    logic        sh1w;                 // one-word shift: the recipe of 0F9 / 105, multi_ustep clear
     logic        cmptest_is_cmp;       // CMPTST selects CMP rather than TEST
     logic        port_io;              // IN/OUT/INS/OUTS require VM86 bitmap checks
     logic        ind_is_ea;            // First-cycle IND is an effective address
@@ -384,6 +388,28 @@ typedef enum logic [1:0] {
 // Optimizer-generated recipe lookup and entry-point-derived metadata.
 `include "ucode_recipes.svh"
 `include "recipe_rom.svh"
+
+// P2i Lab (sh1c, 2026-12-05): a decoded entry as the specification sees it, for the simulation
+// checks (decoder.sv, hardwired_control.sv, tests/m0_profile.svh). A one-word shift (sh1w, the
+// Fast core only) enters at 0FA / 106 with the recipe of 0F9 / 105 as one uStep: its entry is read
+// as 0F9 / 105 and its recipe has multi_ustep clear. The identity for every other entry, and in
+// the other cores (sh1w is 0 there).
+function automatic logic [11:0] sh1c_spec_ep(input dec_entry_t e);
+    sh1c_spec_ep = e.sh1w ? (e.opcode[4] ? 12'h105 : 12'h0F9) : e.entry_point;
+endfunction
+function automatic dec_entry_t sh1c_spec_entry(input dec_entry_t e);
+    dec_entry_t r;
+    r = e;
+    r.entry_point = sh1c_spec_ep(e);
+    sh1c_spec_entry = r;
+endfunction
+function automatic recipe_meta_t sh1c_spec_recipe(input dec_entry_t e);
+    recipe_meta_t r;
+    r = recipe_metadata(sh1c_spec_entry(e));
+    if (e.sh1w)
+        r.multi_ustep = 1'b0;
+    sh1c_spec_recipe = r;
+endfunction
 
 typedef enum logic [2:0] {
     PREFIX_NOSEG = 3'b000,

@@ -37,6 +37,9 @@ module data_unit
     input  logic [1:0]  shift2_next_source_b,    // P2i Lab: port B's next word: SHIFT2 source class
     input  logic        shift2_next_sel_b,       // P2i Lab: port B's word is next (pb_slot)
     input  logic        shift_uc_carry,          // BSR loop needs carry immediately
+`ifdef P2I_CORE_FAST
+    input  logic        sh1c_fw,                 // P2i Lab (sh1c): the word in q is a one-word shift's (z486.sv)
+`endif
 
     // Event control: instruction lifecycle, faults and interrupt delivery
     input  logic        instr_start,            // First cycle of a new instruction
@@ -1994,6 +1997,21 @@ always @(posedge clk)
 final $display("[data_unit] shvw coverage: %0d shift words, %0d with a byte read of AH..BH selected",
                p2i_shvw_n, p2i_shvw_byte_hi);
 // synthesis translate_on
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift reads its register in its only word
+// through the EX view (shvw_dst), where the two-word recipe's SHIFT2 read it a clock later. The
+// issue rules (hardwired_control.sv: shift_confN and loaduse_conflict at an RNI edge,
+// pbn_shift_conf for the B1 slot) keep the writes landing on this edge (a deferred shift commit, a
+// delay-slot write: read_gpr_capture's view) off that register ("P2I SH1C MISMATCH (dst)").
+always @(posedge clk)
+    if (reset_n && shift_exec && sh1c_fw && shift_is_shift2 &&
+        (shvw_dst !== read_gpr_capture(dst_reg_sel_r, shift_data_size)))
+        $fatal(1, "P2I SH1C MISMATCH (dst): r%0d size %0d read %08x, with the writes landing on this edge %08x",
+               dst_reg_sel_r, shift_data_size, shvw_dst,
+               read_gpr_capture(dst_reg_sel_r, shift_data_size));
+// synthesis translate_on
+`endif
 
 `ifdef P2I_CORE_FAST
 // P2i Lab (fmul, the Fast core, 2026-12-05): a fast IMUL r,r/m(,imm) (0F AF, 69, 6B) sets CF in its
@@ -2025,6 +2043,13 @@ shifter shifter_inst (
     .alu_source(alu_source),
     .instr_start(instr_start),
     .instr_is_shxd_next(next_instr.shift_is_double),
+`ifdef P2I_CORE_FAST
+    .sh1c_load(instr_start && next_instr.sh1w),     // P2i Lab (sh1c): a one-word shift's SHIFT1 state
+    .sh1c_raw_next(next_instr.opcode[4] ? 5'd1 : next_instr.immediate[4:0]),
+    .sh1c_op_next(next_instr.shift_operation),
+    .sh1c_size_next(next_instr.operand_size),
+    .sh1c_fw(sh1c_fw),
+`endif
     .carry_in(shift_carry_in),
     .shift_right(instr.shift_right),
     .shift_operation(instr.shift_operation),
