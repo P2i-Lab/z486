@@ -163,6 +163,7 @@ endfunction
 //=============================================================================
 
 logic        f_cmd_valid, f_cmd_ready;
+logic        f_cmd_idle;                // R19: the FPU is idle (f_cmd_ready: or in a last state)
 logic [10:0] f_cmd_fop;
 logic        f_ld_valid, f_ld_ready;
 logic [31:0] f_ld_data;
@@ -184,7 +185,7 @@ fpu_core core (
     .clk(clk), .rst_n(!reset),
     // double-word units and the 32-bit protected-mode image, whatever the CPU's operand size:
     // this module converts; the instruction and operand pointers live in the 80386
-    .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
+    .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_idle(f_cmd_idle), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
@@ -328,8 +329,10 @@ assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_r
 // because an older instruction unmasked an exception meanwhile.
 // (R15: the queue is free again from the cycle after the FPU takes its command: the operand
 // goes with the command. A store queued at its issue (direct_spec) can come that early.)
+// (R19: idle, as before: a command taken in a last state needs every exception masked, where
+// queue_safe holds; and this path reaches the CPU's stall through x87_unit's direct_release)
 assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
-                          (queue_safe || (protocol_idle && f_cmd_ready && error_n));
+                          (queue_safe || (protocol_idle && f_cmd_idle && error_n));
 
 //----------------------------------------------------------------------------- operands in
 
@@ -438,7 +441,7 @@ always_ff @(posedge clk) begin
         command_complete_pulse <= 1'b0;
         pereq_release_hold <= {1'b0, pereq_release_hold[1]};
         skip_pulse <= {1'b0, skip_pulse[1]};
-        if (f_cmd_ready)
+        if (f_cmd_idle)
             cw_busy <= 1'b0;
         if (tx_data && f_st_valid && !f_st_skip)
             tx_seen <= 1'b1;
@@ -521,7 +524,7 @@ always_ff @(posedge clk) begin
             tx_active <= 1'b0;
             tx_off <= 3'd0;
             rx_cancelling <= 1'b1;
-        end else if (f_cmd_ready)
+        end else if (f_cmd_idle)
             rx_cancelling <= 1'b0;
 
         // A store ahead of its check that x87_unit drops while it is still queued: out of the

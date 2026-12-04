@@ -152,7 +152,8 @@ module fpu_core (
 
     // instruction
     input             cmd_valid,      // one cycle, when cmd_ready
-    output            cmd_ready,      // idle
+    output            cmd_ready,      // idle (R19: or in a last state that takes the next command)
+    output            cmd_idle,       // z486 (R19): idle
     input      [10:0] cmd_fop,        // { ESC opcode bits 2:0, ModR/M }
     input             cmd_o32,        // 32-bit operand size (memory units, FSTENV/FSAVE format)
     input             cmd_pm,         // protected mode: protected FSTENV/FSAVE format (else real/V86)
@@ -352,10 +353,32 @@ reg [6:0]  m_bytes;
 wire       i_mem = (i_fop[7:6] != 2'b11);
 wire [2:0] i_sti = i_fop[2:0];
 wire [2:0] p_sti = top + i_sti;      // physical register of ST(i)
+// R19 (z486, P2i Lab): a command can be taken in the last state of the instruction before (acc_ok,
+// below the 486 durations): top_c, empty_c are the stack it sees, after that state's pops and
+// pushes. Simulation switches: +p2i_r19_off (commands taken in S_IDLE only, as before),
+// +p2i_r19_break=N (broken versions for the checks: 1 no forwarding of the register written in
+// the cycle of the take, 2 the renaming FXCH sees the stack before that cycle's pops and pushes,
+// 3 the write of that cycle lands with the map after the renaming, 4 ST(0) read at the top before
+// that cycle's pops and pushes)
+reg       r19_off_sim = 1'b0;
+reg [2:0] r19_break_sim = 3'd0;
+// synthesis translate_off
+integer r19_bv;
+initial begin
+    if ($test$plusargs("p2i_r19_off")) r19_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r19_break=%d", r19_bv)) r19_break_sim = r19_bv[2:0];
+end
+// synthesis translate_on
+wire       acc_ok;                   // R19: a command may be taken in this last state
+wire       acc_take;                 // ...and one is
+wire [2:0] top_c;                    // the top a command taken in this cycle sees
+wire [7:0] empty_c;                  // ...and the empty bits
 // R10: a command FXCH ST(i) renamed in its command cycle: both registers valid (else the stack
 // fault of S_WB), no 486 duration (the 486 settings keep the timed path)
-wire [2:0] c_px  = top + cmd_fop[2:0];
-wire       c_xren = (c_cls == CLS_XCH) && (t_rate == 17'd0) && !empty[top] && !empty[c_px];
+wire [2:0] c_top = (r19_break_sim == 3'd2) ? top : top_c;
+wire [7:0] c_emp = (r19_break_sim == 3'd2) ? empty : empty_c;
+wire [2:0] c_px  = c_top + cmd_fop[2:0];
+wire       c_xren = (c_cls == CLS_XCH) && (t_rate == 17'd0) && !c_emp[c_top] && !c_emp[c_px];
 wire [2:0] p_st1 = top + 3'd1;
 wire [2:0] p_m1  = top - 3'd1;       // ST(7): the register a push writes
 // D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check; an empty
@@ -416,8 +439,13 @@ wire [2:0]  p_er = top + e_r;        // FSAVE / FRSTOR: ST(e_r)
 function [7:0] slot; input [7:0] a; input [23:0] m;
     slot = (a[7:3] == 5'd0) ? { 5'd0, m[{ a[2:0], 1'b0 } + { 2'd0, a[2:0] } +: 3] } : a;
 endfunction
+// R19: a write issued in the cycle in which a renaming FXCH is taken in the last state of the
+// instruction before (xacc_d in the next cycle, when it lands) goes to the slot of the map before
+// the exchange (rmap_d), as a write that lands in the command cycle of an FXCH taken in S_IDLE
+reg  [23:0] rmap_d;
+reg         xacc_d;
 wire [7:0]  ram_ra_s = slot(ram_ra, rmap);
-wire [7:0]  ram_wa_s = slot(ram_wa, rmap);
+wire [7:0]  ram_wa_s = slot(ram_wa, (xacc_d && (r19_break_sim != 3'd3)) ? rmap_d : rmap);
 always @(posedge clk) begin
     if (ram_we) regs[ram_wa_s] <= ram_wd;
     ram_rd <= regs[ram_ra_s];
@@ -431,13 +459,33 @@ end
 // changes in its last state, never in S_IDLE). Only that read can meet a write: the cycle in
 // which a write lands (S_MCF, S_MCE3, S_XCH2, S_XT3, S_EIN, S_FIN or S_IDLE) is followed by a
 // state that uses its read only for a command taken in S_IDLE; elsewhere this changes nothing.
+// (R19: by slot, the same thing as by register number, except in the cycle after a renaming FXCH
+// taken in the last state of the instruction before, where the landing write has the map before
+// the exchange and the read the map after it.)
+// R19: the read of the cycle in which a command is taken in the last state of the instruction
+// before (ST(0) at top_c) misses the register written in that cycle, whose write lands in the next
+// one: fwd2 takes it from ram_wd there.
 reg         fwd_hit;                 // the last read met a write to its register
 reg  [79:0] fwd_d;
+reg         acc_d;                   // R19: a command was taken in the last state before
+reg  [7:0]  ra_sd;                   // ...and its read slot
 always @(posedge clk) begin
-    fwd_hit <= ram_we && (ram_wa == ram_ra);
+    fwd_hit <= ram_we && (ram_wa_s == ram_ra_s);
     fwd_d   <= ram_wd;
 end
-wire [79:0] ram_q = fwd_hit ? fwd_d : ram_rd;   // the register read (every use of ram_rd)
+always @(posedge clk) begin
+    if (!rst_n) begin
+        acc_d  <= 1'b0;
+        xacc_d <= 1'b0;
+    end else begin
+        acc_d  <= acc_take;
+        xacc_d <= acc_take && c_xren;
+    end
+    ra_sd  <= ram_ra_s;
+    rmap_d <= rmap;
+end
+wire        fwd2  = acc_d && ram_we && (ram_wa_s == ra_sd) && (r19_break_sim != 3'd1);
+wire [79:0] ram_q = fwd2 ? ram_wd : fwd_hit ? fwd_d : ram_rd;   // the register read (every use of ram_rd)
 
 //------------------------------------------------------------------------------ arithmetic unit
 
@@ -895,9 +943,72 @@ wire        t_free   = ({ 1'b0, t_half_n } + { 3'd0, t_conc }) >= { 1'b0, t_dur 
 // a state that ends the instruction: wait for its 486 duration, else idle at once
 wire [4:0]  s_fin    = t_done ? S_IDLE : S_FIN;
 
+// R19 (z486, P2i Lab): at Fast, with every exception masked, the next command is taken in the last
+// state of an instruction (acc_ok: a state that goes to S_IDLE) instead of the S_IDLE cycle after
+// it: one cycle less between two x87 instructions when the next one waits (the CPU sent it while
+// this one ran, the usual case in a chain). It is the same as an FPU that finishes a cycle sooner:
+// x87_control and the CPU see the command taken, as from S_IDLE. The last states: the write-back
+// of an arithmetic or compare instruction, of a register load or a constant (FLD ST(i), FILD,
+// FLDZ ...), of FST / FSTP ST(i) (S_OPW at fpu_arith's done, S_WB), FLD m32 / m64 / m80 (S_FCVT),
+// and S_FIN (FXCH by renaming; not FLDCW, which writes the control word there). The command sees
+// the stack after this cycle (top_c, empty_c: with every exception masked the write-back's pops
+// and pushes do not depend on the result's flags), its ST(0) is read at top_c in this cycle, and
+// the register written in this cycle (its write lands in the next one) is forwarded there (fwd2);
+// a renaming FXCH taken here exchanges the map after this cycle's write (rmap_d). Not with the 486
+// durations (the instruction's duration and the pacer's accounting start at the command in S_IDLE)
+// nor with an unmasked exception (es_hold, and pops that depend on the result).
+wire        acc_masked = (cw[5:0] == 6'h3F);
+wire        acc_cls    = (d_cls == CLS_ARITH) || (d_cls == CLS_CMP) || (d_cls == CLS_LOAD) ||
+                         (d_cls == CLS_CONST) || ((d_cls == CLS_STORE) && !i_mem);
+wire        acc_wb     = (((state == S_OPW) && a_done) || (state == S_WB)) && acc_cls;
+wire        acc_fcvt   = (state == S_FCVT) && (d_cls == CLS_LOAD);
+wire        acc_fin    = (state == S_FIN) && (d_cls != CLS_CTRL);
+// acc_pre: the stack (top_c, empty_c) and the read address follow the last state without the
+// conversion's denormal check (an FLD m32 / m64 of a denormal goes on to S_CVT, which does not
+// use this cycle's read): the check stays off the RAM address path
+wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && acc_masked && !i_spec &&
+                         (acc_wb || acc_fcvt || acc_fin);
+assign      acc_ok     = acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && f_cv[81]);
+assign      acc_take   = acc_ok && cmd_valid;
+// the stack after this cycle's write-back (as S_OPW / S_WB and S_FCVT change it, every exception
+// masked)
+reg  [2:0]  top_n;
+reg  [7:0]  empty_n;
+always @(*) begin
+    top_n   = top;
+    empty_n = empty;
+    if (state == S_FCVT) begin
+        top_n = top - 3'd1;
+        empty_n[top - 3'd1] = 1'b0;
+    end else if ((state == S_OPW) || (state == S_WB)) begin
+        case (d_cls)
+        CLS_ARITH: begin
+            empty_n[d_dest_sti ? p_sti : top] = 1'b0;
+            if (d_pops != 2'd0) begin empty_n[top] = 1'b1; top_n = top + 3'd1; end
+        end
+        CLS_CMP: begin
+            if (d_pops != 2'd0) begin empty_n[top] = 1'b1; top_n = top + 3'd1; end
+            if (d_pops == 2'd2) begin empty_n[p_st1] = 1'b1; top_n = top + 3'd2; end
+        end
+        CLS_LOAD, CLS_CONST: begin
+            top_n = top - 3'd1;
+            empty_n[top - 3'd1] = 1'b0;
+        end
+        CLS_STORE: begin                     // FST / FSTP ST(i) (acc_cls)
+            if (fault || !e0) empty_n[p_sti] = 1'b0;
+            if (d_pops != 2'd0) begin empty_n[top] = 1'b1; top_n = top + 3'd1; end
+        end
+        default: ;
+        endcase
+    end
+end
+assign top_c   = acc_pre ? top_n : top;
+assign empty_c = acc_pre ? empty_n : empty;
+
 //------------------------------------------------------------------------------ memory interface
 
-assign cmd_ready = (state == S_IDLE);
+assign cmd_ready = (state == S_IDLE) || acc_ok;
+assign cmd_idle  = (state == S_IDLE);
 assign busy      = (state != S_IDLE);
 assign es        = (state == S_IDLE) ? es_live : es_hold;
 // the CPU may go on once the operand is transferred and only the concurrent part is left
@@ -1007,7 +1118,8 @@ always @(*) begin
     S_MCA:   ram_ra = u_pb;
     S_MCE:   ram_ra = 8'd15;                // T7
     S_MCE2:  ram_ra = 8'd14;                // T6
-    default: ram_ra = top;
+    // (R19: in a last state where a command can be taken, the top after it)
+    default: ram_ra = (r19_break_sim == 3'd4) ? top : top_c;
     endcase
 end
 
@@ -1086,7 +1198,8 @@ always @(posedge clk) begin
             obuf <= unit4 ? { ld_data, obuf[79:32] } : { ld_data[15:0], obuf[79:16] };
         // R15: while idle, obuf follows the operand that a command can bring (cmd_opnd): a command
         // with cmd_ld has it there from the next cycle on (obuf holds nothing between instructions)
-        else if (state == S_IDLE)
+        // (R19: also in a last state where a command can be taken; the instruction ends there)
+        else if ((state == S_IDLE) || acc_ok)
             obuf <= cmd_opnd;
         // P2i Lab: the rate can fall to 0 while an instruction is in its 486 duration (the user
         // sets "CPU Timing" back to Fast in the menu). The duration no longer counts then: t_on
@@ -1094,63 +1207,9 @@ always @(posedge clk) begin
         // froze). A command taken in this cycle sets t_on from the same rate, below.
         if (t_rate == 17'd0) t_on <= 1'b0;
         case (state)
-        S_IDLE: if (cmd_valid) begin
-            i_fop      <= cmd_fop;
-            i_o32      <= cmd_o32;
-            i_pm       <= cmd_pm;
-            i_spec     <= cmd_spec;
-            d_cls      <= c_cls;
-            d_sub      <= c_sub;
-            d_mfmt     <= c_mfmt;
-            d_dest_sti <= c_dest_sti;
-            d_rev      <= c_rev;
-            d_pops     <= c_pops;
-            m_bytes    <= c_bytes;
-            m_off      <= c_opnd ? c_bytes : 7'd0;
-            cvt_fl     <= 6'd0;
-            fault      <= 1'b0;
-            abort      <= 1'b0;
-            st_ex      <= 1'b0;
-            st_skip_r  <= 1'b0;
-            // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
-            t_on       <= (t_rate != 17'd0);
-            t_acc      <= t_start[15:0];
-            t_half     <= t_start[25:16];
-            t_take     <= c_take;
-            t_take_v   <= (t_rate != 17'd0);
-            t_rel      <= 1'b0;
-            t_dur      <= c_dur[9:0] + { 6'd0, cmd_extra, 1'b0 };
-            t_extra    <= { cmd_extra, 1'b0 };
-            t_conc     <= c_dur[17:10];
-            es_hold    <= es_live;
-            aborted_r  <= 1'b0;
-            // R14-lite: FXTRACT's and the microcode's conversion inputs off (S_CVT starts
-            // fpu_arith on cvt_in in its own cycle)
-            a_zx       <= 1'b0;
-            a_jx       <= 1'b0;
-            // pointers of the last non-control instruction (and of its memory operand)
-            if (!c_ctrl) begin
-                fip <= cmd_ip;
-                fcs <= cmd_cs;
-                fop <= cmd_fop;
-                if (c_mem) begin
-                    fdp <= cmd_dp;
-                    fds <= cmd_ds;
-                end
-            end
-            // ram_ra = top: ST(0) is ready in the next state (S_RD0W, S_FCVT), forwarded when the
-            // instruction before writes it in this cycle (fwd_hit)
-            if (c_xren) begin
-                // R10: FXCH by renaming (register file header); C1 = 0 as in S_WB; S_FIN ends
-                // it in the next cycle (no 486 duration here)
-                rmap[{ top, 1'b0 } + { 2'd0, top } +: 3]   <= rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3];
-                rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3] <= rmap[{ top, 1'b0 } + { 2'd0, top } +: 3];
-                cc[1] <= 1'b0;
-                state <= S_FIN;
-            end else
-                state <= c_opnd ? c_go_ld : c_go;
-            ld_first <= (c_go == S_LDIN);
-        end
+        // (R19: the command is taken after this case statement, in S_IDLE or in the last state of
+        // an instruction)
+        S_IDLE: ;
 
         S_DEC: begin
             // ram_ra = top: ST(0) is ready in the next state. The classes that c_go dispatches
@@ -2151,6 +2210,69 @@ always @(posedge clk) begin
 
         default: state <= S_IDLE;
         endcase
+
+        // The command: in S_IDLE, or (R19) in the last state of an instruction (acc_ok), after that
+        // state's work above (its write-back, its next state, which the command's state replaces;
+        // where both set a register, the command's assignment below comes last and wins: C1 for a
+        // renaming FXCH)
+        if (cmd_valid && ((state == S_IDLE) || acc_ok)) begin
+            i_fop      <= cmd_fop;
+            i_o32      <= cmd_o32;
+            i_pm       <= cmd_pm;
+            i_spec     <= cmd_spec;
+            d_cls      <= c_cls;
+            d_sub      <= c_sub;
+            d_mfmt     <= c_mfmt;
+            d_dest_sti <= c_dest_sti;
+            d_rev      <= c_rev;
+            d_pops     <= c_pops;
+            m_bytes    <= c_bytes;
+            m_off      <= c_opnd ? c_bytes : 7'd0;
+            cvt_fl     <= 6'd0;
+            fault      <= 1'b0;
+            abort      <= 1'b0;
+            st_ex      <= 1'b0;
+            st_skip_r  <= 1'b0;
+            // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
+            t_on       <= (t_rate != 17'd0);
+            t_acc      <= t_start[15:0];
+            t_half     <= t_start[25:16];
+            t_take     <= c_take;
+            t_take_v   <= (t_rate != 17'd0);
+            t_rel      <= 1'b0;
+            t_dur      <= c_dur[9:0] + { 6'd0, cmd_extra, 1'b0 };
+            t_extra    <= { cmd_extra, 1'b0 };
+            t_conc     <= c_dur[17:10];
+            es_hold    <= es_live;
+            aborted_r  <= 1'b0;
+            // R14-lite: FXTRACT's and the microcode's conversion inputs off (S_CVT starts
+            // fpu_arith on cvt_in in its own cycle)
+            a_zx       <= 1'b0;
+            a_jx       <= 1'b0;
+            // pointers of the last non-control instruction (and of its memory operand)
+            if (!c_ctrl) begin
+                fip <= cmd_ip;
+                fcs <= cmd_cs;
+                fop <= cmd_fop;
+                if (c_mem) begin
+                    fdp <= cmd_dp;
+                    fds <= cmd_ds;
+                end
+            end
+            // ram_ra = top (R19: top_c): ST(0) is ready in the next state (S_RD0W, S_FCVT),
+            // forwarded when the instruction before writes it in this cycle (fwd_hit; R19: fwd2 for
+            // a write issued in this cycle)
+            if (c_xren) begin
+                // R10: FXCH by renaming (register file header); C1 = 0 as in S_WB; S_FIN ends
+                // it in the next cycle (no 486 duration here)
+                rmap[{ c_top, 1'b0 } + { 2'd0, c_top } +: 3] <= rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3];
+                rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3]   <= rmap[{ c_top, 1'b0 } + { 2'd0, c_top } +: 3];
+                cc[1] <= 1'b0;
+                state <= S_FIN;
+            end else
+                state <= c_opnd ? c_go_ld : c_go;
+            ld_first <= (c_go == S_LDIN);
+        end
     end
 end
 
