@@ -317,7 +317,27 @@ wire pbn_type = pbn_class[3] && (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
 wire pbn_reads_flags = pbn_class[2];
 wire pbn_uses_ea = pbn_class[1];
 wire pbn_jcc = pbn_class[0];
-wire pbn_safe = (!pbn_reads_flags || !issue_recipe.writes_flags || pbn_jcc) &&
+// P2i Lab (flagfwd, the Fast core): an ADC or SBB (10-15, 18-1D, 80 / 81 / 83 /2 /3) may follow a
+// flag writer without the dead clock of the flag rule. CF is its only flag input, and its hardwired
+// ALU takes it from the forwarded flags (eflags_fwd: the writer's flag2 registers, in the clock after
+// the writer's ALU word, before EFLAGS has them), as a Jcc takes its condition. Behind a single-uStep
+// hardwired writer it takes the B1 slot. Behind a direct ALU load that writes flags it counts as a
+// reader of that load (pbn_load_alu_conf): it takes the load's retire word (B1a), whose ending edge
+// loads flag2, never the load's first word. ADD EBX,EBP then ADC, ADD EDX,[m] then SBB ECX,ECX: one
+// dead clock less each. +p2i_flagfwd_off (simulation) keeps the rule; the other cores keep it.
+logic flagfwd_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_flagfwd_off")) flagfwd_off_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire pbn_cfrd = !flagfwd_off_sim && !pb_next_instr.has_0f &&
+    (((pb_next_instr.opcode[7:4] == 4'h1) && (pb_next_instr.opcode[2:1] != 2'b11)) ||
+     (((pb_next_instr.opcode == 8'h80) || (pb_next_instr.opcode == 8'h81) ||
+       (pb_next_instr.opcode == 8'h83)) && (pb_next_instr.modrm[5:4] == 2'b01)));
+`else
+wire pbn_cfrd = 1'b0;
+`endif
+wire pbn_safe = (!pbn_reads_flags || !issue_recipe.writes_flags || pbn_jcc || pbn_cfrd) &&
     (!pbn_uses_ea ||
      !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                   issue_recipe.commit_sel == RECIPE_COMMIT_ESP)) &&
@@ -421,9 +441,10 @@ wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
     pb_valid && skel_type && head_issue_safe;
 // A direct load completes in the data pipeline, so its first word is already
 // a dead slot. Its successor may not read the load's M3 ALU result (no WB
-// forwarding) or, after a flag-writing load, the flags.
+// forwarding) or, after a flag-writing load, the flags (the Fast core's ADC /
+// SBB, pbn_cfrd, counts as a reader of the load: it takes the retire word).
 wire pbn_load_alu_conf = issue_recipe.writes_flags &&
-    (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx]);
+    (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx] || pbn_cfrd);
 // A direct POP writes ESP in its first cycle; a stack successor takes the
 // forwarded value, but an ESP base or index waits for the register.
 wire pb_b1_from_load = load_pipe_issue && !tf_issue &&
@@ -447,7 +468,7 @@ wire pb_b1m_from_load = load_pipe_issue && !tf_issue && pb_load && pbn_type_m &&
 // takes 2. It may take the retire word: the M3 result is written by the edge that ends that
 // word (load_wb_valid in data_unit), before the successor's first word reads the register file
 // or its direct-load capture takes the destination. The same eligibility as B1 behind a load
-// (pbn_safe: no flag reader but a Jcc, no EA conflict; a D2 address on the ALU load's
+// (pbn_safe: no flag reader but a Jcc or the Fast core's ADC / SBB, no EA conflict; a D2 address on the ALU load's
 // destination is held by d2_vipt_ea_hazard), carried to the retire word by b1m_ld_r as for B1m.
 wire pb_b1a_from_load = load_pipe_issue && !tf_issue && !b1a_off_sim &&
     pb_load && pbn_type && pbn_safe && pbn_load_alu_conf &&
