@@ -863,21 +863,60 @@ initial if ($test$plusargs("p2i_b1a_break")) b1a_break2_sim = 1'b1;
 // successor writes lands after the load's (data_unit writes the producers in order, byte by byte). The
 // instruction after the successor sees the load's flags as behind a flag writer (alu_tok_ex, in
 // hardwired_control). +p2i_aluslot_off (simulation) keeps the rule; broken versions for the check:
-// +p2i_aluslot_break lets the flag users take the slot, +p2i_aluslot_break2 drops alu_tok_ex. The
+// +p2i_aluslot_break lets the flag users take the slot, +p2i_aluslot_notok drops alu_tok_ex. The
 // other cores keep the rule.
 logic aluslot_off_sim = 1'b0;
 logic aluslot_break_sim = 1'b0;
-logic aluslot_break2_sim = 1'b0;
+logic aluslot_notok_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_aluslot_off")) aluslot_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_aluslot_break")) aluslot_break_sim = 1'b1;
-initial if ($test$plusargs("p2i_aluslot_break2")) aluslot_break2_sim = 1'b1;
+initial if ($test$plusargs("p2i_aluslot_notok")) aluslot_notok_sim = 1'b1;
+// synthesis translate_on
+// P2i Lab (aluslot2, the Fast core, 2026-12-04): a register or immediate ALU FLAG WRITER that does
+// not read flags may take the slot too: ADD / OR / AND / SUB / XOR / CMP (00-05, 08-0D, 20-25, 28-2D,
+// 30-35, 38-3D register forms, 80 / 81 / 83 register forms but /2 /3), TEST (84 / 85 register forms,
+// A8 / A9, F6 / F7 /0 register), NEG (F6 / F7 /3 register), INC / DEC (40-4F, FE / FF /0 /1
+// register). Its flags all go through flag2, where they now win over the ALU load's in the cycle both
+// commit (data_unit, the load's carry kept behind INC / DEC); the instruction after it sees a flag
+// writer as before. A reader of the load's destination still takes the retire word (B1a), a flag
+// reader (ADC, SBB, a Jcc...) still waits. ADD EAX,[m] then ADD EBX,1: one clock less.
+// +p2i_aluslot2_off (simulation) keeps the aluslot rule; the broken versions are in data_unit.
+function automatic logic slot2_writer(input dec_entry_t e);
+    logic rf;
+    rf = (e.modrm[7:6] == 2'b11);
+    slot2_writer = 1'b0;
+    if (!e.has_0f) begin
+        if ((e.opcode[7:6] == 2'b00) && (e.opcode[2:0] <= 3'd5) &&
+            (e.opcode[5:3] != 3'b010) && (e.opcode[5:3] != 3'b011))
+            slot2_writer = (e.opcode[2:1] == 2'b10) || rf;          // AL / eAX,imm or a register r/m
+        else if (((e.opcode == 8'h80) || (e.opcode == 8'h81) || (e.opcode == 8'h83)) && rf &&
+                 (e.modrm[5:3] != 3'b010) && (e.modrm[5:3] != 3'b011))
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1000010) && rf)              // 84 / 85 TEST r/m,r
+            slot2_writer = 1'b1;
+        else if (e.opcode[7:1] == 7'b1010100)                      // A8 / A9 TEST AL / eAX,imm
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1111011) && rf &&            // F6 / F7 /0 TEST, /3 NEG
+                 ((e.modrm[5:3] == 3'b000) || (e.modrm[5:3] == 3'b011)))
+            slot2_writer = 1'b1;
+        else if (e.opcode[7:4] == 4'h4)                            // 40-4F INC / DEC
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1111111) && rf && (e.modrm[5:4] == 2'b00))  // FE / FF /0 /1
+            slot2_writer = 1'b1;
+    end
+endfunction
+logic aluslot2_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_aluslot2_off")) aluslot2_off_sim = 1'b1;
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
 wire       d2_alu_slot_ok = !aluslot_off_sim && i_bus.recipe.hardwired &&
                             ((!i_bus.recipe.reads_flags && !i_bus.recipe.writes_flags) ||
+                             (!aluslot2_off_sim && !i_bus.recipe.reads_flags &&
+                              !i_bus.recipe.multi_ustep && slot2_writer(i_bus)) ||
                              aluslot_break_sim);
-wire       alu_tok_ex = !aluslot_off_sim && !aluslot_break2_sim &&
+wire       alu_tok_ex = !aluslot_off_sim && !aluslot_notok_sim &&
                         vipt_load_ex_r.valid && vipt_load_ex_r.is_alu;
 `else
 wire       d2_alu_slot_ok = 1'b0;

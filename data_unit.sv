@@ -1416,6 +1416,29 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (aluslot2, the Fast core, 2026-12-04): a flag writer that took a direct ALU load's slot
+// (z486.sv, slot2_writer: ADD / OR / AND / SUB / XOR / CMP / TEST / NEG / INC / DEC on registers or an
+// immediate) executes in the load's write-back cycle, so both commit flags on the same edge. The writer
+// is the younger instruction: its flags win, and the load's carry stays when the writer keeps CF (INC /
+// DEC: update_carry 0). Without aluslot2 no flag writer executes beside the load's commit (checked
+// below, "P2I ALUSLOT2"). Broken versions for the check (simulation): +p2i_aluslot2_break keeps the
+// load's priority (the writer's flags are lost), +p2i_aluslot2_stalecf gives INC / DEC the stale carry
+// of the forwarded flags. Always the load's priority in the other cores.
+logic aluslot2_break_sim = 1'b0;
+logic aluslot2_stalecf_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_aluslot2_break")) aluslot2_break_sim = 1'b1;
+initial if ($test$plusargs("p2i_aluslot2_stalecf")) aluslot2_stalecf_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire flag2_exec_wins = exec && update_arch_flags && !aluslot2_break_sim;
+`else
+wire flag2_exec_wins = 1'b0;
+`endif
+wire flag2_from_load    = load_wb_alu_commit && !flag2_exec_wins;
+wire flag2_cf_from_load = load_wb_alu_commit &&
+                          (!flag2_exec_wins || (!update_carry && !aluslot2_stalecf_sim));
+
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         flag2_eflags_p  <= 1'b0;
@@ -1424,19 +1447,37 @@ always_ff @(posedge clk) begin
         flag2_eflags_p  <= (exec && update_arch_flags) || load_wb_alu_commit;
         flag2_ucflags_p <= (exec && flag2_class_uc) || load_wb_alu_commit;
         if ((exec && flag2_class_uc) || load_wb_alu_commit) begin
-            flag2_result_r <= load_wb_alu_commit ? load_wb_alu_result
-                                                 : alu_result;
-            flag2_cf_r     <= load_wb_alu_commit ? load_wb_alu_flags[0]
+            flag2_result_r <= flag2_from_load ? load_wb_alu_result
+                                              : alu_result;
+            flag2_cf_r     <= flag2_cf_from_load ? load_wb_alu_flags[0]
                                                  : alu_flags[0];
-            flag2_af_r     <= load_wb_alu_commit ? load_wb_alu_flags[4]
-                                                 : alu_flags[4];
-            flag2_of_r     <= load_wb_alu_commit ? load_wb_alu_flags[11]
-                                                 : alu_flags[11];
-            flag2_zsp_r    <= load_wb_alu_commit ? 1'b1 : alu_zsp_update;
-            flag2_size_r   <= load_wb_alu_commit ? load_wb_size : op_size;
+            flag2_af_r     <= flag2_from_load ? load_wb_alu_flags[4]
+                                              : alu_flags[4];
+            flag2_of_r     <= flag2_from_load ? load_wb_alu_flags[11]
+                                              : alu_flags[11];
+            flag2_zsp_r    <= flag2_from_load ? 1'b1 : alu_zsp_update;
+            flag2_size_r   <= flag2_from_load ? load_wb_size : op_size;
         end
     end
 end
+
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2I ALUSLOT2: an instruction that commits flags beside an ALU load's commit is a slot taker of the
+// aluslot2 rule: never with +p2i_aluslot2_off, never a carry reader (ADC / SBB) or an operation whose
+// flags do not all come from its result (ZSP).
+logic p2i_aluslot2_off_du = 1'b0;
+initial if ($test$plusargs("p2i_aluslot2_off")) p2i_aluslot2_off_du = 1'b1;
+always @(posedge clk) begin
+    if (reset_n && load_wb_alu_commit && exec && update_arch_flags &&
+        (p2i_aluslot2_off_du || !flag2_class_uc || !alu_zsp_update ||
+         (aluop == ALUJMP_ADC) || (aluop == ALUJMP_AAAAAS) || (aluop == ALUJMP_DAADAS) ||
+         (alu_operation == ALU_ADC) || (alu_operation == ALU_SBB)))
+        $fatal(1, "P2I ALUSLOT2: a flag writer commits beside an ALU load: aluop %02x op %02x zsp %b off %b",
+               aluop, alu_operation, alu_zsp_update, p2i_aluslot2_off_du);
+end
+// synthesis translate_on
+`endif
 
 always_comb begin
     if (sh_flags_commit) begin
