@@ -272,10 +272,38 @@ reg        ucrd_tlbok_r;               // the resolve-cycle word may run
 // the uops after it wait (ucrd_strict_r), and a fault that follows finds only
 // scratch state written (IND with its segment, SIGMA and the microcode flags,
 // TMPC), which every fault entry sets up again before reading it.
+// P2i Lab (xucrd): a microcode read whose operand crosses a dword boundary inside its page (a dword
+// at offsets 1 to 3, a word at offset 3; not an x87 read, not at its page's last dword,
+// [11:2] = 3FFh) took paging's split access (PUSH [m] at offset 1: 6 cycles more than aligned).
+// It now probes its two dwords on the probe/resolve pipeline: phase A, the take probes its first
+// dword and resolves it as before (ucrd_valid_r with ucrd_x_r); on a hit the dword is kept
+// (ucrd_xa_r) and phase B (ucrd_xb_r) probes the next dword (ucrd_xb_lin_r) when the probe port
+// is free (ucrd_xprobe), resolving it in the next cycle as a read whose translation is known good
+// (ucrd_tlbok_r: same page); its hit is the operand from both dwords (xload_merge), committed as
+// any hit (or held to the next bus or DLY uop). Every uop waits from A's resolve until B probes
+// (ucrd_xstall). A miss of either dword (TLB, permission, VGA aperture, cache) enters paging
+// from the token without a pretranslated address, so that paging splits the access as before;
+// the L1 starts no fill from such a probe. The pacer counts the misaligned access in B's hit
+// (xload_cross_event). +p2i_xucrd_off (simulation only): the old rule. +p2i_xucrd_break=N
+// (simulation only, broken versions for the check p2i_xucrd): 1, the dwords merged the wrong way
+// round; 2, the uops run while phase B waits; 3, phase B probes the first dword again.
+logic       xucrd_off_sim = 1'b0;
+logic [3:0] xucrd_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xucrd_off")) xucrd_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_xucrd_break=%d", xucrd_break_sim)) xucrd_break_sim = 4'd0;
+// synthesis translate_on
+reg        ucrd_x_r;                   // the token's operand crosses a dword (phase A or B)
+reg        ucrd_xb_r;                  // phase B: the first dword hit; the next one probes / resolves
+reg [31:0] ucrd_xa_r;                  // the first dword
+reg [31:0] ucrd_xb_lin_r;              // the next dword's linear address
+wire       ucrd_xstall = (ucrd_valid_r && ucrd_x_r && !ucrd_xb_r) ||
+                         (ucrd_xb_r && !ucrd_valid_r && (xucrd_break_sim != 4'd2));
 assign stall_ucrd = (ucrd_valid_r && (!ucrd_tlbok_r || (!uc_p_pure_dly && uc_busreq))) ||
                         (ucrd_held_r && uc_bus_or_dly && !uc_p_pure_dly) ||
-                        (ucrd_miss_busy && (ucrd_strict_r || uc_bus_or_dly || i_rni_delay));
-wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy;
+                        (ucrd_miss_busy && (ucrd_strict_r || uc_bus_or_dly || i_rni_delay)) ||
+                        ucrd_xstall;
+wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy || ucrd_xb_r;
 reg        rd_fast_probed_r;            // D2 preread was accepted
 reg [31:0] rd_fast_linear_r;
 reg [1:0]  rd_fast_size_r;
@@ -397,7 +425,9 @@ wire [31:0] vipt_xm_data = (xload_break_sim == 4'd1)
 // The pacer's misaligned-access clocks for a crossing load that paging did not split
 // P2i Lab (xrmw): and a crossing RMW's read, done on the fast path (its write is counted as a crossing
 // store's part 2, xstore_cross_event)
-assign xload_cross_event = vipt_xm_r || (rd_fast_finish && rd_fast_x_r && rd_fast_hit);
+// P2i Lab (xucrd): and a crossing microcode read's, at its second dword's hit
+assign xload_cross_event = vipt_xm_r || (rd_fast_finish && rd_fast_x_r && rd_fast_hit) ||
+                           (ucrd_hit && ucrd_xb_r);
 
 assign vipt_load_wb_data = vipt_load_wb_data_r;
 
@@ -458,7 +488,7 @@ wire [31:0] vipt_rp_b_linear = {vipt_load_replay_r.linear_addr[31:12],
 wire [31:0] vipt_resolve_linear = rd_fast_valid_r
                                 ? rd_fast_linear_r
                                 : ucrd_valid_r
-                                ? ucrd_linear_r
+                                ? (ucrd_xb_r ? ucrd_xb_lin_r : ucrd_linear_r)    // P2i Lab (xucrd)
                                 : vipt_ex_xb_r
                                 ? vipt_ex_b_linear
                                 : vipt_load_ex_r.linear_addr;
@@ -665,6 +695,13 @@ wire spre_r2_take = spre_ex_replays && vipt_issue_load && !spre3_off_sim &&
 wire rmw_replay_try = stall_rmw_probe && !rd_fast_probed_r && !vipt_replay_try &&
                       !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
                       !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
+// P2i Lab (xucrd): phase B's probe of a crossing microcode read, when no other token needs the
+// port (the uops wait, so no instruction issues; an older direct load's token goes first)
+wire ucrd_xprobe = ucrd_xb_r && !ucrd_valid_r && !vipt_replay_try && !stall_rmw_probe &&
+                   !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
+                   !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
+// it takes the microcode read's place in the address select (no take while ucrd_xb_r)
+wire [31:0] ucrd_probe_linear = ucrd_xb_r ? ucrd_xb_lin_r : ind_linear;
 // P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
 assign vipt_probe_linear = ex_reprobe
                               ? (vipt_ex_xb_r ? vipt_ex_b_linear : vipt_load_ex_r.linear_addr)
@@ -672,12 +709,12 @@ assign vipt_probe_linear = ex_reprobe
                               ? (vipt_ex_xb_r ? vipt_rp_b_linear : vipt_load_replay_r.linear_addr)
                               : stall_rmw_probe
                               ? rd_fast_linear_r
-                              : ucrd_route_pre
-                              ? ind_linear
+                              : (ucrd_route_pre || ucrd_xprobe)
+                              ? ucrd_probe_linear
                               : issue_load_linear;
 
 assign dcache_vipt_probe_valid = vipt_issue_load || vipt_issue_rmw || ex_reprobe ||
-                                 vipt_replay_try || rmw_replay_try || ucrd_take;
+                                 vipt_replay_try || rmw_replay_try || ucrd_take || ucrd_xprobe;
 assign dcache_vipt_probe_offset = vipt_probe_linear[11:0];
 // The sidecar TLB translates the next access in advance, as the i486 TLB
 // translates in the access's own clock: an EA instruction that does not
@@ -717,17 +754,21 @@ assign dcache_vipt_resolve_valid = (((vipt_load_ex_r.valid &&
                                     !vipt_tlb_is_vga_mem && !seg_gp_fault) ||
                                    (ucrd_valid_r && ucrd_translation_ok &&
                                     !vipt_tlb_is_vga_mem);
-assign ucrd_hit = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem &&
-                dcache_vipt_resolve_hit;
+// P2i Lab (xucrd): a crossing read's first dword resolving (phase A) is no data yet
+wire ucrd_hit_raw = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem &&
+                    dcache_vipt_resolve_hit;
+wire ucrd_xa_res = ucrd_valid_r && ucrd_x_r && !ucrd_xb_r;
+assign ucrd_hit = ucrd_hit_raw && !ucrd_xa_res;
 assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
 // A plain or ALU direct load, or a microcode read, may fill straight from its
 // probe on a miss; RET, RMW and x87 reads keep the paging path. P2i Lab (xload): a crossing
 // load's second dword does not (vipt_load_ex_fits): that miss takes paging's path.
+// P2i Lab (xucrd): nor either dword of a crossing microcode read.
 assign dcache_vipt_resolve_fill = !vipt_load_slow_busy && !vipt_ex_limit_fault &&
     ((vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
       vipt_load_ex_fits && !vipt_load_ex_r.is_ret &&
       !rd_fast_valid_r && !ucrd_valid_r) ||
-     (ucrd_valid_r && !ucrd_x87_r));
+     (ucrd_valid_r && !ucrd_x87_r && !ucrd_x_r));
 
 // A synthetic RNI is required only when the direct pipeline drains. Interior
 // load boundaries are represented by their D2 issue and WB commit tokens.
@@ -1311,9 +1352,15 @@ wire rd_fast_hit = rd_fast_valid_r && rd_fast_page_write_ok &&
 assign rd_fast_finish = rd_fast_valid_r && i_first && uc_exec;
 // A microcode read hit writes OPR_R as paging does for a single access: the
 // operand shifted down from its byte lane and zero-extended from its size.
-wire [31:0] ucrd_hit_data = format_hardwired_load(
-    ucrd_fill_wait_r ? dcache_vipt_fill_resp_data : dcache_vipt_resolve_data,
-    ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
+// P2i Lab (xucrd): in phase B the operand from the first dword (ucrd_xa_r) and the resolving one
+wire [31:0] ucrd_hit_data = ucrd_xb_r
+    ? format_hardwired_load(
+          (xucrd_break_sim == 4'd1) ? xload_merge(ucrd_xa_r, dcache_vipt_resolve_data, ucrd_linear_r[1:0])
+                                    : xload_merge(dcache_vipt_resolve_data, ucrd_xa_r, ucrd_linear_r[1:0]),
+          2'b00, ucrd_size_r, LOAD_RESULT_COPY)
+    : format_hardwired_load(
+          ucrd_fill_wait_r ? dcache_vipt_fill_resp_data : dcache_vipt_resolve_data,
+          ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
 // The missing dword of a fill arrives like a hit, unless every uop waits.
 wire        ucrd_data_now = ucrd_hit || ucrd_fill_done;
 wire        ucrd_hit_hold = ucrd_data_now && !ucrd_x87_r && !uc_bus_or_dly && !i_rni_delay &&
@@ -1449,10 +1496,13 @@ wire [1:0]  ucrd_size_now = x87_direct_mem_req ? 2'd2 : mem_eff_size;
 // P2i Lab (spre2): not in the L1's first S_SPRE cycle (spre_c1_r), where such a read goes to
 // paging as when S_SPRE took no probe; a D2 load or RMW still waits behind it there
 // (ucrd_route_pre0 below).
+// P2i Lab (xucrd): a crossing read (not x87, not at its page's last dword) takes phase A
+wire ucrd_cross_now = access_crosses_dword(ucrd_size_now, ind_linear[1:0]);
+wire ucrd_xok_now = !x87_direct_mem_req && (ind_linear[11:2] != 10'h3FF) && !xucrd_off_sim;
 wire ucrd_route_pre0 = !hardwired_off && mem_op_eligible && (ucrd_uc_read || x87_direct_mem_req) &&
     ind_linear_valid && !vipt_load_slow_req_r && !ucrd_valid_r && !ucrd_held_r &&
     !ucrd_miss_busy && paging_demand_idle &&
-    !access_crosses_dword(ucrd_size_now, ind_linear[1:0]) &&
+    (!ucrd_cross_now || ucrd_xok_now) && !ucrd_xb_r &&
     dcache_vipt_probe_ready && !ex_reprobe;
 assign ucrd_route_pre = ucrd_route_pre0 && !spre_c1_r;
 // A held microcode uop must not probe twice; an x87 direct read is issued
@@ -1530,7 +1580,7 @@ assign xstore_cross_event = st_x2_take;
 // (dcache_vipt_probe_offset from issue_load_linear): no other probe source is active then.
 always @(posedge clk)
     if (reset_n && fast_store_yield &&
-        (ex_reprobe || vipt_replay_try || rmw_replay_try || ucrd_take || vipt_issue_rmw))
+        (ex_reprobe || vipt_replay_try || rmw_replay_try || ucrd_take || vipt_issue_rmw || ucrd_xprobe))
         $fatal(1, "P2I SPRE: a yielding store beside another probe (reprobe %0d replay %0d rmw %0d/%0d ucrd %0d)",
                ex_reprobe, vipt_replay_try, rmw_replay_try, vipt_issue_rmw, ucrd_take);
 // synthesis translate_on
@@ -1621,6 +1671,45 @@ always @(posedge clk)
     end
 final $display("[data_access] xrmw coverage: crossing RMW operands %0d, fast %0d (%0d across a line), a dword missed %0d, other fallbacks %0d, phase-B probe clocks %0d",
                p2i_xr_n, p2i_xr_fast, p2i_xr_line, p2i_xr_miss, p2i_xr_other, p2i_xr_reb);
+// P2i Lab (xucrd) checks ("P2I XUCRD"): phase B's probe has the port to itself and no instruction
+// issues beside it; no uop runs while the read waits (ucrd_xstall); phase B probes the first
+// dword's next dword in its page; phase B resolves only for a crossing token; the pacer's
+// misaligned-access pulse has one source a cycle.
+always @(posedge clk)
+    if (reset_n) begin
+        if (ucrd_xprobe && (vipt_issue_load || vipt_issue_rmw || ex_reprobe || vipt_replay_try ||
+                            rmw_replay_try || ucrd_take || i_issue))
+            $fatal(1, "P2I XUCRD: phase B's probe beside another probe or an issue (load %0d rmw %0d reprobe %0d replay %0d rmwre %0d take %0d issue %0d)",
+                   vipt_issue_load, vipt_issue_rmw, ex_reprobe, vipt_replay_try, rmw_replay_try,
+                   ucrd_take, i_issue);
+        if ((ucrd_xa_res || (ucrd_xb_r && !ucrd_valid_r)) && uc_exec)
+            $fatal(1, "P2I XUCRD: a uop ran while a crossing read waits (valid %0d xb %0d)",
+                   ucrd_valid_r, ucrd_xb_r);
+        if (ucrd_xb_r && (xucrd_break_sim != 4'd3) &&
+            (ucrd_xb_lin_r != {ucrd_linear_r[31:12], ucrd_linear_r[11:2] + 10'd1, 2'b00}))
+            $fatal(1, "P2I XUCRD: phase B at %08x for the read at %08x", ucrd_xb_lin_r, ucrd_linear_r);
+        if ((ucrd_xb_r || ucrd_x_r) && (ucrd_x87_r || !access_crosses_dword(ucrd_size_r, ucrd_linear_r[1:0]) ||
+                                        (ucrd_linear_r[11:2] == 10'h3FF)))
+            $fatal(1, "P2I XUCRD: a crossing token for the read at %08x size %0d x87 %0d",
+                   ucrd_linear_r, ucrd_size_r, ucrd_x87_r);
+        if ((ucrd_hit && ucrd_xb_r) + vipt_xm_r + (rd_fast_finish && rd_fast_x_r && rd_fast_hit) > 1)
+            $fatal(1, "P2I XUCRD: two misaligned-access pulses in one cycle");
+    end
+// coverage: crossing microcode reads taken, fast (both dwords hit; across a line), a first dword
+// missed, a second dword missed, phase-B clocks without a probe
+longint p2i_xu_n = 0, p2i_xu_fast = 0, p2i_xu_line = 0, p2i_xu_amiss = 0, p2i_xu_bmiss = 0, p2i_xu_wait = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (ucrd_take && ucrd_cross_now) p2i_xu_n <= p2i_xu_n + 1;
+        if (ucrd_hit && ucrd_xb_r) p2i_xu_fast <= p2i_xu_fast + 1;
+        if (ucrd_hit && ucrd_xb_r && (ucrd_linear_r[3:2] == 2'b11)) p2i_xu_line <= p2i_xu_line + 1;
+        if (ucrd_xa_res && !ucrd_hit_raw) p2i_xu_amiss <= p2i_xu_amiss + 1;
+        if (ucrd_valid_r && ucrd_xb_r && !ucrd_hit_raw) p2i_xu_bmiss <= p2i_xu_bmiss + 1;
+        if (ucrd_xb_r && !ucrd_valid_r && !(ucrd_xprobe && dcache_vipt_probe_direct_accepted))
+            p2i_xu_wait <= p2i_xu_wait + 1;
+    end
+final $display("[data_access] xucrd coverage: crossing microcode reads %0d, fast %0d (%0d across a line), first dword missed %0d, second dword missed %0d, phase-B clocks without a probe %0d",
+               p2i_xu_n, p2i_xu_fast, p2i_xu_line, p2i_xu_amiss, p2i_xu_bmiss, p2i_xu_wait);
 // synthesis translate_on
 assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing;
 
@@ -1644,8 +1733,13 @@ always_ff @(posedge clk) begin
         ucrd_held_data_r <= 32'd0;
         ucrd_strict_r <= 1'b0;
         ucrd_fill_wait_r <= 1'b0;
+        ucrd_x_r <= 1'b0;                      // P2i Lab (xucrd)
+        ucrd_xb_r <= 1'b0;
+        ucrd_xa_r <= 32'd0;
+        ucrd_xb_lin_r <= 32'd0;
     end else begin
-        ucrd_valid_r <= ucrd_take;
+        // P2i Lab (xucrd): phase B's probe resolves in the next cycle, as a take's
+        ucrd_valid_r <= ucrd_take || (ucrd_xprobe && dcache_vipt_probe_direct_accepted);
         if (ucrd_held_commit)
             ucrd_held_r <= 1'b0;
         if (ucrd_hit_hold) begin
@@ -1654,21 +1748,40 @@ always_ff @(posedge clk) begin
         end
         // The read's translation was known good, or its next word writes only scratch state
         // (str-p1); ucrd_take stays the last AND.
-        ucrd_tlbok_r <= ucrd_take &&
-                        ((sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) &&
-                          !vipt_tlb_is_vga_mem &&
-                          (!vipt_page_enabled ||
-                           (vipt_tlb_hit && ((pg_cpl != 2'd3) || vipt_tlb_user)))) ||
-                         ucrd_next_scratch);
+        // P2i Lab (xucrd): phase B's translation is phase A's (same page), which hit
+        ucrd_tlbok_r <= (ucrd_take &&
+                         ((sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) &&
+                           !vipt_tlb_is_vga_mem &&
+                           (!vipt_page_enabled ||
+                            (vipt_tlb_hit && ((pg_cpl != 2'd3) || vipt_tlb_user)))) ||
+                          ucrd_next_scratch)) ||
+                        (ucrd_xprobe && dcache_vipt_probe_direct_accepted);
         if (ucrd_take) begin
             ucrd_linear_r <= ind_linear;
             ucrd_size_r <= ucrd_size_now;
             ucrd_cpl_r <= pg_cpl;
             ucrd_x87_r <= x87_direct_mem_req;
             ucrd_strict_r <= i_first || x87_direct_mem_req;
+            // P2i Lab (xucrd): a take that crosses passed ucrd_xok_now
+            ucrd_x_r <= ucrd_cross_now;
+            ucrd_xb_r <= 1'b0;
+            ucrd_xb_lin_r <= (xucrd_break_sim == 4'd3) ? {ind_linear[31:2], 2'b00}
+                           : {ind_linear[31:12], ind_linear[11:2] + 10'd1, 2'b00};
         end
-        if (ucrd_valid_r && !ucrd_hit) begin
-            if (dcache_vipt_fill_start)
+        // P2i Lab (xucrd): phase A's hit keeps the first dword; phase B then probes the next one
+        if (ucrd_xa_res && ucrd_hit_raw) begin
+            ucrd_xa_r <= dcache_vipt_resolve_data;
+            ucrd_xb_r <= 1'b1;
+        end
+        // phase B's hit commits the operand (ucrd_hit)
+        if (ucrd_valid_r && ucrd_xb_r && ucrd_hit_raw) begin
+            ucrd_x_r <= 1'b0;
+            ucrd_xb_r <= 1'b0;
+        end
+        // P2i Lab (xucrd): a crossing read's miss (either dword) starts no fill and enters paging
+        // without a pretranslated address: paging splits the access
+        if (ucrd_valid_r && !ucrd_hit_raw) begin
+            if (dcache_vipt_fill_start && !ucrd_x_r)
                 ucrd_fill_wait_r <= 1'b1;
             else
                 ucrd_slow_req_r <= 1'b1;
@@ -1676,8 +1789,10 @@ always_ff @(posedge clk) begin
             // uops after it.
             if (uc_bus_or_dly)
                 ucrd_strict_r <= 1'b1;
-            ucrd_phys_ok_r <= ucrd_translation_ok && !vipt_tlb_is_vga_mem;
+            ucrd_phys_ok_r <= ucrd_translation_ok && !vipt_tlb_is_vga_mem && !ucrd_x_r;
             ucrd_phys_r <= vipt_resolve_phys;
+            ucrd_x_r <= 1'b0;
+            ucrd_xb_r <= 1'b0;
         end
         if (ucrd_slow_submit && mem_accepted) begin
             ucrd_slow_req_r <= 1'b0;
@@ -1692,6 +1807,8 @@ always_ff @(posedge clk) begin
             ucrd_slow_req_r <= 1'b0;
             ucrd_slow_wait_r <= 1'b0;
             ucrd_fill_wait_r <= 1'b0;
+            ucrd_x_r <= 1'b0;                  // P2i Lab (xucrd)
+            ucrd_xb_r <= 1'b0;
         end
     end
 end
