@@ -32,6 +32,7 @@ module data_access
     output logic                    fast_store_yield,   // P2i Lab (spre): the next load's probe is beside it
     output logic [31:0]             fast_store_wdata,
     output logic [31:0]             rmw_fast_phys_r,
+    output logic [31:4]             rmw_fast_line_r,    // P2i Lab (rmwkill): its linear line
     output logic [31:0]             st_phys,
     output logic                    st_route,
     output logic                    st_take,
@@ -1153,6 +1154,7 @@ always_ff @(posedge clk) begin
         rd_fast_lane_r <= 2'd0;
         rmw_fast_active_r <= 1'b0;
         rmw_fast_phys_r <= 32'd0;
+        rmw_fast_line_r <= '0;
         rmw_fast_size_r <= 2'd0;
         rmw_fast_lane_r <= 2'd0;
         rmw_fallback_delay_r <= 1'b0;
@@ -1174,6 +1176,7 @@ always_ff @(posedge clk) begin
             if (rd_fast_hit) begin
                 rmw_fast_active_r <= 1'b1;
                 rmw_fast_phys_r <= vipt_resolve_phys;
+                rmw_fast_line_r <= rd_fast_linear_r[31:4];   // P2i Lab (rmwkill)
                 rmw_fast_size_r <= rd_fast_size_r;
                 rmw_fast_lane_r <= rd_fast_lane_r;
             end else begin

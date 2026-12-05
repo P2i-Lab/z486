@@ -195,6 +195,7 @@ wire         fast_store_valid;
 wire         fast_store_yield;   // P2i Lab (spre): data_access -> cache_unit
 wire [31:0]  fast_store_wdata;
 wire [31:0]  rmw_fast_phys_r;
+wire [31:4]  rmw_fast_line_r;           // P2i Lab (rmwkill): the fast RMW's linear line
 wire [31:0]  st_phys;
 wire         st_route;
 wire         st_take;
@@ -2638,8 +2639,30 @@ wire [31:0] paging_linear_addr = vipt_slow_addr_owned
 wire [3:0]  mem_be_now = iack_busop ? 4'b1111 :
                           calc_be(paging_mem_eff_size,
                                   paging_linear_addr[1:0]);
-assign pf_spec_store = (mem_req_to_paging && mem_write_now && mem_accepted) || st_take;
-assign pf_spec_store_linear = paging_linear_addr;
+// P2i Lab (rmwkill), 2026-12-05: a fast RMW store (ADD / OR / ADC / SBB / AND / SUB / XOR / INC / DEC /
+// NOT / NEG [m] and the like, written through data_access.sv's direct store port in the RMW's delay
+// slot: rmw_fast_active_r && i_rni_delay) never reached the prefetcher (upstream aebb001): the
+// buffered branch-target line kept the old bytes and a jump into the line the RMW had just changed
+// ran them, where a 486 refetches (tests/p2i/p2i_qcap run 582, ADD [ebx],dl in a backward loop to
+// its own line: P2I SMC MISMATCH). The store now kills that line like the other stores, in every
+// clock it waits (stall_fast_store), so a fetch launched meanwhile is poisoned too. Its address is
+// the RMW's linear line (data_access.sv rmw_fast_line_r). +p2i_rmwkill_off (simulation only)
+// keeps the old rule.
+logic rmwkill_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmwkill_off")) rmwkill_off_sim = 1'b1;
+// synthesis translate_on
+wire        rmw_store_kill = rmw_fast_active_r && i_rni_delay && !rmwkill_off_sim;
+wire        paging_store_now = mem_req_to_paging && mem_write_now && mem_accepted;
+assign pf_spec_store = paging_store_now || st_take || rmw_store_kill;
+assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, 4'h0} : paging_linear_addr;
+// synthesis translate_off
+// P2I RMWKILL: the prefetcher takes one store address a clock
+always @(posedge clk)
+    if (reset_n && rmw_store_kill && (paging_store_now || st_take))
+        $fatal(1, "P2I RMWKILL: a fast RMW store to line %07x0 beside another store (paging %0d, direct %0d) at %08x",
+               rmw_fast_line_r, paging_store_now, st_take, paging_linear_addr);
+// synthesis translate_on
 wire        paging_owned_submit = vipt_slow_submit || ucrd_slow_submit;
 wire        paging_live_valid  = paging_owned_submit ? 1'b1 : ind_linear_valid;
 wire        paging_mem_rd_ind = !x87_direct_mem_req && !paging_owned_submit &&
@@ -2830,6 +2853,7 @@ data_access data_access_inst (
     .vipt_load_alu_dst_capture_immval(vipt_load_alu_dst_capture_immval),
     .vipt_load_wb_data(vipt_load_wb_data),
     .vipt_load_wb_dst_onehot_r(vipt_load_wb_dst_onehot_r),
+    .rmw_fast_line_r(rmw_fast_line_r),
     .vipt_load_wb_fwd_mask_r(vipt_load_wb_fwd_mask_r),
     .vipt_load_wb_dst_r(vipt_load_wb_dst_r),
     .vipt_load_wb_is_alu_r(vipt_load_wb_is_alu_r),
