@@ -34,6 +34,10 @@ module l1_cache #(
     output        cpu_wr_ready,   // a write may be presented (registered)
     output        cpu_resp_valid,
     output        stores_drained,
+    // P2i Lab (fline): the instruction cache's fill line (address bits 11:4); ifill_store_hit: a
+    // store not yet in memory (queued, or in S_SPRE / S_LOOKUP) has the same bits
+    input   [7:0] ifill_idx,
+    output        ifill_store_hit,
 
     // Accepted CPU stores are registered before S_LOOKUP.  Export that
     // registered payload for the instruction-cache coherence patch.
@@ -211,6 +215,18 @@ wire storeq_can_accept = !storeq_full || (storeq_draining && mem_ready);
 // keep I/O and other direct accesses behind every older posted store.
 assign stores_drained = storeq_empty && !storeq_draining &&
                         !(req_valid_r && req_write_r && !req_protect_write_r);
+// P2i Lab (fline, 2026-12-05): a store not yet in memory whose address bits 11:4 are the
+// instruction cache's fill line's (cache_unit holds the fill's memory read behind it). A slot
+// stays valid until its write is taken (storeq_dequeuing).
+logic ifill_store_hit_c;
+always_comb begin
+    ifill_store_hit_c = req_valid_r && req_write_r && !req_protect_write_r &&
+                        (req_addr_r[11:4] == ifill_idx);
+    for (int i = 0; i < STOREQ_DEPTH; i++)
+        if (storeq_valid[i] && (storeq_addr[i][9:2] == ifill_idx))
+            ifill_store_hit_c = 1'b1;
+end
+assign ifill_store_hit = ifill_store_hit_c;
 
 // Memory-side registers.
 reg        mem_valid_r;

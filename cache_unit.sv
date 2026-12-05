@@ -147,6 +147,8 @@ wire [31:0] dcache_store_patch_addr;
 wire [31:0] dcache_store_patch_data;
 wire  [3:0] dcache_store_patch_be;
 wire        dcache_store_patch_valid;
+wire  [7:0] icache_fill_idx;            // P2i Lab (fline)
+wire        dcache_ifill_store_hit;     // P2i Lab (fline)
 // dcache_mem_addr: port
 // dcache_mem_din: port
 // dcache_mem_be: port
@@ -308,6 +310,8 @@ l1_cache #(
     .store_patch_busy(snoop_valid || icache_write_snoop_pending),
     .cpu_resp_valid(dcache_cpu_resp_valid),
     .stores_drained(dcache_stores_drained),
+    .ifill_idx(icache_fill_idx),
+    .ifill_store_hit(dcache_ifill_store_hit),
     .store_patch_addr(dcache_store_patch_addr),
     .store_patch_data(dcache_store_patch_data),
     .store_patch_be(dcache_store_patch_be),
@@ -344,6 +348,19 @@ l1_cache #(
     .cache_enable(cache_enable)
 );
 
+// P2i Lab (fline, 2026-12-05): an instruction-cache line fill does not read memory while a store
+// to its line is still on its way there (dcache_ifill_store_hit: a queued store, or the store in
+// S_SPRE / S_LOOKUP, with the fill line's address bits 11:4, a superset of the line). The I-cache
+// patches a fill with the last three stores it saw (l1_icache PATCHQ_DEPTH = 3), but the store
+// queue holds 8 (4 upstream): a fill that took the memory port in a gap of the drain read memory
+// under a store to its line still queued behind three later ones, and returned the old code (code
+// written, three more stores, then a CALL to it: tests/p2i/p2i_smc_hot). Stores taken after the
+// fill's request reach it as patches, as before. +p2i_fline_off (simulation): as before.
+logic fline_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fline_off")) fline_off_sim = 1'b1;
+// synthesis translate_on
+
 l1_icache #(
     .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
     .SET_BITS(ICACHE_SET_BITS)
@@ -361,11 +378,12 @@ l1_icache #(
     .mem_be(icache_mem_be),
     .mem_burstcount(icache_mem_burstcount),
     .mem_busy(ext_valid_r || direct_rd_pending || dcache_read_pending ||
-              dcache_mem_valid),
+              dcache_mem_valid || (dcache_ifill_store_hit && !fline_off_sim)),
     .mem_valid(icache_mem_valid),
     .mem_ready(icache_mem_ready),
     .mem_resp_valid(icache_mem_resp_valid),
     .mem_line_resp_valid(icache_mem_line_resp_valid),
+    .fill_idx(icache_fill_idx),
     .patch_addr(icache_write_patch_addr),
     .patch_data(icache_write_patch_data),
     .patch_be(icache_write_patch_be),

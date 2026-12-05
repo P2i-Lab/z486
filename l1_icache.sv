@@ -29,6 +29,8 @@ module l1_icache #(
     input         mem_ready,
     input         mem_resp_valid,
     input         mem_line_resp_valid,
+    // P2i Lab (fline): the line a fill reads (address bits 11:4), for the data cache's store queue
+    output  [7:0] fill_idx,
 
     // CPU stores patch matching cached words; external DMA writes only
     // invalidate. Separate addresses keep DMA out of the hit-response cone.
@@ -116,6 +118,7 @@ reg  [7:0] mem_burstcount_r;
 
 assign mem_valid = mem_valid_r;
 assign mem_addr = mem_addr_r;
+assign fill_idx = req_addr_r[11:4];
 assign mem_be = 4'hF;
 assign mem_burstcount = mem_burstcount_r;
 
