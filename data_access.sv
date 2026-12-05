@@ -33,6 +33,7 @@ module data_access
     output logic [31:0]             fast_store_wdata,
     output logic [31:0]             rmw_fast_phys_r,
     output logic [31:4]             rmw_fast_line_r,    // P2i Lab (rmwkill): its linear line
+    output logic [3:0]              rmw_fast_lo_r,      // P2i Lab (xrmw): its in-line offset
     output logic [31:0]             st_phys,
     output logic                    st_route,
     output logic                    st_take,
@@ -281,6 +282,25 @@ reg [1:0]  rd_fast_size_r;
 reg [1:0]  rd_fast_lane_r;
 reg [1:0]  rmw_fast_size_r;
 reg [1:0]  rmw_fast_lane_r;
+// P2i Lab (xrmw): an RMW_FAST operand that crosses a dword inside its page (rd_fast_x_r, set at
+// issue) stays on the fast path, read in phases while its entry word holds (stall_rmw_probe), each
+// probe resolving in the next cycle as before: phase A, its first dword resolves (rd_fast_xa_r) and
+// rd_fast_linear_r steps to the next dword (rd_fast_xb_r); phase B, that dword probes (again if the
+// L1 refused it) and resolves (rd_fast_xbd_r); then the entry word runs with the two merged
+// (rd_fast_xm_r). A dword that misses, a page that does not allow the write or the VGA aperture sends
+// it to the original routine as before (rd_fast_xfail_r). rd_fast_alo_r keeps the operand's in-page
+// bits. The store writes the first dword's bytes (rmw_fast_be_r: calc_be_first, since calc_be keeps
+// 1111 for a dword at any lane; the shifted SIGMA) and gives the next dword's to the crossing-store
+// port (st_x2_r, xstore), which writes them in the next clock.
+reg        rd_fast_x_r;
+reg        rd_fast_xb_r;
+reg        rd_fast_xm_r;
+reg        rd_fast_xfail_r;
+reg [31:0] rd_fast_xa_r;
+reg [31:0] rd_fast_xbd_r;
+reg [11:0] rd_fast_alo_r;
+reg        rmw_fast_x_r;
+reg [3:0]  rmw_fast_be_r;      // the store's (first part's) byte enables
 // Direct store port into the L1, shared by WR_FAST and first-uStep stores
 // translated in D2 (the sidecar TLB prereads the store's address at issue, so
 // the WR cycle has a registered translation and needs no paging cycle).
@@ -290,19 +310,35 @@ wire [3:0] st_be;
 wire [31:0] st_wdata;
 wire       rmw_store_valid = rmw_fast_active_r && i_rni_delay;
 wire       rmw_store_accepted = rmw_store_valid && fast_store_accepted;
+// P2i Lab (xrmw): +p2i_xrmw_off (simulation only): crossing operands take the original routine as
+// before. +p2i_xrmw_break=N (simulation only, broken versions for the check): 1, part 2 writes no
+// byte; 2, part 2 writes the first part's bytes; 3, the two dwords merged the wrong way round; 4, a
+// dword that misses is used all the same; 5, the prefetcher's kill covers the first line only.
+logic [3:0] xrmw_break_sim = 4'd0;
+logic       xrmw_off_sim = 1'b0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xrmw_break=%d", xrmw_break_sim)) xrmw_break_sim = 4'd0;
+initial if ($test$plusargs("p2i_xrmw_off")) xrmw_off_sim = 1'b1;
+// synthesis translate_on
+// A crossing RMW's first part: its delay slot holds, and its next dword goes to st_x2_r (below).
+wire       rmw_x_go = rmw_store_accepted && rmw_fast_x_r;
 assign fast_store_valid = rmw_store_valid || st_take;
-assign fast_store_be = st_take ? st_be : calc_be(rmw_fast_size_r, rmw_fast_lane_r);
+assign fast_store_be = st_take ? st_be : rmw_fast_be_r;
 assign fast_store_wdata = st_take ? st_wdata : (SIGMA << {rmw_fast_lane_r, 3'b000});
 // P2i Lab (xstore): part 2 of a crossing direct store is pending (st_x2_r); part 1 holds its word, as
 // does a part 2 the L1 or paging cannot take yet (st_x_stall; see st_route_pre below)
 reg        st_x2_r;
 wire       st_x_stall;
-assign stall_fast_store = (rmw_store_valid && !fast_store_accepted) || st_x_stall;
+assign stall_fast_store = (rmw_store_valid && !(fast_store_accepted && !rmw_fast_x_r)) || st_x_stall;
 // A qualified RMW whose D2 preread was denied (for example by an older store
 // still in L1 lookup in the same set) holds its overlay entry uStep and
 // replays the preread from the registered linear address, instead of taking
 // the full original-routine fallback. The select terms are registered.
-assign stall_rmw_probe = rd_fast_valid_r && !rd_fast_probed_r && i_first;
+// P2i Lab (xrmw): a crossing operand's entry word holds until both dwords hit (rd_fast_xm_r) or one
+// does not (rd_fast_xfail_r); it probes when it is not probed (rmw_replay_try), and each probe
+// resolves in the next cycle.
+assign stall_rmw_probe = rd_fast_valid_r && i_first &&
+                         (rd_fast_x_r ? !(rd_fast_xm_r || rd_fast_xfail_r) : !rd_fast_probed_r);
 assign direct_wb_retire = vipt_load_retire;
 
 function automatic [31:0] format_hardwired_load(
@@ -359,7 +395,9 @@ wire [31:0] vipt_xm_data = (xload_break_sim == 4'd1)
                          ? xload_merge(vipt_xa_r, vipt_xbd_r, vipt_load_slow_r.lane)
                          : xload_merge(vipt_xbd_r, vipt_xa_r, vipt_load_slow_r.lane);
 // The pacer's misaligned-access clocks for a crossing load that paging did not split
-assign xload_cross_event = vipt_xm_r;
+// P2i Lab (xrmw): and a crossing RMW's read, done on the fast path (its write is counted as a crossing
+// store's part 2, xstore_cross_event)
+assign xload_cross_event = vipt_xm_r || (rd_fast_finish && rd_fast_x_r && rd_fast_hit);
 
 assign vipt_load_wb_data = vipt_load_wb_data_r;
 
@@ -624,7 +662,7 @@ wire spre_r2_take = spre_ex_replays && vipt_issue_load && !spre3_off_sim &&
                     (spre_break_da_sim != 4'd4);
 // The older load replay has priority; neither replay can coincide with a D2
 // issue probe because the replaying instruction still owns EX.
-wire rmw_replay_try = stall_rmw_probe && !vipt_replay_try &&
+wire rmw_replay_try = stall_rmw_probe && !rd_fast_probed_r && !vipt_replay_try &&
                       !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
                       !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
 // P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
@@ -1265,10 +1303,11 @@ wire rd_fast_contained =
 wire rd_fast_page_write_ok = !vipt_page_enabled ||
     (vipt_tlb_hit && vipt_user_ok && vipt_tlb_dirty &&
      (vipt_tlb_writable || ((pg_cpl != 2'd3) && !CR0[16])));
-wire rd_fast_hit = rd_fast_valid_r && rd_fast_probed_r &&
-                   rd_fast_contained && rd_fast_page_write_ok &&
+// P2i Lab (xrmw): a crossing operand hit when both its dwords did (rd_fast_xm_r).
+wire rd_fast_hit = rd_fast_valid_r && rd_fast_page_write_ok &&
                    !vipt_tlb_is_vga_mem && !seg_gp_fault &&
-                   dcache_vipt_resolve_hit;
+                   (rd_fast_x_r ? rd_fast_xm_r
+                                : (rd_fast_probed_r && rd_fast_contained && dcache_vipt_resolve_hit));
 assign rd_fast_finish = rd_fast_valid_r && i_first && uc_exec;
 // A microcode read hit writes OPR_R as paging does for a single access: the
 // operand shifted down from its byte lane and zero-extended from its size.
@@ -1283,8 +1322,14 @@ wire        ucrd_held_commit = ucrd_held_r &&
     (uc_bus_or_dly || i_rni_delay || !uc_active || q_flush || any_fault || interrupt_entry);
 assign fast_opr_commit = (rd_fast_finish && rd_fast_hit) || (ucrd_data_now && !ucrd_hit_hold) ||
                          ucrd_held_commit;
+// P2i Lab (xrmw): a crossing operand from its two dwords (registers)
+wire [31:0] rd_fast_xop = format_hardwired_load(
+    (xrmw_break_sim == 4'd3) ? xload_merge(rd_fast_xa_r, rd_fast_xbd_r, rd_fast_lane_r)
+                             : xload_merge(rd_fast_xbd_r, rd_fast_xa_r, rd_fast_lane_r),
+    2'b00, rd_fast_size_r, LOAD_RESULT_COPY);
 assign fast_opr_data = ucrd_held_r ? ucrd_held_data_r
                      : (ucrd_valid_r || ucrd_fill_wait_r) ? ucrd_hit_data
+                     : rd_fast_xm_r ? rd_fast_xop
                      : format_hardwired_load(dcache_vipt_resolve_data, rd_fast_lane_r,
                                              rd_fast_size_r, LOAD_RESULT_COPY);
 always_ff @(posedge clk) begin
@@ -1297,6 +1342,14 @@ always_ff @(posedge clk) begin
         rmw_fast_active_r <= 1'b0;
         rmw_fast_phys_r <= 32'd0;
         rmw_fast_line_r <= '0;
+        rmw_fast_lo_r <= 4'd0;
+        rmw_fast_x_r <= 1'b0;
+        rmw_fast_be_r <= 4'd0;
+        rd_fast_x_r <= 1'b0;
+        rd_fast_xb_r <= 1'b0;
+        rd_fast_xm_r <= 1'b0;
+        rd_fast_xfail_r <= 1'b0;
+        rd_fast_alo_r <= 12'd0;
         rmw_fast_size_r <= 2'd0;
         rmw_fast_lane_r <= 2'd0;
         rmw_fallback_delay_r <= 1'b0;
@@ -1308,17 +1361,48 @@ always_ff @(posedge clk) begin
             rd_fast_linear_r <= issue_ind_linear;
             rd_fast_size_r <= i_bus.operand_size;
             rd_fast_lane_r <= issue_ind_linear_low;
+            // P2i Lab (xrmw): a crossing operand, not at its page's last dword
+            rd_fast_x_r <= access_crosses_dword(i_bus.operand_size, issue_ind_linear_low) &&
+                           (issue_ind_linear[11:2] != 10'h3FF) && !xrmw_off_sim;
+            rd_fast_xb_r <= 1'b0;
+            rd_fast_xm_r <= 1'b0;
+            rd_fast_xfail_r <= 1'b0;
+            rd_fast_alo_r <= issue_ind_linear[11:0];
         end
         if (rmw_replay_try && dcache_vipt_probe_direct_accepted)
             rd_fast_probed_r <= 1'b1;
+        // P2i Lab (xrmw): a crossing operand's dword resolves (no probe goes out in this cycle,
+        // rmw_replay_try). Phase A keeps it and steps to the next dword; phase B keeps that one.
+        if (rd_fast_valid_r && rd_fast_x_r && rd_fast_probed_r) begin
+            rd_fast_probed_r <= 1'b0;
+            if (!rd_fast_xb_r) begin
+                rd_fast_xa_r <= dcache_vipt_resolve_data;
+                rd_fast_xb_r <= 1'b1;
+                rd_fast_xfail_r <= !dcache_vipt_resolve_hit && (xrmw_break_sim != 4'd4);
+                rd_fast_linear_r[11:0] <= {rd_fast_linear_r[11:2] + 10'd1, 2'b00};
+            end else begin
+                rd_fast_xbd_r <= dcache_vipt_resolve_data;
+                rd_fast_xm_r <= dcache_vipt_resolve_hit || (xrmw_break_sim == 4'd4);
+                rd_fast_xfail_r <= !dcache_vipt_resolve_hit && (xrmw_break_sim != 4'd4);
+            end
+        end
 
         if (rd_fast_finish) begin
             rd_fast_valid_r <= 1'b0;
             rd_fast_probed_r <= 1'b0;
             if (rd_fast_hit) begin
                 rmw_fast_active_r <= 1'b1;
-                rmw_fast_phys_r <= vipt_resolve_phys;
-                rmw_fast_line_r <= rd_fast_linear_r[31:4];   // P2i Lab (rmwkill)
+                // P2i Lab (xrmw): the operand's own in-page bits (a crossing one's linear and the
+                // translation's offset are its next dword's by now)
+                rmw_fast_phys_r <= {vipt_resolve_phys[31:12], rd_fast_alo_r};
+                rmw_fast_line_r <= {rd_fast_linear_r[31:12], rd_fast_alo_r[11:4]};   // P2i Lab (rmwkill)
+                // a crossing one's in-line offset: its first part's kill then covers the next line
+                // too when the operand crosses into it (prefetch.sv, offsets 13-15)
+                rmw_fast_lo_r <= (rd_fast_x_r && (xrmw_break_sim != 4'd5)) ? rd_fast_alo_r[3:0] : 4'd0;
+                rmw_fast_x_r <= rd_fast_x_r;
+                // calc_be keeps a dword's four bytes: a crossing one's first part has its own
+                rmw_fast_be_r <= rd_fast_x_r ? calc_be_first(rd_fast_size_r, rd_fast_lane_r)
+                                             : calc_be(rd_fast_size_r, rd_fast_lane_r);
                 rmw_fast_size_r <= rd_fast_size_r;
                 rmw_fast_lane_r <= rd_fast_lane_r;
             end else begin
@@ -1465,6 +1549,15 @@ always_ff @(posedge clk) begin
         st_x2_r <= 1'b0;
     else if (st_x2_r)
         st_x2_r <= !st_x2_take;
+    else if (rmw_x_go) begin
+        // P2i Lab (xrmw): a crossing RMW's first part is in; its next dword's bytes follow
+        st_x2_r <= 1'b1;
+        st_x2_phys_r <= {rmw_fast_phys_r[31:12], rmw_fast_phys_r[11:2] + 10'd1, 2'b00};
+        st_x2_be_r <= (xrmw_break_sim == 4'd1) ? 4'b0000 : calc_be_second(rmw_fast_size_r, rmw_fast_lane_r);
+        st_x2_wdata_r <= (xrmw_break_sim == 4'd2)
+                       ? split_write_first(SIGMA, rmw_fast_lane_r, rmw_fast_size_r)
+                       : split_write_second(SIGMA, rmw_fast_lane_r, rmw_fast_size_r);
+    end
     else if (st_x1) begin
         st_x2_r <= 1'b1;
         st_x2_phys_r <= {st_phys1[31:12], st_phys1[11:2] + 10'd1, 2'b00};
@@ -1498,6 +1591,36 @@ always @(posedge clk)
     end
 final $display("[data_access] xstore coverage: crossing direct stores %0d (%0d across a line), part-2 wait clocks %0d, part 2 beside a flush %0d",
                p2i_xs_n, p2i_xs_line, p2i_xs_wait, p2i_xs_flush);
+// P2I XRMW: a crossing RMW's first part comes with the crossing-store port free, in a clock its delay
+// slot holds (no boundary, flush or fault: its part 2 is then written as a crossing store's, P2I XSTORE).
+always @(posedge clk)
+    if (reset_n && rmw_x_go && (st_x2_r || q_flush || any_fault || interrupt_entry))
+        $fatal(1, "P2I XRMW: part 1 of a crossing RMW store with part 2 pending %0d, flush %0d fault %0d interrupt %0d",
+               st_x2_r, q_flush, any_fault, interrupt_entry);
+// Its entry word runs once both dwords hit, or one did not.
+always @(posedge clk)
+    if (reset_n && rd_fast_finish && rd_fast_x_r && !rd_fast_xm_r && !rd_fast_xfail_r)
+        $fatal(1, "P2I XRMW: a crossing RMW's entry word ran before its dwords resolved (phase B %0d)",
+               rd_fast_xb_r);
+// p2i_x2_rmw: the pending part 2 is a crossing RMW's (z486.sv checks the prefetcher kill's address).
+reg p2i_x2_rmw = 1'b0;
+always @(posedge clk)
+    p2i_x2_rmw <= reset_n && (rmw_x_go || (p2i_x2_rmw && st_x2_r && !st_x2_take));
+int p2i_xr_n = 0, p2i_xr_fast = 0, p2i_xr_line = 0, p2i_xr_miss = 0, p2i_xr_other = 0, p2i_xr_reb = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (rd_fast_finish && rd_fast_x_r) p2i_xr_n <= p2i_xr_n + 1;
+        if (rd_fast_finish && rd_fast_x_r && rd_fast_hit) p2i_xr_fast <= p2i_xr_fast + 1;
+        if (rd_fast_finish && rd_fast_x_r && rd_fast_hit && (rd_fast_alo_r[3:2] == 2'b11))
+            p2i_xr_line <= p2i_xr_line + 1;
+        if (rd_fast_finish && rd_fast_x_r && rd_fast_xfail_r) p2i_xr_miss <= p2i_xr_miss + 1;
+        if (rd_fast_finish && rd_fast_x_r && rd_fast_xm_r && !rd_fast_hit) p2i_xr_other <= p2i_xr_other + 1;
+        if (rd_fast_valid_r && rd_fast_x_r && rd_fast_xb_r && !rd_fast_probed_r && i_first &&
+            !rd_fast_xm_r && !rd_fast_xfail_r)
+            p2i_xr_reb <= p2i_xr_reb + 1;
+    end
+final $display("[data_access] xrmw coverage: crossing RMW operands %0d, fast %0d (%0d across a line), a dword missed %0d, other fallbacks %0d, phase-B probe clocks %0d",
+               p2i_xr_n, p2i_xr_fast, p2i_xr_line, p2i_xr_miss, p2i_xr_other, p2i_xr_reb);
 // synthesis translate_on
 assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing;
 

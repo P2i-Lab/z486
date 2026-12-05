@@ -196,6 +196,7 @@ wire         fast_store_yield;   // P2i Lab (spre): data_access -> cache_unit
 wire [31:0]  fast_store_wdata;
 wire [31:0]  rmw_fast_phys_r;
 wire [31:4]  rmw_fast_line_r;           // P2i Lab (rmwkill): the fast RMW's linear line
+wire [3:0]   rmw_fast_lo_r;             // P2i Lab (xrmw): a crossing one's in-line offset (else 0)
 wire [31:0]  st_phys;
 wire         st_route;
 wire         st_take;
@@ -2721,7 +2722,9 @@ wire [3:0]  mem_be_now = iack_busop ? 4'b1111 :
 // its own line: P2I SMC MISMATCH). The store now kills that line like the other stores, in every
 // clock it waits (stall_fast_store), so a fetch launched meanwhile is poisoned too. Its address is
 // the RMW's linear line (data_access.sv rmw_fast_line_r). +p2i_rmwkill_off (simulation only)
-// keeps the old rule.
+// keeps the old rule. P2i Lab (xrmw): a crossing RMW's address carries its in-line offset
+// (rmw_fast_lo_r), so that the kill covers the next line too when it crosses into it; its part 2
+// goes through the direct store port (st_take) and kills at paging_linear_addr (checked below).
 logic rmwkill_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_rmwkill_off")) rmwkill_off_sim = 1'b1;
@@ -2729,13 +2732,19 @@ initial if ($test$plusargs("p2i_rmwkill_off")) rmwkill_off_sim = 1'b1;
 wire        rmw_store_kill = rmw_fast_active_r && i_rni_delay && !rmwkill_off_sim;
 wire        paging_store_now = mem_req_to_paging && mem_write_now && mem_accepted;
 assign pf_spec_store = paging_store_now || st_take || rmw_store_kill;
-assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, 4'h0} : paging_linear_addr;
+assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, rmw_fast_lo_r} : paging_linear_addr;
 // synthesis translate_off
 // P2I RMWKILL: the prefetcher takes one store address a clock
 always @(posedge clk)
     if (reset_n && rmw_store_kill && (paging_store_now || st_take))
         $fatal(1, "P2I RMWKILL: a fast RMW store to line %07x0 beside another store (paging %0d, direct %0d) at %08x",
                rmw_fast_line_r, paging_store_now, st_take, paging_linear_addr);
+// P2I XRMW: part 2 of a crossing RMW store kills at paging_linear_addr, the RMW's operand then
+always @(posedge clk)
+    if (reset_n && st_take && data_access_inst.p2i_x2_rmw &&
+        (paging_linear_addr != {rmw_fast_line_r, rmw_fast_lo_r}))
+        $fatal(1, "P2I XRMW: part 2's prefetcher kill at %08x, the RMW's operand at %07x%01x",
+               paging_linear_addr, rmw_fast_line_r, rmw_fast_lo_r);
 // synthesis translate_on
 wire        paging_owned_submit = vipt_slow_submit || ucrd_slow_submit;
 wire        paging_live_valid  = paging_owned_submit ? 1'b1 : ind_linear_valid;
@@ -2856,6 +2865,7 @@ data_access data_access_inst (
     .fast_store_wdata(fast_store_wdata),
     .rmw_fast_phys_r(rmw_fast_phys_r),
     .rmw_fast_line_r(rmw_fast_line_r),
+    .rmw_fast_lo_r(rmw_fast_lo_r),
     .st_phys(st_phys),
     .st_route(st_route),
     .st_take(st_take),
