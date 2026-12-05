@@ -131,6 +131,7 @@ module data_access
     output logic                    d2_vipt_rmw_candidate,
     output logic                    vipt_issue_load,
     output logic                    xload_cross_event,  // P2i Lab (xload): a crossing load's merge cycle (pacer)
+    output logic                    xstore_cross_event, // P2i Lab (xstore): a crossing direct store's part 2 (pacer)
     // Microsequencer and core control
     input  logic                    any_fault,
     input  logic                    wb_fault,         // P2i Lab: any_fault without the segment #GP
@@ -292,7 +293,11 @@ wire       rmw_store_accepted = rmw_store_valid && fast_store_accepted;
 assign fast_store_valid = rmw_store_valid || st_take;
 assign fast_store_be = st_take ? st_be : calc_be(rmw_fast_size_r, rmw_fast_lane_r);
 assign fast_store_wdata = st_take ? st_wdata : (SIGMA << {rmw_fast_lane_r, 3'b000});
-assign stall_fast_store = rmw_store_valid && !fast_store_accepted;
+// P2i Lab (xstore): part 2 of a crossing direct store is pending (st_x2_r); part 1 holds its word, as
+// does a part 2 the L1 or paging cannot take yet (st_x_stall; see st_route_pre below)
+reg        st_x2_r;
+wire       st_x_stall;
+assign stall_fast_store = (rmw_store_valid && !fast_store_accepted) || st_x_stall;
 // A qualified RMW whose D2 preread was denied (for example by an older store
 // still in L1 lookup in the same set) holds its overlay entry uStep and
 // replays the preread from the registered linear address, instead of taking
@@ -1393,10 +1398,33 @@ wire        ucrd_next_scratch = !hardwired_off && !x87_direct_mem_req && !strrd_
 // when that translation permits it (present, writable at this privilege,
 // dirty, not the VGA aperture) and the L1 takes a store now; otherwise it
 // enters paging.
+// P2i Lab (xstore): a write across a dword boundary (a dword at offsets 1 to 3, a word at offset 3)
+// whose second dword is in the same page ([11:2] != 3FFh) takes the direct store port in two
+// clocks: its first dword's bytes (calc_be_first, split_write_first) while its word holds
+// (stall_fast_store), then the next dword's from registers (st_x2_r: calc_be_second,
+// split_write_second) as the word completes. The L1 takes one store a clock (lookup_wr_open), as
+// the i486's write buffer; paging's split path took 4 to 5 clocks. Part 2 needs only the L1's
+// store port and paging idle (so that the word is accepted, mem_accepted): the page, the
+// translation and the segment check are part 1's. While part 2 waits, the word stays on the
+// direct port (st_route) and does not enter paging. +p2i_xstore_off (simulation only): the old
+// rule. +p2i_xstore_break=N (simulation only, broken versions for the check p2i_xstore): 1, part 2
+// writes no byte; 2, part 2 writes part 1's data; 3, part 1 does not hold its word (the next
+// instruction may issue beside part 1).
+logic       xstore_off_sim = 1'b0;
+logic [3:0] xstore_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xstore_off")) xstore_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_xstore_break=%d", xstore_break_sim)) xstore_break_sim = 4'd0;
+// synthesis translate_on
+wire        st_cross = access_crosses_dword(mem_eff_size, ind_linear[1:0]);
+wire        st_xok = (ind_linear[11:2] != 10'h3FF) && !xstore_off_sim;
+reg  [31:0] st_x2_phys_r;              // part 2's dword (part 1's + 4)
+reg  [3:0]  st_x2_be_r;
+reg  [31:0] st_x2_wdata_r;
 wire        st_route_pre = !hardwired_off && mem_op_eligible && uc_data_busreq && uc_is_mem_busop &&
     uc_is_write && !uc_is_check_write && !mem_is_io &&
     sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) && ind_linear_valid &&
-    !access_crosses_dword(mem_eff_size, ind_linear[1:0]) &&
+    (!st_cross || st_xok) &&
     paging_demand_idle && !ucrd_busy && !vipt_load_slow_req_r &&
     !rmw_store_valid && dcache_wr_ready;
 wire        st_user = (pg_cpl == 2'd3);
@@ -1404,9 +1432,15 @@ wire        st_postable = vipt_page_enabled
     ? (vipt_tlb_hit && !vipt_tlb_is_vga_mem && (!st_user || vipt_tlb_user) &&
        vipt_tlb_dirty && (vipt_tlb_writable || (!st_user && !CR0[16])))
     : !is_device_page(ind_linear[31:12]);
-assign st_route = st_route_pre && st_postable;
-assign st_take = st_route && !gp_fault_trigger &&
-                 !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
+assign st_route = st_x2_r || (st_route_pre && st_postable);
+wire        st_take1 = st_route_pre && st_postable && !gp_fault_trigger &&
+                       !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
+wire        st_x2_take = st_x2_r && dcache_wr_ready && paging_demand_idle;
+assign st_take = st_x2_r ? st_x2_take : st_take1;
+wire        st_x1 = st_take1 && st_cross && !st_x2_r;       // part 1 taken (st_route_pre: the L1 takes it)
+assign st_x_stall = (st_x1 && (xstore_break_sim != 4'd3)) || (st_x2_r && !st_x2_take);
+// The pacer's misaligned-access clocks for a crossing store that paging did not split
+assign xstore_cross_event = st_x2_take;
 // synthesis translate_off
 // P2i Lab (spre): the probe beside a yielding store is the load's D2 issue probe
 // (dcache_vipt_probe_offset from issue_load_linear): no other probe source is active then.
@@ -1416,9 +1450,55 @@ always @(posedge clk)
         $fatal(1, "P2I SPRE: a yielding store beside another probe (reprobe %0d replay %0d rmw %0d/%0d ucrd %0d)",
                ex_reprobe, vipt_replay_try, rmw_replay_try, vipt_issue_rmw, ucrd_take);
 // synthesis translate_on
-assign st_phys = vipt_page_enabled ? {vipt_tlb_phys_addr[31:12], ind_linear[11:0]} : ind_linear;
-assign st_be = calc_be(mem_eff_size, ind_linear[1:0]);
-assign st_wdata = shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
+wire [31:0] st_phys1 = vipt_page_enabled ? {vipt_tlb_phys_addr[31:12], ind_linear[11:0]} : ind_linear;
+assign st_phys = st_x2_r ? st_x2_phys_r : st_phys1;
+// A crossing word at offset 3 has the same first part as before (calc_be and shift_write_data give
+// byte 3 and the low byte there); a crossing dword's first part is its bytes up to the dword's end.
+assign st_be = st_x2_r ? st_x2_be_r
+             : st_cross ? calc_be_first(mem_eff_size, ind_linear[1:0])
+             : calc_be(mem_eff_size, ind_linear[1:0]);
+assign st_wdata = st_x2_r ? st_x2_wdata_r
+                : st_cross ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
+                : shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
+always_ff @(posedge clk) begin
+    if (!reset_n || q_flush || any_fault || interrupt_entry)
+        st_x2_r <= 1'b0;
+    else if (st_x2_r)
+        st_x2_r <= !st_x2_take;
+    else if (st_x1) begin
+        st_x2_r <= 1'b1;
+        st_x2_phys_r <= {st_phys1[31:12], st_phys1[11:2] + 10'd1, 2'b00};
+        st_x2_be_r <= (xstore_break_sim == 4'd1) ? 4'b0000 : calc_be_second(mem_eff_size, ind_linear[1:0]);
+        st_x2_wdata_r <= (xstore_break_sim == 4'd2)
+                       ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
+                       : split_write_second(mem_wdata, ind_linear[1:0], mem_eff_size);
+    end
+end
+// synthesis translate_off
+// P2I XSTORE: part 2 follows part 1 of the same word: no other word presents a write meanwhile (the
+// word holds), and nothing else takes the store port (an RMW's store, st_route_pre's !rmw_store_valid).
+// Once part 1 is written the store is done for the program: no flush, fault or interrupt can come
+// before part 2 (the word holds: uc_exec is 0, so no PREF, early CALL redirect or boundary; part 1
+// needed paging idle and no slow load, and part 2 is in part 1's page). Part 2 taken in the clock of
+// a flush is the word's own completion (a CALL's push, its early redirect).
+always @(posedge clk)
+    if (reset_n && st_x2_r && rmw_store_valid)
+        $fatal(1, "P2I XSTORE: a fast RMW store while part 2 of a crossing store waits");
+always @(posedge clk)
+    if (reset_n && st_x2_r && !st_x2_take && (q_flush || any_fault || interrupt_entry))
+        $fatal(1, "P2I XSTORE: part 2 of a crossing store dropped (flush %0d fault %0d interrupt %0d) at %08x",
+               q_flush, any_fault, interrupt_entry, st_x2_phys_r);
+int p2i_xs_n = 0, p2i_xs_wait = 0, p2i_xs_flush = 0, p2i_xs_line = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (st_x1) p2i_xs_n <= p2i_xs_n + 1;
+        if (st_x1 && (ind_linear[3:2] == 2'b11)) p2i_xs_line <= p2i_xs_line + 1;
+        if (st_x2_r && !st_x2_take) p2i_xs_wait <= p2i_xs_wait + 1;
+        if (st_x2_r && st_x2_take && (q_flush || any_fault || interrupt_entry)) p2i_xs_flush <= p2i_xs_flush + 1;
+    end
+final $display("[data_access] xstore coverage: crossing direct stores %0d (%0d across a line), part-2 wait clocks %0d, part 2 beside a flush %0d",
+               p2i_xs_n, p2i_xs_line, p2i_xs_wait, p2i_xs_flush);
+// synthesis translate_on
 assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing;
 
 
