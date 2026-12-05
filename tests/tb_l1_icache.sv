@@ -154,10 +154,25 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
     end
     endtask
 
+    // P2i Lab (snoopway): the watchdog counts with a module-level integer
+    // (Verilator 5.020 rejects a repeat inside fork/join_none: LIFETIME).
+    // Responses are counted for the back-to-back collision case.
+    integer p2i_watchdog;
+    integer p2i_resp_count = 0;
+    integer p2i_resp_before;
+    reg [127:0] p2i_resp_line = 128'h0;
+    always @(posedge clk) begin
+        if (cpu_resp_valid) begin
+            p2i_resp_count <= p2i_resp_count + 1;
+            p2i_resp_line <= cpu_line;
+        end
+    end
+
     initial begin
         fork
             begin
-                repeat (2000) @(posedge clk);
+                for (p2i_watchdog = 0; p2i_watchdog < 2000; p2i_watchdog = p2i_watchdog + 1)
+                    @(posedge clk);
                 $display("L1 ICACHE TIMEOUT state=%0d ready=%0b resp=%0b",
                          dut.state, cpu_ready, cpu_resp_valid);
                 $fatal(1);
@@ -352,9 +367,14 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
             $fatal(1);
         end
 
-        // If the snoop and a different-line fill need the same way RAM, the
-        // fill tag may win: replacing the old tag also invalidates the snooped
-        // line, so both operations are satisfied by the single RAM write.
+        // If the snoop and a different-line fill need the same way RAM (0x200
+        // in way 0 of set zero, the 0x220 fill into way 0 of set two), the
+        // clear wins in its first clock.  P2i Lab (snoopway): the fill's tag
+        // used to win there, but its write at another set leaves the snooped
+        // entry valid; only the registered snoop's repeat a clock later
+        // cleared it (lost when a new snoop comes: the back-to-back case
+        // below).  The fill still answers its request without being
+        // installed: the snooped line must be gone and both lines read right.
         do @(negedge clk); while (!cpu_ready);
         cpu_addr = 32'h220;
         cpu_valid = 1'b1;
@@ -363,6 +383,11 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         do @(negedge clk); while (!(dut.state == 3'd3 &&
                                     dut.fill_count == 2'd2 &&
                                     mem_resp_valid));
+        if (dut.fill_way != 2'd0 || !dut.tag_way0[0][20] ||
+            dut.tag_way0[0][19:0] != 20'h00004) begin
+            $display("L1 ICACHE SAME-WAY COLLISION SETUP expected 0x200 and the fill in way 0");
+            $fatal(1);
+        end
         invalidate_addr = 32'h200;
         invalidate_valid = 1'b1;
         @(negedge clk);
@@ -375,11 +400,58 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         end
         repeat (2) @(negedge clk);
         mem_request_before = mem_request_count;
-        cache_read(32'h220, 128'h2200_0003_2200_0002_2200_0001_2200_0000);
-        if (mem_request_count != mem_request_before) begin
-            $display("L1 ICACHE SAME-WAY COLLISION lost fill tag");
+        cache_read(32'h200, 128'h2000_0003_2000_0002_2000_0001_2000_0000);
+        if (mem_request_count == mem_request_before) begin
+            $display("L1 ICACHE SAME-WAY COLLISION kept the snooped line");
             $fatal(1);
         end
+        cache_read(32'h220, 128'h2200_0003_2200_0002_2200_0001_2200_0000);
+
+        // P2i Lab (snoopway): the same collision with a second snoop captured
+        // in the fill's clock (two stores in a row in the core: a store across
+        // two lines, a store then the PUSH of a CALL).  The registered snoop
+        // then holds the second line: under the old rule the first clear,
+        // skipped for the fill, was never repeated and 0x200 stayed valid
+        // with the bytes the external write replaced.
+        reset = 1'b1;
+        repeat (5) @(posedge clk);
+        reset = 1'b0;
+        repeat (20) @(posedge clk);
+        mem_put_line(32'h200, 32'h2000_0000, 32'h2000_0001,
+                     32'h2000_0002, 32'h2000_0003);
+        mem_put_line(32'h230, 32'h2300_0000, 32'h2300_0001,
+                     32'h2300_0002, 32'h2300_0003);
+        cache_read(32'h200, 128'h2000_0003_2000_0002_2000_0001_2000_0000);
+        do @(negedge clk); while (!cpu_ready);
+        p2i_resp_before = p2i_resp_count;
+        cpu_addr = 32'h230;
+        cpu_valid = 1'b1;
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        do @(negedge clk); while (!(dut.state == 3'd3 &&
+                                    dut.fill_count == 2'd2 &&
+                                    mem_resp_valid));
+        if (dut.fill_way != 2'd0 || !dut.tag_way0[0][20] ||
+            dut.tag_way0[0][19:0] != 20'h00004) begin
+            $display("L1 ICACHE BACK-TO-BACK SETUP expected 0x200 and the fill in way 0");
+            $fatal(1);
+        end
+        mem_put32(32'h200, 32'h2000_D0D0);
+        invalidate_addr = 32'h200;
+        invalidate_valid = 1'b1;
+        @(negedge clk);
+        invalidate_addr = 32'h600;          // set zero, not cached
+        @(negedge clk);
+        invalidate_valid = 1'b0;
+        if (p2i_resp_count == p2i_resp_before)
+            do @(negedge clk); while (p2i_resp_count == p2i_resp_before);
+        if (p2i_resp_line !== 128'h2300_0003_2300_0002_2300_0001_2300_0000) begin
+            $display("L1 ICACHE BACK-TO-BACK RESPONSE FAIL got=%032x", p2i_resp_line);
+            $fatal(1);
+        end
+        repeat (2) @(negedge clk);
+        cache_read(32'h200, 128'h2000_0003_2000_0002_2000_0001_2000_D0D0);
+        cache_read(32'h230, 128'h2300_0003_2300_0002_2300_0001_2300_0000);
 
         // A native KV260 DDR line arrives as one 128-bit response pulse.
         reset = 1'b1;

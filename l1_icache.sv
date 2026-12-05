@@ -375,9 +375,66 @@ wire registered_snoop_fill_conflict = snoop_valid_r &&
 // both operations need the same way RAM for different lines, the fill may
 // win: replacing the old tag also invalidates the snooped line.  Only a snoop
 // targeting the line being filled must leave that fill uncached.
+// P2i Lab (snoopway, 2026-12-06): the fill wins only at the snooped line's own set (its tag write
+// then replaces the snooped tag). A way RAM has one write port: a fill at another set skipped the
+// clear (the "else if" below), and the registered snoop repeats it a clock later only if no new
+// snoop is captured in the fill's clock. Two stores in a row (a store across two lines, a store then
+// the PUSH of a CALL) lost it, the code line stayed valid and the CALL ran its old bytes
+// (tests/p2i/p2i_smc_way; tests/p2i/p2i_xstore X forms, a word / dword store into a routine's
+// immediate across a line, on every core since a795f1b). Even without a new snoop, the late clear
+// landed on the edge of the next lookup's tag read, which saw the old tag. Now, in the clock where a
+// snoop's clear is first written (snoop_valid_r), a fill of the same way at another set leaves the
+// arrays untouched (its line still goes to the prefetcher; the next fetch of it fills again). The
+// registered snoop repeats its clear until the next capture; those repeats find the line already
+// cleared and a fill may win over them, as before. +p2i_snoopway_off (simulation): as before.
+logic snoopway_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_snoopway_off")) snoopway_off_sim = 1'b1;
+// synthesis translate_on
+wire [3:0] tag_snoop_match_vec = {tag_snoop_match3, tag_snoop_match2,
+                                  tag_snoop_match1, tag_snoop_match0};
+wire fill_way_snoop_clear = snoop_valid_r && tag_snoop_match_vec[fill_way] &&
+                            (snoop_set_r != fill_set) && !snoopway_off_sim;
 wire fill_install_allowed = !fill_uncached_r && !live_snoop_fill_conflict &&
-                            !registered_snoop_fill_conflict;
+                            !registered_snoop_fill_conflict && !fill_way_snoop_clear;
 wire data_fill_write = tag_fill_write && fill_install_allowed;
+
+// synthesis translate_off
+// P2i Lab (snoopway): "P2I ICTAG" check, every lookup. A shadow of the four tag RAMs takes the
+// writes as RAMs with a write port per operation would: each snoop's clear in its first clock
+// (snoop_valid_r: later repeats of it only clear again), then the installed fill (at the same set and
+// way the fill replaces the snooped tag). It is read on the same edges as the real tags
+// (accept_cpu); a lookup hit whose tag entry differs from the shadow's is a lost clear (a stale line
+// returned). The real RAMs may hold fewer valid lines than the shadow (the repeats): those miss.
+logic [TAG_RAM_BITS-1:0] p2i_ictag_sh [0:3][0:NUM_SETS-1];
+logic [TAG_RAM_BITS-1:0] p2i_ictag_rd [0:3];
+always @(posedge clk) begin
+    if (tag_reset_write) begin
+        for (int w = 0; w < 4; w++)
+            p2i_ictag_sh[w][init_set] <= '0;
+    end else begin
+        for (int w = 0; w < 4; w++)
+            if (snoop_valid_r && tag_snoop_match_vec[w] &&
+                !(tag_fill_write && fill_install_allowed && (fill_way == 2'(w)) &&
+                  (fill_set == snoop_set_r)))
+                p2i_ictag_sh[w][snoop_set_r] <= '0;
+        if (tag_fill_write && fill_install_allowed)
+            p2i_ictag_sh[fill_way][fill_set] <= tag_fill_entry;
+    end
+    if (accept_cpu)
+        for (int w = 0; w < 4; w++)
+            p2i_ictag_rd[w] <= p2i_ictag_sh[w][cpu_set];
+    if (!reset && (state == S_LOOKUP) && req_valid_r && !req_uncacheable_r && lookup_hit_usable) begin
+        automatic logic [TAG_RAM_BITS-1:0] real_e = (lookup_way == 2'd0) ? rd_tag_entry0_r :
+                                                    (lookup_way == 2'd1) ? rd_tag_entry1_r :
+                                                    (lookup_way == 2'd2) ? rd_tag_entry2_r :
+                                                                           rd_tag_entry3_r;
+        if (real_e !== p2i_ictag_rd[lookup_way])
+            $fatal(1, "P2I ICTAG: I-cache hit on line %08x way %0d with tag entry %05x, the shadow holds %05x (a lost tag write)",
+                   req_addr_r, lookup_way, real_e, p2i_ictag_rd[lookup_way]);
+    end
+end
+// synthesis translate_on
 
 always_ff @(posedge clk) begin
     if (accept_cpu) begin
