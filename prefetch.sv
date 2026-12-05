@@ -123,11 +123,32 @@ reg [127:0] spec_b_line;
 // Normal 386 self-modifying code performs a frontend-flushing branch after
 // the store. Keep the buffered target coherent for that branch without
 // discarding it for unrelated data stores. Global events remain conservative.
-wire spec_store_hit = spec_store_valid &&
-                      (spec_addr == spec_store_linear[31:4]);
+// P2i Lab (speckill), 2026-12-05: a store is compared with a buffered line on the in-page bits
+// 11:4 only, and with the line after its own too when its first byte is at offset 13-15 (it may
+// cross into it). The whole linear compare missed a store that straddles two lines (XOR [ebx],dx
+// at offset 15 writes the first byte of the next line) and a store through another linear address
+// of the same page (a linear alias): the jump that followed ran the old bytes, where a 486 fetches
+// them again (tests/p2i/p2i_qcap, run 636). A store to the same in-page line of another page now
+// ends the entry too: the line is fetched again (a few clocks, rare). +p2i_speckill_old: the old
+// compare (broken on purpose).
+logic speckill_old_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_speckill_old")) speckill_old_sim = 1'b1;
+// synthesis translate_on
+wire [7:0] st_pl = spec_store_linear[11:4];
+wire       st_px = (spec_store_linear[3:0] >= 4'd13);
+// a store (valid v, in-page line l, may cross x) that may have written the line with bits 'line'
+function automatic logic st_hits(input logic v, input logic [7:0] l, input logic x,
+                                 input logic [7:0] line);
+    st_hits = v && ((l == line) || (x && (l == line - 8'd1)));
+endfunction
+wire spec_store_hit = speckill_old_sim
+    ? (spec_store_valid && (spec_addr == spec_store_linear[31:4]))
+    : st_hits(spec_store_valid, st_pl, st_px, spec_addr[11:4]);
 wire spec_kill = spec_global_kill || spec_store_hit;
-wire spec_b_store_hit = spec_store_valid &&
-                        (spec_b_addr == spec_store_linear[31:4]);
+wire spec_b_store_hit = speckill_old_sim
+    ? (spec_store_valid && (spec_b_addr == spec_store_linear[31:4]))
+    : st_hits(spec_store_valid, st_pl, st_px, spec_b_addr[11:4]);
 
 // synthesis translate_off
 bit TRACE_FLUSH_EN;
