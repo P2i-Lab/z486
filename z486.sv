@@ -4554,7 +4554,16 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
     .int_pending(interrupt_pending),
+`ifdef P2I_CORE_486
+    // P2i Lab (t486, 2026-12-05): the 486 core's rate is never 0 (DX-33 or DX2-66: z486_mister.sv
+    // pace_sel), and the FPU-off switch (a 486SX, taken at reset) leaves it as it is: no command
+    // reaches fpu_core then, and the pacer reads the FPU only with fpu_on (!x87_off). Synthesis thus
+    // sees an FPU rate that is never 0 and drops the FPU's paths for the Fast setting (t_rate 0:
+    // R10's FXCH renaming, R19's commands taken in the last state) from the 486 core.
+    .t_rate(pace_x87_native ? 17'd0 : pace_rate),
+`else
     .t_rate((x87_off || pace_x87_native) ? 17'd0 : pace_rate),
+`endif
     .t_credit(pace_fpu_credit),
     .t_extra(pace_fpu_extra),
     .t_take(pace_fpu_take),
