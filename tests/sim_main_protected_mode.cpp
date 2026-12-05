@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
         Verilated::timeInc(1);
     }
 
+    top->final();
     if (tfp) {
         tfp->close();
         delete tfp;
