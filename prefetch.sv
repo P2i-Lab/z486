@@ -81,6 +81,9 @@ module prefetch
                                      // adder inputs), so no address compare
     input             spec_store_valid,
     input      [31:0] spec_store_linear,
+`ifdef P2I_CORE_FAST
+    input             qcap_kill,     // P2i Lab (qcap): an INVLPG runs (z486.sv invlpg_active)
+`endif
     input             spec_global_kill
 );
 
@@ -119,6 +122,19 @@ reg [127:0] spec_line;
 reg         spec_b_valid;
 reg  [31:4] spec_b_addr;
 reg [127:0] spec_b_line;
+`ifdef P2I_CORE_FAST
+// P2i Lab (qcap): the queue copy, see "QUEUE COPY" below
+reg         spec_part;               // the active entry is a copy from the queue (its owner's only)
+reg  [3:0]  qcap_lo;                 // first word of the queue window (pointer form of pf_wptr)
+logic [1:0][7:0] qcap_tag;           // the line each queue half holds, linear bits 11:4
+reg  [1:0]  qcap_dirty;              // a store may have changed that half's line since its fill
+reg         qcap_seq_poison;         // such a store came for the fetch now requested / in flight
+reg         qcap_st1_v, qcap_st2_v;  // the stores of the last two clocks: valid,
+reg  [7:0]  qcap_st1_l, qcap_st2_l;  //   line bits 11:4,
+reg         qcap_st1_x, qcap_st2_x;  //   first byte at offset 13-15 (may cross into the next line)
+`else
+wire        spec_part = 1'b0;
+`endif
 
 // Normal 386 self-modifying code performs a frontend-flushing branch after
 // the store. Keep the buffered target coherent for that branch without
@@ -369,7 +385,7 @@ wire [31:0] spec_cmp_rlin = spec_cmp_cs + spec_cmp_rsb;   // registers only
                                                    spec_cmp_rlin[31:4], spec_cmp_d32, spec_cmp_ret);
 
 wire spec_match_now = spec_req && spec_valid && !spec_poison && !spec_inflight &&
-                      spec_addr_eq;
+                      spec_addr_eq && !spec_part;   // P2i Lab (qcap): a copy is its owner's only
 // A request that hits the victim entry swaps it into the active buffer
 // instead of fetching. Skip the swap in a cycle with any store or global
 // kill, so a stale victim line can never become active.
@@ -450,10 +466,89 @@ always @(posedge clk) begin
     end
 end
 // synthesis translate_on
+// P2i Lab (qcap), Fast core only, 2026-12-05: QUEUE COPY. A relative branch (Jcc, JMP, CALL rel)
+// whose target is still in the prefetch queue takes its target line from the queue instead of
+// fetching it: in the branch's request clock (spec_req, the branch complete in D2) the queue half
+// (one line image) that holds the target is copied into the active spec entry, and the branch's
+// taken flush seeds the queue from it as from a fetched line (spec_flush_hit). A taken branch
+// whose line would miss the buffer then costs the 3 clocks of a hit instead of 4 or more, and the
+// fetch port stays with the sequential prefetch.
+// - The copy is its owner's only (spec_part): never matched by a later request, never moved to
+//   the victim. The branch that asked owns it through pf_spec_owner_r as it owns a fetched line;
+//   spec_addr / spec_off are the requested target's (SPEC OWNER MISMATCH checks them).
+// - Position: the pop cursor {pf_rptr, pf_byte_offset} is the D2 branch's first byte (pop_now is
+//   i_issue) and pop_len its length, so P = cursor + pop_len is its fall-through and P + d its
+//   target. A queue slot holds line word j at {half, j}, so a position's bits 3:0 are the byte's
+//   linear address bits. The window [4 * qcap_lo, 4 * pf_wptr) holds the bytes fetched since the
+//   last flush, at most 8 words (a fill that would make it longer moves qcap_lo); the target must
+//   be in it: 0 <= P + d - 4 * qcap_lo < 4 * (pf_wptr - qcap_lo), with -32 <= d <= 31 and no
+//   16-bit wrap of the new IP (qcap_nowrap). pf_wptr is on a half boundary whenever the window is
+//   not empty, so the target's word and the rest of its half are in the window.
+// - Stores: a half is dirty after a store to its line or one that may cross into it (first byte at
+//   offset 13-15 of the line before), compared on the in-page bits 11:4, so a store through a
+//   linear alias of the page counts too. A fill is dirty if such a store came while its fetch was
+//   in flight or in the two clocks before its request (qcap_seq_poison, qcap_st1 / qcap_st2). A
+//   snoop, a CR3 / CR0 write (spec_global_kill) or an INVLPG (qcap_kill) makes both halves dirty.
+//   No copy from a window with a dirty half, nor in a clock with a store or a kill; after the
+//   copy, spec_kill and qcap_part_kill end it.
+// Checked in simulation, "P2I QCAP MISMATCH": the window bookkeeping and, at a flush seeded from a
+// copy, the copy's position against the flush address (end of this file); the copied words
+// against memory (z486.sv, beside the SMC mirror). Switches: +p2i_qcap_off (no copy: the old
+// rule), +p2i_qcap_breakdirty (broken on purpose: dirty halves are copied), +p2i_qcap_breakwin
+// (broken on purpose: the window's lower bound is not tested), +p2i_qcap_stats.
+logic qcap_off_sim = 1'b0;
+logic qcap_breakdirty_sim = 1'b0;
+logic qcap_breakwin_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_qcap_off")) qcap_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_qcap_breakdirty")) qcap_breakdirty_sim = 1'b1;   // broken on purpose
+initial if ($test$plusargs("p2i_qcap_breakwin")) qcap_breakwin_sim = 1'b1;       // broken on purpose
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire [5:0] qcap_pft   = {pf_rptr, pf_byte_offset} + {1'b0, pop_len};  // the fall-through position
+wire [5:0] qcap_a     = qcap_pft - {qcap_lo, 2'b00};                   // its offset in the window
+wire [3:0] qcap_wl    = pf_wptr - qcap_lo;                             // window length, words
+wire [6:0] qcap_al    = {1'b0, qcap_a} - {1'b0, qcap_wl, 2'b00};       // offset - length (<= 0)
+wire [6:0] qcap_d7    = {spec_cmp_disp[5], spec_cmp_disp[5:0]};        // d (-32..31 if qcap_small)
+wire [6:0] qcap_lo_s  = {1'b0, qcap_a} + qcap_d7;                      // sign clear: not before the window
+wire [6:0] qcap_hi_s  = qcap_al + qcap_d7;                             // sign set: before its end
+wire [5:0] qcap_t     = qcap_pft + spec_cmp_disp[5:0];                 // the target position
+wire       qcap_half  = qcap_t[4];
+wire       qcap_win   = (!qcap_lo_s[6] || qcap_breakwin_sim) && qcap_hi_s[6];
+wire       qcap_small = (spec_cmp_disp[15:5] == {11{spec_cmp_disp[5]}}) &&
+                        (!spec_cmp_d32 || (spec_cmp_disp[31:16] == {16{spec_cmp_disp[5]}}));
+// 16-bit operand: the new IP is el + d with no wrap (el = EIP + length, below 64K)
+wire       qcap_nowrap = spec_cmp_d32 ||
+                         ((spec_cmp_el[31:16] == 16'h0000) && (spec_cmp_zc[16] == spec_cmp_disp[15]));
+wire       qcap_kill_all = spec_global_kill || qcap_kill;
+wire [1:0] qcap_st_hit = {st_hits(spec_store_valid, st_pl, st_px, qcap_tag[1]),
+                          st_hits(spec_store_valid, st_pl, st_px, qcap_tag[0])};
+// a store to the line now requested or in flight (pf_linear_addr), this clock or the last two
+wire       qcap_seq_hit = qcap_kill_all ||
+                          st_hits(spec_store_valid, st_pl, st_px, pf_linear_addr[11:4]) ||
+                          st_hits(qcap_st1_v, qcap_st1_l, qcap_st1_x, pf_linear_addr[11:4]) ||
+                          st_hits(qcap_st2_v, qcap_st2_l, qcap_st2_x, pf_linear_addr[11:4]);
+wire [3:0] qcap_wm1   = pf_wptr - 4'd1;
+wire [1:0] qcap_inwin = (pf_wptr == qcap_lo) ? 2'b00
+                      : ((2'b01 << qcap_lo[2]) | (2'b01 << qcap_wm1[2]));
+wire       qcap_clean = ((qcap_dirty & qcap_inwin) == 2'b00) || qcap_breakdirty_sim;
+wire       qcap_take  = !qcap_off_sim && spec_req && !q_flush && !spec_match_now &&
+                        !spec_b_match && !spec_inflight && !spec_cmp_ret && qcap_small &&
+                        qcap_nowrap && qcap_win && qcap_clean && !spec_store_valid &&
+                        !qcap_kill_all;
+wire [127:0] qcap_line = qcap_half
+    ? {prefetch_queue[7], prefetch_queue[6], prefetch_queue[5], prefetch_queue[4]}
+    : {prefetch_queue[3], prefetch_queue[2], prefetch_queue[1], prefetch_queue[0]};
+// after the copy: an INVLPG ends it (a store that may reach its line: spec_kill)
+wire       qcap_part_kill = spec_part && qcap_kill;
+`else
+wire       qcap_take = 1'b0;
+`endif
 wire spec_b_move = spec_req && !q_flush && !spec_match_now && !spec_inflight_match &&
-                   !spec_b_match && spec_valid && !spec_poison && !spec_inflight;
+                   !spec_b_match && spec_valid && !spec_poison && !spec_inflight &&
+                   !spec_part;   // P2i Lab (qcap): a copy is not moved to the victim
 wire spec_want   = ((spec_req && !spec_match_now && !spec_b_match && !spec_inflight_match) ||
-                    spec_pend);
+                    spec_pend) && !qcap_take;   // P2i Lab (qcap): a copy needs no fetch
 wire spec_launch = spec_want && !pf_inflight && !q_flush && !pf_suspend &&
                    !pf_redirect_queued && !pf_drop_inflight;
 wire spec_line_match   = spec_valid && !spec_poison && spec_owner;
@@ -905,6 +1000,9 @@ always_ff @(posedge clk or negedge reset_n) begin
         spec_off <= '0;
         spec_b_valid <= 1'b0;
         spec_b_addr <= '0;
+`ifdef P2I_CORE_FAST
+        spec_part <= 1'b0;
+`endif
     end else begin
         pf_ack_prev <= pf_ack_toggle;
         ifetch_fault <= 1'b0;
@@ -957,6 +1055,9 @@ always_ff @(posedge clk or negedge reset_n) begin
                 spec_off       <= spec_pend_addr[3:0];
                 spec_valid     <= 1'b0;
                 spec_adopted_r <= 1'b1;
+`ifdef P2I_CORE_FAST
+                spec_part      <= 1'b0;
+`endif
             end
             if (spec_data_now) begin
                 // Ack in the flush cycle itself: seed consumed it; buffer too.
@@ -1024,10 +1125,28 @@ always_ff @(posedge clk or negedge reset_n) begin
                 spec_poison <= 1'b0;
                 spec_b_addr <= spec_addr;
                 spec_b_line <= spec_line;
-                spec_b_valid <= spec_valid && !spec_poison;
+                spec_b_valid <= spec_valid && !spec_poison && !spec_part;   // P2i Lab (qcap): a copy is dropped
+`ifdef P2I_CORE_FAST
+                spec_part <= 1'b0;
+            end else if (qcap_take) begin
+                // P2i Lab (qcap): the target is in the queue: copy its half, no fetch. The line it
+                // replaces moves to the victim as on a miss (a copy is dropped).
+                if (spec_valid && !spec_poison && !spec_part) begin
+                    spec_b_addr <= spec_addr;
+                    spec_b_line <= spec_line;
+                    spec_b_valid <= 1'b1;
+                end
+                spec_addr <= spec_linear[31:4];
+                spec_off <= spec_linear[3:0];
+                spec_line <= qcap_line;
+                spec_valid <= 1'b1;
+                spec_poison <= 1'b0;
+                spec_part <= 1'b1;
+                spec_pend <= 1'b0;
+`endif
             end else begin
                 // Keep the line being replaced as the victim.
-                if (spec_valid && !spec_poison && !spec_inflight) begin
+                if (spec_valid && !spec_poison && !spec_inflight && !spec_part) begin
                     spec_b_addr <= spec_addr;
                     spec_b_line <= spec_line;
                     spec_b_valid <= 1'b1;
@@ -1055,6 +1174,11 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (spec_inflight)
                 spec_poison <= 1'b1;
         end
+`ifdef P2I_CORE_FAST
+        // P2i Lab (qcap): an INVLPG ends a copy too
+        if (qcap_part_kill)
+            spec_valid <= 1'b0;
+`endif
 
         if (spec_launch) begin
             automatic logic [31:0] tgt = (spec_req && !q_flush) ? spec_linear : spec_pend_addr;
@@ -1068,6 +1192,9 @@ always_ff @(posedge clk or negedge reset_n) begin
             spec_poison <= spec_kill;
             spec_inflight <= 1'b1;
             spec_pend <= 1'b0;
+`ifdef P2I_CORE_FAST
+            spec_part <= 1'b0;
+`endif
         end else if (pf_can_fetch_after_flush || pf_can_fetch) begin
             pf_req_toggle <= ~pf_req_toggle;
             if (pf_can_fetch_after_flush) begin
@@ -1087,5 +1214,100 @@ always_ff @(posedge clk or negedge reset_n) begin
         end
     end
 end
+
+`ifdef P2I_CORE_FAST
+// P2i Lab (qcap): the window start, the halves' lines (bits 11:4) and dirty marks, the stores of
+// the last two clocks. The fetch whose line fills the queue next is requested at a spec_launch, a
+// sequential launch or a flush (not one that adopts the target fetch in flight: that one keeps its
+// marks from its spec_launch); a store from two clocks before that request on counts against it
+// (it may miss the I-cache read).
+wire [3:0] qcap_fill_span = wptr_next - qcap_lo;
+wire       qcap_new_fetch = spec_launch || pf_can_fetch || (q_flush && !spec_adopt);
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        qcap_lo <= 4'h0;
+        qcap_tag <= '0;
+        qcap_dirty <= 2'b11;
+        qcap_seq_poison <= 1'b1;
+        qcap_st1_v <= 1'b0;
+        qcap_st1_l <= 8'h00;
+        qcap_st1_x <= 1'b0;
+        qcap_st2_v <= 1'b0;
+        qcap_st2_l <= 8'h00;
+        qcap_st2_x <= 1'b0;
+    end else begin
+        qcap_st1_v <= spec_store_valid;
+        qcap_st1_l <= st_pl;
+        qcap_st1_x <= st_px;
+        qcap_st2_v <= qcap_st1_v;
+        qcap_st2_l <= qcap_st1_l;
+        qcap_st2_x <= qcap_st1_x;
+        qcap_dirty <= qcap_kill_all ? 2'b11 : (qcap_dirty | qcap_st_hit);
+        if (qcap_new_fetch)
+            qcap_seq_poison <= qcap_kill_all;
+        else if (qcap_seq_hit)
+            qcap_seq_poison <= 1'b1;
+        if (q_flush) begin
+            // the window restarts at the target's word (on a hit: half 0, seeded from the buffer)
+            qcap_lo <= {2'b00, flush_word};
+            if (spec_flush_hit) begin
+                qcap_tag[0] <= spec_addr[11:4];
+                qcap_dirty[0] <= qcap_kill_all ||
+                                 st_hits(spec_store_valid, st_pl, st_px, spec_addr[11:4]) ||
+                                 (spec_data_now && (qcap_seq_poison || qcap_seq_hit));
+            end
+        end else if (seed_now) begin
+            qcap_lo <= wptr_next;
+        end else if (fill_commit) begin
+            qcap_tag[pf_wptr[2]] <= pf_fetch_addr[11:4];
+            qcap_dirty[pf_wptr[2]] <= qcap_seq_poison || qcap_seq_hit;
+            if (qcap_fill_span > 4'd8)
+                qcap_lo <= wptr_next - 4'd8;
+        end
+    end
+end
+// synthesis translate_off
+// P2I QCAP MISMATCH: (a) every clock: the window is at most 8 words and holds the pop cursor; no
+// copy while an adopted fill is awaited; (c) at a flush seeded from a copy: the copy's position
+// (the line the queue recorded for its half, the target's bits 3:0) must be the flush address (a
+// copy used for another target). (b), the copied words against memory, is in z486.sv.
+logic [1:0][27:0] p2i_qcap_ltag;       // the linear line each half holds (full address)
+logic [31:0]      p2i_qcap_part_lin;   // the active copy's position, as a linear address
+wire  [31:0]      p2i_qcap_tgt = {p2i_qcap_ltag[qcap_half], qcap_t[3:0]};
+wire  [3:0]       p2i_qcap_rl  = pf_rptr - qcap_lo;
+bit     P2I_QCAP_STATS;
+initial P2I_QCAP_STATS = $test$plusargs("p2i_qcap_stats");
+longint p2i_qcap_copies = 0, p2i_qcap_used = 0;
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_qcap_ltag <= '0;
+        p2i_qcap_part_lin <= '0;
+    end else begin
+        if ((qcap_wl > 4'd8) || (p2i_qcap_rl > qcap_wl))
+            $fatal(1, "P2I QCAP MISMATCH: window lo %0d pop %0d.%0d write %0d",
+                   qcap_lo, pf_rptr, pf_byte_offset, pf_wptr);
+        if (qcap_take && spec_adopted_r)
+            $fatal(1, "P2I QCAP MISMATCH: a copy for %08x while an adopted fill is awaited", spec_linear);
+        if (q_flush && spec_flush_hit && spec_part && (p2i_qcap_part_lin !== pf_flush_addr))
+            $fatal(1, "P2I QCAP MISMATCH: flush to %08x seeded from a queue copy taken at %08x",
+                   pf_flush_addr, p2i_qcap_part_lin);
+        if (q_flush && spec_flush_hit)
+            p2i_qcap_ltag[0] <= spec_addr;
+        else if (fill_commit)
+            p2i_qcap_ltag[pf_wptr[2]] <= pf_fetch_addr[31:4];
+        if (qcap_take) begin
+            p2i_qcap_part_lin <= p2i_qcap_tgt;
+            p2i_qcap_copies <= p2i_qcap_copies + 1;
+        end
+        if (q_flush && spec_flush_hit && spec_part)
+            p2i_qcap_used <= p2i_qcap_used + 1;
+    end
+end
+final
+    if (P2I_QCAP_STATS)
+        $display("[P2I QCAP] queue copies %0d, taken branches seeded from a copy %0d",
+                 p2i_qcap_copies, p2i_qcap_used);
+// synthesis translate_on
+`endif
 
 endmodule
