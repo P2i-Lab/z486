@@ -559,6 +559,21 @@ always_ff @(posedge clk) begin
             load_alu_dst_capture_dst, load_alu_dst_capture_size);
     end
 end
+// synthesis translate_off
+// P2i Lab (xload): in a plain load's WB cycle the forwarded value is its destination merged with
+// the loaded data, the value write_gpr stores at the end of the cycle: the EX and EA views read it
+// in this cycle. A load whose last cycle before WB does not capture leaves an older capture here
+// (+p2i_xload_break=3: a crossing load's merge cycle without its capture). Not for ESP: a direct
+// POP's or RET's stack update writes ESP with the popped value captured (its ESP reads go through
+// z486.sv's forwarded_esp, vipt_esp_fwd).
+always @(posedge clk)
+    if (reset_n && load_wb_valid && !load_wb_is_alu && !recipe_commit_cancel && (load_wb_widx != 3'd4) &&
+        (load_wb_forward_data_r !== merge_load_forward(read_gpr_value(load_wb_widx, 2'd2), load_wb_data,
+                                                       load_wb_dst, load_wb_size)))
+        $fatal(1, "P2I LDFWD MISMATCH: forwarded %08X, register %08X, data %08X, dst %0d size %0d",
+               load_wb_forward_data_r, read_gpr_value(load_wb_widx, 2'd2), load_wb_data,
+               load_wb_dst, load_wb_size);
+// synthesis translate_on
 
 function automatic logic [31:0] read_alu_source(input logic [5:0] field);
     case (field)

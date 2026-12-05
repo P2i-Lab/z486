@@ -419,6 +419,7 @@ wire        mem_accepted;           // memory request accepted (ready pulse)
 wire        mem_complete_now;       // combinational, request completing THIS cycle
 wire        mem_read_complete;      // paging-owned demand read data is valid
 wire        mem_cross_event;        // P2i Lab: a memory operand crossing a dword boundary (pacer)
+wire        xload_cross_event;      // P2i Lab (xload): the same for a crossing direct load (data_access)
 
 // Prefetch ↔ paging unit toggle signals
 wire        pf_req_toggle;
@@ -2950,6 +2951,7 @@ data_access data_access_inst (
     .d2_vipt_ret(d2_vipt_ret),
     .d2_vipt_rmw(d2_vipt_rmw),
     .d2_vipt_rmw_candidate(d2_vipt_rmw_candidate),
+    .xload_cross_event(xload_cross_event),
     .vipt_issue_load(vipt_issue_load),
     // Microsequencer and core control
     .any_fault(any_fault),
@@ -4844,7 +4846,7 @@ pace486 pace (
     .ev_shift_cnt(alu_src[4:0]),
     // REP string instructions decrement COUNTR once per element.
     .ev_decntr(uc_exec && (uc_aluop == ALUJMP_DECNTR)),
-    .ev_misalign(mem_cross_event),
+    .ev_misalign(mem_cross_event || xload_cross_event),   // P2i Lab (xload): paging's split or the merge
     // P2i Lab: the outer-level path of RETF / IRET (686) and the IRET to V86 (AC0, 63F)
     .ev_outer(uc_exec && ((uc_addr == 12'h686) || (uc_addr == 12'hAC0) || (uc_addr == 12'h63F))),
     .ev_boundary(pace_boundary),

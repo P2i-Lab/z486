@@ -130,6 +130,7 @@ module data_access
     output logic                    d2_vipt_rmw,
     output logic                    d2_vipt_rmw_candidate,
     output logic                    vipt_issue_load,
+    output logic                    xload_cross_event,  // P2i Lab (xload): a crossing load's merge cycle (pacer)
     // Microsequencer and core control
     input  logic                    any_fault,
     input  logic                    wb_fault,         // P2i Lab: any_fault without the segment #GP
@@ -206,8 +207,27 @@ reg        vipt_load_overlap_r;        // Plain-load successor owns EX while loa
 // its limit is raised (vipt_ex_limit_fault below), keeps the slow path's interlock.
 reg        vipt_seg_fault_r;
 reg        vipt_seg_ss_r;
+// P2i Lab (xload): a direct load whose operand crosses a dword boundary inside its page (a dword at
+// offsets 1 to 3, a word at offset 3) reads its two dwords through the probe port instead of
+// paging's split access (about 9 cycles more than an aligned load on the Fast core; the i486 adds 3
+// clocks, appendix E assumption 2). Phase A: the token's own EX cycle resolves the first dword; on a
+// hit it is kept (vipt_xa_r) and the token stays in EX unprobed with vipt_ex_xb_r set, so that
+// ex_reprobe (or the replay slot) probes the next dword; phase B: that dword resolves as a contained
+// load (vipt_xbd_r), and in the next cycle (vipt_xm_r, a slow-busy state like a fill's wait) the
+// write-back is set from the two, as a fill's dword sets it. A miss of either dword takes paging's
+// path as before (paging reads both halves again; a probe has no side effect). RET tokens, an
+// operand whose second dword is in the next page, and an EX token with a younger token in the replay
+// slot keep paging's path. No younger load issues beside the token (d2_vipt_pipe_ready) and no
+// successor overlaps its second dword (d2_plain_load_overlap_ready). The pacer's misaligned-access
+// clocks (ev_misalign) come from paging's split; xload_cross_event pulses in the merge cycle
+// instead. +p2i_xload_off (simulation only): the former rule, every crossing operand through paging.
+reg        vipt_ex_xb_r;     // the oldest token reads its second dword (in EX or in the replay slot)
+reg [31:0] vipt_xa_r;        // its first dword
+reg [31:0] vipt_xbd_r;       // its second dword
+reg        vipt_xm_r;        // the merge cycle: the write-back is set from the two dwords
+wire       vipt_ex_xpend;    // the EX token is a crossing load that may take phase A
 assign vipt_load_slow_busy = vipt_load_slow_req_r || vipt_load_slow_wait_r ||
-                             vipt_load_fill_wait_r || vipt_seg_fault_r;
+                             vipt_load_fill_wait_r || vipt_seg_fault_r || vipt_xm_r;
 wire       vipt_load_busy = vipt_load_ex_r.valid || vipt_load_replay_r.valid ||
                             vipt_load_slow_busy || vipt_load_wb_valid_r;
 wire       vipt_load_retire;
@@ -311,13 +331,40 @@ function automatic [31:0] format_hardwired_load(
     end
 endfunction
 
+// P2i Lab (xload): the operand of a crossing load from its two dwords (lo: the first, at lane)
+function automatic [31:0] xload_merge(
+    input [31:0] hi,
+    input [31:0] lo,
+    input [1:0] lane
+);
+    logic [63:0] both;
+    begin
+        both = {hi, lo} >> {lane, 3'b000};
+        xload_merge = both[31:0];
+    end
+endfunction
+// +p2i_xload_break=N (simulation only, broken versions for the check p2i_xload): 1, the two dwords
+// merged the wrong way round; 2, a younger direct load may issue beside a crossing token; 3, no
+// capture in the merge cycle (an ALU load keeps its second dword's partial capture).
+logic [3:0] xload_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xload_break=%d", xload_break_sim)) xload_break_sim = 4'd0;
+// synthesis translate_on
+wire [31:0] vipt_xm_data = (xload_break_sim == 4'd1)
+                         ? xload_merge(vipt_xa_r, vipt_xbd_r, vipt_load_slow_r.lane)
+                         : xload_merge(vipt_xbd_r, vipt_xa_r, vipt_load_slow_r.lane);
+// The pacer's misaligned-access clocks for a crossing load that paging did not split
+assign xload_cross_event = vipt_xm_r;
+
 assign vipt_load_wb_data = vipt_load_wb_data_r;
 
 // An occupied EX stage may accept only another direct load. If the older load
 // misses, the accepted younger token moves to the replay slot on this edge.
+// P2i Lab (xload): not beside a crossing token that may read its second dword (vipt_ex_xpend).
 assign d2_vipt_pipe_ready = d2_vipt_candidate &&
                                 dcache_vipt_probe_ready &&
                                 vipt_load_ex_probed_r &&
+                                (!vipt_ex_xpend || (xload_break_sim == 4'd2)) &&
                                 !vipt_load_replay_r.valid &&
                                 !vipt_load_slow_busy && !single_step;
 // P2i Lab: +p2i_b1a_break (simulation, a broken version for the B1a check): a successor may enter
@@ -332,9 +379,10 @@ initial if ($test$plusargs("p2i_b1a_break")) b1a_break3_sim = 1'b1;
 // Misses retain the precise slow-path interlock.
 // P2i Lab (aluslot, the Fast core): an ALU load's too, for a hardwired successor that neither reads
 // nor writes flags and does not read the load's destination (d2_alu_slot_ok, in z486.sv).
+// P2i Lab (xload): not beside a crossing token's second dword (its write-back comes a cycle later).
 assign d2_plain_load_overlap_ready = vipt_load_ex_r.valid &&
                                 vipt_load_ex_probed_r &&
-                                vipt_load_ex_hit &&
+                                vipt_load_ex_hit && !vipt_ex_xb_r &&
                                 (!vipt_load_ex_r.is_alu || b1a_break3_sim || d2_alu_slot_ok) && !vipt_load_ex_r.is_ret &&
                                 !d2_vipt_candidate &&
                                 !d2_vipt_ea_hazard &&
@@ -359,19 +407,41 @@ wire vipt_page_enabled = CR0[31];
 wire vipt_user_ok = (pg_cpl != 2'd3) || vipt_tlb_user;
 wire vipt_translation_ok = !vipt_page_enabled ||
                            (vipt_tlb_hit && vipt_user_ok);
+// P2i Lab (xload): the next dword of the EX token's and of the replay slot's operand (same page)
+wire [31:0] vipt_ex_b_linear = {vipt_load_ex_r.linear_addr[31:12],
+                                vipt_load_ex_r.linear_addr[11:2] + 10'd1, 2'b00};
+wire [31:0] vipt_rp_b_linear = {vipt_load_replay_r.linear_addr[31:12],
+                                vipt_load_replay_r.linear_addr[11:2] + 10'd1, 2'b00};
 wire [31:0] vipt_resolve_linear = rd_fast_valid_r
                                 ? rd_fast_linear_r
                                 : ucrd_valid_r
                                 ? ucrd_linear_r
+                                : vipt_ex_xb_r
+                                ? vipt_ex_b_linear
                                 : vipt_load_ex_r.linear_addr;
 wire [31:0] vipt_resolve_phys = vipt_page_enabled
                               ? vipt_tlb_phys_addr : vipt_resolve_linear;
-wire vipt_load_ex_contained =
+// The operand lies in one dword (vipt_load_ex_fits); in phase B the token resolves the next dword
+// as a contained load (vipt_load_ex_contained). Fills and paging's pre-translated address keep to
+// the first rule.
+wire vipt_load_ex_fits =
     (vipt_load_ex_r.mem_size == 2'd0) ||
     ((vipt_load_ex_r.mem_size == 2'd1) &&
      (vipt_load_ex_r.lane != 2'd3)) ||
     ((vipt_load_ex_r.mem_size == 2'd2) &&
      (vipt_load_ex_r.lane == 2'd0));
+wire vipt_load_ex_contained = vipt_load_ex_fits || vipt_ex_xb_r;
+logic xload_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xload_off")) xload_off_sim = 1'b1;
+// synthesis translate_on
+assign vipt_ex_xpend = vipt_load_ex_r.valid && !vipt_load_ex_fits && !vipt_load_ex_r.is_ret &&
+                       (vipt_load_ex_r.linear_addr[11:2] != 10'h3FF) && !xload_off_sim;
+// Phase A: the first dword hits (the EX hit's terms, the operand crossing), no younger token waits
+// in the replay slot (phase B uses it when ex_reprobe cannot probe at once)
+wire vipt_ex_xa_hit = vipt_ex_xpend && vipt_load_ex_probed_r && !vipt_ex_xb_r &&
+                      !vipt_load_replay_r.valid &&
+                      vipt_translation_ok && !vipt_tlb_is_vga_mem && dcache_vipt_hit_core;
 // P2i Lab: the EX hit without the segment-fault cone. With vipt_load_ex_r.valid the token holds
 // the segment check off (vipt_load_exec_block -> mem_op_eligible, the check's enable, is 0), so
 // seg_gp_fault is 0, and the EX term of dcache_vipt_resolve_valid (probed, translation_ok, !VGA)
@@ -432,9 +502,11 @@ wire vipt_load_alu_dst_capture_fast = vipt_load_ex_r.valid &&
                                       vipt_load_ex_probed_r;
 wire vipt_load_alu_dst_capture_slow = vipt_load_slow_wait_r &&
                                       !mem_servicing;
+// P2i Lab (xload): a crossing load captures in its merge cycle (vipt_xm_r; EX is empty then), after
+// the partial captures of its two EX cycles.
 assign vipt_load_alu_dst_capture = vipt_load_alu_dst_capture_fast ||
                                  vipt_load_alu_dst_capture_slow ||
-                                 vipt_load_fill_done;
+                                 vipt_load_fill_done || (vipt_xm_r && (xload_break_sim != 4'd3));
 assign vipt_load_alu_dst_capture_dst =
     vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.dst
                                    : vipt_load_slow_r.dst;
@@ -457,6 +529,10 @@ assign vipt_load_alu_dst_capture_data =
         : vipt_load_fill_done
         ? format_hardwired_load(dcache_vipt_fill_resp_data,
                                vipt_load_slow_r.lane,
+                               vipt_load_slow_r.mem_size,
+                               vipt_load_slow_r.result_kind)
+        : vipt_xm_r
+        ? format_hardwired_load(vipt_xm_data, 2'd0,
                                vipt_load_slow_r.mem_size,
                                vipt_load_slow_r.result_kind)
         : format_hardwired_load(OPR_R, 2'd0,
@@ -546,10 +622,11 @@ wire spre_r2_take = spre_ex_replays && vipt_issue_load && !spre3_off_sim &&
 wire rmw_replay_try = stall_rmw_probe && !vipt_replay_try &&
                       !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
                       !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
+// P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
 assign vipt_probe_linear = ex_reprobe
-                              ? vipt_load_ex_r.linear_addr
+                              ? (vipt_ex_xb_r ? vipt_ex_b_linear : vipt_load_ex_r.linear_addr)
                               : vipt_replay_try
-                              ? vipt_load_replay_r.linear_addr
+                              ? (vipt_ex_xb_r ? vipt_rp_b_linear : vipt_load_replay_r.linear_addr)
                               : stall_rmw_probe
                               ? rd_fast_linear_r
                               : ucrd_route_pre
@@ -601,10 +678,11 @@ assign ucrd_hit = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem &&
                 dcache_vipt_resolve_hit;
 assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
 // A plain or ALU direct load, or a microcode read, may fill straight from its
-// probe on a miss; RET, RMW and x87 reads keep the paging path.
+// probe on a miss; RET, RMW and x87 reads keep the paging path. P2i Lab (xload): a crossing
+// load's second dword does not (vipt_load_ex_fits): that miss takes paging's path.
 assign dcache_vipt_resolve_fill = !vipt_load_slow_busy && !vipt_ex_limit_fault &&
     ((vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
-      vipt_load_ex_contained && !vipt_load_ex_r.is_ret &&
+      vipt_load_ex_fits && !vipt_load_ex_r.is_ret &&
       !rd_fast_valid_r && !ucrd_valid_r) ||
      (ucrd_valid_r && !ucrd_x87_r));
 
@@ -627,6 +705,10 @@ always_ff @(posedge clk) begin
         vipt_slow_phys_r <= 32'd0;
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_ex_probed_r <= 1'b0;
+        vipt_ex_xb_r <= 1'b0;                  // P2i Lab (xload)
+        vipt_xa_r <= 32'd0;
+        vipt_xbd_r <= 32'd0;
+        vipt_xm_r <= 1'b0;
         vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre)
         vipt_load_wb_data_r <= 32'd0;
         vipt_load_wb_ret_r <= 1'b0;
@@ -702,7 +784,7 @@ always_ff @(posedge clk) begin
             vipt_load_slow_r.ret_esp <= vipt_load_ex_r.ret_esp;
         end
         if (vipt_load_ex_r.valid) begin
-            vipt_slow_phys_ok_r <= vipt_load_ex_probed_r && vipt_load_ex_contained &&
+            vipt_slow_phys_ok_r <= vipt_load_ex_probed_r && vipt_load_ex_fits &&
                                    vipt_translation_ok && !vipt_tlb_is_vga_mem &&
                                    !seg_gp_fault;
             vipt_slow_phys_r <= vipt_resolve_phys;
@@ -741,6 +823,19 @@ always_ff @(posedge clk) begin
                     vipt_load_replay_r <= vipt_load_ex_r;
                     vipt_rp_lflt_r <= 1'b0;
                 end
+            end else if (vipt_ex_xa_hit && !wb_fault) begin
+                // P2i Lab (xload): phase A, the first dword hit. The token stays in EX unprobed
+                // (ex_reprobe, or the replay slot, probes its next dword); it passed its limit check.
+                vipt_load_ex_r.valid <= 1'b1;
+                vipt_ex_lflt_r <= 1'b0;
+                vipt_ex_xb_r <= 1'b1;
+                vipt_xa_r <= dcache_vipt_resolve_data;
+            end else if (vipt_load_ex_hit && vipt_ex_xb_r && !wb_fault) begin
+                // P2i Lab (xload): phase B, the next dword hit; the write-back is set from both in
+                // the next cycle (vipt_xm_r below), from vipt_load_slow_r captured above
+                vipt_ex_xb_r <= 1'b0;
+                vipt_xbd_r <= dcache_vipt_resolve_data;
+                vipt_xm_r <= 1'b1;
             end else if (vipt_load_ex_hit && !wb_fault) begin  // P2i Lab: = !any_fault here
                 vipt_load_wb_valid_r <= 1'b1;
                 // A RET writes its new ESP through the load port and keeps
@@ -763,6 +858,7 @@ always_ff @(posedge clk) begin
                 vipt_load_wb_rev_r <= vipt_load_ex_r.rev;
                 vipt_load_wb_imm_r <= vipt_load_ex_r.use_imm;
             end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
+                vipt_ex_xb_r <= 1'b0;              // P2i Lab (xload): a second dword's miss
                 if (dcache_vipt_fill_start && !ucrd_valid_r)
                     vipt_load_fill_wait_r <= 1'b1;
                 else if (spre_miss_replay) begin
@@ -870,6 +966,25 @@ always_ff @(posedge clk) begin
             vipt_load_wb_rev_r <= vipt_load_slow_r.rev;
             vipt_load_wb_imm_r <= vipt_load_slow_r.use_imm;
         end
+        // P2i Lab (xload): a crossing load's two dwords, merged as a fill's dword is written back
+        // (the token is never a RET)
+        if (vipt_xm_r) begin
+            vipt_xm_r <= 1'b0;
+            vipt_load_wb_valid_r <= 1'b1;
+            vipt_load_wb_data_r <= format_hardwired_load(
+                vipt_xm_data, 2'd0, vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+            vipt_load_wb_ret_r <= 1'b0;
+            vipt_load_wb_target_r <= vipt_xm_data;
+            vipt_load_wb_dst_r <= vipt_load_slow_r.dst;
+            vipt_load_wb_dst_onehot_r <= vipt_load_slow_r.dst_onehot;
+            vipt_load_wb_fwd_mask_r <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            vipt_load_wb_size_r <= vipt_load_slow_r.write_size;
+            vipt_load_wb_is_alu_r <= vipt_load_slow_r.is_alu;
+            vipt_load_wb_alu_op_r <= vipt_load_slow_r.alu_op;
+            vipt_load_wb_noreg_r <= vipt_load_slow_r.noreg;
+            vipt_load_wb_rev_r <= vipt_load_slow_r.rev;
+            vipt_load_wb_imm_r <= vipt_load_slow_r.use_imm;
+        end
         // Paging assembles crossing reads in OPR_R.  Wait until its ownership
         // drops rather than treating the first fragment as a completed load.
         if (vipt_load_slow_wait_r && !mem_servicing) begin
@@ -903,11 +1018,13 @@ always_ff @(posedge clk) begin
             vipt_load_fill_wait_r <= 1'b0;
             vipt_load_ex_probed_r <= 1'b0;
             vipt_load_overlap_r <= 1'b0;
+            vipt_ex_xb_r <= 1'b0;                  // P2i Lab (xload)
+            vipt_xm_r <= 1'b0;
         end
         // P2i Lab: the write-back token (valid and forwarding mask) is cleared without the segment
-        // #GP. It is set only in a cycle with vipt_load_ex_r.valid, vipt_load_fill_wait_r or
-        // vipt_load_slow_wait_r, each of which holds the segment check off (seg_gp_fault = 0, so
-        // any_fault = wb_fault), and it is 0 by default in every other cycle.
+        // #GP. It is set only in a cycle with vipt_load_ex_r.valid, vipt_load_fill_wait_r,
+        // vipt_load_slow_wait_r or vipt_xm_r (xload), each of which holds the segment check off
+        // (seg_gp_fault = 0, so any_fault = wb_fault), and it is 0 by default in every other cycle.
         if (q_flush || wb_fault || interrupt_entry) begin
             vipt_load_wb_valid_r <= 1'b0;
             vipt_load_wb_fwd_mask_r <= 8'd0;
@@ -958,7 +1075,9 @@ always_ff @(posedge clk) begin
         (vipt_replay_try || vipt_load_ex_r.valid))
         $fatal(1, "P2I DLIM2: a replay token's first cycle has replay try %0d, EX token %0d",
                vipt_replay_try, vipt_load_ex_r.valid);
-    if (reset_n && vipt_load_ex_r.valid && !vipt_load_ex_probed_r && !vipt_ex_live_r)
+    // P2i Lab (xload): but a crossing load's, kept in EX after its first dword hit (vipt_ex_xb_r)
+    if (reset_n && vipt_load_ex_r.valid && !vipt_load_ex_probed_r && !vipt_ex_live_r &&
+        !vipt_ex_xb_r)
         $fatal(1, "P2I DLIM2: an unprobed EX token past the cycle after its issue");
     if (reset_n && vipt_load_wb_valid_r &&
         (vipt_load_wb_dst_onehot_r !== (vipt_load_wb_imm_r ? 8'h00   // P2i Lab (cmpd)
@@ -970,24 +1089,27 @@ end
 // synthesis translate_off
 // P2i Lab: check of the load write-back token and of the EX hit without the segment-fault cone
 // ("P2I WBTOK MISMATCH"), every edge with reset_n high from the first reset on:
-// (1) whenever vipt_load_ex_r.valid, vipt_load_fill_wait_r or vipt_load_slow_wait_r is set,
-//     seg_gp_fault is 0 and any_fault equals wb_fault (the invariant the change rests on), and
+// (1) whenever vipt_load_ex_r.valid, vipt_load_fill_wait_r, vipt_load_slow_wait_r or vipt_xm_r is
+//     set, seg_gp_fault is 0 and any_fault equals wb_fault (the invariant the change rests on), and
 //     wb_fault implies any_fault in every cycle;
 // (2) vipt_load_ex_hit equals the old expression (!seg_gp_fault, dcache_vipt_resolve_hit), and
 //     dcache_vipt_resolve_hit equals dcache_vipt_resolve_valid && dcache_vipt_hit_core;
 // (3) {vipt_load_wb_valid_r, vipt_load_wb_fwd_mask_r} equal reference registers driven by the
 //     old statements only (0 by default; set at the old EX hit with !any_fault, at the fill's
-//     dword and at the slow load's end; cleared by q_flush || any_fault || interrupt_entry);
+//     dword and at the slow load's end, and (xload) at a crossing load's merge cycle, its second
+//     dword's EX hit setting nothing; cleared by q_flush || any_fault || interrupt_entry);
 //     their next value does not depend on their own state;
 // (4) the WB payload equals the old next-state function evaluated on its real current value
-//     (hold, then the three old set sites): a one-step check.
+//     (hold, then the four set sites): a one-step check.
 // The references are reset with the token, so writes made elsewhere by a testbench and values
 // before a register's first load do not matter.
 wire p2i_wbtok_hit_old = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                          vipt_load_ex_contained && vipt_translation_ok &&
                          !vipt_tlb_is_vga_mem && !seg_gp_fault && dcache_vipt_resolve_hit;
 // P2i Lab (dlim): a token dropped past its segment's limit sets no write-back token
-wire p2i_wbtok_ex_set_old = p2i_wbtok_hit_old && !any_fault && !vipt_ex_limit_fault;   // the old line 544
+// P2i Lab (xload): nor a crossing load's second dword (its write-back is set in the merge cycle)
+wire p2i_wbtok_ex_set_old = p2i_wbtok_hit_old && !any_fault && !vipt_ex_limit_fault &&   // the old line 544
+                            !vipt_ex_xb_r;
 wire p2i_wbtok_slow_set = vipt_load_slow_wait_r && !mem_servicing;
 logic        p2i_wbtok_on = 1'b0;
 logic        p2i_wbv_ref = 1'b0;
@@ -1055,6 +1177,21 @@ always @(posedge clk) begin
             p2i_wba_ref <= vipt_load_slow_r.is_alu;
             p2i_wbop_ref <= vipt_load_slow_r.alu_op;
         end
+        // P2i Lab (xload): the merge cycle. The merged value (vipt_xm_data) is the program's check
+        // (p2i_xload, which +p2i_xload_break=1 fails), not this one's.
+        if (vipt_xm_r) begin
+            p2i_wbv_ref <= 1'b1;
+            p2i_wbd_ref <= format_hardwired_load(vipt_xm_data, 2'd0,
+                vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+            p2i_wbr_ref <= 1'b0;
+            p2i_wbt_ref <= vipt_xm_data;
+            p2i_wbdst_ref <= vipt_load_slow_r.dst;
+            p2i_wbo_ref <= vipt_load_slow_r.dst_onehot;
+            p2i_wbm_ref <= vipt_load_slow_r.is_alu ? 8'd0 : vipt_load_slow_r.dst_onehot;
+            p2i_wbs_ref <= vipt_load_slow_r.write_size;
+            p2i_wba_ref <= vipt_load_slow_r.is_alu;
+            p2i_wbop_ref <= vipt_load_slow_r.alu_op;
+        end
         if (p2i_wbtok_slow_set) begin
             p2i_wbv_ref <= 1'b1;
             p2i_wbd_ref <= vipt_load_slow_r.is_ret ? vipt_load_slow_r.ret_esp
@@ -1079,10 +1216,10 @@ always @(posedge clk) begin
 end
 always @(posedge clk) begin
     if (reset_n && p2i_wbtok_on) begin
-        if ((vipt_load_ex_r.valid || vipt_load_fill_wait_r || vipt_load_slow_wait_r) &&
+        if ((vipt_load_ex_r.valid || vipt_load_fill_wait_r || vipt_load_slow_wait_r || vipt_xm_r) &&
             (seg_gp_fault || (any_fault !== wb_fault)))
-            $fatal(1, "P2I WBTOK MISMATCH: implication: ex %0d fill_wait %0d slow_wait %0d seg_gp_fault %0d any_fault %0d wb_fault %0d",
-                   vipt_load_ex_r.valid, vipt_load_fill_wait_r, vipt_load_slow_wait_r,
+            $fatal(1, "P2I WBTOK MISMATCH: implication: ex %0d fill_wait %0d slow_wait %0d xm %0d seg_gp_fault %0d any_fault %0d wb_fault %0d",
+                   vipt_load_ex_r.valid, vipt_load_fill_wait_r, vipt_load_slow_wait_r, vipt_xm_r,
                    seg_gp_fault, any_fault, wb_fault);
         if (wb_fault && !any_fault)
             $fatal(1, "P2I WBTOK MISMATCH: wb_fault without any_fault");
@@ -1390,6 +1527,31 @@ always @(posedge clk) begin
 end
 final $display("[data_access] strrd coverage: words run in a read's resolve cycle by the list %0d, their read missing (TLB, permission, VGA, cache) %0d",
                p2i_strrd_pass_n, p2i_strrd_miss_n);
+// P2i Lab (xload) coverage: crossing tokens resolved in EX (probed, past their limit check), their
+// first dwords hit (phase A), second dwords probed from the replay slot, second dwords missed,
+// merges written back, merges dropped by a flush, an interrupt or a fault
+longint    p2i_xl_tok_n = 0, p2i_xl_a_n = 0, p2i_xl_rp_n = 0, p2i_xl_bmiss_n = 0, p2i_xl_m_n = 0,
+           p2i_xl_mdrop_n = 0;
+always @(posedge clk) begin
+    if (reset_n && vipt_load_ex_r.valid && !vipt_ex_limit_fault && !wb_fault) begin
+        if (vipt_load_ex_probed_r && vipt_ex_xpend && !vipt_ex_xb_r)
+            p2i_xl_tok_n <= p2i_xl_tok_n + 1;
+        if (vipt_load_ex_probed_r && vipt_ex_xa_hit)
+            p2i_xl_a_n <= p2i_xl_a_n + 1;
+        if (!vipt_load_ex_probed_r && vipt_ex_xb_r && !(ex_reprobe && dcache_vipt_probe_direct_accepted))
+            p2i_xl_rp_n <= p2i_xl_rp_n + 1;
+        if (vipt_load_ex_probed_r && vipt_ex_xb_r && !vipt_load_ex_hit)
+            p2i_xl_bmiss_n <= p2i_xl_bmiss_n + 1;
+    end
+    if (reset_n && vipt_xm_r) begin
+        if (q_flush || wb_fault || interrupt_entry)
+            p2i_xl_mdrop_n <= p2i_xl_mdrop_n + 1;
+        else
+            p2i_xl_m_n <= p2i_xl_m_n + 1;
+    end
+end
+final $display("[data_access] xload coverage: crossing tokens %0d, first dword hits %0d, second dword via the replay slot %0d, second dword misses %0d, merges %0d, merges dropped %0d",
+               p2i_xl_tok_n, p2i_xl_a_n, p2i_xl_rp_n, p2i_xl_bmiss_n, p2i_xl_m_n, p2i_xl_mdrop_n);
 // synthesis translate_on
 
 // Direct register loads share one token after D2.  MOVZX/MOVSX use SRCREG as
@@ -1524,8 +1686,11 @@ always @(posedge clk)
 // which yields the read port when it takes the direct store port (see fast_store_yield).
 // spre2: in the L1's first S_SPRE cycle (spre_c1_r) not behind a write uop: that write cannot be
 // accepted there (S_SPRE takes no request), so its yield would cost the cycle for nothing.
+// P2i Lab (xload): nor beside a crossing token that may read its second dword (vipt_ex_xpend, as in
+// d2_vipt_pipe_ready; z486.sv's d2_vipt_issue_ready looks only at the EX token's probe).
 assign d2_vipt_load = d2_vipt_candidate && dcache_vipt_probe_ready && !ucrd_route_pre0 && !ucrd_busy &&
                       !vipt_load_replay_r.valid && !vipt_load_slow_busy && !rmw_fast_active_r &&
+                      (!vipt_ex_xpend || (xload_break_sim == 4'd2)) &&
                       !(d2_vipt_older_store && (spre_off_sim || spre_c1_r));
 wire d2_vipt_rmw_opcode = ((i_bus.opcode == 8'hF6) ||
                             (i_bus.opcode == 8'hF7))
