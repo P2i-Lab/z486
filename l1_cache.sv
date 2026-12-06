@@ -186,6 +186,19 @@ reg [2:0] rd_plru_r;
 // Accepted request register.
 reg        req_valid_r;
 reg [31:0] req_addr_r;
+// P2i Lab (patchcopy, timing only, 2026-12-06; timing study dcache-fwd-3): a copy of
+// req_addr_r[31:2] for the instruction cache's store patch (store_patch_addr), loaded by the same
+// three statements and kept apart by synthesis (preserve, dont_merge), so that the fitter can place
+// it by the icache: req_addr_r sits by the store-queue forwarding logic, and its long first route
+// was on the store patch -> icache hit -> prefetch -> k1q paths. Simulation checks the copy equals
+// req_addr_r[31:2] every clock once loaded ("P2I PATCHCOPY"); +p2i_patchcopy_break=1 (simulation
+// only, broken versions for that check): 1 = the copy misses the fill start's load, 2 = it misses
+// the back-to-back load of an open lookup (lookup_wr_open).
+(* preserve, dont_merge *) reg [31:2] req_addr_patch_r;
+logic [3:0] patchcopy_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_patchcopy_break=%d", patchcopy_break_sim)) patchcopy_break_sim = 4'd0;
+// synthesis translate_on
 reg [31:0] req_din_r;
 reg  [3:0] req_be_r;
 reg        req_write_r;
@@ -276,7 +289,7 @@ reg resp_valid_r;
 reg ready_r;
 
 assign cpu_ready = ready_r;
-assign store_patch_addr = req_addr_r;
+assign store_patch_addr = {req_addr_patch_r, req_addr_r[1:0]};   // P2i Lab (patchcopy)
 assign store_patch_data = req_din_r;
 assign store_patch_be = req_be_r;
 assign store_patch_valid = (state == S_LOOKUP) && req_valid_r &&
@@ -932,6 +945,7 @@ always_ff @(posedge clk) begin
                 // accept_cpu alone.  Keeps the TLB cone off these enables.
                 if (ready_r) begin
                     req_addr_r <= cpu_addr;
+                    req_addr_patch_r <= cpu_addr[31:2];    // P2i Lab (patchcopy)
                     req_din_r <= cpu_din;
                     req_be_r <= cpu_be;
                     req_write_r <= cpu_write;
@@ -954,6 +968,8 @@ always_ff @(posedge clk) begin
                 end else if (vipt_fill_start_now) begin
                     ready_r <= 1'b0;
                     req_addr_r <= vipt_resolve_phys_addr;
+                    if (patchcopy_break_sim != 4'd1)
+                        req_addr_patch_r <= vipt_resolve_phys_addr[31:2];   // P2i Lab (patchcopy)
                     fill_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB];
                     fill_tag <= vipt_resolve_tag;
                     fill_way <= plru_victim(rd_plru_r);
@@ -1008,6 +1024,8 @@ always_ff @(posedge clk) begin
                     // registered opening, not on the TLB-qualified accept.
                     if (lookup_wr_open) begin
                         req_addr_r <= cpu_addr;
+                        if (patchcopy_break_sim != 4'd2)
+                            req_addr_patch_r <= cpu_addr[31:2];    // P2i Lab (patchcopy)
                         req_din_r <= cpu_din;
                         req_be_r <= cpu_be;
                         req_write_r <= cpu_write;
@@ -1197,6 +1215,20 @@ always_ff @(posedge clk) begin
         !((state == S_LOOKUP || state == S_SPRE) && req_valid_r && req_write_r))
         $fatal(1, "VIPT resolve while cache is not idle");
 end
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (patchcopy): the copy equals req_addr_r[31:2] every clock once req_addr_r was loaded
+// (its first load is an idle ready clock's capture)
+reg     p2i_pc_loaded = 1'b0;
+integer p2i_pc_fill_n = 0;
+always @(posedge clk) begin
+    if (!reset && state == S_IDLE && ready_r) p2i_pc_loaded <= 1'b1;
+    if (!reset && state == S_IDLE && !cpu_valid && vipt_fill_start_now) p2i_pc_fill_n <= p2i_pc_fill_n + 1;
+    if (p2i_pc_loaded && (req_addr_patch_r != req_addr_r[31:2]))
+        $fatal(1, "P2I PATCHCOPY: copy %08x, req_addr_r %08x", {req_addr_patch_r, 2'b00}, req_addr_r);
+end
+final $display("[l1_cache] patchcopy coverage: fill starts from a probe %0d", p2i_pc_fill_n);
 // synthesis translate_on
 
 endmodule
