@@ -16,6 +16,7 @@ module shifter
     input  logic [1:0]  shift2_source,      // Predecoded SHIFT2 operand source
     input  logic        is_shift2,          // ROM-predecoded SHIFT2 control
     input  logic        captured,           // P2i Lab: SHIFT2 or SHIFT SRCREG, registered with the word
+    input  logic [3:0]  pre_terms,          // P2i Lab (shclass): {ALU SRCREG, ALU GPR, src OPR_R, src GPR}, registered
     input  logic        capture_ce,         // q_mem -> q advance
     input  logic        capture_valid,      // Upcoming q word prereads its operand
     input  logic [31:0] capture_value,      // Forwarded upcoming shift operand
@@ -157,10 +158,29 @@ end
 // level of high_word / low_word below; src_other is the old case with that entry removed (class
 // 2 falls to the default), so source_value = src_is_gpr ? gpr_dst_shift_size : src_other is the
 // old value for every class and captured. Checked in simulation ("P2I SHOP MISMATCH").
-wire src_is_gpr = !use_captured_source && (src_class == 4'd2);
+// P2i Lab (shclass, 2026-12-06): src_is_gpr, src_is_opr, alu_is_gpr and alu_is_src are flops of
+// ucode_rom (q_shift_pre_r, loaded with the word from the same fields as source_class, captured
+// and alu_source), so that the GPR selects and the packing enables below are one LUT closer to the
+// registers; on the Fast core a one-word shift's word (sh1c_fast) still forms its source terms
+// here, as src_class does above. Check SHCLASS (below the ALU terms) against the old decode.
+// +p2i_shclass_break=1 (simulation only, a broken version for that check): alu_is_src takes the
+// ALU GPR term (a DSTREG ALU source counts as SRCREG).
+logic [3:0] shclass_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_shclass_break=%d", shclass_break_sim)) shclass_break_sim = 4'd0;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire src_is_gpr = sh1c_fast ? (operation[2:1] == 2'b00) : pre_terms[0];
+`else
+wire src_is_gpr = pre_terms[0];
+`endif
 // P2i Lab (timing study 8, shopr): class 9 (OPR_R) leaves the case too and is picked by src_is_opr
 // in the swap select below (src_mem_other).
-wire src_is_opr = !use_captured_source && (src_class == 4'd9);
+`ifdef P2I_CORE_FAST
+wire src_is_opr = !sh1c_fast && pre_terms[1];
+`else
+wire src_is_opr = pre_terms[1];
+`endif
 logic [31:0] src_other;
 always_comb begin
     if (use_captured_source) begin
@@ -206,8 +226,31 @@ always @(posedge clk)
 // P2i Lab (fwd5-shop): the ALU operand without its two GPR terms: alu_other is the old alu_value
 // case with DSTREG and SRCREG removed (they fall to the default); alu_is_gpr / alu_is_src select
 // the forwarded reads at the last level instead. Every other entry is unchanged.
-wire alu_is_gpr = (alu_source == ALUSRC_DSTREG) || (alu_source == ALUSRC_SRCREG);
-wire alu_is_src = (alu_source == ALUSRC_SRCREG);
+// P2i Lab (shclass): the two ALU terms are flops of ucode_rom (see src_is_gpr above).
+wire alu_is_gpr = pre_terms[2];
+wire alu_is_src = (shclass_break_sim == 4'd1) ? pre_terms[2] : pre_terms[3];
+// synthesis translate_off
+// P2i Lab: SHCLASS check (shclass), every clock edge from the first executed word on (the ROM
+// registers are loaded, p2i_cap_on): the four terms equal the old decode of source_class, captured
+// and alu_source (and, on the Fast core, of sh1c_fast). Coverage: executed shifter words with a GPR
+// term set.
+wire p2i_shc_src_gpr = !use_captured_source && (src_class == 4'd2);
+wire p2i_shc_src_opr = !use_captured_source && (src_class == 4'd9);
+wire p2i_shc_alu_gpr = (alu_source == ALUSRC_DSTREG) || (alu_source == ALUSRC_SRCREG);
+wire p2i_shc_alu_src = (alu_source == ALUSRC_SRCREG);
+integer p2i_shc_n = 0;
+always @(posedge clk) begin
+    if (p2i_cap_on && ({alu_is_src, alu_is_gpr, src_is_opr, src_is_gpr} !==
+                       {p2i_shc_alu_src, p2i_shc_alu_gpr, p2i_shc_src_opr, p2i_shc_src_gpr}))
+        $fatal(1, "P2I SHCLASS: terms %b, old %b (class %0d captured %b alu source %02x)",
+               {alu_is_src, alu_is_gpr, src_is_opr, src_is_gpr},
+               {p2i_shc_alu_src, p2i_shc_alu_gpr, p2i_shc_src_opr, p2i_shc_src_gpr},
+               source_class, captured, alu_source);
+    if (exec && (src_is_gpr || alu_is_gpr))
+        p2i_shc_n <= p2i_shc_n + 1;
+end
+final $display("[shifter] shclass coverage: executed shifter words with a GPR term %0d", p2i_shc_n);
+// synthesis translate_on
 logic [31:0] alu_other;
 always_comb begin
     case (alu_source)

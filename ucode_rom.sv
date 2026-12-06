@@ -33,6 +33,7 @@ module ucode_rom
     output      [1:0]  q_shift2_source,
     output             q_is_shift2,
     output             q_shift_captured,  // P2i Lab: SHIFT2, or SHIFT with source class 3 (SRCREG)
+    output      [3:0]  q_shift_pre,       // P2i Lab (shclass): the shifter's operand terms, see shift_pre_predecode
     output             q_shift_uc_carry,
     output      [5:0]  q_shift_alu_src,
     output      [6:0]  q_shift_aluop,
@@ -49,6 +50,7 @@ module ucode_rom
 `Z486_KEEP reg [1:0] q_shift2_source_r;
 `Z486_KEEP reg q_is_shift2_r;
 `Z486_KEEP reg q_shift_captured_r;
+`Z486_KEEP reg [3:0] q_shift_pre_r;
 `Z486_KEEP reg q_shift_uc_carry_r;
 `Z486_KEEP reg [5:0] q_shift_alu_src_r;
 `Z486_KEEP reg [6:0] q_shift_aluop_r;
@@ -176,6 +178,27 @@ function automatic [3:0] shift_source_predecode(input [5:0] s);
         SRC_NEG1:   shift_source_predecode = 4'd11;
         default:    shift_source_predecode = 4'd0;
     endcase
+endfunction
+
+// P2i Lab (shclass, 2026-12-06): the shifter's four operand terms, registered with the word from
+// the same fields as q_shift_source_class_r, q_shift_captured_r and q_shift_alu_src_r (the same
+// enable, q_ce): {ALU source SRCREG, ALU source DSTREG or SRCREG, shift source OPR_R (class 9) and
+// not captured, shift source DSTREG (class 2) and not captured}. The shifter took them from those
+// three registers through a class decode (src_is_gpr / src_is_opr / alu_is_gpr / alu_is_src); as
+// flops, its GPR selects and its 39 packing enables (shpk_e*) lose that level (zp-s3's sigma path:
+// q_shift_source_class_r -> lo_gpr -> shpk_e23 -> shpk_input -> barrel -> sigma). The shifter
+// checks them against the old decode on every edge ("P2I SHCLASS").
+function automatic [3:0] shift_pre_predecode(input [5:0] s, input [6:0] aluop, input [5:0] alusrc);
+    logic [3:0] cls;
+    logic       cap;
+    begin
+        cls = shift_source_predecode(s);
+        cap = (aluop == ALUJMP_SHIFT2) || ((aluop == ALUJMP_SHIFT) && (cls == 4'd3));
+        shift_pre_predecode = {(alusrc == ALUSRC_SRCREG),
+                               (alusrc == ALUSRC_DSTREG) || (alusrc == ALUSRC_SRCREG),
+                               !cap && (cls == 4'd9),
+                               !cap && (cls == 4'd2)};
+    end
 endfunction
 
 // Predecoded control bits 50:37, computed from the raw 37-bit word in the
@@ -406,6 +429,7 @@ always_ff @(posedge clk) begin
         q_shift_captured_r <= (q_mem[17:11] == ALUJMP_SHIFT2) ||
                               ((q_mem[17:11] == ALUJMP_SHIFT) &&
                                (shift_source_predecode(q_mem[23:18]) == 4'd3));
+        q_shift_pre_r <= shift_pre_predecode(q_mem[23:18], q_mem[17:11], q_mem[36:31]);
         q_shift_uc_carry_r <= shift_uc_carry_predecode(q_mem[36:0]);
         q_shift_alu_src_r <= q_mem[36:31];
         q_shift_aluop_r <= q_mem[17:11];
@@ -432,6 +456,7 @@ assign q_shift_source_class = q_shift_source_class_r;
 assign q_shift2_source = q_shift2_source_r;
 assign q_is_shift2 = q_is_shift2_r;
 assign q_shift_captured = q_shift_captured_r;
+assign q_shift_pre = q_shift_pre_r;
 assign q_shift_uc_carry = q_shift_uc_carry_r;
 assign q_shift_alu_src = q_shift_alu_src_r;
 assign q_shift_aluop = q_shift_aluop_r;

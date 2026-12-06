@@ -82,6 +82,7 @@ module microsequencer
     output logic [1:0]  uc_shift2_source,
     output logic        uc_is_shift2,
     output logic        uc_shift_captured,   // P2i Lab: registered captured-source decode
+    output logic [3:0]  uc_shift_pre,        // P2i Lab (shclass): the shifter's operand terms, registered
     output logic        uc_shift_uc_carry,
     output logic [5:0]  uc_alu_src_shift,
     output logic [6:0]  uc_aluop_shift,
@@ -277,6 +278,7 @@ ucode_rom microcode_rom_inst (
     .q_shift2_source(uc_shift2_source),
     .q_is_shift2(uc_is_shift2),
     .q_shift_captured(uc_shift_captured),
+    .q_shift_pre(uc_shift_pre),
     .q_shift_uc_carry(uc_shift_uc_carry),
     .q_shift_alu_src(uc_alu_src_shift),
     .q_shift_aluop(uc_aluop_shift),
