@@ -318,6 +318,20 @@ assign stall_ucrd = (ucrd_valid_r && (!ucrd_tlbok_r || (!uc_p_pure_dly && uc_bus
 wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy || ucrd_xb_r;
 reg        rd_fast_probed_r;            // D2 preread was accepted
 reg [31:0] rd_fast_linear_r;
+// P2i Lab (rdcopy, timing only, 2026-12-06): a copy of rd_fast_linear_r for the L1 resolve address
+// (vipt_resolve_linear), loaded by the same statements (reset, the issue load, the crossing step)
+// and kept apart by synthesis (preserve, dont_merge), so that the fitter can place it by the cache's
+// tag compare: rd_fast_linear_r has other readers (the probe address, the RMW line), and zt-s1's
+// sigma and pacing-debt paths began with a 3.3 ns route from it to the resolve address select
+// (rd_fast_linear_r[12] -> vipt_resolve_linear -> vipt_hit_vec_b -> vipt_resolve_hit -> ...). Check
+// RDCOPY (end of the module): the copy equals rd_fast_linear_r every clock out of reset.
+// +p2i_rdcopy_break=1 / 2 (simulation only, broken versions for that check): the copy misses the
+// crossing step / the issue load.
+(* preserve, dont_merge *) reg [31:0] rd_fast_lin_res_r;
+logic [3:0] rdcopy_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_rdcopy_break=%d", rdcopy_break_sim)) rdcopy_break_sim = 4'd0;
+// synthesis translate_on
 reg [1:0]  rd_fast_size_r;
 reg [1:0]  rd_fast_lane_r;
 reg [1:0]  rmw_fast_size_r;
@@ -498,7 +512,7 @@ wire [31:0] vipt_ex_b_linear = {vipt_load_ex_r.linear_addr[31:12],
 wire [31:0] vipt_rp_b_linear = {vipt_load_replay_r.linear_addr[31:12],
                                 vipt_load_replay_r.linear_addr[11:2] + 10'd1, 2'b00};
 wire [31:0] vipt_resolve_linear = rd_fast_valid_r
-                                ? rd_fast_linear_r
+                                ? rd_fast_lin_res_r    // P2i Lab (rdcopy): rd_fast_linear_r's copy
                                 : ucrd_valid_r
                                 ? (ucrd_xb_r ? ucrd_xb_lin_r : ucrd_linear_r)    // P2i Lab (xucrd)
                                 : vipt_ex_xb_r
@@ -1492,6 +1506,7 @@ always_ff @(posedge clk) begin
         rd_fast_valid_r <= 1'b0;
         rd_fast_probed_r <= 1'b0;
         rd_fast_linear_r <= 32'd0;
+        rd_fast_lin_res_r <= 32'd0;    // P2i Lab (rdcopy)
         rd_fast_size_r <= 2'd0;
         rd_fast_lane_r <= 2'd0;
         rmw_fast_active_r <= 1'b0;
@@ -1514,6 +1529,8 @@ always_ff @(posedge clk) begin
             rd_fast_probed_r <= d2_vipt_rmw &&
                                 dcache_vipt_probe_accepted;
             rd_fast_linear_r <= issue_ind_linear;
+            if (rdcopy_break_sim != 4'd2)
+                rd_fast_lin_res_r <= issue_ind_linear;    // P2i Lab (rdcopy)
             rd_fast_size_r <= i_bus.operand_size;
             rd_fast_lane_r <= issue_ind_linear_low;
             // P2i Lab (xrmw): a crossing operand, not at its page's last dword
@@ -1535,6 +1552,8 @@ always_ff @(posedge clk) begin
                 rd_fast_xb_r <= 1'b1;
                 rd_fast_xfail_r <= !dcache_vipt_resolve_hit && (xrmw_break_sim != 4'd4);
                 rd_fast_linear_r[11:0] <= {rd_fast_linear_r[11:2] + 10'd1, 2'b00};
+                if (rdcopy_break_sim != 4'd1)
+                    rd_fast_lin_res_r[11:0] <= {rd_fast_lin_res_r[11:2] + 10'd1, 2'b00};    // P2i Lab (rdcopy)
             end else begin
                 rd_fast_xbd_r <= dcache_vipt_resolve_data;
                 rd_fast_xm_r <= dcache_vipt_resolve_hit || (xrmw_break_sim == 4'd4);
@@ -2175,6 +2194,19 @@ always @(posedge clk) begin
 end
 final $display("[data_access] sidemerge coverage: clocks with a valid sidecar page matching ind_linear %0d",
                p2i_sm_hit_n);
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab: RDCOPY check (rdcopy), every clock out of reset: the copy equals rd_fast_linear_r.
+// Coverage: crossing steps (rd_fast_linear_r stepping to the next dword, the case break 1 misses).
+integer p2i_rdc_step_n = 0;
+always @(posedge clk) begin
+    if (reset_n && (rd_fast_lin_res_r !== rd_fast_linear_r))
+        $fatal(1, "P2I RDCOPY: copy %08x, rd_fast_linear_r %08x", rd_fast_lin_res_r, rd_fast_linear_r);
+    if (reset_n && rd_fast_valid_r && rd_fast_x_r && rd_fast_probed_r && !rd_fast_xb_r)
+        p2i_rdc_step_n <= p2i_rdc_step_n + 1;
+end
+final $display("[data_access] rdcopy coverage: crossing steps %0d", p2i_rdc_step_n);
 // synthesis translate_on
 
 endmodule
