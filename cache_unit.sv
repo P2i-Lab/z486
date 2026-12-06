@@ -48,6 +48,9 @@ module cache_unit
     output logic dcache_vipt_probe_direct_accepted,
     input  logic dcache_vipt_resolve_valid,
     input  logic [31:0] dcache_vipt_resolve_phys_addr_raw,
+    input  logic [31:0] dcache_vipt_resolve_phys_a_raw,   // P2i Lab (tlbsel): the resolve address's sources
+    input  logic [31:0] dcache_vipt_resolve_phys_b_raw,
+    input  logic        dcache_vipt_resolve_sel_a,
     output logic dcache_vipt_resolve_hit,
     output logic dcache_vipt_hit_core,          // P2i Lab: the same hit without resolve_valid
     output logic [31:0] dcache_vipt_resolve_data,
@@ -121,6 +124,14 @@ assign dcache_req_phys_addr = (!a20_enable && !dcache_req_is_io)
 wire [31:0] dcache_vipt_resolve_phys_addr = !a20_enable
                                       ? (dcache_vipt_resolve_phys_addr_raw & ~32'h0010_0000)
                                       : dcache_vipt_resolve_phys_addr_raw;
+// P2i Lab (tlbsel): the two sources of the resolve address, gated the same way (an AND mask, so
+// sel_a ? gated a : gated b = the gated resolve address)
+wire [31:0] dcache_vipt_resolve_phys_a = !a20_enable
+                                      ? (dcache_vipt_resolve_phys_a_raw & ~32'h0010_0000)
+                                      : dcache_vipt_resolve_phys_a_raw;
+wire [31:0] dcache_vipt_resolve_phys_b = !a20_enable
+                                      ? (dcache_vipt_resolve_phys_b_raw & ~32'h0010_0000)
+                                      : dcache_vipt_resolve_phys_b_raw;
 wire [31:0] fast_store_phys_addr = !a20_enable
                                       ? (fast_store_phys_addr_raw & ~32'h0010_0000)
                                       : fast_store_phys_addr_raw;
@@ -322,6 +333,9 @@ l1_cache #(
     .vipt_probe_accepted(dcache_vipt_probe_accepted),
     .vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
     .vipt_resolve_phys_addr(dcache_vipt_resolve_phys_addr),
+    .vipt_resolve_phys_a(dcache_vipt_resolve_phys_a),   // P2i Lab (tlbsel)
+    .vipt_resolve_phys_b(dcache_vipt_resolve_phys_b),
+    .vipt_resolve_sel_a(dcache_vipt_resolve_sel_a),
     .vipt_resolve_valid(dcache_vipt_resolve_valid),
     .vipt_resolve_data(dcache_vipt_resolve_data),
     .vipt_resolve_hit(dcache_vipt_resolve_hit_cache),

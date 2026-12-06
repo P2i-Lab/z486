@@ -58,6 +58,12 @@ module l1_cache #(
     output        vipt_probe_accepted,
     output        vipt_probe_direct_accepted,
     input  [31:0] vipt_resolve_phys_addr,
+    // P2i Lab (tlbsel): the two addresses vipt_resolve_phys_addr is selected from, and the select
+    // (vipt_resolve_phys_addr == (vipt_resolve_sel_a ? vipt_resolve_phys_a : vipt_resolve_phys_b));
+    // see the tlbsel block before shared_resolve.
+    input  [31:0] vipt_resolve_phys_a,
+    input  [31:0] vipt_resolve_phys_b,
+    input         vipt_resolve_sel_a,
     input         vipt_resolve_valid,
     output [31:0] vipt_resolve_data,
     output        vipt_resolve_hit,
@@ -135,8 +141,31 @@ wire [SET_BITS-1:0] snoop_set = snoop_addr[SET_MSB:SET_LSB];
 // These addresses are already translated and A20-gated by cache_unit. Never
 // use a linear-address test: paged aliases must see host updates as well.
 wire shared_request = ENABLE_SHARED_MAILBOX && (cpu_addr[31:13] == 19'h67);
-wire shared_resolve = ENABLE_SHARED_MAILBOX &&
-                      (vipt_resolve_phys_addr[31:13] == 19'h67);
+// P2i Lab (tlbsel, timing only, 2026-12-06): the probe's resolve address is either A, the TLB
+// entry's page frame with the page offset ({PFN, vipt_linear_r[11:0]}, used when paging is on and
+// the TLB matches), or B, the address without translation (paging off: the linear address; paging
+// on and no TLB match: vipt_linear_r). data_access used to select between them with the TLB match
+// before the tag compares, so the match (TLB RAM output, epoch and page-number compare) came before
+// the four tag compares on the paths to OPR_R, load_wb_forward_data_r and the pace debt. The tag
+// compares, the shared-mailbox and device-page tests and the store match now run on both
+// addresses, and the match selects their results last (vipt_sel_a). Values are unchanged:
+// simulation checks every clock out of reset that the selected terms equal the terms of
+// vipt_resolve_phys_addr ("P2I TLBSEL", block before endmodule). +p2i_tlbsel_break=1 (simulation
+// only, a broken version for that check): B is taken where A should be.
+logic [3:0] tlbsel_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_tlbsel_break=%d", tlbsel_break_sim)) tlbsel_break_sim = 4'd0;
+// synthesis translate_on
+wire vipt_sel_a = vipt_resolve_sel_a && (tlbsel_break_sim != 4'd1);
+wire shared_resolve_a = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_a[31:13] == 19'h67);
+wire shared_resolve_b = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_b[31:13] == 19'h67);
+wire shared_resolve = vipt_sel_a ? shared_resolve_a : shared_resolve_b;
+// Device pages (z486_pkg::is_device_page): VGA window A0000-BFFFF and the SVGA linear
+// framebuffer 0F800000.
+wire vipt_vga_a = (vipt_resolve_phys_a[31:17] == 15'h5);
+wire vipt_vga_b = (vipt_resolve_phys_b[31:17] == 15'h5);
+wire vipt_lfb_a = (vipt_resolve_phys_a[31:22] == 10'h03E);
+wire vipt_lfb_b = (vipt_resolve_phys_b[31:22] == 10'h03E);
 wire request_uncacheable = !cache_enable || cpu_uncacheable || shared_request;
 `ifdef VERILATOR
 // Simulation harness switch: a loaded snapshot whose BIOS keeps state in its
@@ -430,24 +459,36 @@ wire patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == lookup_way) &&
 wire [31:0] lookup_way_data = patch_fwd_hit ? patch_fwd_data_r : lookup_way_ram_data;
 wire [TAG_BITS-1:0] vipt_resolve_tag =
     vipt_resolve_phys_addr[TAG_MSB:TAG_LSB];
+wire [TAG_BITS-1:0] vipt_resolve_tag_a = vipt_resolve_phys_a[TAG_MSB:TAG_LSB];   // P2i Lab (tlbsel)
+wire [TAG_BITS-1:0] vipt_resolve_tag_b = vipt_resolve_phys_b[TAG_MSB:TAG_LSB];
 // A probe that preread during a fill must not hit the way being refilled in
 // that set: its old tag stays valid until the last dword while the data RAM
 // already holds part of the new line (fill_probe_mask_r, set at the preread).
 reg  [3:0] fill_probe_mask_r;
-wire [3:0] vipt_hit_vec = ~fill_probe_mask_r & {
-    rd_valid3_r && (rd_tag3_r == vipt_resolve_tag),
-    rd_valid2_r && (rd_tag2_r == vipt_resolve_tag),
-    rd_valid1_r && (rd_tag1_r == vipt_resolve_tag),
-    rd_valid0_r && (rd_tag0_r == vipt_resolve_tag)
+wire [3:0] vipt_hit_vec_a = ~fill_probe_mask_r & {   // P2i Lab (tlbsel)
+    rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_a),
+    rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_a),
+    rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_a),
+    rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_a)
 };
+wire [3:0] vipt_hit_vec_b = ~fill_probe_mask_r & {
+    rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_b),
+    rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_b),
+    rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_b),
+    rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_b)
+};
+wire [3:0] vipt_hit_vec = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
 wire [1:0] vipt_hit_way = way_encode(vipt_hit_vec);
 wire [31:0] vipt_way_ram_data = way_data_mux(
     vipt_hit_way, rd_data0_r, rd_data1_r, rd_data2_r, rd_data3_r);
 // A probe may preread in the cycle a store patches the same dword (the probe
 // shares the read port with a store's S_LOOKUP). Take the registered patch
 // value over the RAM read that raced it; set/word bits are page-offset bits.
+// P2i Lab (tlbsel): those bits are taken from B, whose page offset is the resolve address's (A
+// takes it from vipt_linear_r, and so does B when paging is on).
+wire vipt_patch_addr_eq = (patch_fwd_addr_r == vipt_resolve_phys_b[SET_MSB:BYTE_OFFSET_BITS]);
 wire vipt_patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == vipt_hit_way) &&
-    (patch_fwd_addr_r == vipt_resolve_phys_addr[SET_MSB:BYTE_OFFSET_BITS]);
+    vipt_patch_addr_eq;
 wire [31:0] vipt_way_data = vipt_patch_fwd_hit ? patch_fwd_data_r : vipt_way_ram_data;
 // A younger VIPT lookup may share the preread used to capture an older store
 // to the same word. The store reaches S_LOOKUP while that younger request
@@ -460,23 +501,24 @@ logic [3:0] spre_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_spre_break=%d", spre_break_sim)) spre_break_sim = 4'd0;
 // synthesis translate_on
+// P2i Lab (tlbsel): page-offset bits compared with B's (see vipt_patch_addr_eq), page number with
+// A's and B's, selected last.
+wire vipt_store_addr_eq = (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
+    (vipt_sel_a ? (req_addr_r[31:12] == vipt_resolve_phys_a[31:12])
+                : (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]));
 wire vipt_lookup_store_match = ((state == S_LOOKUP) ||
                                 ((state == S_SPRE) && (spre_break_sim != 4'd1))) &&
-    req_valid_r && req_write_r && !req_protect_write_r &&
-    (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
+    req_valid_r && req_write_r && !req_protect_write_r && vipt_store_addr_eq;
 assign vipt_resolve_data = vipt_lookup_store_match
                          ? merge32(vipt_way_data, req_din_r, req_be_r)
                          : vipt_way_data;
 // P2i Lab: the hit without vipt_resolve_valid (vipt_resolve_hit_core), for the direct load's EX
 // hit in data_access, whose own terms already hold the EX part of resolve_valid (the segment
 // fault cone then stays off that hit). vipt_resolve_hit is the same AND, regrouped.
+// P2i Lab (tlbsel): the terms of each address, selected last; device pages: vipt_vga_a/b, vipt_lfb_a/b.
 assign vipt_resolve_hit_core = cache_enable &&
-                          !shared_resolve &&
-                          // Device pages (z486_pkg::is_device_page): VGA window
-                          // A0000-BFFFF and the SVGA linear framebuffer 0F800000.
-                          (vipt_resolve_phys_addr[31:17] != 15'h5) &&
-                          (vipt_resolve_phys_addr[31:22] != 10'h03E) &&
-                          (|vipt_hit_vec);
+    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_lfb_a && (|vipt_hit_vec_a))
+                : (!shared_resolve_b && !vipt_vga_b && !vipt_lfb_b && (|vipt_hit_vec_b)));
 assign vipt_resolve_hit = vipt_resolve_valid && vipt_resolve_hit_core;
 // synthesis translate_off
 // P2i Lab: the old expression of vipt_resolve_hit, every cycle out of reset ("P2I WBTOK MISMATCH").
@@ -496,10 +538,11 @@ always @(posedge clk)
 // without a CPU-port request and its second lookup. A probe that preread
 // during a fill may miss a line that fill has just installed, so it takes
 // the CPU port, whose lookup sees the installed tag.
+// P2i Lab (tlbsel): the terms of each address, selected last.
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
-                           !shared_resolve &&
-                           (vipt_resolve_phys_addr[31:17] != 15'h5) &&
-                           !(|vipt_hit_vec) && !probe_in_fill_r &&
+                           (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(|vipt_hit_vec_a))
+                                       : (!shared_resolve_b && !vipt_vga_b && !(|vipt_hit_vec_b))) &&
+                           !probe_in_fill_r &&
                            (state == S_IDLE) && ready_r && !cpu_valid;
 assign vipt_fill_start = vipt_fill_start_now;
 assign vipt_fill_resp_valid = fill_resp_valid_r;
@@ -1229,6 +1272,47 @@ always @(posedge clk) begin
         $fatal(1, "P2I PATCHCOPY: copy %08x, req_addr_r %08x", {req_addr_patch_r, 2'b00}, req_addr_r);
 end
 final $display("[l1_cache] patchcopy coverage: fill starts from a probe %0d", p2i_pc_fill_n);
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (tlbsel): every clock out of reset, the selected terms equal those of
+// vipt_resolve_phys_addr (the address itself, the hit vector, hit core, fill start, the store and
+// patch address matches); coverage counts the resolves through a page whose frame tag differs from
+// the untranslated one (the case the late select decides).
+wire [TAG_BITS-1:0] p2i_ts_tag = vipt_resolve_phys_addr[TAG_MSB:TAG_LSB];
+wire [3:0] p2i_ts_hit_vec = ~fill_probe_mask_r & {
+    rd_valid3_r && (rd_tag3_r == p2i_ts_tag),
+    rd_valid2_r && (rd_tag2_r == p2i_ts_tag),
+    rd_valid1_r && (rd_tag1_r == p2i_ts_tag),
+    rd_valid0_r && (rd_tag0_r == p2i_ts_tag)
+};
+wire p2i_ts_shared = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_addr[31:13] == 19'h67);
+wire p2i_ts_hit_core = cache_enable && !p2i_ts_shared &&
+                       (vipt_resolve_phys_addr[31:17] != 15'h5) &&
+                       (vipt_resolve_phys_addr[31:22] != 10'h03E) && (|p2i_ts_hit_vec);
+wire p2i_ts_fill_start = vipt_resolve_valid && vipt_resolve_fill && cache_enable && !p2i_ts_shared &&
+                         (vipt_resolve_phys_addr[31:17] != 15'h5) &&
+                         !(|p2i_ts_hit_vec) && !probe_in_fill_r &&
+                         (state == S_IDLE) && ready_r && !cpu_valid;
+wire p2i_ts_store_eq = (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
+wire p2i_ts_patch_eq = (patch_fwd_addr_r == vipt_resolve_phys_addr[SET_MSB:BYTE_OFFSET_BITS]);
+wire [31:0] p2i_ts_sel_addr = vipt_resolve_sel_a ? vipt_resolve_phys_a : vipt_resolve_phys_b;
+integer p2i_ts_remap_n = 0;
+always @(posedge clk) begin
+    if (!reset && ((p2i_ts_sel_addr != vipt_resolve_phys_addr) ||
+                   ({vipt_hit_vec, vipt_resolve_hit_core, vipt_fill_start_now, vipt_store_addr_eq,
+                     vipt_patch_addr_eq} !=
+                    {p2i_ts_hit_vec, p2i_ts_hit_core, p2i_ts_fill_start, p2i_ts_store_eq,
+                     p2i_ts_patch_eq})))
+        $fatal(1, "P2I TLBSEL: address %08x/%08x (sel_a %0d a %08x b %08x) hit %x/%x core %0d/%0d fill %0d/%0d store %0d/%0d patch %0d/%0d",
+               p2i_ts_sel_addr, vipt_resolve_phys_addr, vipt_resolve_sel_a, vipt_resolve_phys_a,
+               vipt_resolve_phys_b, vipt_hit_vec, p2i_ts_hit_vec, vipt_resolve_hit_core, p2i_ts_hit_core,
+               vipt_fill_start_now, p2i_ts_fill_start, vipt_store_addr_eq, p2i_ts_store_eq,
+               vipt_patch_addr_eq, p2i_ts_patch_eq);
+    if (!reset && vipt_resolve_valid && vipt_resolve_sel_a && (vipt_resolve_tag_a != vipt_resolve_tag_b))
+        p2i_ts_remap_n <= p2i_ts_remap_n + 1;
+end
+final $display("[l1_cache] tlbsel coverage: resolves through a remapped page %0d", p2i_ts_remap_n);
 // synthesis translate_on
 
 endmodule

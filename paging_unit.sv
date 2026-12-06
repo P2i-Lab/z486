@@ -71,6 +71,8 @@ module paging_unit
     input               vipt_fallback,
     output              vipt_tlb_hit,
     output       [31:0] vipt_tlb_phys_addr,
+    output       [31:0] vipt_tlb_pfn_addr,     // P2i Lab (tlbsel): the sidecar entry's PFN address, before the match
+    output       [31:0] vipt_tlb_linear_q,     // P2i Lab (tlbsel): the sidecar preread's linear address
     output              vipt_tlb_writable,
     output              vipt_tlb_user,
     output              vipt_tlb_dirty,
@@ -251,6 +253,8 @@ paging_tlb tlb_inst (
     .vipt_linear_addr(vipt_linear_addr),
     .vipt_hit       (vipt_tlb_hit),
     .vipt_physical_addr(vipt_tlb_phys_addr),
+    .vipt_pfn_addr  (vipt_tlb_pfn_addr),     // P2i Lab (tlbsel)
+    .vipt_linear_q  (vipt_tlb_linear_q),
     .vipt_writable  (vipt_tlb_writable),
     .vipt_user      (vipt_tlb_user),
     .vipt_dirty     (vipt_tlb_dirty),

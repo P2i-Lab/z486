@@ -464,6 +464,9 @@ wire        dcache_vipt_probe_accepted;
 wire        dcache_vipt_probe_direct_accepted;
 wire        dcache_vipt_resolve_valid;
 wire [31:0] dcache_vipt_resolve_phys_addr;
+wire [31:0] dcache_vipt_resolve_phys_a;    // P2i Lab (tlbsel): the resolve address's sources and select
+wire [31:0] dcache_vipt_resolve_phys_b;
+wire        dcache_vipt_resolve_sel_a;
 wire        dcache_vipt_resolve_hit;
 wire        dcache_vipt_hit_core;       // P2i Lab: the L1 hit without resolve_valid (data_access)
 wire [31:0] dcache_vipt_resolve_data;
@@ -473,6 +476,8 @@ wire        dcache_vipt_fill_resp_valid;
 wire [31:0] dcache_vipt_fill_resp_data;
 wire        vipt_tlb_hit;
 wire [31:0] vipt_tlb_phys_addr;
+wire [31:0] vipt_tlb_pfn_addr;           // P2i Lab (tlbsel): the sidecar's PFN address, before the match
+wire [31:0] vipt_tlb_linear_q;           // P2i Lab (tlbsel): the sidecar preread's linear address
 wire        vipt_tlb_writable;
 wire        vipt_tlb_user;
 wire        vipt_tlb_dirty;
@@ -1087,6 +1092,9 @@ memory #(
     .dcache_vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_phys_addr_raw(dcache_vipt_resolve_phys_addr),
+    .dcache_vipt_resolve_phys_a_raw(dcache_vipt_resolve_phys_a),   // P2i Lab (tlbsel)
+    .dcache_vipt_resolve_phys_b_raw(dcache_vipt_resolve_phys_b),
+    .dcache_vipt_resolve_sel_a(dcache_vipt_resolve_sel_a),
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
     .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
@@ -2857,6 +2865,9 @@ data_access data_access_inst (
     .dcache_vipt_probe_offset(dcache_vipt_probe_offset),
     .dcache_vipt_probe_valid(dcache_vipt_probe_valid),
     .dcache_vipt_resolve_phys_addr(dcache_vipt_resolve_phys_addr),
+    .dcache_vipt_resolve_phys_a(dcache_vipt_resolve_phys_a),   // P2i Lab (tlbsel)
+    .dcache_vipt_resolve_phys_b(dcache_vipt_resolve_phys_b),
+    .dcache_vipt_resolve_sel_a(dcache_vipt_resolve_sel_a),
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .fast_store_be(fast_store_be),
@@ -2879,6 +2890,8 @@ data_access data_access_inst (
     .vipt_tlb_hit(vipt_tlb_hit),
     .vipt_tlb_is_vga_mem(vipt_tlb_is_vga_mem),
     .vipt_tlb_phys_addr(vipt_tlb_phys_addr),
+    .vipt_tlb_pfn_addr(vipt_tlb_pfn_addr),   // P2i Lab (tlbsel)
+    .vipt_tlb_linear_q(vipt_tlb_linear_q),
     .vipt_tlb_user(vipt_tlb_user),
     .vipt_tlb_writable(vipt_tlb_writable),
     .sidecar_bg_pre(sidecar_bg_pre),
@@ -3110,6 +3123,8 @@ paging_unit paging_inst (
     .vipt_fallback      (paging_owned_submit),
     .vipt_tlb_hit       (vipt_tlb_hit),
     .vipt_tlb_phys_addr (vipt_tlb_phys_addr),
+    .vipt_tlb_pfn_addr  (vipt_tlb_pfn_addr),   // P2i Lab (tlbsel)
+    .vipt_tlb_linear_q  (vipt_tlb_linear_q),
     .vipt_tlb_writable  (vipt_tlb_writable),
     .vipt_tlb_user      (vipt_tlb_user),
     .vipt_tlb_dirty     (vipt_tlb_dirty),

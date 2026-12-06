@@ -25,6 +25,9 @@ module data_access
     output logic [11:0]             dcache_vipt_probe_offset,
     output logic                    dcache_vipt_probe_valid,
     output logic [31:0]             dcache_vipt_resolve_phys_addr,
+    output logic [31:0]             dcache_vipt_resolve_phys_a,   // P2i Lab (tlbsel): the sidecar's PFN address
+    output logic [31:0]             dcache_vipt_resolve_phys_b,   // P2i Lab (tlbsel): the address without a match
+    output logic                    dcache_vipt_resolve_sel_a,    // P2i Lab (tlbsel): paging on and the sidecar hit
     output logic                    dcache_vipt_resolve_valid,
     output logic                    dcache_vipt_resolve_fill,    // a miss may fill at once
     output logic [3:0]              fast_store_be,
@@ -47,6 +50,8 @@ module data_access
     input  logic                    vipt_tlb_hit,
     input  logic                    vipt_tlb_is_vga_mem,
     input  logic [31:0]             vipt_tlb_phys_addr,
+    input  logic [31:0]             vipt_tlb_pfn_addr,            // P2i Lab (tlbsel): the sidecar's PFN address
+    input  logic [31:0]             vipt_tlb_linear_q,            // P2i Lab (tlbsel): the sidecar preread's linear address
     input  logic                    vipt_tlb_user,
     input  logic                    vipt_tlb_writable,
     output logic                    sidecar_bg_pre,
@@ -831,6 +836,22 @@ wire ucrd_hit_raw = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem 
 wire ucrd_xa_res = ucrd_valid_r && ucrd_x_r && !ucrd_xb_r;
 assign ucrd_hit = ucrd_hit_raw && !ucrd_xa_res;
 assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
+// P2i Lab (tlbsel, timing only, 2026-12-06): the resolve address's two sources and their select, for the
+// L1's late select of the sidecar's match. paging_tlb's vipt_tlb_phys_addr is vipt_tlb_hit ?
+// vipt_tlb_pfn_addr : vipt_tlb_linear_q, so dcache_vipt_resolve_phys_addr = sel_a ? phys_a : phys_b
+// (checked every clock below, "P2I TLBSEL"). The L1 compares its tags with both and selects the match
+// result last, so the sidecar's epoch / VPN compare no longer stands in front of the tag compares.
+assign dcache_vipt_resolve_phys_a = vipt_tlb_pfn_addr;
+assign dcache_vipt_resolve_phys_b = vipt_page_enabled ? vipt_tlb_linear_q : vipt_resolve_linear;
+assign dcache_vipt_resolve_sel_a = vipt_page_enabled && vipt_tlb_hit;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && ((dcache_vipt_resolve_sel_a ? dcache_vipt_resolve_phys_a : dcache_vipt_resolve_phys_b) !=
+                    dcache_vipt_resolve_phys_addr))
+        $fatal(1, "P2I TLBSEL: data_access phys_a %08x phys_b %08x sel_a %0d, resolve address %08x",
+               dcache_vipt_resolve_phys_a, dcache_vipt_resolve_phys_b, dcache_vipt_resolve_sel_a,
+               dcache_vipt_resolve_phys_addr);
+// synthesis translate_on
 // A plain or ALU direct load, or a microcode read, may fill straight from its
 // probe on a miss; RET, RMW and x87 reads keep the paging path. P2i Lab (xload): a crossing
 // load's second dword does not (vipt_load_ex_fits): that miss takes paging's path.

@@ -27,6 +27,8 @@ module paging_tlb
     input        [31:0] vipt_linear_addr,
     output reg          vipt_hit,
     output reg   [31:0] vipt_physical_addr,
+    output       [31:0] vipt_pfn_addr,       // P2i Lab (tlbsel): {the entry's PFN, offset}, before the match
+    output       [31:0] vipt_linear_q,       // P2i Lab (tlbsel): the preread's linear address (vipt_linear_r)
     output reg          vipt_writable,
     output reg          vipt_user,
     output reg          vipt_dirty,
@@ -229,6 +231,11 @@ always_comb begin
         vipt_dirty = 1'b0;
     end
 end
+// P2i Lab (tlbsel, timing only, 2026-12-06): the two values vipt_physical_addr chooses between
+// (vipt_hit ? vipt_pfn_addr : vipt_linear_q), for the L1's late select of the match: its tag compares
+// run on both while the epoch and VPN compares run beside them.
+assign vipt_pfn_addr = {vipt_tlb_q[23:4], vipt_linear_r[11:0]};
+assign vipt_linear_q = vipt_linear_r;
 
 always_ff @(posedge clk) begin
     if (invalidate_page)

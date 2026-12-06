@@ -81,6 +81,9 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
         .vipt_probe_ready(vipt_probe_ready),
         .vipt_probe_accepted(vipt_probe_accepted),
         .vipt_resolve_phys_addr(vipt_resolve_phys_addr),
+        .vipt_resolve_phys_a(vipt_resolve_phys_addr),   // P2i Lab (tlbsel): no TLB in this bench
+        .vipt_resolve_phys_b(vipt_resolve_phys_addr),
+        .vipt_resolve_sel_a(1'b0),
         .vipt_resolve_valid(vipt_resolve_valid),
         .vipt_resolve_data(vipt_resolve_data),
         .vipt_resolve_hit(vipt_resolve_hit),
