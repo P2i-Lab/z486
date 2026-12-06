@@ -228,6 +228,21 @@ logic [3:0] patchcopy_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_patchcopy_break=%d", patchcopy_break_sim)) patchcopy_break_sim = 4'd0;
 // synthesis translate_on
+// P2i Lab (sqfcopy, timing only, 2026-12-06): a copy of req_addr_r[31:4] for the store-queue
+// forwarding compares (sqf_m_req, sqf_m_fill, sqf_m_line), loaded by the same three statements as
+// req_addr_r and kept apart by synthesis (preserve, dont_merge), so that the fitter can place it by
+// those compares: req_addr_r has many other readers (the tag compares, the merge lookup, the fill
+// address), and the OPR_R paths of zp-s2 (-6.599 ns) and zt-s1 (-5.721 ns) began with a long route
+// from it to them (req_addr_r[22] -> sqf_m_fill[5] -> sqf_m_req[5] -> win -> lookup_forward_data
+// -> bus_unit dcache_rdata_normal -> paging OPR_R). Check SQFCOPY (below the PATCHCOPY check): the
+// copy equals req_addr_r[31:4] every clock once loaded. +p2i_sqfcopy_break=1 / 2 (simulation only,
+// broken versions for that check): the copy misses the fill start's load / the back-to-back load of
+// an open lookup (lookup_wr_open).
+(* preserve, dont_merge *) reg [31:4] req_addr_sqf_r;
+logic [3:0] sqfcopy_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sqfcopy_break=%d", sqfcopy_break_sim)) sqfcopy_break_sim = 4'd0;
+// synthesis translate_on
 reg [31:0] req_din_r;
 reg  [3:0] req_be_r;
 reg        req_write_r;
@@ -629,9 +644,10 @@ always_comb begin : sqf_forward
     logic [STOREQ_DEPTH-1:0] win;
     logic [7:0] v;
     for (int i = 0; i < STOREQ_DEPTH; i++) begin
-        sqf_m_req[i]  = storeq_valid[i] && (storeq_addr[i] == req_addr_dw);
-        sqf_m_fill[i] = storeq_valid[i] && (storeq_addr[i] == fill_addr_dw);
-        sqf_m_line[i] = storeq_valid[i] && (storeq_addr[i][29:2] == req_addr_r[31:4]);
+        // P2i Lab (sqfcopy): the line part of the three compares from req_addr_r's copy
+        sqf_m_req[i]  = storeq_valid[i] && (storeq_addr[i] == {req_addr_sqf_r, req_addr_r[3:2]});
+        sqf_m_fill[i] = storeq_valid[i] && (storeq_addr[i] == {req_addr_sqf_r, fill_count});
+        sqf_m_line[i] = storeq_valid[i] && (storeq_addr[i][29:2] == req_addr_sqf_r);
     end
     lookup_forward_data = lookup_way_data;
     fill_word_data = mem_dout;
@@ -989,6 +1005,7 @@ always_ff @(posedge clk) begin
                 if (ready_r) begin
                     req_addr_r <= cpu_addr;
                     req_addr_patch_r <= cpu_addr[31:2];    // P2i Lab (patchcopy)
+                    req_addr_sqf_r <= cpu_addr[31:4];      // P2i Lab (sqfcopy)
                     req_din_r <= cpu_din;
                     req_be_r <= cpu_be;
                     req_write_r <= cpu_write;
@@ -1013,6 +1030,8 @@ always_ff @(posedge clk) begin
                     req_addr_r <= vipt_resolve_phys_addr;
                     if (patchcopy_break_sim != 4'd1)
                         req_addr_patch_r <= vipt_resolve_phys_addr[31:2];   // P2i Lab (patchcopy)
+                    if (sqfcopy_break_sim != 4'd1)
+                        req_addr_sqf_r <= vipt_resolve_phys_addr[31:4];     // P2i Lab (sqfcopy)
                     fill_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB];
                     fill_tag <= vipt_resolve_tag;
                     fill_way <= plru_victim(rd_plru_r);
@@ -1069,6 +1088,8 @@ always_ff @(posedge clk) begin
                         req_addr_r <= cpu_addr;
                         if (patchcopy_break_sim != 4'd2)
                             req_addr_patch_r <= cpu_addr[31:2];    // P2i Lab (patchcopy)
+                        if (sqfcopy_break_sim != 4'd2)
+                            req_addr_sqf_r <= cpu_addr[31:4];      // P2i Lab (sqfcopy)
                         req_din_r <= cpu_din;
                         req_be_r <= cpu_be;
                         req_write_r <= cpu_write;
@@ -1272,6 +1293,19 @@ always @(posedge clk) begin
         $fatal(1, "P2I PATCHCOPY: copy %08x, req_addr_r %08x", {req_addr_patch_r, 2'b00}, req_addr_r);
 end
 final $display("[l1_cache] patchcopy coverage: fill starts from a probe %0d", p2i_pc_fill_n);
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (sqfcopy): the copy equals req_addr_r[31:4] every clock once req_addr_r was loaded (as
+// the PATCHCOPY check). Coverage: clocks in which a live store-queue slot is on the request's line
+// (sqf_m_line, the compares the copy feeds).
+integer p2i_sqc_n = 0;
+always @(posedge clk) begin
+    if (p2i_pc_loaded && (req_addr_sqf_r != req_addr_r[31:4]))
+        $fatal(1, "P2I SQFCOPY: copy %08x, req_addr_r %08x", {req_addr_sqf_r, 4'b0000}, req_addr_r);
+    if (!reset && (|sqf_m_line)) p2i_sqc_n <= p2i_sqc_n + 1;
+end
+final $display("[l1_cache] sqfcopy coverage: clocks with a store-queue slot on the request's line %0d", p2i_sqc_n);
 // synthesis translate_on
 
 // synthesis translate_off
