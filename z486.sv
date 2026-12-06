@@ -1042,6 +1042,7 @@ always @(posedge clk)
 // Unit 1: Prefetch queue and Bus Interface
 //=============================================================================
 wire [31:0] pf_flush_addr;          // Prefetch flush address
+wire [31:4] pf_flush_next_line;     // P2i Lab (fl16): pf_flush_addr[31:4] + 1, from its own adders
 
 memory #(
     .PROTECT_UMA_ROM(PROTECT_UMA_ROM),
@@ -1193,6 +1194,7 @@ prefetch prefetch_inst (
     // Flush
     .q_flush(q_flush),
     .pf_flush_addr(pf_flush_addr),
+    .pf_flush_next_line(pf_flush_next_line),   // P2i Lab (fl16)
     // Toggle interface to paging unit
     .pf_req_toggle(pf_req_toggle),
     .pf_linear_addr(pf_linear_addr),
@@ -3540,6 +3542,44 @@ wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_targe
                              uc_ctl_pref_opr     ? pf_opr_addr :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
+// P2i Lab (fl16, 2026-12-06): the line after the flush target, pf_flush_addr[31:4] + 1, for the
+// prefetcher's flush that hits its buffered target line (it then fetches on from the next line).
+// The prefetcher added 16 to pf_flush_addr: a second carry chain behind the flush address's own.
+// The slim build zi-s1's -6.536 ns paths ran from the microcode word through the fault check,
+// early_call_redirect, the flush address adder and that increment into pf_fetch_addr (and
+// pf_linear_addr). Here each leaf adds CS_base + 16 (an increment of a register, ready early)
+// instead of CS_base, with the same selects, so the next line comes out of one adder beside
+// pf_flush_addr's. Check "P2I FL16" (simulation, below): in every clock the next line equals
+// pf_flush_addr[31:4] + 1. +p2i_fl16_break=1 / 2 (simulation only, broken versions the check
+// stops): the RET leaf / the taken-Jcc leaf adds CS_base instead of CS_base + 16.
+logic [3:0] fl16_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_fl16_break=%d", fl16_break_sim)) fl16_break_sim = 4'd0;
+// synthesis translate_on
+wire [31:0] CS_base_p16    = CS_base + 32'd16;
+wire [31:0] fl16_ret_base  = (fl16_break_sim == 4'd1) ? CS_base : CS_base_p16;
+wire [31:0] fl16_br_base   = (fl16_break_sim == 4'd2) ? CS_base : CS_base_p16;
+wire [31:0] pf_branch_next = fl16_br_base + ea_reg;
+wire [31:0] pf_other_next  = ret_redirect        ? (fl16_ret_base + vipt_load_wb_target_r) :
+                             early_call_redirect ? (CS_base_p16 + br_call_target) :
+                             (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base_p16 + EIP) :
+                             uc_ctl_pref_opr     ? (pf_opr_addr + 32'd16) :
+                                                   (CS_base_p16 + pf_flush_ip);
+assign pf_flush_next_line = branch_ustep_redirect ? pf_branch_next[31:4] : pf_other_next[31:4];
+// synthesis translate_off
+integer p2i_fl16_n = 0;
+integer p2i_fl16_hit = 0;
+always @(posedge clk) begin
+    if (reset_n && (pf_flush_next_line !== (pf_flush_addr[31:4] + 28'd1)))
+        $fatal(1, "P2I FL16: next line %07x, flush address %08x (branch %0d ret %0d call %0d)",
+               pf_flush_next_line, pf_flush_addr, branch_ustep_redirect, ret_redirect, early_call_redirect);
+    if (reset_n && q_flush) begin
+        p2i_fl16_n <= p2i_fl16_n + 1;
+        if (prefetch_inst.spec_flush_hit) p2i_fl16_hit <= p2i_fl16_hit + 1;
+    end
+end
+final $display("[z486] fl16 coverage: flushes %0d, flushes on the buffered target line %0d", p2i_fl16_n, p2i_fl16_hit);
+// synthesis translate_on
 `ifdef Z486_DEBUG_BRANCH_TARGET
 // synthesis translate_off
 always @(posedge clk) begin

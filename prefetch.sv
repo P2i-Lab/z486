@@ -41,6 +41,7 @@ module prefetch
     // Flush from microcode
     input             q_flush,
     input      [31:0] pf_flush_addr, // LINEAR address
+    input      [31:4] pf_flush_next_line, // P2i Lab (fl16): pf_flush_addr[31:4] + 1, from its own adders
 
     // Toggle interface to paging unit
     output reg        pf_req_toggle,
@@ -1075,9 +1076,9 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (spec_flush_hit) begin
                 // Target line already buffered (or arriving right now): the
                 // queue was seeded combinationally; continue sequentially.
-                pf_fetch_addr <= {pf_flush_addr[31:4], 4'b0000} + 32'd16;
+                pf_fetch_addr <= {pf_flush_next_line, 4'b0000};    // P2i Lab (fl16)
                 pf_fetch_word_start <= 2'd0;
-                pf_linear_addr <= {pf_flush_addr[31:4], 4'b0000} + 32'd16;
+                pf_linear_addr <= {pf_flush_next_line, 4'b0000};   // P2i Lab (fl16)
                 if (pf_inflight && !pf_ack_edge && !spec_inflight) begin
                     pf_drop_inflight <= 1'b1;
                     pf_redirect_queued <= 1'b1;
@@ -1250,8 +1251,8 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (pf_can_fetch_after_flush) begin
                 // On a spec-hit flush the target line is already in the queue:
                 // the post-flush fetch continues at the NEXT line.
-                pf_linear_addr <= {pf_flush_addr[31:4], 4'b0000} +
-                                  (spec_flush_hit ? 32'd16 : 32'd0);
+                pf_linear_addr <= spec_flush_hit ? {pf_flush_next_line, 4'b0000}   // P2i Lab (fl16)
+                                                 : {pf_flush_addr[31:4], 4'b0000};
             end else if (good_ack) begin
                 pf_linear_addr <= pf_fetch_addr + 32'd16;
             end else begin
