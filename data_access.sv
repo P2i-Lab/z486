@@ -779,6 +779,22 @@ always_ff @(posedge clk) begin
         sidecar_page_r <= vipt_preread_linear[31:12];
     end
 end
+// P2i Lab (sidemerge, timing only, 2026-12-06): the sidecar's page is paging_tlb's vipt_linear_r
+// (vipt_tlb_linear_q[31:12]): z486.sv prereads the TLB with the same enable (dcache_vipt_probe_valid
+// || st_tlb_pre || sidecar_bg_pre) and the same address (vipt_preread_linear), so the two registers
+// hold the same page whenever sidecar_valid_r is set (reset clears sidecar_valid_r, and the first
+// preread after it loads both). The compares below read that register; sidecar_page_r keeps its
+// loads for the simulation checks only and has no other reader, so synthesis removes it, and with
+// it its long D input from the EA adder (fam_to_sidecar, -6.1 ns on zp-s2). Simulation checks every
+// clock out of reset that sidecar_valid_r implies sidecar_page == sidecar_page_r ("P2I SIDEMERGE",
+// block before endmodule). +p2i_sidemerge_break=1 (simulation only, a broken version for that
+// check): the compares read this clock's preread address instead of the register.
+logic [3:0] sidemerge_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sidemerge_break=%d", sidemerge_break_sim)) sidemerge_break_sim = 4'd0;
+// synthesis translate_on
+wire [19:0] sidecar_page = (sidemerge_break_sim == 4'd1) ? vipt_preread_linear[31:12]
+                                                         : vipt_tlb_linear_q[31:12];
 // synthesis translate_off
 // P2i Lab (probemux): the former expressions, compared every clock
 wire [31:0] p2i_pm_old_probe = ex_reprobe
@@ -1649,7 +1665,7 @@ reg  [3:0]  st_x2_be_r;
 reg  [31:0] st_x2_wdata_r;
 wire        st_route_pre = !hardwired_off && mem_op_eligible && uc_data_busreq && uc_is_mem_busop &&
     uc_is_write && !uc_is_check_write && !mem_is_io &&
-    sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) && ind_linear_valid &&
+    sidecar_valid_r && (sidecar_page == ind_linear[31:12]) && ind_linear_valid &&
     (!st_cross || st_xok) &&
     paging_demand_idle && !ucrd_busy && !vipt_load_slow_req_r &&
     !rmw_store_valid && dcache_wr_ready;
@@ -1852,7 +1868,7 @@ always_ff @(posedge clk) begin
         // (str-p1); ucrd_take stays the last AND.
         // P2i Lab (xucrd): phase B's translation is phase A's (same page), which hit
         ucrd_tlbok_r <= (ucrd_take &&
-                         ((sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) &&
+                         ((sidecar_valid_r && (sidecar_page == ind_linear[31:12]) &&
                            !vipt_tlb_is_vga_mem &&
                            (!vipt_page_enabled ||
                             (vipt_tlb_hit && ((pg_cpl != 2'd3) || vipt_tlb_user)))) ||
@@ -1929,7 +1945,7 @@ always @(posedge clk)
 // base's rule, p2i_strrd_old, would have held it); p2i_strrd_rd_r: that read's word address.
 // Both load only at a probe (and only_r is cleared by reset), so testbench register writes after
 // the reset edge cannot set them.
-wire       p2i_strrd_old = sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) &&
+wire       p2i_strrd_old = sidecar_valid_r && (sidecar_page == ind_linear[31:12]) &&
                            !vipt_tlb_is_vga_mem &&
                            (!vipt_page_enabled ||
                             (vipt_tlb_hit && ((pg_cpl != 2'd3) || vipt_tlb_user)));
@@ -2146,6 +2162,20 @@ assign d2_vipt_rmw = d2_vipt_rmw_candidate &&
                      // keeps the younger instruction out of EX.
                      (!rmw_fast_active_r || rmw_store_accepted) &&
                      !mem_servicing;
+
+// synthesis translate_off
+// P2i Lab (sidemerge): the page the compares read equals the sidecar register while that is valid
+integer p2i_sm_hit_n = 0;
+always @(posedge clk) begin
+    if (reset_n && sidecar_valid_r && (sidecar_page != sidecar_page_r))
+        $fatal(1, "P2I SIDEMERGE: sidecar page %05x, the sidecar register %05x", sidecar_page,
+               sidecar_page_r);
+    if (reset_n && sidecar_valid_r && (sidecar_page_r == ind_linear[31:12]) && ind_linear_valid)
+        p2i_sm_hit_n <= p2i_sm_hit_n + 1;
+end
+final $display("[data_access] sidemerge coverage: clocks with a valid sidecar page matching ind_linear %0d",
+               p2i_sm_hit_n);
+// synthesis translate_on
 
 endmodule
 `default_nettype wire
