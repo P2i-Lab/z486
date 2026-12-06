@@ -237,7 +237,7 @@ always @(posedge clk) begin
                    imul_product_overflow, fmul_ref_lo, fmul_ref_hi, fmul_ref_of, fmul_after_go);
     end
 end
-final $display("P2I FMUL: FMUL_GO 8 / 16 / 32 bits %0d %0d %0d, flag words checked %0d",
+final $display("[mul_div] fmul coverage: FMUL_GO 8 / 16 / 32 bits %0d %0d %0d, flag words checked %0d",
                fmul_go8_n, fmul_go16_n, fmul_go32_n, fmul_chk_n);
 // synthesis translate_on
 `else
