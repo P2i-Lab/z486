@@ -217,7 +217,7 @@ wire         ucrd_slow_wait_r;
 wire         ucrd_take;
 wire         ucrd_x87_r;
 hardwired_load_payload_t vipt_load_slow_r;
-wire [31:0]  vipt_probe_linear;
+wire [31:0]  vipt_preread_linear;      // P2i Lab (probemux): data_access's TLB preread address
 wire         vipt_slow_addr_owned;
 wire         vipt_slow_phys_ok_r;
 wire [31:0]  vipt_slow_phys_r;
@@ -2896,7 +2896,7 @@ data_access data_access_inst (
     .ucrd_take(ucrd_take),
     .ucrd_x87_r(ucrd_x87_r),
     .vipt_load_slow_r(vipt_load_slow_r),
-    .vipt_probe_linear(vipt_probe_linear),
+    .vipt_preread_linear(vipt_preread_linear),
     .vipt_slow_addr_owned(vipt_slow_addr_owned),
     .vipt_slow_phys_ok_r(vipt_slow_phys_ok_r),
     .vipt_slow_phys_r(vipt_slow_phys_r),
@@ -3104,8 +3104,9 @@ paging_unit paging_inst (
     .mem_be             (mem_be_now),
     .fast_off           (hardwired_off),
     .vipt_preread       (dcache_vipt_probe_valid || st_tlb_pre || sidecar_bg_pre),
-    .vipt_linear_addr   (st_tlb_pre ? issue_mem_linear :
-                         sidecar_bg_pre ? ind_linear : vipt_probe_linear),
+    // P2i Lab (probemux): st_tlb_pre ? issue_mem_linear : sidecar_bg_pre ? ind_linear : the
+    // probe's address, chosen in data_access with the issue address in the last mux
+    .vipt_linear_addr   (vipt_preread_linear),
     .vipt_fallback      (paging_owned_submit),
     .vipt_tlb_hit       (vipt_tlb_hit),
     .vipt_tlb_phys_addr (vipt_tlb_phys_addr),

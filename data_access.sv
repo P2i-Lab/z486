@@ -64,7 +64,7 @@ module data_access
     output logic                    ucrd_take,            // a microcode read probes now
     output logic                    ucrd_x87_r,
     output hardwired_load_payload_t vipt_load_slow_r,
-    output logic [31:0]             vipt_probe_linear,
+    output logic [31:0]             vipt_preread_linear,  // P2i Lab (probemux): paging's TLB preread address
     output logic                    vipt_slow_addr_owned,
     output logic                    vipt_slow_phys_ok_r,
     output logic [31:0]             vipt_slow_phys_r,
@@ -710,15 +710,35 @@ wire ucrd_xprobe = ucrd_xb_r && !ucrd_valid_r && !vipt_replay_try && !stall_rmw_
 // it takes the microcode read's place in the address select (no take while ucrd_xb_r)
 wire [31:0] ucrd_probe_linear = ucrd_xb_r ? ucrd_xb_lin_r : ind_linear;
 // P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
-assign vipt_probe_linear = ex_reprobe
+// P2i Lab (probemux, timing only, 2026-12-06): the D2 issue address (issue_load_linear =
+// issue_mem_linear, the EA adder's sum: the latest input) enters the probe address and the
+// preread address (sidecar and TLB, below) in their last 2:1 mux; the other sources and the
+// selects are combined first. keep: synthesis must not fold them back into one tree (two LUT
+// levels after the adder on the paths to the L1's probe acceptance, the sidecar and the TLB).
+// Same priority as before: EX reprobe, replay, RMW probe, microcode read, then the D2 issue.
+// Simulation checks every clock against the former expressions ("P2I PROBEMUX" below).
+// +p2i_probemux_break=N (simulation only, broken versions for that check): 1, a microcode
+// read's phase-B probe is left out of the select; 2, a background preread takes the issue
+// address.
+logic [3:0] probemux_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_probemux_break=%d", probemux_break_sim)) probemux_break_sim = 4'd0;
+// synthesis translate_on
+logic [31:0] vipt_probe_linear;
+(* keep *) wire        probe_not_issue;
+(* keep *) wire [31:0] probe_linear_other;
+(* keep *) wire        preread_from_issue;
+(* keep *) wire [31:0] preread_linear_other;
+assign probe_not_issue = ex_reprobe || vipt_replay_try || stall_rmw_probe || ucrd_route_pre ||
+                         (ucrd_xprobe && (probemux_break_sim != 4'd1));
+assign probe_linear_other = ex_reprobe
                               ? (vipt_ex_xb_r ? vipt_ex_b_linear : vipt_load_ex_r.linear_addr)
                               : vipt_replay_try
                               ? (vipt_ex_xb_r ? vipt_rp_b_linear : vipt_load_replay_r.linear_addr)
                               : stall_rmw_probe
                               ? rd_fast_linear_r
-                              : (ucrd_route_pre || ucrd_xprobe)
-                              ? ucrd_probe_linear
-                              : issue_load_linear;
+                              : ucrd_probe_linear;
+assign vipt_probe_linear = probe_not_issue ? probe_linear_other : issue_load_linear;
 
 assign dcache_vipt_probe_valid = vipt_issue_load || vipt_issue_rmw || ex_reprobe ||
                                  vipt_replay_try || rmw_replay_try || ucrd_take || ucrd_xprobe;
@@ -732,24 +752,68 @@ assign dcache_vipt_probe_offset = vipt_probe_linear[11:0];
 assign st_tlb_pre = i_issue && i_bus.ind_is_ea && !d2_vipt_load && !vipt_issue_rmw &&
                     !ex_reprobe && !vipt_replay_try && !rmw_replay_try && !ucrd_take;
 assign sidecar_bg_pre = !dcache_vipt_probe_valid && !st_tlb_pre && !rd_fast_valid_r;
+// P2i Lab (probemux): the preread address (the sidecar's page and paging's TLB preread, which
+// z486.sv chose as st_tlb_pre ? issue_mem_linear : sidecar_bg_pre ? ind_linear :
+// vipt_probe_linear): the D2 issue address comes in last. sidecar_bg_pre excludes a probe and
+// st_tlb_pre, so in a preread clock this is the sidecar's former order too (st_tlb_pre, then a
+// probe's address, then ind_linear).
+assign preread_from_issue = st_tlb_pre ||
+                            ((!sidecar_bg_pre || (probemux_break_sim == 4'd2)) && !probe_not_issue);
+assign preread_linear_other = sidecar_bg_pre ? ind_linear : probe_linear_other;
+assign vipt_preread_linear = preread_from_issue ? issue_mem_linear : preread_linear_other;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         sidecar_valid_r <= 1'b0;
         sidecar_page_r <= 20'd0;
-    end else if (st_tlb_pre) begin
+    end else if (st_tlb_pre || dcache_vipt_probe_valid || sidecar_bg_pre) begin
+        // st_tlb_pre: the D2 issue address. Every probe request prereads the sidecar TLB,
+        // accepted by the L1 or not: a rejected probe's translation is still correct for its
+        // page, and the L1's acceptance (an address compare) stays off this enable. Else the
+        // page of ind_linear. (P2i Lab probemux: vipt_preread_linear makes that choice.)
         sidecar_valid_r <= 1'b1;
-        sidecar_page_r <= issue_mem_linear[31:12];
-    end else if (dcache_vipt_probe_valid) begin
-        // Every probe request prereads the sidecar TLB, accepted by the L1 or
-        // not: a rejected probe's translation is still correct for its page,
-        // and the L1's acceptance (an address compare) stays off this enable.
-        sidecar_valid_r <= 1'b1;
-        sidecar_page_r <= vipt_probe_linear[31:12];
-    end else if (sidecar_bg_pre) begin
-        sidecar_valid_r <= 1'b1;
-        sidecar_page_r <= ind_linear[31:12];
+        sidecar_page_r <= vipt_preread_linear[31:12];
     end
 end
+// synthesis translate_off
+// P2i Lab (probemux): the former expressions, compared every clock
+wire [31:0] p2i_pm_old_probe = ex_reprobe
+                              ? (vipt_ex_xb_r ? vipt_ex_b_linear : vipt_load_ex_r.linear_addr)
+                              : vipt_replay_try
+                              ? (vipt_ex_xb_r ? vipt_rp_b_linear : vipt_load_replay_r.linear_addr)
+                              : stall_rmw_probe
+                              ? rd_fast_linear_r
+                              : (ucrd_route_pre || ucrd_xprobe)
+                              ? ucrd_probe_linear
+                              : issue_load_linear;
+wire [31:0] p2i_pm_old_preread = st_tlb_pre ? issue_mem_linear :
+                                 sidecar_bg_pre ? ind_linear : p2i_pm_old_probe;
+reg  [19:0] p2i_pm_old_sidecar;
+integer     p2i_pm_issue_n = 0, p2i_pm_other_n = 0, p2i_pm_tlbpre_n = 0, p2i_pm_bg_n = 0;
+always @(posedge clk) begin
+    if (!reset_n) p2i_pm_old_sidecar <= 20'd0;
+    else if (st_tlb_pre) p2i_pm_old_sidecar <= issue_mem_linear[31:12];
+    else if (dcache_vipt_probe_valid) p2i_pm_old_sidecar <= p2i_pm_old_probe[31:12];
+    else if (sidecar_bg_pre) p2i_pm_old_sidecar <= ind_linear[31:12];
+    if (reset_n) begin
+        if (vipt_probe_linear != p2i_pm_old_probe)
+            $fatal(1, "P2I PROBEMUX: probe address %08x, former expression %08x", vipt_probe_linear,
+                   p2i_pm_old_probe);
+        if ((dcache_vipt_probe_valid || st_tlb_pre || sidecar_bg_pre) &&
+            (vipt_preread_linear != p2i_pm_old_preread))
+            $fatal(1, "P2I PROBEMUX: preread address %08x, former expression %08x",
+                   vipt_preread_linear, p2i_pm_old_preread);
+        if (sidecar_page_r != p2i_pm_old_sidecar)
+            $fatal(1, "P2I PROBEMUX: sidecar page %05x, former rule %05x", sidecar_page_r,
+                   p2i_pm_old_sidecar);
+        if (dcache_vipt_probe_valid && !probe_not_issue) p2i_pm_issue_n <= p2i_pm_issue_n + 1;
+        if (dcache_vipt_probe_valid && probe_not_issue) p2i_pm_other_n <= p2i_pm_other_n + 1;
+        if (st_tlb_pre) p2i_pm_tlbpre_n <= p2i_pm_tlbpre_n + 1;
+        if (sidecar_bg_pre) p2i_pm_bg_n <= p2i_pm_bg_n + 1;
+    end
+end
+final $display("[data_access] probemux coverage: probes from the D2 issue %0d, from another source %0d, issue prereads %0d, background prereads %0d",
+               p2i_pm_issue_n, p2i_pm_other_n, p2i_pm_tlbpre_n, p2i_pm_bg_n);
+// synthesis translate_on
 // The microcode read's privilege is the one registered with it.
 wire ucrd_translation_ok = !vipt_page_enabled ||
                            (vipt_tlb_hit && ((ucrd_cpl_r != 2'd3) || vipt_tlb_user));
