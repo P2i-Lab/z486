@@ -958,19 +958,57 @@ function [6:0] pi4_bits; input [79:0] v;
 endfunction
 
 // FPREM, FPREM1: extra half clocks for the quotient bits q of the step (header)
+// P2i Lab (premtab, timing only, 2026-12-06): q * 95 >> 5 (FPREM1) and q * 17 >> 3 (FPREM) without
+// the multiplier, which Quartus put in a DSP block away from the FPU's logic (about 4 ns of the 15 ns
+// path from the register RAM to t_dur). For 0 <= q <= 64 (the q of prem_half): q * 95 >> 5 =
+// 3q - ceil(q / 32) and q * 17 >> 3 = 2q + floor(q / 8). The simulation compares prem_t with the
+// multiplier form for every q from 0 to 64 and both instructions at time 0 ("P2I PREMTAB");
+// +p2i_premtab_break (simulation only, a broken version for that check): FPREM1 takes 3q - 1 for
+// every q.
+reg premtab_break_sim = 1'b0;
+function [8:0] prem_t; input [6:0] q; input p1;
+    begin
+        if (p1) prem_t = { 1'b0, q, 1'b0 } + { 2'd0, q } -
+                         (((q == 7'd0) && !premtab_break_sim) ? 9'd0 :
+                          ((q <= 7'd32) || premtab_break_sim) ? 9'd1 : 9'd2);
+        else    prem_t = { 1'b0, q, 1'b0 } + { 5'd0, q[6:3] };
+    end
+endfunction
 function [8:0] prem_half; input [79:0] x; input [79:0] y; input p1;
     reg [15:0] d;
     reg [6:0]  q;
-    reg [12:0] t;
     begin
         d = { 1'b0, x[78:64] } - { 1'b0, y[78:64] };
         if ((x[78:64] == 15'h7FFF) || (y[78:64] == 15'h7FFF) || !x[63] || !y[63] || d[15]) q = 7'd0;
         else if (d < 16'd64) q = d[6:0] + 7'd1;
         else q = 7'd32 + { 2'd0, d[4:0] };
-        t = p1 ? ({ 6'd0, q } * 13'd95) >> 5 : ({ 6'd0, q } * 13'd17) >> 3;
-        prem_half = t[8:0];
+        prem_half = prem_t(q, p1);
     end
 endfunction
+// synthesis translate_off
+function [8:0] prem_t_mul; input [6:0] q; input p1;   // the former form (premtab check)
+    reg [12:0] t;
+    begin
+        t = p1 ? ({ 6'd0, q } * 13'd95) >> 5 : ({ 6'd0, q } * 13'd17) >> 3;
+        prem_t_mul = t[8:0];
+    end
+endfunction
+initial begin : premtab_check
+    integer qk, pk, bad;
+    if ($test$plusargs("p2i_premtab_break")) premtab_break_sim = 1'b1;
+    bad = 0;
+    for (pk = 0; pk < 2; pk = pk + 1)
+        for (qk = 0; qk <= 64; qk = qk + 1)
+            if (prem_t(qk[6:0], pk[0]) != prem_t_mul(qk[6:0], pk[0])) begin
+                if (bad == 0)
+                    $display("[fpu_core] premtab: q %0d p1 %0d gives %0d, the multiplier form %0d",
+                             qk, pk, prem_t(qk[6:0], pk[0]), prem_t_mul(qk[6:0], pk[0]));
+                bad = bad + 1;
+            end
+    if (bad != 0) $fatal(1, "P2I PREMTAB: %0d of 130 quotient values differ from the multiplier form", bad);
+    $display("[fpu_core] premtab: the 130 quotient values equal the multiplier form");
+end
+// synthesis translate_on
 
 reg  [15:0] t_acc;                   // fraction of a half clock
 reg  [9:0]  t_half;                  // half 486 clocks since the command (saturates)
