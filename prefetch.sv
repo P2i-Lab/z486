@@ -869,6 +869,39 @@ assign k1q_early = k1q_preread_next;
 // (opcode and ModR/M bytes only).
 assign k1q_early_fl = k1q_flush_next[15:0];
 
+// P2i Lab (M8, 2026-12-06): the hold window by source. Byte k of the hold window d1_window(queue_nf,
+// k1p_word, k1p_boff) is queue_nf's byte at position p + k (p = {k1p_word[2:0], k1p_boff}, mod 32):
+// this cycle's fill byte pf_rdata[8 (p+k)[3:0] +: 8] when the fill writes its slot (good_ack,
+// (p+k)[4] == pf_wptr[2], (p+k)[3:2] >= pf_fetch_word_start), else the registered prefetch_queue
+// byte, and that byte is k1q's byte k whenever k1p_hold_req is set: k1q_r was loaded with the
+// window at this same position over this same queue. The D1 WINDOW check below holds k1q_next to
+// that window on every edge but a flush that misses the buffered line; such a flush leaves an
+// empty queue, where k1q_avail is 0, so that no structure is ready (struct_len is 1 or 2) and
+// k1p_hold_req is 0 on the next edge; after reset the pointers are 0 and the queue empty too. So
+// the hold window is k1q with the fill bytes put in: the 32:1 window over queue_nf goes (a 16:1
+// select of the fill line per byte instead, from registered positions), and the I-cache hit
+// (good_ack) reaches k1q_r through the last selects only (zp-s3's worst CPU path: good_ack ->
+// queue_nf -> window -> k1q_next_hld -> k1q_r). k1q is the port of k1q_r (declared above). The
+// old window k1q_hold_next is left to the checks. Check M8 (in the check block below, ahead of
+// K1QEQ): whenever k1p_hold_req is set, k1q is the window at the D1 cursor over the queue and the
+// hold window by source is the old one. +p2i_m8_break=K (K = 0..7, simulation only): byte K
+// without its fill test, a broken version for the check.
+reg [3:0] m8_break_sim = 4'd8;
+// synthesis translate_off
+integer m8_pa;
+initial if ($value$plusargs("p2i_m8_break=%d", m8_pa)) m8_break_sim = m8_pa[3:0];
+// synthesis translate_on
+wire [4:0] hld_p = {k1p_word[2:0], k1p_boff};
+wire [63:0] k1q_hold_nf;
+genvar gh;
+generate for (gh = 0; gh < 8; gh++) begin : g_hold
+    wire [4:0] pk = hld_p + 5'(gh);
+    `Z486_KEEP_NODE wire [7:0] br = pf_rdata[{pk[3:0], 3'b000} +: 8];
+    wire bf = good_ack && (pk[4] == pf_wptr[2]) && (pk[3:2] >= pf_fetch_word_start) &&
+              (m8_break_sim != 4'(gh));
+    assign k1q_hold_nf[8*gh +: 8] = bf ? br : k1q[8*gh +: 8];
+end endgenerate
+
 // q_flush gives both cursor views the same redirected origin. Otherwise the
 // real cursor advances exactly when structural preread and committed advance
 // agree; disagreement means D2 held the handoff.
@@ -882,7 +915,7 @@ assign k1q_early_fl = k1q_flush_next[15:0];
 // dropped.
 `Z486_KEEP_NODE wire [63:0] k1q_next_iss = q_flush ? k1q_flush_next : k1q_preread_nf;
 `Z486_KEEP_NODE wire [63:0] k1q_next_hld = q_flush ? k1q_flush_next :
-                                           k1p_hold_req ? k1q_hold_next : k1q_preread_nf;
+                                           k1p_hold_req ? k1q_hold_nf : k1q_preread_nf;
 wire [63:0] k1q_next = i_issue ? k1q_next_iss : k1q_next_hld;
 // synthesis translate_off
 // P2i Lab: the old select and the old window, kept here only, for the K1QEQ check (in the
@@ -930,6 +963,15 @@ wire [63:0] k1q_early_reference = d1_window(queue_next_packed, ref_preread_word,
 // A flush that misses the buffered line leaves an empty queue: no window is
 // read until the refill, so only that case may differ.
 wire k1q_window_dont_care = q_flush && !spec_flush_hit;
+// P2i Lab (M8): the window at the D1 cursor over the registered queue, for the M8 check; coverage
+// counts the edges where the hold window is selected and takes at least one new fill byte (the
+// case +p2i_m8_break=K can break).
+wire [63:0] p2i_m8_k1q_ref = d1_window(pq_flat, k1p_word, k1p_boff);
+integer p2i_m8_fill_n = 0;
+always @(posedge clk)
+    if (reset_n && !q_flush && (k1p_hold_req === 1'b1) && !i_issue && (k1q_hold_next != k1q))
+        p2i_m8_fill_n <= p2i_m8_fill_n + 1;
+final $display("[prefetch] m8 coverage: hold edges whose window takes new fill bytes %0d", p2i_m8_fill_n);
 always_ff @(posedge clk) begin
     // P2i Lab: GRPSRC check (grpsrc), every clock edge out of reset, first in this block: the
     // no-flush preread window by source (bytes 0-1 since grpsrc, bytes 2-7 since M7) and the
@@ -941,6 +983,14 @@ always_ff @(posedge clk) begin
         $fatal(1, "P2I GRPSRC MISMATCH: bytes %h old %h lo %h (p %0d f %b%b ack %b wptr %0d start %0d)",
                k1q_preread_nf, k1q_preread_win, k1q_pre_lo, pre_p0,
                pre_b0_f, pre_b1_f, good_ack, pf_wptr, pf_fetch_word_start);
+    // P2i Lab: M8 check (m8), every clock edge out of reset where k1p_hold_req is set, ahead of
+    // K1QEQ (which also sees a broken hold window when it is selected): k1q is the window at the
+    // D1 cursor over the queue, and the hold window by source is the old window over queue_nf.
+    if (reset_n && (k1p_hold_req === 1'b1) && (k1q !== p2i_m8_k1q_ref))
+        $fatal(1, "P2I M8: k1q %h, the window over the queue %h (p %0d)", k1q, p2i_m8_k1q_ref, hld_p);
+    if (reset_n && (k1p_hold_req === 1'b1) && (k1q_hold_nf !== k1q_hold_next))
+        $fatal(1, "P2I M8: hold window %h, old %h (p %0d ack %b wptr %0d start %0d)",
+               k1q_hold_nf, k1q_hold_next, hld_p, good_ack, pf_wptr, pf_fetch_word_start);
     // P2i Lab: K1QEQ check, every clock edge out of reset, first in this block so that a
     // broken select is reported before the window reference sees it. Both are combinational
     // identities on the current signals (no start-up delay; testbench writes cannot upset
