@@ -1294,7 +1294,8 @@ always_comb begin
     // the copies move as spec_line / spec_b_line do (the swap last, as in prefetch.sv)
     if (p2i_smc_fill) begin
         p2i_smc_an_known = 1'b1;
-        p2i_smc_an_line  = memory_inst.cache_unit_inst.icache_inst.req_addr_r[31:4];
+        // P2i Lab (icap): the accepted request's address (req_addr_r loads in every idle clock)
+        p2i_smc_an_line  = memory_inst.cache_unit_inst.icache_inst.p2i_icap_addr[31:4];
         p2i_smc_an_mem   = pf_rdata;
     end
     if (p2i_smc_swap) begin
@@ -1339,7 +1340,7 @@ always_comb begin
         p2i_qcap_hmn[0] = p2i_smc_an_mem;
     end else if (prefetch_inst.fill_commit) begin
         p2i_qcap_hkn[prefetch_inst.pf_wptr[2]] = 1'b1;
-        p2i_qcap_hln[prefetch_inst.pf_wptr[2]] = memory_inst.cache_unit_inst.icache_inst.req_addr_r[31:4];
+        p2i_qcap_hln[prefetch_inst.pf_wptr[2]] = memory_inst.cache_unit_inst.icache_inst.p2i_icap_addr[31:4];   // P2i Lab (icap)
         p2i_qcap_hmn[prefetch_inst.pf_wptr[2]] = pf_rdata;
     end
     for (int h = 0; h < 2; h++) begin

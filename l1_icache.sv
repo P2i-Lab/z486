@@ -286,6 +286,20 @@ wire lookup_snoop_conflict = req_snoop_conflict_r ||
 wire lookup_hit_usable = lookup_hit && !lookup_snoop_conflict;
 wire can_accept_cpu = (state == S_IDLE) && !reset;
 wire accept_cpu = cpu_valid && ready_r && can_accept_cpu;
+// P2i Lab (icap, 2026-12-06): the request registers (address, uncacheable, tag, set, snoop race) load
+// in every S_IDLE clock, not only with an accepted request. Their enable is then the state alone, out
+// of the code-fetch translation's cone: the TLB hit, the user check, fast_pf_candidate, accept_cpu,
+// then a 2.5 ns route to about sixty enables (the slim build zx-s1's -5.879 ns paths, from the
+// paging unit's tlb_lookup_addr_r to req_tag_r). The last S_IDLE clock is the accept clock, so
+// S_LOOKUP and S_FILL read the accepted request as before; nothing reads these registers in S_IDLE
+// (cpu_line and cpu_resp_valid use them in S_LOOKUP only; fill_idx only reaches mem_busy, read in
+// S_FILL). Check "P2I ICAP" (simulation, below). +p2i_icap_break=1 / 2 (simulation only, broken
+// versions the check stops): the accept clock keeps the previous clock's address / loses the snoop
+// race.
+logic [3:0] icap_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_icap_break=%d", icap_break_sim)) icap_break_sim = 4'd0;
+// synthesis translate_on
 wire lookup_read_hit_now = (state == S_LOOKUP) && req_valid_r &&
                            !req_uncacheable_r && lookup_hit_usable;
 logic [PATCHQ_DEPTH-1:0] patchq_snoop_match;
@@ -434,6 +448,42 @@ always @(posedge clk) begin
                    req_addr_r, lookup_way, real_e, p2i_ictag_rd[lookup_way]);
     end
 end
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (icap): "P2I ICAP" check. The p2i_icap_* copies load as the request registers did before
+// icap, only with an accepted request; in every S_LOOKUP and S_FILL clock the real registers must
+// equal them. p2i_icap_addr is also the accepted request's address for z486.sv's code mirrors
+// (p2i_smc, p2i_qcap): they read it a clock after a fill's response, when req_addr_r already holds
+// the next idle clock's address.
+reg [31:0]         p2i_icap_addr = 32'h0;
+reg                p2i_icap_unc = 1'b0;
+reg                p2i_icap_conf = 1'b0;
+reg                p2i_icap_loaded = 1'b0;
+reg [TAG_BITS-1:0] p2i_icap_tag = '0;
+reg [SET_BITS-1:0] p2i_icap_set = '0;
+integer p2i_icap_n = 0;
+integer p2i_icap_race = 0;
+always @(posedge clk) begin
+    if (accept_cpu) begin
+        p2i_icap_addr <= cpu_addr;
+        p2i_icap_unc <= cpu_uncacheable;
+        p2i_icap_tag <= cpu_tag;
+        p2i_icap_set <= cpu_set;
+        p2i_icap_conf <= snoop_valid_r && (snoop_tag_r == cpu_tag) && (snoop_set_r == cpu_set);
+        p2i_icap_loaded <= 1'b1;
+        if (snoop_valid_r && (snoop_tag_r == cpu_tag) && (snoop_set_r == cpu_set))
+            p2i_icap_race <= p2i_icap_race + 1;
+    end
+    if (!reset && p2i_icap_loaded && ((state == S_LOOKUP) || (state == S_FILL))) begin
+        p2i_icap_n <= p2i_icap_n + 1;
+        if ({req_addr_r, req_uncacheable_r, req_tag_r, req_set_r, req_snoop_conflict_r} !==
+            {p2i_icap_addr, p2i_icap_unc, p2i_icap_tag, p2i_icap_set, p2i_icap_conf})
+            $fatal(1, "P2I ICAP: request registers %08x unc %0d conflict %0d, the accepted request %08x unc %0d conflict %0d",
+                   req_addr_r, req_uncacheable_r, req_snoop_conflict_r, p2i_icap_addr, p2i_icap_unc, p2i_icap_conf);
+    end
+end
+final $display("[l1_icache] icap coverage: lookup and fill clocks %0d, accepts racing a snoop %0d", p2i_icap_n, p2i_icap_race);
 // synthesis translate_on
 
 always_ff @(posedge clk) begin
@@ -594,17 +644,21 @@ always_ff @(posedge clk) begin
             end
 
             S_IDLE: begin
-                if (accept_cpu) begin
-                    ready_r <= 1'b0;
-                    req_valid_r <= 1'b1;
+                // P2i Lab (icap): the request registers load in every idle clock; the accept
+                // clock's load is the request's (see icap above)
+                if (!((icap_break_sim == 4'd1) && cpu_valid)) begin
                     req_addr_r <= cpu_addr;
                     req_uncacheable_r <= cpu_uncacheable;
                     req_tag_r <= cpu_tag;
-                    // A matching snoop clears its tag on this edge, while this
-                    // request reads the old one.
-                    req_snoop_conflict_r <= snoop_valid_r && (snoop_tag_r == cpu_tag) &&
-                                            (snoop_set_r == cpu_set);
                     req_set_r <= cpu_set;
+                end
+                // A matching snoop clears its tag on this edge, while this
+                // request reads the old one.
+                req_snoop_conflict_r <= snoop_valid_r && (snoop_tag_r == cpu_tag) &&
+                                        (snoop_set_r == cpu_set) && (icap_break_sim != 4'd2);
+                if (accept_cpu) begin
+                    ready_r <= 1'b0;
+                    req_valid_r <= 1'b1;
                     state <= S_LOOKUP;
                 end
             end

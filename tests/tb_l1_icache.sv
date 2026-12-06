@@ -251,6 +251,33 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
             $fatal(1);
         end
 
+        // P2i Lab (icap, 2026-12-06): a store snoops the cached line one clock before the fetch of
+        // that line is accepted. The registered snoop clears the tag on the accept edge while the
+        // request reads the old one (req_snoop_conflict_r), so the old line must not escape. The
+        // cases above accept in the same clock as the snoop; none of them sets this flag.
+        cache_read(32'h40, 128'h00FF_EEDD_1234_5678_CAFE_BABE_DEAD_BEEF);
+        do @(negedge clk); while (!cpu_ready);
+        mem_put32(32'h40, 32'h0BAD_F00D);
+        patch_addr = 32'h40;
+        patch_data = 32'h0BAD_F00D;
+        patch_be = 4'hF;
+        patch_valid = 1'b1;
+        @(negedge clk);
+        patch_valid = 1'b0;
+        cpu_addr = 32'h40;
+        cpu_valid = 1'b1;
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        if (cpu_resp_valid) begin
+            $display("L1 ICACHE LATE SNOOP RACE exposed stale hit %032x", cpu_line);
+            $fatal(1);
+        end
+        do @(negedge clk); while (!cpu_resp_valid);
+        if (cpu_line !== 128'h00FF_EEDD_1234_5678_CAFE_BABE_0BAD_F00D) begin
+            $display("L1 ICACHE LATE SNOOP RACE FAIL got=%032x", cpu_line);
+            $fatal(1);
+        end
+
         // A live invalidation on the final fill beat is captured one cycle
         // before its tag match can complete.  The just-filled line must stay
         // invalid rather than briefly becoming a stale hit.
