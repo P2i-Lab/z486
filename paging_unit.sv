@@ -490,14 +490,36 @@ wire        pretrans_accept    = pretrans_present && dcache_req_accepted;
 wire        early_present      = early_wr_present || pretrans_present;
 
 assign dcache_req_valid = dcache_req_valid_r || req_mem_dcache_candidate || early_present;
-wire [19:0] dcache_req_frame  = pretrans_present ? pretrans_phys[31:12] :
-                                early_present   ? early_phys[31:12] :
-                                req_mem_present  ? req_mem_phys[31:12] :
-                                                   dcache_req_phys_addr_r[31:12];
-wire [11:0] dcache_req_offset = pretrans_present ? pretrans_phys[11:0] :
-                                early_idx_drive  ? linear_addr[11:0] :
-                                req_mem_present   ? req_linear[11:0] :
-                                                    dcache_req_phys_addr_r[11:0];
+// P2i Lab (reqoff, 2026-12-06): the request address as a Shannon expansion on mem_req, its late
+// input (z486's mem_req_to_paging carries !gp_fault_trigger, the segment limit check). The old
+// chain's selects pretrans_present, early_present and early_idx_drive are idle_data_req (= s_idle
+// && mem_req && !mem_servicing) AND terms without mem_req, so with mem_req = 0 all three are 0 and
+// the address is the last two legs (ro_frame0 / ro_off0), and with mem_req = 1 they are the same
+// terms with s_idle && !mem_servicing in place of idle_data_req (ro_frame1 / ro_off1). mem_req picks
+// one last, so the limit check reaches the cache request address through one select instead of the
+// priority chain (zt-s1's worst CPU path, -6.396 ns: exec_ind_r -> pm_limit_fault ->
+// gp_fault_trigger -> early_wr_idx_drive -> dcache_req_preread_offset[11] -> cache_unit
+// dcache_cpu_addr -> l1_cache req_addr_r / req_addr_patch_r). The mem_req = 1 legs are kept nodes,
+// so that Quartus does not fold mem_req back into the chain. Check REQOFF (at the end of the module)
+// against the old chain on every edge; +p2i_reqoff_break=1 (simulation only, a broken version for
+// that check): the mem_req = 1 legs without the pretranslated read.
+logic [3:0] reqoff_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_reqoff_break=%d", reqoff_break_sim)) reqoff_break_sim = 4'd0;
+// synthesis translate_on
+wire ro_idle1  = s_idle && !mem_servicing;
+wire ro_pre1   = ro_idle1 && pretrans_valid && !mem_write && !mem_is_io && !idle_mem_crossing &&
+                 (reqoff_break_sim != 4'd1);
+wire ro_eidx1  = ro_idle1 && mem_write && !mem_is_io;
+wire ro_epres1 = (ro_eidx1 && !idle_mem_crossing && !mem_check_only && live_store_posts) || ro_pre1;
+wire [19:0] ro_frame0 = req_mem_present ? req_mem_phys[31:12] : dcache_req_phys_addr_r[31:12];
+wire [11:0] ro_off0   = req_mem_present ? req_linear[11:0] : dcache_req_phys_addr_r[11:0];
+`Z486_KEEP_NODE wire [19:0] ro_frame1 = ro_pre1 ? pretrans_phys[31:12] :
+                                        ro_epres1 ? early_phys[31:12] : ro_frame0;
+`Z486_KEEP_NODE wire [11:0] ro_off1   = ro_pre1 ? pretrans_phys[11:0] :
+                                        ro_eidx1 ? linear_addr[11:0] : ro_off0;
+wire [19:0] dcache_req_frame  = mem_req ? ro_frame1 : ro_frame0;
+wire [11:0] dcache_req_offset = mem_req ? ro_off1 : ro_off0;
 assign dcache_req_phys_addr = {dcache_req_frame, dcache_req_offset};
 assign dcache_req_preread_offset = dcache_req_offset;
 // Conservatively reserve the preread port for any registered demand request.
@@ -1437,6 +1459,31 @@ always_ff @(posedge clk)
     if (reset_n && fast_opr_commit && dcache_read_complete && !opr_is_walk_r &&
         !opr_is_write_r && !opr_suppress_r)
         $fatal(1, "simultaneous demand and RD_FAST OPR_R commits");
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab: REQOFF check (reqoff), every clock edge out of reset: the request address equals the old
+// priority chain over pretrans_present, early_present, early_idx_drive and req_mem_present (a
+// combinational identity on the current signals). Coverage: edges presenting a pretranslated read
+// (the case +p2i_reqoff_break=1 breaks).
+wire [19:0] p2i_ro_frame_old = pretrans_present ? pretrans_phys[31:12] :
+                               early_present    ? early_phys[31:12] :
+                               req_mem_present  ? req_mem_phys[31:12] :
+                                                  dcache_req_phys_addr_r[31:12];
+wire [11:0] p2i_ro_off_old   = pretrans_present ? pretrans_phys[11:0] :
+                               early_idx_drive  ? linear_addr[11:0] :
+                               req_mem_present  ? req_linear[11:0] :
+                                                  dcache_req_phys_addr_r[11:0];
+integer p2i_ro_pre_n = 0;
+always @(posedge clk) begin
+    if (reset_n && ({dcache_req_frame, dcache_req_offset} !== {p2i_ro_frame_old, p2i_ro_off_old}))
+        $fatal(1, "P2I REQOFF: address %05x%03x, old %05x%03x (mem_req %b pretrans %b early %b idx %b mem %b)",
+               dcache_req_frame, dcache_req_offset, p2i_ro_frame_old, p2i_ro_off_old, mem_req,
+               pretrans_present, early_present, early_idx_drive, req_mem_present);
+    if (reset_n && pretrans_present)
+        p2i_ro_pre_n <= p2i_ro_pre_n + 1;
+end
+final $display("[paging_unit] reqoff coverage: edges presenting a pretranslated read %0d", p2i_ro_pre_n);
 // synthesis translate_on
 
 endmodule
