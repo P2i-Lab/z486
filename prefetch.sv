@@ -632,8 +632,7 @@ always_comb begin
     rptr_next = pf_rptr;
     wptr_next = pf_wptr;
     byte_offset_next = pf_byte_offset;
-    k1p_word_next = k1p_word + {2'b00, k1p_sum[3:2]};
-    k1p_boff_next = k1p_sum[1:0];
+    // P2i Lab (k1cur): k1p_word_next and k1p_boff_next are assigned below the presel nodes
     // The queue words come from the two next-queue views above: the fill
     // without a flush, the seeded target line on a flush that hits it.
     for (int k = 0; k < 8; k++)
@@ -655,8 +654,6 @@ always_comb begin
         rptr_next = {2'b00, flush_word};
         wptr_next = {2'b00, flush_word};
         byte_offset_next = k1pj_boff;
-        k1p_word_next = {2'b00, flush_word};
-        k1p_boff_next = k1pj_boff;
         // A hit seeds the queue from the buffered target line (queue_fl):
         // all placement selects come from the LATCHED spec_off.
         if (spec_flush_hit)
@@ -668,9 +665,7 @@ always_comb begin
         // aligned fill places it at the pop cursor.
         rptr_next = pf_rptr + seed_delta;
         wptr_next = pf_wptr + seed_delta;
-        k1p_word_next = k1p_word_next + seed_delta;
         byte_offset_next = pf_fetch_addr[1:0];
-        k1p_boff_next = pf_fetch_addr[1:0];
     end
 end
 
@@ -773,6 +768,60 @@ wire [3:0] pre_words = k1p_word + seed_delta;
 `Z486_KEEP_NODE wire [1:0] rom_pre_boff = seed_now ? pf_fetch_addr[1:0] :
                                           k1p_pre_one ? pre_sum1[1:0] :
                                           k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+// P2i Lab (k1cur, 2026-12-06): the D1 cursor's next position (k1p_word, k1p_boff) with the D1
+// window's K1QEQ select. It added k1p_adv to the cursor, and k1p_adv carries i_issue through
+// d1_handoff (pb_load): the slim build zj-s1's -5.861 ns paths ran from the fast read's valid
+// through the D-cache's VIPT resolve, the issue, pb_load and the two cursor adders into k1p_word.
+// Without a flush the cursor moves to the preread position (k1p_preread_word / k1p_preread_boff,
+// the presel nodes, a seed included) unless D2 holds the handoff (k1p_hold_req && !i_issue,
+// where k1p_adv is 0, see K1QEQ) and the cursor stays; a flush puts it on the flush word and
+// byte (a seed needs !q_flush). Both cofactors of i_issue are kept as nodes and i_issue selects
+// last, as for k1q_next. Check "P2I K1CUR" (simulation, below): in every clock the position
+// equals the old adder form. +p2i_k1cur_break=1 / 2 (simulation only, broken versions the check
+// stops): a held handoff takes the preread position / a flush without issue is ignored.
+logic [3:0] k1cur_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_k1cur_break=%d", k1cur_break_sim)) k1cur_break_sim = 4'd0;
+// synthesis translate_on
+wire k1cur_hold = k1p_hold_req && (k1cur_break_sim != 4'd1);
+wire k1cur_fl   = q_flush && (k1cur_break_sim != 4'd2);
+`Z486_KEEP_NODE wire [3:0] k1p_word_n_iss = q_flush ? {2'b00, flush_word} : k1p_preread_word;
+`Z486_KEEP_NODE wire [1:0] k1p_boff_n_iss = q_flush ? k1pj_boff : k1p_preread_boff;
+`Z486_KEEP_NODE wire [3:0] k1p_word_n_hld = k1cur_fl ? {2'b00, flush_word} :
+                                            k1cur_hold ? k1p_word : k1p_preread_word;
+`Z486_KEEP_NODE wire [1:0] k1p_boff_n_hld = k1cur_fl ? k1pj_boff :
+                                            k1cur_hold ? k1p_boff : k1p_preread_boff;
+assign k1p_word_next = i_issue ? k1p_word_n_iss : k1p_word_n_hld;
+assign k1p_boff_next = i_issue ? k1p_boff_n_iss : k1p_boff_n_hld;
+// synthesis translate_off
+logic [3:0] p2i_k1cur_word_old;
+logic [1:0] p2i_k1cur_boff_old;
+always_comb begin
+    p2i_k1cur_word_old = k1p_word + {2'b00, k1p_sum[3:2]};
+    p2i_k1cur_boff_old = k1p_sum[1:0];
+    if (q_flush) begin
+        p2i_k1cur_word_old = {2'b00, flush_word};
+        p2i_k1cur_boff_old = k1pj_boff;
+    end
+    if (seed_now) begin
+        p2i_k1cur_word_old = p2i_k1cur_word_old + seed_delta;
+        p2i_k1cur_boff_old = pf_fetch_addr[1:0];
+    end
+end
+integer p2i_k1cur_held = 0;
+integer p2i_k1cur_flnoiss = 0;
+always @(posedge clk) begin
+    if (reset_n && (^{k1p_word, k1p_boff, k1p_adv, q_flush, seed_now, k1p_hold_req, i_issue} !== 1'bx) &&
+        ({k1p_word_next, k1p_boff_next} !== {p2i_k1cur_word_old, p2i_k1cur_boff_old}))
+        $fatal(1, "P2I K1CUR: position %0d.%0d, old adder form %0d.%0d (flush %b seed %b hold %b issue %b adv %0d)",
+               k1p_word_next, k1p_boff_next, p2i_k1cur_word_old, p2i_k1cur_boff_old, q_flush, seed_now,
+               k1p_hold_req, i_issue, k1p_adv);
+    if (reset_n && k1p_hold_req && !i_issue && !q_flush) p2i_k1cur_held <= p2i_k1cur_held + 1;
+    if (reset_n && q_flush && !i_issue) p2i_k1cur_flnoiss <= p2i_k1cur_flnoiss + 1;
+end
+final $display("[prefetch] k1cur coverage: held handoffs %0d, flushes without issue %0d",
+               p2i_k1cur_held, p2i_k1cur_flnoiss);
+// synthesis translate_on
 // synthesis translate_off
 // P2i Lab: POSDUP check (posdup), every clock edge out of reset: the two copies are equal.
 always @(posedge clk)
