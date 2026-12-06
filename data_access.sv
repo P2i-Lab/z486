@@ -286,12 +286,19 @@ reg        ucrd_tlbok_r;               // the resolve-cycle word may run
 // the L1 starts no fill from such a probe. The pacer counts the misaligned access in B's hit
 // (xload_cross_event). +p2i_xucrd_off (simulation only): the old rule. +p2i_xucrd_break=N
 // (simulation only, broken versions for the check p2i_xucrd): 1, the dwords merged the wrong way
-// round; 2, the uops run while phase B waits; 3, phase B probes the first dword again.
+// round; 2, the uops run while phase B waits; 3, phase B probes the first dword again; 4, a phase
+// B that waits for the port loses the first dword.
+// +p2i_xucrd_wait=N (simulation only): phase B waits N more clocks before it may probe, as if the
+// port were busy (ucrd_xwait_sim; the waiting path, which the check's own runs never take; the
+// results must not change).
 logic       xucrd_off_sim = 1'b0;
 logic [3:0] xucrd_break_sim = 4'd0;
+logic       ucrd_xwait_sim = 1'b0;
 // synthesis translate_off
+logic [3:0] xucrd_wait_sim = 4'd0;
 initial if ($test$plusargs("p2i_xucrd_off")) xucrd_off_sim = 1'b1;
 initial if (!$value$plusargs("p2i_xucrd_break=%d", xucrd_break_sim)) xucrd_break_sim = 4'd0;
+initial if (!$value$plusargs("p2i_xucrd_wait=%d", xucrd_wait_sim)) xucrd_wait_sim = 4'd0;
 // synthesis translate_on
 reg        ucrd_x_r;                   // the token's operand crosses a dword (phase A or B)
 reg        ucrd_xb_r;                  // phase B: the first dword hit; the next one probes / resolves
@@ -699,7 +706,7 @@ wire rmw_replay_try = stall_rmw_probe && !rd_fast_probed_r && !vipt_replay_try &
 // port (the uops wait, so no instruction issues; an older direct load's token goes first)
 wire ucrd_xprobe = ucrd_xb_r && !ucrd_valid_r && !vipt_replay_try && !stall_rmw_probe &&
                    !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
-                   !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
+                   !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r && !ucrd_xwait_sim;
 // it takes the microcode read's place in the address select (no take while ucrd_xb_r)
 wire [31:0] ucrd_probe_linear = ucrd_xb_r ? ucrd_xb_lin_r : ind_linear;
 // P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
@@ -1710,6 +1717,16 @@ always @(posedge clk)
     end
 final $display("[data_access] xucrd coverage: crossing microcode reads %0d, fast %0d (%0d across a line), first dword missed %0d, second dword missed %0d, phase-B clocks without a probe %0d",
                p2i_xu_n, p2i_xu_fast, p2i_xu_line, p2i_xu_amiss, p2i_xu_bmiss, p2i_xu_wait);
+// +p2i_xucrd_wait=N: from phase A's hit, phase B's probe waits N clocks (ucrd_xwait_sim)
+logic [3:0] ucrd_xw_cnt = 4'd0;
+always @(posedge clk)
+    if (ucrd_xa_res && ucrd_hit_raw) begin
+        ucrd_xw_cnt <= xucrd_wait_sim;
+        ucrd_xwait_sim <= (xucrd_wait_sim != 4'd0);
+    end else if (ucrd_xw_cnt != 4'd0) begin
+        ucrd_xw_cnt <= ucrd_xw_cnt - 4'd1;
+        ucrd_xwait_sim <= (ucrd_xw_cnt != 4'd1);
+    end
 // synthesis translate_on
 assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing;
 
@@ -1773,6 +1790,8 @@ always_ff @(posedge clk) begin
             ucrd_xa_r <= dcache_vipt_resolve_data;
             ucrd_xb_r <= 1'b1;
         end
+        if ((xucrd_break_sim == 4'd4) && ucrd_xb_r && !ucrd_valid_r && !ucrd_xprobe)
+            ucrd_xa_r <= 32'd0;
         // phase B's hit commits the operand (ucrd_hit)
         if (ucrd_valid_r && ucrd_xb_r && ucrd_hit_raw) begin
             ucrd_x_r <= 1'b0;
