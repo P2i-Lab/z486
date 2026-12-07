@@ -16,6 +16,21 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   there). Copy both files into `programs/` and run
   `./test_protected_mode.py p2i_code_limit` on the plain bench.
 
+- `gen_p2i_lea.py`, `lea_ref.sh`, `p2i_lea32.asm`, `p2i_lea16.asm` (and `.json`): LEA with every
+  effective-address form, in real mode. `p2i_lea32`: 32-bit addressing (67h), every ModR/M form
+  with mod 00, 01 and 10 and every SIB byte in each, into a 32-bit register (717 cases).
+  `p2i_lea16`: the 24 forms of 16-bit addressing into 16-bit and 32-bit registers, and a sample of
+  32-bit forms into a 16-bit register (309 cases). The registers a form reads get random or edge
+  values right before it; each case compares the destination with the model of `gen_p2i_lea.py`
+  and the program stops at the first difference (the value and the case number on port E4,
+  status F1). A SIB byte with index 100 and a scale other than 1 is left out, as in test386.asm:
+  its result is undefined (a real 386 applies the scale to the base, and so does z486; a recent
+  CPU ignores the scale; no 486 measurement is known); `gen_p2i_lea.py SEED DIR ub386` puts those
+  forms in with the 386's result. `python3 gen_p2i_lea.py 20261208 DIR` writes the four bench
+  files and `lea32_x86.S` / `lea16_x86.S`, the same sequences for 64-bit Linux; `lea_ref.sh DIR`
+  runs them on a real x86 CPU and compares every form it can run with the model (880 forms on an
+  Intel Core i5-13400F, no difference).
+
 - `x87rand.py`, `xr_ref.sh`, `xr_bench.sh`, `xr_cmp.py`: random x87 programs against a real
   x86 CPU. `x87rand.py SEED NOPS DIR` writes one program in two forms that execute the same
   instruction bytes on the same data: `xr_SEED.asm` (16-bit real mode, for the bench; it
