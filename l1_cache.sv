@@ -57,6 +57,10 @@ module l1_cache #(
     output        vipt_probe_ready,
     output        vipt_probe_accepted,
     output        vipt_probe_direct_accepted,
+    // P2i Lab (pshare): the sharing arm of vipt_probe_accepted in two parts, for data_access's D2 probed
+    // flags: its address-free conditions in this clock, the set/word equality registered (next clock)
+    output        vipt_probe_share_cand,
+    output        vipt_share_eq_q,
     input  [31:0] vipt_resolve_phys_addr,
     // P2i Lab (tlbsel): the two addresses vipt_resolve_phys_addr is selected from, and the select
     // (vipt_resolve_phys_addr == (vipt_resolve_sel_a ? vipt_resolve_phys_a : vipt_resolve_phys_b));
@@ -785,6 +789,28 @@ wire vipt_probe_share = vipt_probe_valid && cpu_preread_priority &&
                         (vipt_probe_set == cpu_preread_set) &&
                         (vipt_probe_word == cpu_preread_word);
 assign vipt_probe_accepted = vipt_probe_fire || vipt_probe_share;
+// P2i Lab (pshare, 2026-12-07): the sharing arm in two parts. Its address-free conditions
+// (vipt_probe_share_cand) go out in this clock; the set/word equality (the probe's page offset is the EA
+// adder's sum, the latest input) is registered here (vipt_share_eq_r), and data_access's two D2 probed
+// flags (the EX token's vipt_load_ex_probed_r, RMW_FAST's rd_fast_probed_r) take the sharing arm one clock
+// later as pshare_r && vipt_share_eq_q: the same values in every clock, without the EA adder ->
+// issue_mem_linear -> set/word compare -> vipt_probe_share -> vipt_probe_accepted -> data_access route into
+// those flags (every worst path of both families in fast11-s1 and zl-s1). vipt_probe_accepted stays for the
+// simulation checks; the check is data_access's "P2I PSHARE" (old flags kept beside the new ones).
+// +p2i_pshare_break=1 (simulation only, a broken version for that check): the registered equality looks
+// at the set only.
+logic [3:0] pshare_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pshare_break=%d", pshare_break_sim)) pshare_break_sim = 4'd0;
+// synthesis translate_on
+assign vipt_probe_share_cand = vipt_probe_valid && cpu_preread_priority &&
+                               idle_preread && cpu_write;
+wire vipt_probe_share_eq = (vipt_probe_set == cpu_preread_set) &&
+                           ((vipt_probe_word == cpu_preread_word) || (pshare_break_sim == 4'd1));
+reg  vipt_share_eq_r;
+always @(posedge clk)
+    vipt_share_eq_r <= vipt_probe_share_eq;
+assign vipt_share_eq_q = vipt_share_eq_r;
 // Replay is mutually exclusive with a demand request and therefore cannot
 // use the address-qualified sharing arm.  Expose the direct acceptance fact
 // so its EX capture does not inherit the paging preread address cone.

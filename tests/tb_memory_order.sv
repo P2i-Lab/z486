@@ -71,6 +71,8 @@ module tb_memory_order;
         .dcache_vipt_probe_ready(),
         .dcache_vipt_probe_accepted(),
         .dcache_vipt_probe_direct_accepted(),
+        .dcache_vipt_probe_share_cand(),            // P2i Lab (pshare)
+        .dcache_vipt_share_eq_q(),
         .dcache_vipt_resolve_valid(1'b0),
         .dcache_vipt_resolve_phys_addr_raw(32'h0),
         .dcache_vipt_resolve_hit(),

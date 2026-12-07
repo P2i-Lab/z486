@@ -58,6 +58,8 @@ module memory #(
     output             dcache_vipt_probe_ready,
     output             dcache_vipt_probe_accepted,
     output             dcache_vipt_probe_direct_accepted,
+    output             dcache_vipt_probe_share_cand,   // P2i Lab (pshare)
+    output             dcache_vipt_share_eq_q,
     input              dcache_vipt_resolve_valid,
     input      [31:0]  dcache_vipt_resolve_phys_addr_raw,
     input      [31:0]  dcache_vipt_resolve_phys_a_raw,   // P2i Lab (tlbsel): the resolve address's sources
@@ -178,6 +180,8 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
     .dcache_vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
+    .dcache_vipt_probe_share_cand(dcache_vipt_probe_share_cand),   // P2i Lab (pshare)
+    .dcache_vipt_share_eq_q(dcache_vipt_share_eq_q),
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_phys_addr_raw(dcache_vipt_resolve_phys_addr_raw),
     .dcache_vipt_resolve_phys_a_raw(dcache_vipt_resolve_phys_a_raw),   // P2i Lab (tlbsel)

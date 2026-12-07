@@ -13,6 +13,8 @@ module data_access
     // L1 data cache: probe/resolve port and direct store port
     input  logic                    dcache_vipt_probe_accepted,
     input  logic                    dcache_vipt_probe_direct_accepted,
+    input  logic                    dcache_vipt_probe_share_cand,   // P2i Lab (pshare): the sharing arm, address-free
+    input  logic                    dcache_vipt_share_eq_q,         // its set/word equality, one clock later
     input  logic                    dcache_vipt_probe_ready,
     input  logic [31:0]             dcache_vipt_resolve_data,
     input  logic                    dcache_vipt_resolve_hit,
@@ -316,7 +318,29 @@ assign stall_ucrd = (ucrd_valid_r && (!ucrd_tlbok_r || (!uc_p_pure_dly && uc_bus
                         (ucrd_miss_busy && (ucrd_strict_r || uc_bus_or_dly || i_rni_delay)) ||
                         ucrd_xstall;
 wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy || ucrd_xb_r;
-reg        rd_fast_probed_r;            // D2 preread was accepted
+// P2i Lab (pshare, 2026-12-07): RMW_FAST's rd_fast_probed_r and the EX token's vipt_load_ex_probed_r ("the D2
+// probe was accepted") are each kept in two registers: the direct arm (vipt_probe_fire) and every other
+// statement that sets or clears the flag in *_probed_q, and the L1's sharing arm without its set/word
+// equality in *_pshare_r (set by the D2 issue only, for one clock); the flag is
+// *_probed_q || (*_pshare_r && dcache_vipt_share_eq_q), the equality registered in the L1 (l1_cache.sv,
+// pshare). rd_fast_probed_r holds between statements, so a clock without one keeps the whole flag
+// (rd_fast_probed_q <= rd_fast_probed_r); the EX token's flag is cleared by default in every clock.
+// Check "P2I PSHARE" (simulation, after the RMW_FAST block): both flags equal the former registers (kept
+// beside them in simulation, loaded with dcache_vipt_probe_accepted as before) in every clock.
+// +p2i_pshare_break=2 / 3 (simulation only, broken versions for that check): the flush leaves the EX
+// token's sharing arm set / a clock without a statement keeps only rd_fast_probed_q.
+logic [3:0] pshare_break_da_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pshare_break=%d", pshare_break_da_sim)) pshare_break_da_sim = 4'd0;
+logic      p2i_rd_probed_old;           // the former rd_fast_probed_r (check only)
+logic      p2i_ex_probed_old;           // the former vipt_load_ex_probed_r (check only)
+// synthesis translate_on
+reg        rd_fast_probed_q;            // D2 preread was accepted: direct arm, later statements (pshare)
+reg        rd_fast_pshare_r;            // the RMW issue's sharing arm, address-free (pshare)
+wire       rd_fast_probed_r = rd_fast_probed_q || (rd_fast_pshare_r && dcache_vipt_share_eq_q);
+logic      vipt_load_ex_probed_q;       // the EX token's flag: direct arm, later statements (pshare)
+logic      vipt_load_ex_pshare_r;       // the D2 issue's sharing arm, address-free (pshare)
+assign vipt_load_ex_probed_r = vipt_load_ex_probed_q || (vipt_load_ex_pshare_r && dcache_vipt_share_eq_q);
 reg [31:0] rd_fast_linear_r;
 // P2i Lab (rdcopy, timing only, 2026-12-06): a copy of rd_fast_linear_r for the L1 resolve address
 // (vipt_resolve_linear), loaded by the same statements (reset, the issue load, the crossing step)
@@ -910,7 +934,11 @@ always_ff @(posedge clk) begin
         vipt_slow_phys_ok_r <= 1'b0;
         vipt_slow_phys_r <= 32'd0;
         vipt_load_wb_valid_r <= 1'b0;
-        vipt_load_ex_probed_r <= 1'b0;
+        vipt_load_ex_probed_q <= 1'b0;
+        vipt_load_ex_pshare_r <= 1'b0;         // P2i Lab (pshare)
+        // synthesis translate_off
+        p2i_ex_probed_old <= 1'b0;
+        // synthesis translate_on
         vipt_ex_xb_r <= 1'b0;                  // P2i Lab (xload)
         vipt_xa_r <= 32'd0;
         vipt_xbd_r <= 32'd0;
@@ -998,12 +1026,19 @@ always_ff @(posedge clk) begin
 
         // The EX slot normally advances or empties every cycle.
         vipt_load_ex_r.valid <= 1'b0;
-        vipt_load_ex_probed_r <= 1'b0;
+        vipt_load_ex_probed_q <= 1'b0;
+        vipt_load_ex_pshare_r <= 1'b0;         // P2i Lab (pshare): set below with a D2 issue only
+        // synthesis translate_off
+        p2i_ex_probed_old <= 1'b0;
+        // synthesis translate_on
         vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre): set below with a D2 issue only
 
         if (vipt_replay_try && dcache_vipt_probe_direct_accepted) begin
             vipt_load_ex_r <= vipt_load_replay_r;
-            vipt_load_ex_probed_r <= 1'b1;
+            vipt_load_ex_probed_q <= 1'b1;
+            // synthesis translate_off
+            p2i_ex_probed_old <= 1'b1;
+            // synthesis translate_on
             vipt_load_replay_r.valid <= 1'b0;
             vipt_ex_lflt_r <= vipt_rp_lflt_r;      // P2i Lab (dlim2)
             vipt_ex_lss_r <= vipt_rp_lss_r;
@@ -1023,7 +1058,10 @@ always_ff @(posedge clk) begin
                 // P2i Lab (dlim2): the token passed its limit check in this, its first, cycle
                 if (ex_reprobe && dcache_vipt_probe_direct_accepted) begin
                     vipt_load_ex_r.valid <= 1'b1;
-                    vipt_load_ex_probed_r <= 1'b1;
+                    vipt_load_ex_probed_q <= 1'b1;
+                    // synthesis translate_off
+                    p2i_ex_probed_old <= 1'b1;
+                    // synthesis translate_on
                     vipt_ex_lflt_r <= 1'b0;
                 end else begin
                     vipt_load_replay_r <= vipt_load_ex_r;
@@ -1123,8 +1161,13 @@ always_ff @(posedge clk) begin
             end else begin
                 vipt_load_ex_r.valid <= 1'b1;
                 vipt_ex_live_r <= 1'b1;            // P2i Lab (dlim2)
-                vipt_load_ex_probed_r <= dcache_vipt_probe_accepted &&
-                                          !vipt_issue_store_slow;   // P2i Lab (spre)
+                // P2i Lab (pshare): the direct arm now, the sharing arm's address-free part beside it
+                vipt_load_ex_probed_q <= dcache_vipt_probe_direct_accepted &&
+                                         !vipt_issue_store_slow;    // P2i Lab (spre)
+                vipt_load_ex_pshare_r <= dcache_vipt_probe_share_cand && !vipt_issue_store_slow;
+                // synthesis translate_off
+                p2i_ex_probed_old <= dcache_vipt_probe_accepted && !vipt_issue_store_slow;
+                // synthesis translate_on
                 vipt_ex_spre_r <= spre_go_da ||
                                   (spre_c1_r && dcache_vipt_probe_direct_accepted);  // spre2
                 vipt_load_ex_r.linear_addr <= issue_load_linear;
@@ -1222,7 +1265,12 @@ always_ff @(posedge clk) begin
             vipt_load_slow_req_r <= 1'b0;
             vipt_load_slow_wait_r <= 1'b0;
             vipt_load_fill_wait_r <= 1'b0;
-            vipt_load_ex_probed_r <= 1'b0;
+            vipt_load_ex_probed_q <= 1'b0;
+            if (pshare_break_da_sim != 4'd2)
+                vipt_load_ex_pshare_r <= 1'b0;     // P2i Lab (pshare)
+            // synthesis translate_off
+            p2i_ex_probed_old <= 1'b0;
+            // synthesis translate_on
             vipt_load_overlap_r <= 1'b0;
             vipt_ex_xb_r <= 1'b0;                  // P2i Lab (xload)
             vipt_xm_r <= 1'b0;
@@ -1504,7 +1552,11 @@ assign fast_opr_data = ucrd_held_r ? ucrd_held_data_r
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         rd_fast_valid_r <= 1'b0;
-        rd_fast_probed_r <= 1'b0;
+        rd_fast_probed_q <= 1'b0;
+        rd_fast_pshare_r <= 1'b0;              // P2i Lab (pshare)
+        // synthesis translate_off
+        p2i_rd_probed_old <= 1'b0;
+        // synthesis translate_on
         rd_fast_linear_r <= 32'd0;
         rd_fast_lin_res_r <= 32'd0;    // P2i Lab (rdcopy)
         rd_fast_size_r <= 2'd0;
@@ -1524,10 +1576,16 @@ always_ff @(posedge clk) begin
         rmw_fast_lane_r <= 2'd0;
         rmw_fallback_delay_r <= 1'b0;
     end else begin
+        // P2i Lab (pshare): a clock without a statement keeps the whole flag (its sharing arm lasts one clock)
+        rd_fast_probed_q <= (pshare_break_da_sim == 4'd3) ? rd_fast_probed_q : rd_fast_probed_r;
+        rd_fast_pshare_r <= 1'b0;
         if (rd_fast_issue) begin
             rd_fast_valid_r <= 1'b1;
-            rd_fast_probed_r <= d2_vipt_rmw &&
-                                dcache_vipt_probe_accepted;
+            rd_fast_probed_q <= d2_vipt_rmw && dcache_vipt_probe_direct_accepted;    // P2i Lab (pshare)
+            rd_fast_pshare_r <= d2_vipt_rmw && dcache_vipt_probe_share_cand;
+            // synthesis translate_off
+            p2i_rd_probed_old <= d2_vipt_rmw && dcache_vipt_probe_accepted;
+            // synthesis translate_on
             rd_fast_linear_r <= issue_ind_linear;
             if (rdcopy_break_sim != 4'd2)
                 rd_fast_lin_res_r <= issue_ind_linear;    // P2i Lab (rdcopy)
@@ -1541,12 +1599,20 @@ always_ff @(posedge clk) begin
             rd_fast_xfail_r <= 1'b0;
             rd_fast_alo_r <= issue_ind_linear[11:0];
         end
-        if (rmw_replay_try && dcache_vipt_probe_direct_accepted)
-            rd_fast_probed_r <= 1'b1;
+        if (rmw_replay_try && dcache_vipt_probe_direct_accepted) begin
+            rd_fast_probed_q <= 1'b1;
+            // synthesis translate_off
+            p2i_rd_probed_old <= 1'b1;
+            // synthesis translate_on
+        end
         // P2i Lab (xrmw): a crossing operand's dword resolves (no probe goes out in this cycle,
         // rmw_replay_try). Phase A keeps it and steps to the next dword; phase B keeps that one.
         if (rd_fast_valid_r && rd_fast_x_r && rd_fast_probed_r) begin
-            rd_fast_probed_r <= 1'b0;
+            rd_fast_probed_q <= 1'b0;
+            rd_fast_pshare_r <= 1'b0;          // P2i Lab (pshare)
+            // synthesis translate_off
+            p2i_rd_probed_old <= 1'b0;
+            // synthesis translate_on
             if (!rd_fast_xb_r) begin
                 rd_fast_xa_r <= dcache_vipt_resolve_data;
                 rd_fast_xb_r <= 1'b1;
@@ -1563,7 +1629,11 @@ always_ff @(posedge clk) begin
 
         if (rd_fast_finish) begin
             rd_fast_valid_r <= 1'b0;
-            rd_fast_probed_r <= 1'b0;
+            rd_fast_probed_q <= 1'b0;
+            rd_fast_pshare_r <= 1'b0;          // P2i Lab (pshare)
+            // synthesis translate_off
+            p2i_rd_probed_old <= 1'b0;
+            // synthesis translate_on
             if (rd_fast_hit) begin
                 rmw_fast_active_r <= 1'b1;
                 // P2i Lab (xrmw): the operand's own in-page bits (a crossing one's linear and the
@@ -1597,12 +1667,39 @@ always_ff @(posedge clk) begin
 
         if (q_flush || any_fault || interrupt_entry) begin
             rd_fast_valid_r <= 1'b0;
-            rd_fast_probed_r <= 1'b0;
+            rd_fast_probed_q <= 1'b0;
+            rd_fast_pshare_r <= 1'b0;          // P2i Lab (pshare)
+            // synthesis translate_off
+            p2i_rd_probed_old <= 1'b0;
+            // synthesis translate_on
             rmw_fast_active_r <= 1'b0;
             rmw_fallback_delay_r <= 1'b0;
         end
     end
 end
+
+// P2i Lab (pshare): check "P2I PSHARE": in every clock out of reset, both D2 probed flags (direct arm ||
+// sharing arm && the L1's registered set/word equality) equal the former registers, kept in simulation and
+// loaded by the same statements with dcache_vipt_probe_accepted (fire || share in the issue clock). Coverage,
+// printed at the end: the clocks after a D2 issue (EX token / RMW_FAST) with the sharing arm's address-free
+// conditions, shared (the set/word were equal) or not.
+// synthesis translate_off
+longint p2i_pshare_n [0:3];
+initial for (int i = 0; i < 4; i++) p2i_pshare_n[i] = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if ((vipt_load_ex_probed_r !== p2i_ex_probed_old) || (rd_fast_probed_r !== p2i_rd_probed_old))
+            $fatal(1, "P2I PSHARE: EX probed %0d (direct %0d, sharing arm %0d, equal %0d) former %0d; RMW probed %0d (direct %0d, sharing arm %0d) former %0d",
+                   vipt_load_ex_probed_r, vipt_load_ex_probed_q, vipt_load_ex_pshare_r, dcache_vipt_share_eq_q,
+                   p2i_ex_probed_old, rd_fast_probed_r, rd_fast_probed_q, rd_fast_pshare_r, p2i_rd_probed_old);
+        if (vipt_load_ex_pshare_r && dcache_vipt_share_eq_q)  p2i_pshare_n[0] <= p2i_pshare_n[0] + 1;
+        if (vipt_load_ex_pshare_r && !dcache_vipt_share_eq_q) p2i_pshare_n[1] <= p2i_pshare_n[1] + 1;
+        if (rd_fast_pshare_r && dcache_vipt_share_eq_q)       p2i_pshare_n[2] <= p2i_pshare_n[2] + 1;
+        if (rd_fast_pshare_r && !dcache_vipt_share_eq_q)      p2i_pshare_n[3] <= p2i_pshare_n[3] + 1;
+    end
+final $display("[data_access] pshare coverage: D2 issues with the sharing arm: EX token shared %0d, not shared %0d; RMW_FAST shared %0d, not shared %0d",
+               p2i_pshare_n[0], p2i_pshare_n[1], p2i_pshare_n[2], p2i_pshare_n[3]);
+// synthesis translate_on
 
 // A pending microcode-read miss is always older than a pending direct-load
 // miss (a microcode read does not start behind one), so it enters paging

@@ -462,6 +462,8 @@ wire [11:0] dcache_vipt_probe_offset;
 wire        dcache_vipt_probe_ready;
 wire        dcache_vipt_probe_accepted;
 wire        dcache_vipt_probe_direct_accepted;
+wire        dcache_vipt_probe_share_cand;     // P2i Lab (pshare)
+wire        dcache_vipt_share_eq_q;
 wire        dcache_vipt_resolve_valid;
 wire [31:0] dcache_vipt_resolve_phys_addr;
 wire [31:0] dcache_vipt_resolve_phys_a;    // P2i Lab (tlbsel): the resolve address's sources and select
@@ -1092,6 +1094,8 @@ memory #(
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
     .dcache_vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
+    .dcache_vipt_probe_share_cand(dcache_vipt_probe_share_cand),   // P2i Lab (pshare)
+    .dcache_vipt_share_eq_q(dcache_vipt_share_eq_q),
     .dcache_vipt_resolve_valid(dcache_vipt_resolve_valid),
     .dcache_vipt_resolve_phys_addr_raw(dcache_vipt_resolve_phys_addr),
     .dcache_vipt_resolve_phys_a_raw(dcache_vipt_resolve_phys_a),   // P2i Lab (tlbsel)
@@ -2857,6 +2861,8 @@ data_access data_access_inst (
     // L1 data cache: probe/resolve port and direct store port
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
     .dcache_vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
+    .dcache_vipt_probe_share_cand(dcache_vipt_probe_share_cand),   // P2i Lab (pshare)
+    .dcache_vipt_share_eq_q(dcache_vipt_share_eq_q),
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),

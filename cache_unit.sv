@@ -46,6 +46,8 @@ module cache_unit
     output logic dcache_vipt_probe_ready,
     output logic dcache_vipt_probe_accepted,
     output logic dcache_vipt_probe_direct_accepted,
+    output logic dcache_vipt_probe_share_cand,   // P2i Lab (pshare): the sharing arm, address-free part
+    output logic dcache_vipt_share_eq_q,         // its set/word equality, registered (next clock)
     input  logic dcache_vipt_resolve_valid,
     input  logic [31:0] dcache_vipt_resolve_phys_addr_raw,
     input  logic [31:0] dcache_vipt_resolve_phys_a_raw,   // P2i Lab (tlbsel): the resolve address's sources
@@ -332,6 +334,8 @@ l1_cache #(
     .vipt_probe_ready(dcache_vipt_probe_ready),
     .vipt_probe_accepted(dcache_vipt_probe_accepted),
     .vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
+    .vipt_probe_share_cand(dcache_vipt_probe_share_cand),   // P2i Lab (pshare)
+    .vipt_share_eq_q(dcache_vipt_share_eq_q),
     .vipt_resolve_phys_addr(dcache_vipt_resolve_phys_addr),
     .vipt_resolve_phys_a(dcache_vipt_resolve_phys_a),   // P2i Lab (tlbsel)
     .vipt_resolve_phys_b(dcache_vipt_resolve_phys_b),
