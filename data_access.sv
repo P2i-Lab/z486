@@ -895,16 +895,56 @@ assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
 // vipt_tlb_pfn_addr : vipt_tlb_linear_q, so dcache_vipt_resolve_phys_addr = sel_a ? phys_a : phys_b
 // (checked every clock below, "P2I TLBSEL"). The L1 compares its tags with both and selects the match
 // result last, so the sidecar's epoch / VPN compare no longer stands in front of the tag compares.
+// P2i Lab (resolvq, timing only, 2026-12-07): B is paging_tlb's vipt_linear_r (vipt_tlb_linear_q) with
+// paging off too. It was vipt_resolve_linear there, the select of the resolving token's address (RMW_FAST's
+// copy, the microcode read or its phase B, the EX token's phase B, the EX token), whose register selects
+// (rd_fast_valid_r, ucrd_valid_r, ucrd_xb_r, vipt_ex_xb_r) put ~3.9 ns before the L1's tag compares on the
+// worst paths of four of the six pshare builds (ucrd_valid_r / ucrd_xb_r -> load_wb_forward_data_r, OPR_R,
+// pf_spec_owner_r, sigma). The TLB prereads in every probe clock with the probe's own address
+// (vipt_preread_linear, probemux), and a resolve is read only in the clock after its own probe (the EX and
+// RMW_FAST probed flags last one clock; ucrd_valid_r follows a take or a phase-B probe), so in every clock
+// in which anything reads the L1's resolve outputs (dcache_vipt_resolve_valid; the EX token or RMW_FAST
+// probed; a microcode read resolving) vipt_linear_r is that token's address and B keeps its former value
+// (checked every clock out of reset below, "P2I RESOLVQ"). In other clocks B may differ, and no one reads
+// the L1's hit core or resolve data then. dcache_vipt_resolve_phys_addr (the L1's registered fill and store
+// addresses, cache_unit's device test) keeps the former select. +p2i_resolvq_break=N (simulation only,
+// broken versions for that check): 1, a microcode read's phase B resolves with its first dword's address;
+// 2, the EX token's phase B resolves with its first dword's address.
+logic [3:0] resolvq_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_resolvq_break=%d", resolvq_break_sim)) resolvq_break_sim = 4'd0;
+// synthesis translate_on
 assign dcache_vipt_resolve_phys_a = vipt_tlb_pfn_addr;
-assign dcache_vipt_resolve_phys_b = vipt_page_enabled ? vipt_tlb_linear_q : vipt_resolve_linear;
+assign dcache_vipt_resolve_phys_b = ((resolvq_break_sim == 4'd1) && ucrd_valid_r && ucrd_xb_r) ? ucrd_linear_r
+                                  : ((resolvq_break_sim == 4'd2) && vipt_ex_xb_r) ? vipt_load_ex_r.linear_addr
+                                  : vipt_tlb_linear_q;
 assign dcache_vipt_resolve_sel_a = vipt_page_enabled && vipt_tlb_hit;
 // synthesis translate_off
+// P2i Lab (resolvq): the former B; the clocks in which the L1's resolve outputs are read
+wire [31:0] p2i_rq_old_b = vipt_page_enabled ? vipt_tlb_linear_q : vipt_resolve_linear;
+wire        p2i_rq_used = dcache_vipt_resolve_valid || (vipt_load_ex_r.valid && vipt_load_ex_probed_r) ||
+                          (rd_fast_valid_r && rd_fast_probed_r) || ucrd_valid_r;
+integer p2i_rq_used_n = 0, p2i_rq_diff_n = 0, p2i_rq_uxb_n = 0, p2i_rq_exb_n = 0, p2i_rq_rd_n = 0;
 always @(posedge clk)
-    if (reset_n && ((dcache_vipt_resolve_sel_a ? dcache_vipt_resolve_phys_a : dcache_vipt_resolve_phys_b) !=
-                    dcache_vipt_resolve_phys_addr))
-        $fatal(1, "P2I TLBSEL: data_access phys_a %08x phys_b %08x sel_a %0d, resolve address %08x",
-               dcache_vipt_resolve_phys_a, dcache_vipt_resolve_phys_b, dcache_vipt_resolve_sel_a,
-               dcache_vipt_resolve_phys_addr);
+    if (reset_n) begin
+        if ((dcache_vipt_resolve_sel_a ? dcache_vipt_resolve_phys_a : p2i_rq_old_b) != dcache_vipt_resolve_phys_addr)
+            $fatal(1, "P2I TLBSEL: data_access phys_a %08x phys_b %08x sel_a %0d, resolve address %08x",
+                   dcache_vipt_resolve_phys_a, p2i_rq_old_b, dcache_vipt_resolve_sel_a,
+                   dcache_vipt_resolve_phys_addr);
+        if (p2i_rq_used && (dcache_vipt_resolve_phys_b != p2i_rq_old_b))
+            $fatal(1, "P2I RESOLVQ: B %08x, former %08x (paging %0d; EX %0d probed %0d xb %0d; RMW_FAST %0d probed %0d; microcode read %0d xb %0d; resolve_valid %0d)",
+                   dcache_vipt_resolve_phys_b, p2i_rq_old_b, vipt_page_enabled, vipt_load_ex_r.valid,
+                   vipt_load_ex_probed_r, vipt_ex_xb_r, rd_fast_valid_r, rd_fast_probed_r, ucrd_valid_r,
+                   ucrd_xb_r, dcache_vipt_resolve_valid);
+        if (p2i_rq_used && !vipt_page_enabled) p2i_rq_used_n <= p2i_rq_used_n + 1;
+        if (dcache_vipt_resolve_phys_b != p2i_rq_old_b) p2i_rq_diff_n <= p2i_rq_diff_n + 1;
+        if (!vipt_page_enabled && ucrd_valid_r && ucrd_xb_r) p2i_rq_uxb_n <= p2i_rq_uxb_n + 1;
+        if (!vipt_page_enabled && vipt_load_ex_r.valid && vipt_load_ex_probed_r && vipt_ex_xb_r)
+            p2i_rq_exb_n <= p2i_rq_exb_n + 1;
+        if (!vipt_page_enabled && rd_fast_valid_r && rd_fast_probed_r) p2i_rq_rd_n <= p2i_rq_rd_n + 1;
+    end
+final $display("[data_access] resolvq coverage: reads without paging %0d (microcode phase B %0d, EX phase B %0d, RMW_FAST %0d), unread clocks where B moved %0d",
+               p2i_rq_used_n, p2i_rq_uxb_n, p2i_rq_exb_n, p2i_rq_rd_n, p2i_rq_diff_n);
 // synthesis translate_on
 // A plain or ALU direct load, or a microcode read, may fill straight from its
 // probe on a miss; RET, RMW and x87 reads keep the paging path. P2i Lab (xload): a crossing

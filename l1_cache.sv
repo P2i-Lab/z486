@@ -148,7 +148,8 @@ wire shared_request = ENABLE_SHARED_MAILBOX && (cpu_addr[31:13] == 19'h67);
 // P2i Lab (tlbsel, timing only, 2026-12-06): the probe's resolve address is either A, the TLB
 // entry's page frame with the page offset ({PFN, vipt_linear_r[11:0]}, used when paging is on and
 // the TLB matches), or B, the address without translation (paging off: the linear address; paging
-// on and no TLB match: vipt_linear_r). data_access used to select between them with the TLB match
+// on and no TLB match: vipt_linear_r; since resolvq, 2026-12-07, B is vipt_linear_r with paging off
+// too, the linear address in every clock that reads a resolve). data_access used to select between them with the TLB match
 // before the tag compares, so the match (TLB RAM output, epoch and page-number compare) came before
 // the four tag compares on the paths to OPR_R, load_wb_forward_data_r and the pace debt. The tag
 // compares, the shared-mailbox and device-page tests and the store match now run on both
@@ -1358,8 +1359,14 @@ wire p2i_ts_store_eq = (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
 wire p2i_ts_patch_eq = (patch_fwd_addr_r == vipt_resolve_phys_addr[SET_MSB:BYTE_OFFSET_BITS]);
 wire [31:0] p2i_ts_sel_addr = vipt_resolve_sel_a ? vipt_resolve_phys_a : vipt_resolve_phys_b;
 integer p2i_ts_remap_n = 0;
+// P2i Lab (resolvq, 2026-12-07): with paging off B is now the TLB's preread address, the resolve address in
+// every clock in which the resolve outputs are read (data_access's "P2I RESOLVQ" checks that); in another
+// clock it may differ from vipt_resolve_phys_addr, and this check then skips the clock (counted below).
+wire p2i_ts_on = vipt_resolve_sel_a || (vipt_resolve_phys_b == vipt_resolve_phys_addr);
+integer p2i_ts_skip_n = 0;
 always @(posedge clk) begin
-    if (!reset && ((p2i_ts_sel_addr != vipt_resolve_phys_addr) ||
+    if (!reset && p2i_ts_on &&
+                  ((p2i_ts_sel_addr != vipt_resolve_phys_addr) ||
                    ({vipt_hit_vec, vipt_resolve_hit_core, vipt_fill_start_now, vipt_store_addr_eq,
                      vipt_patch_addr_eq} !=
                     {p2i_ts_hit_vec, p2i_ts_hit_core, p2i_ts_fill_start, p2i_ts_store_eq,
@@ -1371,8 +1378,10 @@ always @(posedge clk) begin
                vipt_patch_addr_eq, p2i_ts_patch_eq);
     if (!reset && vipt_resolve_valid && vipt_resolve_sel_a && (vipt_resolve_tag_a != vipt_resolve_tag_b))
         p2i_ts_remap_n <= p2i_ts_remap_n + 1;
+    if (!reset && !p2i_ts_on) p2i_ts_skip_n <= p2i_ts_skip_n + 1;
 end
-final $display("[l1_cache] tlbsel coverage: resolves through a remapped page %0d", p2i_ts_remap_n);
+final $display("[l1_cache] tlbsel coverage: resolves through a remapped page %0d, clocks skipped (resolvq) %0d",
+               p2i_ts_remap_n, p2i_ts_skip_n);
 // synthesis translate_on
 
 endmodule
