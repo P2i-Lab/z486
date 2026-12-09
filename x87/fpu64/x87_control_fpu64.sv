@@ -56,6 +56,7 @@ module x87_control (
                                                 // (fault or interrupt taken).
     input  logic        cmd_drop,               // ...and its command still posted in the bridge is
                                                 // dropped there: not taken in this cycle.
+    input  logic        cpu_ne,                 // P2i Lab (mfx): CR0.NE (an x87 error raises #MF).
 
     input  logic [16:0] t_rate,                 // 486 durations: half 486 clocks per cycle x 65536
     input  logic [24:0] t_credit,               // The pacer's credit.
@@ -241,10 +242,11 @@ assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 assign       f_cmd_ld  = core_cmd_direct && !direct_spec_r;
 
 logic [3:0]  d_cls, d_sub;
+logic        d_nowait;                  // P2i Lab (mfx): a no-wait form (FNSTSW, FNINIT ...)
 logic [2:0]  d_mfmt;
 fpu_decode command_decode (
     .fop(f_cmd_fop), .cls(d_cls), .sub(d_sub), .mfmt(d_mfmt), .dest_sti(), .rev(), .pops(),
-    .nowait(), .ctrl()
+    .nowait(d_nowait), .ctrl()
 );
 
 wire        d_mem = (f_cmd_fop[7:6] != 2'b11);
@@ -330,6 +332,32 @@ logic [1:0]  pereq_release_hold;
 // One command at a time: nothing of the previous one is left on the CPU side.
 wire protocol_idle = !rx_active && !tx_active && !drain && !read_resp_valid && !rx_cancelling;
 
+// P2i Lab (mfx): with CR0.NE=1 the CPU raises #MF in the wait of a waiting ESC instruction while
+// an unmasked exception is pending (event_control.sv x87_mf_hold), before the instruction runs.
+// The short loads of the 80386 (data loads, arithmetic and compares with an m32 / m64 / m16int /
+// m32int operand: routine 51C) post their command before that wait: the FPU takes it at once
+// when idle and asks for its operand (PEREQ), and the routine raises #MF only once PEREQ is low.
+// Such a command, taken from the bridge in S_IDLE (es is es_live there) with es and NE, is
+// dropped in the next cycle as rx_cancel drops an abandoned operand: nothing changed, PEREQ
+// falls after pereq_release_hold, the CPU raises #MF and runs the instruction again after the
+// handler. No operand word can have come: ERROR# holds the CPU in its wait. A take in a last
+// state (R19) has every exception masked: none is pending. Registered, and from registers only
+// (the take without cmd_drop, whose abort comes late from the CPU's fault detection: a command
+// dropped there sets no rx_active, so the pulse then does nothing); rx_cancel gets one more
+// register input. The other routines raise #MF before their command; a register form or a
+// store has no rx_active (no effect).
+// Simulation: +p2i_mfx_off as before; +p2i_mfx_break (with event_control's) leaves FLDCW,
+// FLDENV and FRSTOR out (they then run with the exception pending).
+logic        mf_cancel_r;
+logic        mfx_off2_sim = 1'b0;
+logic        mfx_break2_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_mfx_off")) mfx_off2_sim = 1'b1;
+    if ($test$plusargs("p2i_mfx_break")) mfx_break2_sim = 1'b1;
+end
+// synthesis translate_on
+
 // The 80386 replays a memory instruction when an interrupt arrives between its command and
 // its first operand word: accept the same command again, the FPU still waits for the operand.
 wire replay = !core_cmd_direct && cmd_valid && rx_active && rx_img && !rx_started &&
@@ -339,7 +367,8 @@ wire replay = !core_cmd_direct && cmd_valid && rx_active && rx_img && !rx_starte
 // again, or another one. The FPU drops the operand, nothing changed, then takes the command.
 // The same when the CPU abandons the instruction (a 486 instruction that faults has changed
 // nothing): the operand request ends, so an instruction that waits for PEREQ to fall goes on.
-wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort) && rx_active && !rx_img;
+// P2i Lab (mfx): and the waiting command taken with an unmasked exception pending (mf_cancel_r).
+wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort || mf_cancel_r) && rx_active && !rx_img;
 // A data store whose words the CPU has not all read, when the CPU abandons the instruction:
 // the FPU drops it before the pop (the 80386 probed the destination before the command, so
 // this is an interrupt taken while it waited for the result).
@@ -349,6 +378,11 @@ assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
 
 assign f_cmd_valid = (core_cmd_direct || (cmd_valid && !cmd_drop)) && protocol_idle;
 wire   core_take   = f_cmd_valid && f_cmd_ready;
+// P2i Lab (mfx): see mf_cancel_r
+wire   mf_waits    = !d_nowait && !(mfx_break2_sim && (d_ld_cw || d_ld_env || d_ld_state));
+always_ff @(posedge clk)
+    mf_cancel_r <= !reset && !mfx_off2_sim && cmd_valid && !core_cmd_direct && protocol_idle &&
+                   f_cmd_idle && f_es && cpu_ne && mf_waits;
 assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_ready) || replay);
 // Direct memory commands remain ordered ahead of later bridge commands. Only masked-exception
 // mode permits capture while a predecessor is still active.

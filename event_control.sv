@@ -135,6 +135,39 @@ wire x87_no_wait =
      ((esc_group == 3'd3) && (i.modrm[7:3] == 5'b11100) &&
       (i.modrm[2:0] <= 3'd4)));                        // FNENI..FNSETPM
 wire x87_frozen = !x87_error_n && !x87_ne && !x87_ignne && !x87_no_wait;
+// P2i Lab (mfx): with CR0.NE=1 a 486 raises #MF before a waiting FP instruction runs while an
+// unmasked exception is pending. The ESC routines of the 80386 read ERROR# (JBUSY, then #MF once
+// PEREQ is low) only inside their wait loop, which ends with BUSY# (FWAIT and the register forms
+// read it in the slot after JNBUSY): a 387 keeps BUSY# while an error is pending, the fpu64 x87
+// does not, so a memory form went on and ran with the exception pending (#MF came at the next
+// FWAIT or register form). With NE=1 the wait now holds for the waiting ESC forms while ERROR#
+// is active, and the routine raises #MF; x87_control drops the command that the short loads post
+// before their wait (mf_cancel_r). The no-wait set is exact here (D9 / DD memory /6 /7: FNSTENV,
+// FNSTCW, FNSAVE, FNSTSW m16; FNSTSW AX; DB E0-E4), as fpu_decode's nowait; x87_no_wait above also
+// takes /4 /5 (FLDENV, FLDCW, FRSTOR, which wait on a 486): the NE=0 freeze is left as it was.
+// fpu64 x87 only (the other x87 does not drop the command). Simulation: +p2i_mfx_off as before;
+// +p2i_mfx_break (a broken version for the checks) takes x87_no_wait's /4 /5 here too.
+`ifdef X87_FPU64
+logic mfx_off_sim = 1'b0;
+logic mfx_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_mfx_off")) mfx_off_sim = 1'b1;
+    if ($test$plusargs("p2i_mfx_break")) mfx_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire x87_mf_wait = x87_ne && !mfx_off_sim && !i.has_0f && (i.opcode[7:3] == 5'b11011) &&
+    !((((esc_group == 3'd1) || (esc_group == 3'd5)) && (i.modrm[7:6] != 2'b11) &&
+       i.modrm[5] && (i.modrm[4] || mfx_break_sim)) ||  // /6, /7 memory forms
+      ((esc_group == 3'd7) && (i.modrm == 8'hE0)) ||    // FNSTSW AX
+      ((esc_group == 3'd3) && (i.modrm[7:3] == 5'b11100) &&
+       (i.modrm[2:0] <= 3'd4)));                        // FNENI..FNSETPM
+`else
+wire x87_mf_wait = 1'b0;
+`endif
+// (timing: x87_mf_wait comes from registers only, like x87_no_wait; ERROR# and BUSY# meet it
+// where they met x87_frozen: no new level after them on the JNBUSY condition)
+wire x87_mf_hold = !x87_error_n && x87_mf_wait;
 
 
 // Fault delivery is sequencer control state. Address and data units contribute
@@ -205,7 +238,8 @@ always_comb begin
     // with CR0.NE; with NE=0 (DOS-compatible) the error goes out as FERR# to
     // IRQ13 and a waiting FP instruction freezes, taking interrupts, until
     // IGNNE# (the IRQ13 handler's write to port F0h) lets it proceed.
-    seq_conditions.x87_not_busy = x87_on ? x87_busy_n && !x87_frozen : 1'b1;
+    // P2i Lab (mfx): with NE=1 the waiting ESC forms also wait while ERROR# is active (x87_mf_hold)
+    seq_conditions.x87_not_busy = x87_on ? x87_busy_n && !x87_frozen && !x87_mf_hold : 1'b1;
     seq_conditions.x87_error = x87_on && !x87_error_n && x87_ne;
     seq_conditions.task_16bit = !desc_cache[6].seg_type[3];
     seq_conditions.desc_accessed = desc_raw_hi[8];

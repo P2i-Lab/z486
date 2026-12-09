@@ -4713,6 +4713,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
     .int_pending(interrupt_pending),
+    .x87_ne(CR0[5]),                        // P2i Lab (mfx): CR0.NE for the x87's #MF cancel
 `ifdef P2I_CORE_486
     // P2i Lab (t486, 2026-12-05): the 486 core's rate is never 0 (DX-33 or DX2-66: z486_mister.sv
     // pace_sel), and the FPU-off switch (a 486SX, taken at reset) leaves it as it is: no command

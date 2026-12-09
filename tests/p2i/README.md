@@ -56,3 +56,19 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   version (`+p2i_bjh_flip` inverts the hint). Port E4: one counter word per part; status 1 when
   every counter is right. Copy both files into `programs/` and run it on the Fast bench
   (`+define+P2I_CORE_FAST=1`).
+
+- `p2i_mfx.asm`, `.json`: #MF before a waiting x87 instruction with CR0.NE=1 while an unmasked
+  exception is pending (FLDCW unmasks ZE whose flag is set, or FDIV by zero with ZE unmasked).
+  55 cases: every memory group with the FPU idle (1-24), the no-wait forms (25-31), right after
+  the FLDCW (32-38), behind a running FDIV and after FNSTSW AX (39-53), nothing pending (54-55).
+  On a 486 the waiting instruction faults before it runs and runs once after the handler; the
+  no-wait forms do not fault. Port E4, per case: C000h + case, the fault counts (right after the
+  instruction, after a following FWAIT), the saved IP of the first fault, TOP at the end; then
+  the error count. Status E0: 01 when every word is the 486's. z486 before mfx failed 43 cases;
+  `+p2i_mfx_break` fails exactly cases 22, 23, 24, 43 and 52.
+- `p2i_cwunm.asm`, `.json` (characterisation): FLDCW unmasks an exception whose flag is already
+  set, then one instruction runs; per case the fault counts right after it and after an FWAIT.
+  A 486 gives 0101h for every case but 6 (FNSTSW's AX) and 10 (0000h: nothing pending). The
+  status does not depend on these words.
+
+Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

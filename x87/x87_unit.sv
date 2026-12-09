@@ -58,6 +58,7 @@ module x87_unit #(
     input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
                                             // execution is abandoned (used by the fpu64 x87).
     input  logic        int_pending,        // P2i Lab: an interrupt (INTR with IF, NMI) is pending.
+    input  logic        x87_ne,             // P2i Lab (mfx): CR0.NE (an x87 error raises #MF).
 
     // P2i Lab: 486 durations of the fpu64 x87, with the pacer (pace486)
     input  logic [16:0] t_rate,
@@ -82,6 +83,7 @@ module x87_unit #(
 );
 
 logic        queue_safe;           // Masked-exception mode permits one queued command.
+wire         _unused_mfx = x87_ne; // P2i Lab (mfx): read by the fpu64 x87 only
 logic        queue_safe_iss;       // P2i Lab (cwla): ...for the decisions at the issue (x87_control).
 logic        direct_ready;         // x87_control can capture the direct FOP/data pair.
 logic        direct_issued_r;      // Demand read has crossed the paging handshake.
@@ -286,7 +288,7 @@ if (ENABLE_X87) begin : gen_x87
     x87_control control (
         .clk(clk), .reset(!reset_n),
 `ifdef X87_FPU64
-        .cpu_abort(abort), .cmd_drop(cmd_drop),
+        .cpu_abort(abort), .cmd_drop(cmd_drop), .cpu_ne(x87_ne),
         .t_rate(t_rate), .t_credit(t_credit), .t_extra(t_extra),
         .t_take(t_take), .t_take_v(t_take_v), .t_over(t_over), .t_over_v(t_over_v),
         .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
