@@ -48,3 +48,11 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   registers. It finds what instruction-by-instruction checks cannot: the direct queue of
   x87_control_fpu64 that let the next operand replace the one being read made half of the
   programs differ.
+
+- `p2i_bjh.asm`, `.json` (Fast core): Jcc patterns for the bjh rule (a 2-bit counter per Jcc
+  linear bits 7:2; a Jcc predicted not taken no longer halts the sequential prefetch nor asks
+  for its target line). The rule changes only the prefetch timing: every part takes the same
+  path with and without it (`+p2i_bjh_off`), and the "P2I BJH" checks in `z486.sv` stop a broken
+  version (`+p2i_bjh_flip` inverts the hint). Port E4: one counter word per part; status 1 when
+  every counter is right. Copy both files into `programs/` and run it on the Fast bench
+  (`+define+P2I_CORE_FAST=1`).

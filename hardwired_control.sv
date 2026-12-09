@@ -416,6 +416,32 @@ initial if ($test$plusargs("p2i_b1m_st_on")) b1m_st_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_b1a_off")) b1a_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_b1a_break")) b1a_break_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (x87ds, the Fast core): a direct x87 instruction (its D1 recipe is a direct overlay,
+// RECIPE_ACTION_X87_DIRECT) is a B1m successor too: behind a register-only predecessor or a Jcc
+// that falls through, and at a plain direct load's retire word (stage 2a). Its overlay's first
+// word (a 20E / 20F / BITS32 copy) neither reads nor writes EFLAGS. Its command reaches the bridge
+// in that word whatever the stall or a later cancel (x87_unit: a register form is over once the
+// bridge has it), so nothing older may still fault: never behind a store or push (a write through
+// paging faults after the slot, wr_restart_eip), never at a load's first word (the load can still
+// miss and fault, vipt_load_slow_r.restart_eip). WAIT and the ESC forms of the 80386 routines keep
+// the RNI delay slot.
+// +p2i_x87ds_off (simulation only): the former rule (z486.sv reads it too, for pb_load_ready).
+// +p2i_x87ds_break=N (simulation only, broken versions for the tests store_pf_x87_successor,
+// push_pf_x87_successor and load_pf_x87_successor): 1, behind a store or push too; 2, at a direct
+// load's first word too. Both run a register form twice when the older access faults.
+logic       x87ds_off_sim = 1'b0;
+logic [3:0] x87ds_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87ds_off")) x87ds_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_x87ds_break=%d", x87ds_break_sim)) x87ds_break_sim = 4'd0;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire x87ds_on = !x87ds_off_sim;
+`else
+wire x87ds_on = 1'b0;
+`endif
+// The instruction entering D2 is a direct x87 overlay (x87_direct_candidate's test, on D1's recipe).
+wire pbn_x87d = x87ds_on && (pb_next_instr.recipe.commit_sel == RECIPE_ACTION_X87_DIRECT);
 function automatic logic pb_b1m_opcode(input dec_entry_t e);
     logic [7:0] o;
     begin
@@ -425,7 +451,7 @@ function automatic logic pb_b1m_opcode(input dec_entry_t e);
                         (o != 8'hF1) && (o != 8'hD6) && (o != 8'h0F);
     end
 endfunction
-wire pbn_type_m = !b1m_off_sim && !pbn_class[3] && pb_b1m_opcode(pb_next_instr) &&
+wire pbn_type_m = !b1m_off_sim && !pbn_class[3] && (pb_b1m_opcode(pb_next_instr) || pbn_x87d) &&
                   (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
 wire pred_regonly = issue_recipe.jcc ||
     (((issue_instr.recipe_early == RECIPE_EARLY_NONE) ||
@@ -467,10 +493,17 @@ wire pred_store = !b1m_st_off_sim && !load_pipe_issue &&
       (issue_recipe.commit_sel == RECIPE_COMMIT_NONE)) ||
      ((issue_instr.recipe_early == RECIPE_EARLY_STACK) &&
       (issue_recipe.commit_sel == RECIPE_COMMIT_ESP)));
-wire pbn_safe_m = (pred_regonly || pred_store) && !mem_hazard && !shift_hazard &&
+// x87ds: a direct x87 successor never behind a store or push (pred_store, +p2i_b1m_st_on), except
+// in the broken version 1 (x87ds_brk_st); behind a flag writer it may (its first word leaves
+// EFLAGS alone).
+wire x87ds_brk_st = pbn_x87d && (x87ds_break_sim == 4'd1) && !load_pipe_issue &&
+    ((issue_instr.recipe_early == RECIPE_EARLY_STORE) ||
+     (issue_instr.recipe_early == RECIPE_EARLY_STACK));
+wire pbn_safe_m = (pred_regonly || (pred_store && !pbn_x87d) || x87ds_brk_st) &&
+    !mem_hazard && !shift_hazard &&
     !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                  issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
-    (!pred_writes_flags || pb_b1m_noflag(pb_next_instr));
+    (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d);
 wire pb_b1_from_issue = i_issue && issue_hardwired &&
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
     !tf_issue &&
@@ -513,6 +546,11 @@ wire pb_b1a_from_load = load_pipe_issue && !tf_issue && !b1a_off_sim &&
     pb_load && pbn_type && pbn_safe && pbn_load_alu_conf &&
     !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
     !load_pipe_ret;
+// x87ds, broken version 2 (+p2i_x87ds_break=2, simulation only): a direct x87 instruction takes a
+// direct load's first word, where the load may still miss and fault.
+wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && load_pipe_issue && !tf_issue &&
+    pb_load && !load_pipe_ret &&
+    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
 logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
@@ -524,7 +562,7 @@ always_ff @(posedge clk) begin
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
-        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load ||
+        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load || x87ds_brk_ld ||
                       ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !pb_issue);
         pb_load_slot_r <= load_pipe_issue;
         b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
@@ -708,6 +746,26 @@ final if (ds_total > 0)
     $display("z486 dead-slot breakdown: total=%0d empty=%0d seq=%0d flags=%0d ea=%0d memc=%0d intr=%0d other1w=%0d other=%0d keepslot=%0d",
              ds_total, ds_empty, ds_seq, ds_flags, ds_ea, ds_memc, ds_intr,
              ds_other_1w, ds_other, ds_keepslot);
+`ifdef P2I_CORE_FAST
+// P2i Lab (x87ds): an ESC that takes a dead slot is a direct candidate in D2 (D1's recipe test
+// agrees with D2's), and outside the broken versions it is never at a load's first word nor
+// behind a store or push; the count shows the rule is used (0 with +p2i_x87ds_off).
+longint x87ds_n = 0;
+always @(posedge clk)
+    if (reset_n && pb_issue && !issue_instr.has_0f && (issue_instr.opcode[7:3] == 5'b11011)) begin
+        x87ds_n <= x87ds_n + 1;
+        if (!x87_direct_candidate)
+            $fatal(1, "P2I X87DS: dead-slot issue of an ESC without a direct overlay: opcode %02x modrm %02x",
+                   issue_instr.opcode, issue_instr.modrm);
+        if ((x87ds_break_sim == 4'd0) &&
+            (pb_load_slot_r ||
+             (!load_wb_retire && ((exec_instr.recipe_early == RECIPE_EARLY_STORE) ||
+                                  (exec_instr.recipe_early == RECIPE_EARLY_STACK)))))
+            $fatal(1, "P2I X87DS: a direct x87 instruction took a load's first word or a store's slot: opcode %02x after %02x",
+                   issue_instr.opcode, exec_instr.opcode);
+    end
+final $display("X87DS dead-slot x87 issues %0d", x87ds_n);
+`endif
 // synthesis translate_on
 
 endmodule

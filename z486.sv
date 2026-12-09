@@ -688,6 +688,11 @@ wire [31:0] pf_spec_store_linear;
 wire        pf_spec_global_kill;
 `ifdef P2I_CORE_FAST
 wire        pf_qcap_kill;              // P2i Lab (qcap): an INVLPG runs (prefetch.sv qcap_kill)
+wire [5:0]  pf_bjh_ridx;               // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
+wire [7:0]  dec_skel_bjh;              //   the D2 Jcc's {index, counter} as read in D1 (decoder.sv)
+wire        d2_bjh_nt;                 //   the D2 instruction is a Jcc predicted not taken
+`else
+wire        d2_bjh_nt = 1'b0;
 `endif
 wire        prot_redirect_prev;
 wire        prot_redirect_taken;
@@ -937,7 +942,19 @@ wire       d2_alu_slot_ok = 1'b0;
 wire       alu_tok_ex = 1'b0;
 `endif
 // A dead slot takes port B's word only when the instruction can issue now.
-wire       pb_load_ready = !x87_direct_candidate && !d2_vipt_ea_hazard &&
+// P2i Lab (x87ds, the Fast core): a direct x87 instruction may (hardwired_control.sv pbn_x87d
+// admits only those, at D1, and only where nothing older can still fault). The other cores, and
+// +p2i_x87ds_off (simulation only), keep it out here as before.
+logic      x87ds_off2_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87ds_off")) x87ds_off2_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire       pb_x87_ok = !x87_direct_candidate || !x87ds_off2_sim;
+`else
+wire       pb_x87_ok = !x87_direct_candidate;
+`endif
+wire       pb_load_ready = pb_x87_ok && !d2_vipt_ea_hazard &&
     (!vipt_load_ex_r.valid || d2_vipt_candidate ||
      (vipt_load_ex_probed_r && (!vipt_load_ex_r.is_alu || b1a_break2_sim || d2_alu_slot_ok))) &&
     (!d2_vipt_rmw_candidate ||
@@ -1233,6 +1250,7 @@ prefetch prefetch_inst (
     .spec_store_linear(pf_spec_store_linear),
 `ifdef P2I_CORE_FAST
     .qcap_kill(pf_qcap_kill),
+    .bjh_ridx(pf_bjh_ridx),
 `endif
     .spec_global_kill(pf_spec_global_kill)
 );
@@ -1509,6 +1527,62 @@ always_ff @(posedge clk) begin
     if (ret_issue)
         ret_pred_r <= rsb[rsb_top_r];
 end
+`ifdef P2I_CORE_FAST
+// P2i Lab (bjh): a Jcc's {index, counter} read in D1 (decoder.sv skel_bjh) is kept at its issue; at its
+// branch uStep the outcome (branch_ustep_redirect, late: a D input only) is latched, and one clock later
+// the saturating counter is written back (decoder.sv bjh_ctr). A B1-slot issue at the uStep clock
+// overwrites bjh_iss_r only at its end, after bjh_ust_r took the Jcc's value.
+reg  [7:0] bjh_iss_r;
+reg        bjh_t_r, bjh_v_r;
+reg  [7:0] bjh_ust_r;
+reg        bjh_we_r;
+reg  [5:0] bjh_widx_r;
+reg  [1:0] bjh_wctr_r;
+always_ff @(posedge clk) begin
+    if (i_issue) bjh_iss_r <= dec_skel_bjh;
+    bjh_v_r   <= reset_n && branch_ustep_exec && (i.rel_branch_kind == REL_BRANCH_JCC);
+    bjh_t_r   <= branch_ustep_redirect;
+    bjh_ust_r <= bjh_iss_r;
+    bjh_we_r   <= bjh_v_r;
+    bjh_widx_r <= bjh_ust_r[7:2];
+    bjh_wctr_r <= bjh_t_r ? ((bjh_ust_r[1:0] == 2'd3) ? 2'd3 : bjh_ust_r[1:0] + 2'd1)
+                          : ((bjh_ust_r[1:0] == 2'd0) ? 2'd0 : bjh_ust_r[1:0] - 2'd1);
+end
+// synthesis translate_off
+// P2I BJH MISMATCH (simulation), at the issue of a Jcc:
+// (a) the index read in D1 is the linear bits 7:2 of its opcode byte, CS_base + its end - (1 + the
+//     displacement size: rel8, or rel16 / rel32 by the operand size); an end past FFFF from a start
+//     below 64K (a 16-bit IP that may wrap) is skipped;
+// (b) the hint it carries is its counter's (below 2), unless +p2i_bjh_off (+p2i_bjh_flip fails here).
+// The final line counts the Jcc uSteps, those predicted not taken, and the mispredictions.
+logic       bjh_off2_sim = 1'b0;
+initial if ($test$plusargs("p2i_bjh_off")) bjh_off2_sim = 1'b1;
+wire [31:0] p2i_bjh_end  = issue_start + {27'd0, i_bus.length};
+wire [31:0] p2i_bjh_op   = CS_base + p2i_bjh_end -
+                           (!i_bus.has_0f ? 32'd2 : (i_bus.data32 ? 32'd5 : 32'd3));
+longint bjh_n = 0, bjh_pnt = 0, bjh_mis_t = 0, bjh_mis_nt = 0;
+always @(posedge clk) begin
+    if (reset_n && i_issue && (i_bus.rel_branch_kind == REL_BRANCH_JCC)) begin
+        if (!((issue_start[31:16] == 16'h0) && (p2i_bjh_end[31:16] != 16'h0)) &&
+            (dec_skel_bjh[7:2] !== p2i_bjh_op[7:2]))
+            $fatal(1, "P2I BJH MISMATCH (a): Jcc at %08x (start %08x len %0d 0f %b d32 %b): index %02x, opcode bits 7:2 %02x",
+                   p2i_bjh_op, issue_start, i_bus.length, i_bus.has_0f, i_bus.data32,
+                   dec_skel_bjh[7:2], p2i_bjh_op[7:2]);
+        if (d2_bjh_nt !== (!bjh_off2_sim && (dec_skel_bjh[1:0] < 2'd2)))
+            $fatal(1, "P2I BJH MISMATCH (b): Jcc at %08x: hint %b, counter %0d",
+                   p2i_bjh_op, d2_bjh_nt, dec_skel_bjh[1:0]);
+    end
+    if (reset_n && bjh_v_r) begin
+        bjh_n <= bjh_n + 1;
+        if (bjh_ust_r[1:0] < 2'd2) bjh_pnt <= bjh_pnt + 1;
+        if ((bjh_ust_r[1:0] < 2'd2) && bjh_t_r) bjh_mis_t <= bjh_mis_t + 1;
+        if ((bjh_ust_r[1:0] >= 2'd2) && !bjh_t_r) bjh_mis_nt <= bjh_mis_nt + 1;
+    end
+end
+final $display("BJH Jcc uSteps %0d, predicted not taken %0d, taken though predicted not %0d, not taken though predicted %0d",
+               bjh_n, bjh_pnt, bjh_mis_t, bjh_mis_nt);
+// synthesis translate_on
+`endif
 assign spec_target_lin = CS_base + (d2_ret_pred ? rsb[rsb_top_r] : spec_target_eip);
 // P2i Lab (study 7, fe7-spec3): spec_target_sum = EIP + (length + disp) = (EIP + length) + disp
 assign spec_cmp_cs   = CS_base;
@@ -1528,7 +1602,8 @@ wire        spec_owner_release = branch_ustep_exec && !branch_ustep_redirect;
 assign pf_spec_req = d2_resident && d2_push &&
                      ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
                      !hardwired_off && !d2_spec_sent_r && !eip_write_now &&
-                     !(pf_spec_owner_r && !spec_owner_release);
+                     !(pf_spec_owner_r && !spec_owner_release) &&
+                     !d2_bjh_nt;   // P2i Lab (bjh, the Fast core): a Jcc predicted not taken
 // A RET checks its prediction when its probe resolves in EX.
 // P2i Lab: a 16-bit RET loads a word, in its byte lane.
 wire [31:0] ret_ex_shifted = dcache_vipt_resolve_data >> {vipt_load_ex_r.lane, 3'b000};
@@ -1633,6 +1708,10 @@ decoder decoder_inst (
     .d2_push    (d2_push),
     .d1_issue_direct(d1_issue_direct),
     .d1_issue_entry(d1_issue_entry),
+`ifdef P2I_CORE_FAST
+    .bjh_ridx(pf_bjh_ridx), .bjh_we(bjh_we_r), .bjh_widx(bjh_widx_r), .bjh_wctr(bjh_wctr_r),
+    .skel_bjh(dec_skel_bjh), .skel_bjh_nt(d2_bjh_nt),
+`endif
     .fetch_blocked(decoder_fetch_blocked)
 );
 

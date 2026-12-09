@@ -268,6 +268,22 @@ start:
     cmp dword [result32], 0x3f800000         ; ST(0) was not overwritten
     jne fail
 
+    ; P2i Lab (cwq): FNSTCW right behind an FLDCW that waits in the x87 queue behind FSQRT,
+    ; and right behind FNINIT, stores the new control word (+p2i_cwq_break fails here).
+    fninit
+    fld dword [real_2_0]
+    fsqrt                                    ; long: the FLDCW waits in the queue
+    fldcw word [round_down]
+    fnstcw word [result16]
+    cmp word [result16], 0x077f
+    jne fail
+    fld dword [real_2_0]
+    fsqrt
+    fninit
+    fnstcw word [result16]
+    cmp word [result16], 0x037f
+    jne fail
+
     fninit
 
 pass:

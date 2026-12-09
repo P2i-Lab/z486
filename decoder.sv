@@ -60,6 +60,14 @@ module decoder
     output              d2_push,        // d2_entry is complete this cycle
     output              d1_issue_direct,// handoff has no older D2 skeleton
     output dec_entry_t  d1_issue_entry, // live structural entry for empty-pipe launch
+`ifdef P2I_CORE_FAST
+    input        [5:0]  bjh_ridx,       // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
+    input               bjh_we,         //   a counter write (z486.sv, one clock after a Jcc's uStep)
+    input        [5:0]  bjh_widx,
+    input        [1:0]  bjh_wctr,
+    output       [7:0]  skel_bjh,       //   the D2 Jcc's {index, counter} as read in D1
+    output              skel_bjh_nt,    //   the D2 instruction is a Jcc predicted not taken
+`endif
     output              fetch_blocked   // decoder is waiting for unfetched bytes
 );
 
@@ -835,9 +843,30 @@ logic bjcc_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_bjcc_off")) bjcc_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_bjcc_break")) bjcc_break_sim = 1'b1;   // broken on purpose: rel8 bit 14
 // synthesis translate_on
+// P2i Lab (bjh), Fast core only, 2026-12-09: a direction hint for Jccs. 64 2-bit saturating counters
+// indexed by the Jcc opcode's linear bits 7:2 (bjh_ridx from prefetch.sv: registers), read in D1 and
+// written by z486.sv one clock after the Jcc's branch uStep (the outcome branch_redirect). A Jcc whose
+// counter is below 2 (predicted not taken) does not halt the sequential prefetch (bjcc) and asks for
+// no target line (z486.sv pf_spec_req, through skel_bjh_nt); taken after all, its flush fetches the
+// target as a miss. Only the prefetch timing changes, never what is decoded or executed. The table
+// starts weakly taken (2: the former behaviour) and a reset leaves it as it is (timing only).
+// +p2i_bjh_off (simulation only): no hint (the former cycles exactly; the table still updates);
+// +p2i_bjh_flip (simulation only, broken on purpose): the hint inverted (z486.sv's check (b) stops it).
+logic bjh_off_sim = 1'b0;
+logic bjh_flip_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_bjh_off")) bjh_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_bjh_flip")) bjh_flip_sim = 1'b1;
+// synthesis translate_on
 `ifdef P2I_CORE_FAST
 wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) : (bjcc_break_sim ? k1q[14] : k1q[15]);
-wire d1_jcc_back = !bjcc_off_sim && (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC) && d1_jcc_sign;
+logic [1:0] bjh_ctr [0:63];
+initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd2;      // weakly taken at power-up
+always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= bjh_wctr;
+wire [1:0] d1_bjh_ctr = bjh_ctr[bjh_ridx];
+wire d1_is_jcc = (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC);
+wire d1_bjh_nt = !bjh_off_sim && (d1_bjh_ctr[1] == bjh_flip_sim);
+wire d1_jcc_back = !bjcc_off_sim && d1_is_jcc && d1_jcc_sign && !d1_bjh_nt;
 logic skel_jcc_back_r;   // the D2 instruction is a backward Jcc (loaded with skel)
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n)
@@ -847,6 +876,21 @@ always_ff @(posedge clk or negedge reset_n) begin
     else if (d1_handoff)
         skel_jcc_back_r <= d1_jcc_back && (k1q_avail >= {1'b0, handoff_adv});
 end
+logic [7:0] skel_bjh_r;     // P2i Lab (bjh): the D2 instruction's {index, counter} as read in D1
+logic       skel_bjh_nt_r;  //   the D2 instruction is a Jcc predicted not taken
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        skel_bjh_r <= 8'd0;
+        skel_bjh_nt_r <= 1'b0;
+    end else if (q_flush)
+        skel_bjh_nt_r <= 1'b0;
+    else if (d1_handoff) begin
+        skel_bjh_r <= {bjh_ridx, d1_bjh_ctr};
+        skel_bjh_nt_r <= d1_is_jcc && d1_bjh_nt;
+    end
+end
+assign skel_bjh = skel_bjh_r;
+assign skel_bjh_nt = skel_bjh_nt_r;
 `else
 wire d1_jcc_back = 1'b0;
 wire skel_jcc_back_r = 1'b0;

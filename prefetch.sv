@@ -84,6 +84,7 @@ module prefetch
     input      [31:0] spec_store_linear,
 `ifdef P2I_CORE_FAST
     input             qcap_kill,     // P2i Lab (qcap): an INVLPG runs (z486.sv invlpg_active)
+    output     [5:0]  bjh_ridx,      // P2i Lab (bjh): linear bits 7:2 of the D1 cursor's dword
 `endif
     input             spec_global_kill
 );
@@ -544,6 +545,12 @@ wire [127:0] qcap_line = qcap_half
 wire       qcap_part_kill = spec_part && qcap_kill;
 `else
 wire       qcap_take = 1'b0;
+`endif
+`ifdef P2I_CORE_FAST
+// P2i Lab (bjh): the linear bits 7:2 of the D1 cursor's dword (the Jcc's opcode at its handoff): the
+// line bits 7:4 of the queue half it reads (qcap_tag) and its word in that line (the queue slots are
+// line-aligned). Registers only. A stale tag only gives a wrong hint (timing, never what executes).
+assign bjh_ridx = {qcap_tag[k1p_word[2]][3:0], k1p_word[1:0]};
 `endif
 wire spec_b_move = spec_req && !q_flush && !spec_match_now && !spec_inflight_match &&
                    !spec_b_match && spec_valid && !spec_poison && !spec_inflight &&

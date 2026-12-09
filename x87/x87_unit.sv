@@ -82,6 +82,7 @@ module x87_unit #(
 );
 
 logic        queue_safe;           // Masked-exception mode permits one queued command.
+logic        queue_safe_iss;       // P2i Lab (cwla): ...for the decisions at the issue (x87_control).
 logic        direct_ready;         // x87_control can capture the direct FOP/data pair.
 logic        direct_issued_r;      // Demand read has crossed the paging handshake.
 logic        direct_crossing_r;    // Dword spans two naturally aligned memory words.
@@ -159,8 +160,16 @@ wire         st_got  = ST_SPEC ? st_take : (st_read_req && br_read_complete);
 // (nothing posted, queued, in transfer or in execution: the word of the instruction before).
 logic        direct_sw_r;          // The issued instruction took the status path.
 logic        sw_quiet;             // x87_control: idle, nothing pending.
+logic        cw_quiet;             // P2i Lab (cwq): x87_control: no control-word change in flight.
+// P2i Lab (cwq, the Fast setting: t_rate 0): FNSTCW (status path, D9) waits only for the
+// control-word changes (cw_quiet), not for the arithmetic in flight. +p2i_cwq_off: as before.
+reg          cwq_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_cwq_off")) cwq_off_sim = 1'b1;
+// synthesis translate_on
+wire         cwq_use = (t_rate == 17'd0) && !cwq_off_sim && (direct_fop[10:8] == 3'b001);
 logic [15:0] sw_now;               // ...its status word.
-wire         sw_ready = sw_quiet && !posted_pending && !dcmd_pending_r &&
+wire         sw_ready = (cwq_use ? cw_quiet : sw_quiet) && !posted_pending && !dcmd_pending_r &&
                         (st_state == ST_IDLE) && !direct_active;
 wire         status_commit = direct_sw_r && status_word && sw_ready;
 // (FNSTCW m16 and FNSTSW m16 too: the control word for FNSTCW, D9)
@@ -294,7 +303,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
-        .quiet(sw_quiet), .sw_now(sw_now),
+        .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
 `else
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_data_r), .direct_m32_ready(direct_ready),
@@ -309,10 +318,12 @@ if (ENABLE_X87) begin : gen_x87
         .queue_safe(queue_safe), .debug_state(debug_state)
     );
 `ifndef X87_FPU64
+    assign queue_safe_iss = queue_safe;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
+    assign cw_quiet = 1'b0;
     assign sw_now = 16'h0;
     assign t_take = 25'd0;
     assign t_take_v = 1'b0;
@@ -331,6 +342,7 @@ end else begin : gen_no_x87
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
     assign sw_quiet = 1'b0;
+    assign cw_quiet = 1'b0;
     assign sw_now = 16'h0;
     assign t_take = 25'd0;
     assign t_take_v = 1'b0;
@@ -359,6 +371,7 @@ end else begin : gen_no_x87
     assign pereq = 1'b0;
     assign error_n = 1'b1;
     assign queue_safe = 1'b0;
+    assign queue_safe_iss = 1'b0;
     assign direct_ready = 1'b0;
     assign debug_state = 32'h8000_0000;
 end
@@ -375,7 +388,7 @@ localparam DIRECT_M64_OK = 1'b0;
 // (queue_safe): it reads the data port without PEREQ and cannot be stopped by an unmasked
 // exception.
 `ifdef X87_FPU64
-wire direct_st_ok = queue_safe;
+wire direct_st_ok = queue_safe_iss;   // P2i Lab (cwla)
 `else
 wire direct_st_ok = busy_n || queue_safe;
 `endif
@@ -458,7 +471,7 @@ always_ff @(posedge clk) begin
         if (direct_launch) begin
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
                                  !direct_store && !direct_status && !direct_ldcw &&
-                                 direct_allowed && queue_safe &&
+                                 direct_allowed && queue_safe_iss &&
                                  (!direct_m64 || DIRECT_M64_OK);
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
@@ -483,16 +496,16 @@ always_ff @(posedge clk) begin
             // FLDCW: only with every exception masked and no error (the queue then takes it)
             // (R13: behind a posted write too: cw_valid waits for it)
             direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
-                                 direct_allowed && error_n && queue_safe &&
+                                 direct_allowed && error_n && queue_safe_iss &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
                                  (st_state == ST_IDLE);
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
-                                 direct_allowed && error_n && (busy_n || queue_safe) &&
+                                 direct_allowed && error_n && (busy_n || queue_safe_iss) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             dcmd_pending_r      <= ENABLE_X87 && direct_candidate && direct_reg &&
-                                 direct_allowed && error_n && (busy_n || queue_safe) &&
+                                 direct_allowed && error_n && (busy_n || queue_safe_iss) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             direct_issued_r     <= 1'b0;
             direct_crossing_r   <= 1'b0;

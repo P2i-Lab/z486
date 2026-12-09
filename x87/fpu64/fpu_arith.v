@@ -10,7 +10,8 @@
 //     of 0 to 15 positions per cycle (normalization: 15 positions while the top
 //     15 bits are zero, then a counted shift);
 //   - one 64 x 16 multiplier (three 27 x 16 DSP products, pipelined) with an
-//     80-bit accumulator;
+//     80-bit accumulator; at Fast also one 27 x 27 DSP product for two
+//     significands of at most 27 bits (R22);
 //   - an 18-bit exponent unit.
 // Working significands use a 68-bit frame: bit 67 carry, bits 66:3 the 64-bit
 // significand, bits 2:0 guard bits (bit 2 the first bit below the significand,
@@ -75,6 +76,8 @@ module fpu_arith (
                                    // NaN stays signaling and raises nothing here (the arithmetic does)
     input             de_in,       // an operand was a denormal in its memory format (m32 / m64):
                                    // DE as for a denormal register operand
+    input             fast,        // P2i Lab (R22-R24): the Fast setting (fpu_core: t_rate 0), read on
+                                   // the start cycle; 0 (the 486 settings) keeps every cycle as before
 
     output reg        busy,
     output reg        done,        // one-cycle pulse: z and the flags are valid
@@ -157,6 +160,7 @@ localparam [4:0] S_PREMSET  = 5'd25;   // FPREM, FPREM1: quotient bits to comput
 localparam [4:0] S_PREM_END = 5'd26;   // the remainder of the chopped quotient
 localparam [4:0] S_PREM1RND = 5'd27;   // FPREM1: 2 x remainder against the modulus
 localparam [4:0] S_PREM1SUB = 5'd28;   // FPREM1: quotient rounded up, modulus - remainder
+localparam [4:0] S_M27      = 5'd29;   // R22: the 27 x 27 product normalized into X
 
 //------------------------------------------------------------------------------ helpers
 
@@ -228,6 +232,7 @@ reg [1:0]  r_fmt;
 reg        r_om, r_um;
 reg        r_keep;                // keep_snan
 reg        r_dein;                // de_in
+reg        r_fast;                // fast (R22-R24)
 reg        r_sign;                // sign of the result (first operand's sign before a compare)
 reg        r_sb;                  // second operand's sign
 reg        r_sub;                 // add/sub: magnitude subtraction
@@ -247,6 +252,7 @@ reg [42:0] p0_r, p1_r;            // significand bits 26:0 and 53:27 x chunk_r
 reg [25:0] p2_r;                  // significand bits 63:54 x chunk_r
 reg        mul_v;                 // p0_r..p2_r hold the products of a chunk (S_MUL after its first cycle)
 reg        mul_stk;               // OR of the product bits shifted out of the accumulator
+reg [53:0] p27_r;                 // R22: X[66:40] x Y[66:40], registered every cycle at Fast
 reg        norm_y;                // the left shifter works on Y (S_NORMB)
 reg [3:0]  lz_r;                  // counted left shift (leading zeros of bits 66:52)
 reg        lz_ok;                 // lz_r is valid for the current X or Y
@@ -367,6 +373,40 @@ initial begin
     if ($value$plusargs("p2i_r11_break=%d", r11_bv)) r11_break_sim = r11_bv[1:0];
 end
 // synthesis translate_on
+// R22 (P2i Lab, mul27, simulation switches): +p2i_mul27_off, every multiplication through S_MUL as
+// before; +p2i_mul27_break, a broken version for the checks (S_M27 keeps the exponent of a product
+// whose top bit is clear: those results twice too large)
+reg m27_off_sim = 1'b0;
+reg m27_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_mul27_off")) m27_off_sim = 1'b1;
+    if ($test$plusargs("p2i_mul27_break")) m27_break_sim = 1'b1;
+end
+// synthesis translate_on
+// R23 (P2i Lab, setsh, simulation switches): +p2i_setsh_off, the alignment of add / sub and FIST's
+// right shift in S_ALIGN / S_DEN as before; +p2i_setsh_break=N, a broken version for the checks:
+// 1 S_SETUP's shift drops its sticky bits, 2 FIST's shift one position too far
+reg       sh_off_sim = 1'b0;
+reg [1:0] sh_break_sim = 2'd0;
+// synthesis translate_off
+integer sh_bv;
+initial begin
+    if ($test$plusargs("p2i_setsh_off")) sh_off_sim = 1'b1;
+    if ($value$plusargs("p2i_setsh_break=%d", sh_bv)) sh_break_sim = sh_bv[1:0];
+end
+// synthesis translate_on
+// R24 (P2i Lab, toi1, simulation switches): +p2i_toi1_off, FIST's range check and sign in S_TOINT
+// as before; +p2i_toi1_break, a broken version for the checks (S_RND2 does not negate a negative
+// integer)
+reg t1_off_sim = 1'b0;
+reg t1_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_toi1_off")) t1_off_sim = 1'b1;
+    if ($test$plusargs("p2i_toi1_break")) t1_break_sim = 1'b1;
+end
+// synthesis translate_on
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -471,6 +511,15 @@ assign early = r_in2 && (rnd_carry ? r_ea1 : r_ea0);
 assign z_n   = pack(r_fmt, r_sign,
                     (rnd_carry && !r5_break_sim && (r20_break_sim != 2'd1)) ? r_expp : r_exp[14:0], r_sigf);
 assign fl_n  = { r_ie, r_ze, 1'b0, 1'b0, (r_rnz || r_pe1) && (r20_break_sim != 2'd2), r_de, r_c1r || r_c1 };
+// R24 (P2i Lab, toi1): at Fast, FIST's S_RND2 also does S_TOINT's work, the range check and the two's
+// complement of the rounded magnitude r_sigf (FIST rounds at 64 bits with no carry out: r_sigf is R
+// with bit 3 cleared for a tie), and gives done from there: one cycle less
+wire        t1_go  = r_fast && !t1_off_sim && is_toi && (state == S_RND2);
+wire [63:0] t1_m   = r_sigf;
+wire        t1_ovf =
+    (r_op == OP_TOI16) ? ((t1_m[63:15] != 49'd0) && !(r_sign && (t1_m == 64'h0000000000008000))) :
+    (r_op == OP_TOI32) ? ((t1_m[63:31] != 33'd0) && !(r_sign && (t1_m == 64'h0000000080000000))) :
+                         (t1_m[63] && !(r_sign && (t1_m == 64'h8000000000000000)));
 
 //------------------------------------------------------------------------------ shared units
 
@@ -489,6 +538,9 @@ always @(*) begin
     S_PREM1RND: begin add_p = { R[66:0], 1'b0 }; add_q = Y; add_sub = 1'b1; end
     S_PREM1SUB: begin add_p = Y; add_q = R; add_sub = 1'b1; end
     S_NEG, S_TOINT, S_ADDNEG: begin add_p = 68'd0; add_q = X; add_sub = 1'b1; end
+    // R24: FIST's two's complement in S_RND2, 0 - { 1'b0, r_sigf, 3'b000 } (R, its bit 3 cleared for
+    // a tie: the operand R of S_PREM1SUB with four bits changed)
+    S_RND2:   if (t1_go) begin add_p = 68'd0; add_q = { R[67:4], R[3] && !r_tie, 3'b000 }; add_sub = 1'b1; end
     default: ;                       // S_ADD: X +- Y
     endcase
 end
@@ -499,8 +551,14 @@ wire        add_z  = (add_r[67:0] == 68'd0);
 // 16 x r_dist[5:4] positions (64 when r_dist[6]: r_dist is then 64 to 68), then r_dist[3:0];
 // every bit shifted out goes into the sticky bit 0. +p2i_r17_off: amt_r (0 to 15) positions
 // per cycle, as before
-wire [6:0]  rsh_d    = r17_off_sim ? { 3'd0, amt_r } : r_dist[6:0];
-wire [67:0] rsh_in   = (state == S_ALIGN) ? Y : X;
+// R23 (P2i Lab, setsh): at Fast, S_SETUP itself shifts as S_ALIGN / S_DEN would in the next cycle, by
+// the distance of the registered exponents (e_ad, the operand with the smaller exponent, for add /
+// sub; e_int, FIST's integer part) in R17's one-cycle shifter: add / sub go on to S_ADD, FIST to
+// S_RND1, one cycle less (not with +p2i_r17_off, whose shifts take several cycles)
+wire        sh_set   = r_fast && !sh_off_sim && !r17_off_sim && (state == S_SETUP);
+wire [17:0] sh_sd    = op_toi ? clamp68(e_int + ((sh_break_sim == 2'd2) ? 18'sd1 : 18'sd0)) : clamp68(e_ad);
+wire [6:0]  rsh_d    = r17_off_sim ? { 3'd0, amt_r } : sh_set ? sh_sd[6:0] : r_dist[6:0];
+wire [67:0] rsh_in   = ((state == S_ALIGN) || (sh_set && !op_toi && e_ge)) ? Y : X;
 wire [67:0] rsh_c    = rsh_d[6]             ? { 64'd0, rsh_in[67:64] } :
                        (rsh_d[5:4] == 2'd3) ? { 48'd0, rsh_in[67:48] } :
                        (rsh_d[5:4] == 2'd2) ? { 32'd0, rsh_in[67:32] } :
@@ -513,7 +571,7 @@ wire        rsh_cs   = (r17_break_sim == 3'd4) ? 1'b0 :
 wire [67:0] rsh_val  = rsh_c >> rsh_d[3:0];
 wire [14:0] rsh_low  = 15'h7FFF >> (4'd15 - rsh_d[3:0]);
 wire        rsh_stk  = |(rsh_c[14:0] & rsh_low);
-wire [67:0] rsh_out  = { rsh_val[67:1], rsh_val[0] | rsh_stk | rsh_cs };
+wire [67:0] rsh_out  = { rsh_val[67:1], rsh_val[0] | ((rsh_stk | rsh_cs) && !(sh_set && (sh_break_sim == 2'd1))) };
 wire [17:0] rsh_left = r_dist - { 11'd0, rsh_d };
 wire        rsh_last = !r17_off_sim || (r_dist <= 18'd15);     // last step of S_ALIGN / S_DEN
 
@@ -575,6 +633,15 @@ wire [79:0] mul_acc = { 16'd0, acc[79:16] } + { p2_r, 11'd0, p0_r } + { 10'd0, p
 // R18 (P2i Lab): the sticky bits of S_MUL_END, which adds the last chunk (+p2i_r18_break: without
 // the bits that add shifts out)
 wire        me_stk  = mul_stk || (!r18_break_sim && (acc[15:0] != 16'd0));
+// R22 (P2i Lab, mul27): at Fast, two normal significands of at most 27 bits (bits 36:0 zero: X[39:3],
+// Y[39:3]; m32 operands, results rounded at PC 24, short integers) are multiplied by one 27 x 27 DSP
+// product, registered every cycle at Fast (p27_r; S_M27 reads the one of S_SETUP, where X and Y stay;
+// the enable r_fast lets synthesis drop the DSP from the 486 core, where r_fast is always 0). The
+// product has at most 54 bits: exact, every bit below it zero. S_M27 normalizes it into X as
+// S_MUL_END would (the same X and exponent), then S_RND1: S_M27 in place of two S_MUL and S_MUL_END
+wire        m27_ok  = r_fast && !m27_off_sim && (X[39:3] == 37'd0) && (Y[39:3] == 37'd0);
+wire [53:0] mul_p27 = X[66:40] * Y[66:40];
+always @(posedge clk) if (r_fast) p27_r <= mul_p27;
 
 // FIST range: positive up to 2^(n-1) - 1, negative up to 2^(n-1)
 wire [63:0] toi_m = X[66:3];
@@ -654,6 +721,7 @@ always @(posedge clk) begin
             cf_fsnan <= (op == OP_FROMF32) ? ((a[22:0] != 23'd0) && !a[22]) : ((a[51:0] != 52'd0) && !a[51]);
             r_de     <= ((ea == 15'd0) && (ma != 64'd0)) || (two_ops_in && (eb == 15'd0) && (mb != 64'd0)) || de_in;
             r_dein   <= de_in;
+            r_fast   <= fast;
             if (op == OP_TRED) begin
                 // the modulus: the 486's pi/2 on 66 bits, in the 68-bit frame (bits 66:1)
                 r_sb     <= 1'b0;
@@ -764,7 +832,8 @@ always @(posedge clk) begin
                     r_pc   <= 2'd3;
                     r_dist <= clamp68(e_int);
                     amt_r  <= min15(clamp68(e_int));
-                    state  <= (ea_eff == 18'sh403E) ? S_RND1 : S_DEN;
+                    if (sh_set) X <= rsh_out;               // R23: S_DEN's shift here
+                    state  <= ((ea_eff == 18'sh403E) || sh_set) ? S_RND1 : S_DEN;
                 end
             end else if ((r_op == OP_TOF32) || (r_op == OP_TOF64)) begin
                 // FST m32 / m64: no DE
@@ -815,10 +884,10 @@ always @(posedge clk) begin
                         r_sign <= e_ge ? r_sign : sb_eff;
                         r_exp  <= e_ge ? ea_eff : eb_eff;
                         X      <= e_ge ? X : Y;
-                        Y      <= e_ge ? Y : X;
+                        Y      <= sh_set ? rsh_out : e_ge ? Y : X;   // R23: S_ALIGN's shift here
                         r_dist <= clamp68(e_ad);
                         amt_r  <= min15(clamp68(e_ad));
-                        state  <= (ea_eff == eb_eff) ? S_ADD : S_ALIGN;
+                        state  <= ((ea_eff == eb_eff) || sh_set) ? S_ADD : S_ALIGN;
                     end
                 end
                 OP_MUL: begin
@@ -845,7 +914,7 @@ always @(posedge clk) begin
                             mul_stk <= 1'b0;
                             mul_v   <= 1'b0;
                             count   <= { 5'd0, mul_k0 };
-                            state   <= S_MUL;
+                            state   <= m27_ok ? S_M27 : S_MUL;          // R22
                         end else state <= S_NORMA;
                     end
                 end
@@ -1178,6 +1247,18 @@ always @(posedge clk) begin
             state <= S_RND1;
         end
 
+        S_M27: begin
+            // R22 (P2i Lab): p27_r, the product of the two 27-bit significands, is the bits 127:74
+            // of S_MUL's 128-bit frame (the bits below it zero): X as S_MUL_END makes it, with no
+            // round or sticky bit (+p2i_mul27_break: the exponent kept for a clear top bit)
+            if (p27_r[53]) X <= { 1'b0, p27_r, 13'd0 };
+            else begin
+                X     <= { 1'b0, p27_r[52:0], 14'd0 };
+                r_exp <= r_exp - (m27_break_sim ? 18'sd0 : 18'sd1);
+            end
+            state <= S_RND1;
+        end
+
         S_DIVSET: begin
             // quotient in [1, 2): divide 2 x dividend when the dividend is the smaller
             if (add_r[68]) R <= X;
@@ -1335,7 +1416,16 @@ always @(posedge clk) begin
                 X     <= { 1'b0, r_sigf, 3'b000 };
                 r_pe1 <= r_rnz;
                 r_c1  <= r_c1r;
-                if (is_toi) state <= S_TOINT;
+                if (t1_go) begin
+                    // R24 (P2i Lab): S_TOINT's work here, on r_sigf (t1_ovf; the adder's 0 - r_sigf)
+                    r_ovf <= t1_ovf;
+                    z     <= { 16'd0, t1_ovf ? int_indef(r_op) :
+                                      (r_sign && !t1_break_sim) ? add_r[66:3] : r_sigf };
+                    { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= t1_ovf ? 7'b1000000 : { 4'd0, r_rnz, 1'b0, r_c1r };
+                    busy  <= 1'b0;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                end else if (is_toi) state <= S_TOINT;
                 else begin
                     // FRNDINT: normalize the rounded integer (exact)
                     r_exp   <= 18'sh403E;

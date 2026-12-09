@@ -83,6 +83,7 @@ module x87_control (
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
     output logic [15:0] cw_now,                 // The control word (valid when quiet).
+    output logic        cw_quiet,               // P2i Lab (cwq): cw_now valid (no control-word change in flight).
     input  logic        direct_cw,              // P2i Lab: the direct command is FLDCW, its
                                                 //   operand the low word of direct_m32_data.
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
@@ -113,6 +114,7 @@ module x87_control (
     output logic        pereq,                  // CPU operand-transfer/completion request.
     output logic        error_n,                // Active-low unmasked-error status.
     output logic        queue_safe,             // Masked exceptions permit one queued command.
+    output logic        queue_safe_iss,         // P2i Lab (cwla): queue_safe for x87_unit's issue decisions.
 
     output logic [31:0] debug_state             // Not used by this implementation.
 );
@@ -294,6 +296,32 @@ logic        tx_seen;                   // The result of the data store has show
 logic        skip_mask;                 // A stopped store: PEREQ low after its pulse.
 logic [1:0]  skip_pulse;
 logic        cw_busy;                   // FLDCW / FLDENV / FRSTOR in flight.
+// P2i Lab (cwq, the Fast setting: t_rate 0, x87_unit): FNSTCW stores cw_now without waiting for the
+// FPU to be quiet, once no command that changes the control word (FNINIT, FLDCW, FLDENV, FRSTOR,
+// FNSTENV, FNSAVE) is queued, posted or executing (cw_quiet). +p2i_cwq_break (simulation, a broken
+// version for the checks): an executing control-word change is not waited for.
+logic        cwq_busy;                  // the FPU executes a command that changes the control word
+reg          cwq_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_cwq_break")) cwq_break_sim = 1'b1;
+// synthesis translate_on
+// P2i Lab (cwla, the Fast setting: t_rate 0): a direct FLDCW in flight (in the direct queue, or
+// in the FPU until it is idle again: cw_busy_d) whose new control word masks every exception keeps
+// the direct paths open for the instructions after it (queue_safe_iss: x87_unit's decisions at
+// the issue). Their commands follow it in order, so they run under that control word, where no
+// exception stops them. queue_safe (direct_m32_ready, the stall path) is unchanged. Simulation
+// switches: +p2i_cwla_off (as before), +p2i_cwla_break (broken version for the checks: the new
+// control word's masks are not looked at).
+logic        cw_busy_d;                 // cw_busy comes from a direct FLDCW,
+logic        cw_la_r;                   // ...whose new control word masks every exception.
+reg          cwla_off_sim = 1'b0;
+reg          cwla_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_cwla_off")) cwla_off_sim = 1'b1;
+    if ($test$plusargs("p2i_cwla_break")) cwla_break_sim = 1'b1;
+end
+// synthesis translate_on
 
 logic        status_read_pending;       // The CPU has yet to read f8 for FNSTSW / FNSTCW.
 logic        command_complete_pulse;
@@ -384,8 +412,15 @@ assign quiet      = !f_busy && !cmd_valid && !direct_m32_pending && protocol_idl
                     !status_read_pending;
 assign sw_now     = f_sw;
 assign cw_now     = f_cw;
+assign cw_quiet   = (!cwq_busy || cwq_break_sim) && !cmd_valid && !direct_m32_pending && protocol_idle &&
+                    !status_read_pending;                       // P2i Lab (cwq)
 // (not while a direct FLDCW is queued either: it is about to change the masks)
 assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r);
+// P2i Lab (cwla): see cw_busy_d
+wire   cw_la_fly      = (direct_m32_pending && direct_cw_r) || cw_busy_d;
+wire   queue_safe_la  = error_n && !(cw_busy && !cw_busy_d) &&
+                        (cw_la_fly ? (cw_la_r || cwla_break_sim) : (&f_cw[5:0]));
+assign queue_safe_iss = ((t_rate == 17'd0) && !cwla_off_sim) ? queue_safe_la : queue_safe;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
 // it is queued (its operand goes with it: the FPU never waits for one then): FWAIT and the
@@ -436,13 +471,19 @@ always_ff @(posedge clk) begin
         skip_mask <= 1'b0;
         skip_pulse <= 2'b00;
         cw_busy <= 1'b0;
+        cw_busy_d <= 1'b0;
+        cw_la_r <= 1'b0;
+        cwq_busy <= 1'b0;
     end else begin
         read_resp_valid <= 1'b0;
         command_complete_pulse <= 1'b0;
         pereq_release_hold <= {1'b0, pereq_release_hold[1]};
         skip_pulse <= {1'b0, skip_pulse[1]};
-        if (f_cmd_idle)
+        if (f_cmd_idle) begin
             cw_busy <= 1'b0;
+            cw_busy_d <= 1'b0;
+            cwq_busy <= 1'b0;
+        end
         if (tx_data && f_st_valid && !f_st_skip)
             tx_seen <= 1'b1;
         // A stopped store: the PEREQ pulse starts, its units are dropped.
@@ -462,6 +503,7 @@ always_ff @(posedge clk) begin
             direct_opnd_r <= direct_opnd;
             direct_spec_r <= direct_spec;
             direct_cw_r <= direct_cw;
+            cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
         end
 
         // A command goes to the FPU: what the CPU will transfer for it.
@@ -471,6 +513,9 @@ always_ff @(posedge clk) begin
             skip_mask <= 1'b0;
             skip_pulse <= 2'b00;
             cw_busy <= d_ld_cw || d_ld_env || d_ld_state;
+            cwq_busy <= d_ld_cw || d_ld_env || d_ld_state || d_st_env || d_st_state ||
+                        (d_ctrl && (d_sub == 4'd0));             // P2i Lab (cwq): FNINIT too
+            cw_busy_d <= core_cmd_direct && direct_cw_r;          // P2i Lab (cwla)
             command_complete_pulse <= 1'b1;
             pereq_release_hold <= 2'b11;
             status_read_pending <= d_status;
