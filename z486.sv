@@ -4498,11 +4498,14 @@ always_ff @(posedge clk)
 // word still waits on a memory stall (stall_ucrd): it then executed with x87_direct_active = 0 and
 // the pointers stayed those of the instruction before (seen after FNINIT, MOV ES, MOV DI). The
 // load is remembered until the next instruction issues (or a fault, interrupt or flush).
+// (umx: from the cycle its operand is taken, the transport no longer stalled: a load that waits
+// for the FPU and falls back to the 80386 routine, an error pending, records nothing, and the
+// routine's #MF sees the faulting instruction's pointers, as on a 486; p2i_x87_fptr case 20B.)
 logic x87_dload_r;
 always_ff @(posedge clk)
     if (!reset_n || i_issue || gp_fault_trigger || page_fault || interrupt_entry || q_flush)
         x87_dload_r <= 1'b0;
-    else if (x87_direct_active)
+    else if (x87_direct_active && !stall_x87_direct)
         x87_dload_r <= 1'b1;
 
 data_unit data_unit_inst (

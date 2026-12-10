@@ -108,6 +108,50 @@ logic        dcmd_pending_r;       // ...and its command awaits bridge acceptanc
 logic        posted_pending;       // The bridge holds a posted write.
 logic        br_idle;              // The bridge holds no request: it takes the next one at once.
 wire         reg_hold = dcmd_pending_r && !br_idle;
+// P2i Lab (umx, 2026-12-10): the direct paths under a control word that leaves an exception
+// unmasked. A 486 starts an x87 instruction once the one before it is over, and raises the
+// exception that one left pending before it starts (#MF, or the wait for FERR#'s interrupt),
+// whatever the masks: the masks change no timing. Before, a load or an arithmetic form with a
+// memory operand (direct_active) went direct only with every exception masked (queue_safe_iss),
+// a register form only with the FPU idle at its issue: under the control word of the C runtimes
+// (0x1332: IM, ZM and OM unmasked) these forms ran the 80386 routine and its port cycles
+// (WinPlay3's synthesis loop 2.3x slower at Fast, 1.75x at the 486 setting, than under an
+// all-masked word). Now they go direct and wait for the FPU: a load reads its operand at once and
+// its command goes once the FPU is idle with nothing queued, posted or in transfer (umx_free) and
+// no error pending; a register form holds its first word (reg_umx_r) and posts its command then.
+// When the instruction before ends with an error pending, or an interrupt comes during the wait,
+// the instruction falls back to the 80386 routine from its first word, which raises the exception
+// or takes the interrupt as before. The wait holds the microcode ROM on that first word
+// (store_hold): with the stall alone the ROM goes on to the next word, and a fallback taken there
+// ran the overlay's RNI word and lost the instruction (p2i_mfx 35, 38, 39, 46). The load hands its
+// operand to x87_control only with its release, and both use umx_go_r, the registered umx_go:
+// while the load waits nothing else can start in the FPU, so a free FPU stays free, and no FPU
+// state reaches the CPU's stall through umx_go. The release can come while the first word still
+// waits on another stall (stall_ucrd, one cycle): that word then runs once the transport is over
+// (direct_active = 0), and the released load stays taken (direct_rel_r, to the next issue) so that
+// it does not fall back: with the ROM held there, the fallback ran the 80386 routine and the
+// instruction twice (an FDIV m32 twice in x87rand_umx; outside umx the ROM is not held there and
+// the RNI word in the delay slot ends such a fallback, as before). +p2i_umx_off (simulation): as
+// before.
+// +p2i_umx_break (simulation, a broken version for the checks): the error pending at the end of
+// the wait is not looked at (a register form runs after it; a load waits for ever).
+logic        umx_idle;             // x87_control's quiet: the FPU idle, nothing queued or in transfer.
+logic        direct_umx_r;         // The direct load was taken without queue_safe_iss: it waits.
+logic        direct_rel_r;         // ...and it was released: taken until the next issue.
+logic        reg_umx_r;            // The register form waits for the FPU before its command goes.
+reg          umx_off_sim = 1'b0;
+reg          umx_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx_off")) umx_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx_break")) umx_break_sim = 1'b1;
+end
+// synthesis translate_on
+`ifdef X87_FPU64
+wire         umx_en = !umx_off_sim;
+`else
+wire         umx_en = 1'b0;
+`endif
 logic        br_accepted, br_complete;
 logic        br_read_complete;
 logic [31:0] br_rdata;
@@ -162,6 +206,7 @@ wire         st_got  = ST_SPEC ? st_take : (st_read_req && br_read_complete);
 // (nothing posted, queued, in transfer or in execution: the word of the instruction before).
 logic        direct_sw_r;          // The issued instruction took the status path.
 logic        sw_quiet;             // x87_control: idle, nothing pending.
+assign       umx_idle = sw_quiet;  // P2i Lab (umx)
 logic        cw_quiet;             // P2i Lab (cwq): x87_control: no control-word change in flight.
 // P2i Lab (cwq, the Fast setting: t_rate 0): FNSTCW (status path, D9) waits only for the
 // control-word changes (cw_quiet), not for the arithmetic in flight. +p2i_cwq_off: as before.
@@ -176,8 +221,17 @@ wire         sw_ready = (cwq_use ? cw_quiet : sw_quiet) && !posted_pending && !d
 wire         status_commit = direct_sw_r && status_word && sw_ready;
 // (FNSTCW m16 and FNSTSW m16 too: the control word for FNSTCW, D9)
 wire         status_cw = (direct_fop[10:8] == 3'b001);
-assign direct_taken = direct_active || direct_reg_r || direct_st_r || direct_sw_r || direct_cw_r;
+assign direct_taken = direct_active || direct_rel_r || direct_reg_r || direct_st_r || direct_sw_r ||
+                      direct_cw_r;
 assign direct_reg_taken = direct_reg_r;
+// P2i Lab (umx): the FPU is free for an instruction that waits under an unmasked exception: the
+// instruction before it is over (its error flags final) and nothing of it is queued, posted or in
+// transfer; umx_go: and no error is pending (+p2i_umx_break: not looked at).
+wire         umx_free = umx_idle && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+wire         umx_go   = umx_free && (error_n || umx_break_sim);
+logic        umx_go_r;             // umx_go one cycle later (a waiting load's release)
+always_ff @(posedge clk)
+    umx_go_r <= reset_n && umx_go;
 // P2i Lab: a direct m64 load reads two double words. The first read is the m32 one; its
 // data moves to direct_lo_r and the sequencer goes on (IND += 4) to the second wait word,
 // where the second read runs and both halves go to x87_control together.
@@ -186,7 +240,9 @@ logic        direct_lo_valid_r;    // ...and its low double word is read.
 logic [31:0] direct_lo_r;
 wire         direct_m64_lo  = direct_active && direct_m64_r && !direct_lo_valid_r;  // first read
 wire         direct_m64_hi  = direct_active && direct_m64_r && direct_lo_valid_r;   // second read
-wire         direct_lo_take = direct_m64_lo && direct_data_valid_r;
+// (umx: an m64 or m80 load taken under an unmasked exception keeps its first read, and so its
+// first word, until the FPU is free with no error: its fallback point is there)
+wire         direct_lo_take = direct_m64_lo && direct_data_valid_r && (!direct_umx_r || umx_go_r);
 // P2i Lab: FLD m80 reads three double words, at +0, +4 and +6: its overlay has a second
 // and a third wait word; in the second one the double word at +4 moves to direct_mid_r and
 // the sequencer goes on (IND += 2); in the third one the read at +6 gives the last word (its
@@ -202,7 +258,14 @@ wire         direct_mid_take = direct_m80_mid && load2_word && direct_data_valid
 wire         direct_last_word = direct_m80_r ? (direct_m80_end && load3_word) : load2_word;
 wire         direct_valid_x = direct_valid && (!direct_m64_r ||
                                               (direct_lo_valid_r && direct_last_word));
-wire         direct_release = direct_valid_x && direct_ready;
+wire         direct_release = direct_valid_x && direct_ready && (!direct_umx_r || umx_go_r);
+// P2i Lab (umx): the wait ends. umx_go: the FPU is free with no error pending, the command goes
+// (umx_go_r, one cycle later).
+// umx_stop: the instruction falls back to the 80386 routine (an error pending once the FPU is
+// free, an interrupt, or CR0 no longer allows the x87); a load only once its read is over.
+wire         umx_stop    = !umx_go && ((umx_free && !error_n) || int_pending || !direct_allowed);
+wire         umx_abandon = direct_umx_r && umx_stop && !umx_break_sim &&
+                           (direct_m64_r ? (direct_m64_lo && direct_data_valid_r) : direct_valid);
 
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
                         (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
@@ -216,8 +279,11 @@ assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != 
                     (direct_cw_r && ldcw_word && !cw_sent_r) ||
                     // (R13: the ROM keeps the overlay's first word, which does nothing; if
                     // the hold ends in a fallback, the RNI word after it is the delay slot
-                    // of the redirect to the 80386 routine, as in any fallback)
-                    reg_hold;
+                    // of the redirect to the 80386 routine, as in any fallback; umx: the same
+                    // for a register form that waits for the FPU, and for a load)
+                    reg_hold || reg_umx_r ||
+                    (direct_active && direct_umx_r && !direct_m64_r && !direct_release) ||
+                    (direct_m64_lo && direct_umx_r && !direct_lo_take);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
 
@@ -296,7 +362,9 @@ if (ENABLE_X87) begin : gen_x87
 `endif
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
-        .direct_m32_valid(direct_valid_x || spec_valid || cw_valid), .direct_m32_fop(direct_fop),
+        // (umx: a waiting load hands its operand over with its release only)
+        .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid),
+        .direct_m32_fop(direct_fop),
         .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
         .direct_m64(direct_m64_r && !cw_valid),
@@ -426,6 +494,9 @@ always_ff @(posedge clk) begin
         direct_cw_r         <= 1'b0;
         cw_sent_r           <= 1'b0;
         ldcw_go_r           <= 1'b0;
+        direct_umx_r        <= 1'b0;
+        direct_rel_r        <= 1'b0;
+        reg_umx_r           <= 1'b0;
     end else begin
         ldcw_go_r <= ldcw_go && direct_cw_r;
         if (cw_valid && direct_ready)
@@ -436,6 +507,7 @@ always_ff @(posedge clk) begin
             st_gone_r <= 1'b1;
 
         if (direct_release) begin
+            direct_rel_r        <= direct_umx_r;   // (umx: its first word may still wait)
             direct_active       <= 1'b0;
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
@@ -455,6 +527,18 @@ always_ff @(posedge clk) begin
             dcmd_pending_r <= 1'b0;
             direct_reg_r   <= 1'b0;
         end
+        // P2i Lab (umx): a register form that waits for the FPU posts its command once the FPU is
+        // free with no error pending; it falls back (direct_reg_r drops, the held first word
+        // redirects to the 80386 routine) on an error, an interrupt, or CR0.
+        if (reg_umx_r) begin
+            if (umx_go) begin
+                dcmd_pending_r <= 1'b1;
+                reg_umx_r      <= 1'b0;
+            end else if (umx_stop) begin
+                direct_reg_r   <= 1'b0;
+                reg_umx_r      <= 1'b0;
+            end
+        end
 
         case (st_state)
             ST_IDLE: if (st_cmd)        st_state <= (ST_SPEC || br_accepted) ? ST_READ : ST_CMD;
@@ -471,10 +555,13 @@ always_ff @(posedge clk) begin
         endcase
 
         if (direct_launch) begin
+            // (umx: under an unmasked exception too, with no error pending: the load waits)
             direct_active       <= ENABLE_X87 && direct_candidate && !direct_reg &&
                                  !direct_store && !direct_status && !direct_ldcw &&
-                                 direct_allowed && queue_safe_iss &&
+                                 direct_allowed && (queue_safe_iss || (umx_en && error_n)) &&
                                  (!direct_m64 || DIRECT_M64_OK);
+            direct_umx_r        <= !queue_safe_iss;
+            direct_rel_r        <= 1'b0;
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
             direct_m80_r        <= direct_m80;
@@ -503,11 +590,15 @@ always_ff @(posedge clk) begin
                                  (st_state == ST_IDLE);
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
+            // (umx: with the FPU busy under an unmasked exception, the form waits in reg_umx_r)
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
-                                 direct_allowed && error_n && (busy_n || queue_safe_iss) &&
+                                 direct_allowed && error_n && (busy_n || queue_safe_iss || umx_en) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             dcmd_pending_r      <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe_iss) &&
+                                 (behind_ok || (!posted_pending && !dcmd_pending_r));
+            reg_umx_r           <= ENABLE_X87 && direct_candidate && direct_reg &&
+                                 direct_allowed && error_n && !(busy_n || queue_safe_iss) && umx_en &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             direct_issued_r     <= 1'b0;
             direct_crossing_r   <= 1'b0;
@@ -543,6 +634,20 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
         end
 
+        // P2i Lab (umx): a load that waits for the FPU falls back to the 80386 routine from its
+        // first word, its read over: direct_taken drops while that word is held (after the
+        // captures above, so that a crossing read is not set valid again)
+        if (umx_abandon) begin
+            direct_active       <= 1'b0;
+            direct_issued_r     <= 1'b0;
+            direct_data_valid_r <= 1'b0;
+            direct_m64_r        <= 1'b0;
+            direct_lo_valid_r   <= 1'b0;
+            direct_m80_r        <= 1'b0;
+            direct_mid_valid_r  <= 1'b0;
+            direct_umx_r        <= 1'b0;
+        end
+
         if (cancel) begin
             direct_st_r         <= 1'b0;
             st_state            <= ST_IDLE;
@@ -561,6 +666,9 @@ always_ff @(posedge clk) begin
             st_gone_r           <= 1'b0;
             direct_cw_r         <= 1'b0;
             cw_sent_r           <= 1'b0;
+            direct_umx_r        <= 1'b0;
+            direct_rel_r        <= 1'b0;
+            reg_umx_r           <= 1'b0;
         end
     end
 end
@@ -574,6 +682,12 @@ always @(posedge clk) begin
         $fatal(1, "x87_unit: an issue while a register command still waits for the bridge");
     if (reset_n && reg_hold && !posted_pending)
         $fatal(1, "x87_unit: a register command held behind a bridge request that is not a posted write");
+    // P2i Lab (umx): no issue while a register form waits for the FPU (its first word is held)
+    if (reset_n && direct_launch && reg_umx_r)
+        $fatal(1, "x87_unit: an issue while a register form waits for the FPU (umx)");
+    // ...and a waiting load is either released or abandoned, never both
+    if (reset_n && direct_release && umx_abandon)
+        $fatal(1, "x87_unit: a load released and abandoned in the same cycle (umx)");
 end
 // synthesis translate_on
 
