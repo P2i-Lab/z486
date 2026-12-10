@@ -1251,12 +1251,41 @@ wire [4:0] st_op = (d_mfmt == MF_F32) ? A_TOF32 : (d_mfmt == MF_F64) ? A_TOF64 :
 // takes such stores under a control word that leaves an exception unmasked and drops a store that
 // would stop before anything changes; the 80386 routine then runs it through the port cycles.
 assign spec_res  = (state == S_WB) && i_spec && i_mem && (d_cls == CLS_STORE);
-assign spec_stop = fault ? !im :
-                   (d_mfmt == MF_F80) ? 1'b0 :
-                   (d_mfmt == MF_BCD) ? (a_ie && !im) :
-                   st_ex ? 1'b0 :
-                   ((a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
-                    (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64)));
+// spec_stop takes its flag terms from a register (spec_stopf_r): the terms of the cycle before,
+// whose inputs S_WB holds. The format, st_ex and the control word are set before S_OPW, and S_OPW
+// goes to S_WB in the cycle of fpu_arith's done, early or not, whose flags fpu_arith then holds
+// (R20); an m80 store goes to S_WB from its operand state, with no flag term. So the register
+// gives S_WB's own stop from its first cycle on (UMX2-MISMATCH below), and fpu_arith's rounding
+// (the early flags) is no longer in front of the CPU's stall (x87_unit: st_release, store_hold).
+// A stack fault is set as S_WB starts: that term stays direct. +p2i_umx2r_break (simulation, a
+// broken version for the check): the flag terms as they were before the instruction (taken in
+// S_IDLE). (Terms one cycle later than spec_stopf_r still gave S_WB's own stop in every check.)
+wire       spec_stopf = (d_mfmt == MF_F80) ? 1'b0 :
+                        (d_mfmt == MF_BCD) ? (a_ie && !im) :
+                        st_ex ? 1'b0 :
+                        ((a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
+                         (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64)));
+reg        spec_stopf_r, spec_stopf_i;
+reg        umx2r_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_umx2r_break")) umx2r_break_sim = 1'b1;
+// synthesis translate_on
+always @(posedge clk) begin
+    spec_stopf_r <= spec_stopf;
+    if (state == S_IDLE)
+        spec_stopf_i <= spec_stopf;
+end
+assign spec_stop = fault ? !im : (umx2r_break_sim ? spec_stopf_i : spec_stopf_r);
+// synthesis translate_off
+integer umx2_mis = 0;
+always @(posedge clk)
+    if (rst_n && spec_res && (spec_stop != (fault ? !im : spec_stopf))) begin
+        umx2_mis = umx2_mis + 1;
+        if (umx2_mis <= 5)
+            $display("UMX2-MISMATCH %0d t=%0t spec_stop=%0d, the write-back's stop=%0d",
+                     umx2_mis, $time, spec_stop, fault ? !im : spec_stopf);
+    end
+// synthesis translate_on
 
 // R14-lite (P2i Lab): fpu_arith starts in the operand state itself, on the operands as that state
 // reads them (ram_q, the converted m32 / m64 operand f_cv, the memory operand to convert), instead
