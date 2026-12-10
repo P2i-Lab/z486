@@ -70,5 +70,15 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   set, then one instruction runs; per case the fault counts right after it and after an FWAIT.
   A 486 gives 0101h for every case but 6 (FNSTSW's AX) and 10 (0000h: nothing pending). The
   status does not depend on these words.
+- `p2i_x87_rd2.asm`, `.json` (Fast core): a register arithmetic or compare form that reads as ST(i)
+  a register the x87 instruction right before it changed: written by it (FADD ST(1),ST then
+  FMUL ST,ST(1)), moved by its pop (FADDP ST(2),ST then FMUL ST,ST(1)), renamed by it (FXCH ST(2)
+  then FSUB ST,ST(2)), moved by its push (FLD m32 then FADD ST,ST(2)), and a compare (FADD
+  ST(1),ST then FCOM ST(1)). Each pair runs with 0 to 6 NOPs between its two instructions, once
+  behind an FDIV that keeps the FPU busy (the second instruction is then taken in the last state
+  of the first) and once with the FPU idle: 70 cases. Every value is exact, so every stored value
+  is known in advance. Status E0: 01 pass, FF fail (port E4 then: the index of the first wrong
+  dword, its value, the expected value). Each `+p2i_rd2_break=N` (fpu_core.v, the second read
+  port of ST(i)) fails it. Run it on the Fast bench (`+define+P2I_CORE_FAST=1`).
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

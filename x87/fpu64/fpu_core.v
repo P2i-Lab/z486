@@ -540,6 +540,42 @@ reg m1_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_m1_break")) m1_break_sim = 1'b1;
 // synthesis translate_on
 wire [79:0] ram_qt = (fwd_hit && !m1_break_sim) ? fwd_d : ram_rd;
+// R26 (P2i Lab, rd2): a second read port for ST(i), Fast core only. regs2 is a copy of the stack
+// slots 0-7 (every write of one of them goes to both; two M10K, 80 bits wide). Its address, in the
+// cycle in which a command is taken (S_IDLE, or the last state of the instruction before: R19), is
+// the slot of ST(i) of that command, c_px = c_top + i through the map (c_top: the top after that
+// state's pops and pushes, as the read of ST(0) at top_c). In S_RD0W, ram_q2 is ST(i) with the same
+// two forwards as ram_q: fwd2b for the write issued in the take cycle (it lands in S_RD0W: R19's
+// fwd2), fwd_hit2 for the write that lands in the take cycle. Simulation switches: +p2i_rd2_off,
+// ST(i) read in S_RDIW as before; +p2i_rd2_break=N, a broken version for the checks: 1 no fwd2b,
+// 2 no fwd_hit2, 3 the address from top (the stack before the last state's pops and pushes)
+`ifdef P2I_CORE_FAST
+reg       rd2_off_sim = 1'b0;
+reg [1:0] rd2_break_sim = 2'd0;
+// synthesis translate_off
+integer rd2_bv;
+initial begin
+    if ($test$plusargs("p2i_rd2_off")) rd2_off_sim = 1'b1;
+    if ($value$plusargs("p2i_rd2_break=%d", rd2_bv)) rd2_break_sim = rd2_bv[1:0];
+end
+// synthesis translate_on
+(* ramstyle = "M10K" *) reg [79:0] regs2 [0:7];
+reg  [79:0] ram_rd2;
+wire [2:0]  rb_p     = (rd2_break_sim == 2'd3) ? (top + cmd_fop[2:0]) : c_px;
+wire [7:0]  ram_rb_s = slot({ 5'd0, rb_p }, rmap);
+always @(posedge clk) begin
+    if (ram_we && (ram_wa_s[7:3] == 5'd0)) regs2[ram_wa_s[2:0]] <= ram_wd;
+    ram_rd2 <= regs2[ram_rb_s[2:0]];
+end
+reg         fwd_hit2;               // the last port-2 read met a write to its register
+reg  [7:0]  rb_sd;                  // ...and its slot
+always @(posedge clk) begin
+    fwd_hit2 <= ram_we && (ram_wa_s == ram_rb_s) && (rd2_break_sim != 2'd2);
+    rb_sd    <= ram_rb_s;
+end
+wire        fwd2b  = acc_d && ram_we && (ram_wa_s == rb_sd) && (rd2_break_sim != 2'd1);
+wire [79:0] ram_q2 = fwd2b ? ram_wd : fwd_hit2 ? fwd_d : ram_rd2;
+`endif
 
 //------------------------------------------------------------------------------ arithmetic unit
 
@@ -1235,7 +1271,17 @@ wire e_rd0w_un = (state == S_RD0W) && (d_cls == CLS_UNARY) && ((d_sub == 4'd3) |
                  !empty[top];
 wire e_rdiw    = (state == S_RDIW) && !((d_cls == CLS_LOAD) || (d_cls == CLS_XCH) || (d_cls == CLS_BINARY)) &&
                  !(e0 || empty[p_sti]);
+`ifdef P2I_CORE_FAST
+// R26 (rd2): a register arithmetic / compare form (ST(0) and ST(i) both valid) starts in S_RD0W, with
+// ST(0) from ram_q and ST(i) from ram_q2; at Fast settings only (no 486 duration), with R14-lite
+wire e_rd0w_rr = (state == S_RD0W) && !rd2_off_sim && !r14l_off_sim && (t_rate == 17'd0) && !t_on &&
+                 ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP)) && !i_mem && !i_ftst &&
+                 !empty[top] && !empty[p_sti];
+assign e_start = !r14l_off_sim && (e_fcvt || e_cvt || e_rd0w_ac || e_rd0w_st || e_rd0w_un || e_rdiw ||
+                                   e_rd0w_rr);
+`else
 assign e_start = !r14l_off_sim && (e_fcvt || e_cvt || e_rd0w_ac || e_rd0w_st || e_rd0w_un || e_rdiw);
+`endif
 assign e_op    = e_cvt ? cvt_op : e_rd0w_st ? st_op : e_rd0w_un ? ((d_sub == 4'd3) ? A_SQRT : A_RNDINT) : ac_op;
 assign e_pc    = (e_cvt || e_rd0w_st) ? 2'd3 : pcf;
 assign e_keep  = e_cvt && (d_cls != CLS_LOAD);
@@ -1257,9 +1303,16 @@ assign x0    = (e_start ? e_cvt : a_cvt) ? { 16'd0, cvt_in } :
 // the other operand. In the operand state: the converted memory operand (S_FCVT), ST(i) (S_RDIW),
 // 0 (conversion, FTST), opb (S_RD0W: the converted memory operand). From the registers: 0 (a_cvt)
 // or opb.
+`ifdef P2I_CORE_FAST
+// (R26: ST(i) from port 2 for a start in S_RD0W of a register form)
+assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
+               (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
+               e_rd0w_rr ? ram_q2 : (e_cvt || i_ftst) ? 80'd0 : opb;
+`else
 assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
                (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
                (e_cvt || i_ftst) ? 80'd0 : opb;
+`endif
 // exchanged for a reversed operation (never a conversion: a_in is then its input, b_in 0)
 assign x_rev = e_start ? e_rev : (a_rev && !a_cvt);
 // synthesis translate_off
@@ -1273,6 +1326,21 @@ always @(posedge clk) begin
         $display("R14L-MISMATCH t=%0t state=%0d", $time, state);
 end
 // synthesis translate_on
+// R26 (P2i Lab, simulation check): ST(i) from port 2 in S_RD0W is the value that port 1 reads for it in
+// S_RD0W (ram_ra = ST(i) there, as before R26), seen in the next cycle, S_OPW (no take in S_RD0W: no
+// fwd2 there). A line RD2-CHECK otherwise.
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+reg        rd2_chk = 1'b0;
+reg [79:0] rd2_q;
+always @(posedge clk) begin
+    rd2_chk <= rst_n && e_rd0w_rr;
+    rd2_q   <= ram_q2;
+    if (rst_n && rd2_chk && (ram_q != rd2_q))
+        $display("RD2-CHECK t=%0t: port 2 %h, port 1 %h", $time, rd2_q, ram_q);
+end
+// synthesis translate_on
+`endif
 
 // register file read address, by state
 always @(*) begin
@@ -1609,6 +1677,23 @@ always @(posedge clk) begin : fsm_main
             if ((d_cls == CLS_STORE) && i_mem && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64)))
                 ob_pick = OB_STX;
             // ram_ra = ST(i)
+`ifdef P2I_CORE_FAST
+            if (e_rd0w_rr) begin
+                // R26 (P2i Lab, rd2): S_RDIW's work for a register arithmetic / compare form, here:
+                // ST(i) came from port 2 (ram_q2, x1) and fpu_arith starts in this cycle (e_start).
+                // opb is not written: fpu_arith reads its operands only in its start cycle, and
+                // nothing after S_OPW reads opb for these forms. (ST(i) is still read here, at
+                // ram_ra: RD2-CHECK compares it with ram_q2 in the next cycle.)
+                ei <= 1'b0;                                     // ST(i) valid (e_rd0w_rr)
+                a_cvt <= 1'b0; a_zx <= 1'b0; a_jx <= 1'b0; a_keep <= 1'b0;
+                a_op    <= ac_op;
+                a_rev   <= d_rev;
+                a_pc    <= pcf;
+                a_dein  <= 1'b0;
+                a_start <= 1'b0;                                // started here (e_start)
+                state   <= S_OPW;
+            end else
+`endif
             if (!(i_mem || d_cls == CLS_CONST || d_cls == CLS_UNARY || i_ftst || (d_cls == CLS_STORE)))
                 state <= S_RDIW;
             else if ((d_cls == CLS_UNARY) && (d_sub >= 4'd5))
