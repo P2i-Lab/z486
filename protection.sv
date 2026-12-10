@@ -68,6 +68,7 @@ module protection_unit
     output              result_now,
     output              redirect_taken,
     output              redirect_prev,
+    output              redirect_prev_bus,  // P2i Lab (fptr): ...and its delay slot loses its bus operation
     output              is_ptovrr,
     // P2i Lab: the test constant saved by PTSAV: the class of the descriptor load in progress
     output        [5:0] saved_test_const,
@@ -88,6 +89,7 @@ logic [31:0] desc_raw_hi_r;
 logic  [5:0] saved_test_const_r;
 logic        test_inflight_r;
 logic        redirect_prev_r;
+logic        redirect_prev_bus_r;
 logic [1:0]  arpl_rpl_r;
 logic        set_rpl_s1, set_rpl_s2;
 logic        copy_stack_dpl_s1, copy_stack_dpl_s2;
@@ -177,6 +179,7 @@ assign test_inflight = test_inflight_r;
 assign result_now = result_valid && test_inflight_r;
 assign redirect_taken = uc_exec && result_now && jump_valid;
 assign redirect_prev = redirect_prev_r;
+assign redirect_prev_bus = redirect_prev_bus_r;
 assign saved_test_const = saved_test_const_r;
 // P2i Lab: the kind of test travels with it through the two stages.
 logic        ptovrr_s1, ptovrr_s2;
@@ -1449,6 +1452,7 @@ always_ff @(posedge clk) begin
         saved_test_const_r <= 6'h0;
         test_inflight_r <= 1'b0;
         redirect_prev_r <= 1'b0;
+        redirect_prev_bus_r <= 1'b0;
     end else begin
         if (protun_writing)
             protun_r <= protun_next;
@@ -1469,6 +1473,14 @@ always_ff @(posedge clk) begin
                 test_inflight_r <= 1'b0;
 
             redirect_prev_r <= redirect_taken;
+            // P2i Lab (fptr, 2026-12-10): a redirect blocks the bus operation of its delay slot
+            // (the access a failed test refuses), except the FSAVE and FRSTOR tests' (3Eh, 3Fh):
+            // they only choose the 387 or the 287 routine (449 / 451, 4B5 / 4BB), and the delay
+            // slot of FSAVE's (42E in real and V86 mode, 435 in protected mode) writes the last
+            // pointer word of the FNSTENV / FNSAVE image (the FDP high word, the FDS), which was
+            // lost. FRSTOR's delay slots (49A, 4A6) have no bus operation.
+            redirect_prev_bus_r <= redirect_taken && (s2_test_const != FPU_FSAVE) &&
+                                   (s2_test_const != FPU_FRSTOR);
         end
     end
 end

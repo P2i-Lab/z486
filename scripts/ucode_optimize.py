@@ -52,6 +52,14 @@ ALUJMP_JREPNI = 0x4A        # P2i Lab: REP SCAS loop test (z486_pkg.sv ALUJMP_JR
 SRC_USTEP_SEG_INDEX = 0x3A  # Optimizer-owned: decoded segment as legacy IRF selector.
 SRC_FOP = 0x3B              # Architectural x87 ESC/ModR/M command.
 SRC_MDTMP = 0x1D            # Multiplier low product / quotient.
+# P2i Lab (fptr, 2026-12-10): the x87 pointers (z486_pkg.sv; data_unit.sv, "the x87 pointers").
+SRC_X87_FOPRAW = 0x27       # FOP as the opcode bytes (ESC byte in 7:0, ModR/M in 15:8).
+SRC_X87_CSFOP = 0x2C        # FOP << 16 | FCS (the 32-bit protected-mode image's word).
+DEST_X87_FOPIMG = 0x1E      # FOP <- value 10:0, the image's FOP word (FLDENV, real / V86 mode).
+DEST_X87_FOPHI = 0x1F       # FOP <- value 26:16 of a 32-bit image (FLDENV, protected mode).
+DEST_X87_RECREG = 0x27      # A register form records the pointers; FNINIT clears them.
+DEST_X87_RECMEM = 0x2C      # A memory form records FCS, FDS and FOP.
+DEST_X87_SAVECLR = 0x2E     # FNSAVE clears the pointers once stored.
 # P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (FMUL_ROUTINES below).
 ALUJMP_FMUL_LD = 0x31       # TMPB <- the word's ALU source beside its MDTMP write (z486_pkg.sv).
 ALUJMP_FMUL_GO = 0x77       # One DSP start, SIGMA <- the low product (z486_pkg.sv).
@@ -894,6 +902,61 @@ PATCHES = [
           fields=dict(src=SRC_FOP)),
     Patch(0x56A, "x87 store abort: decoded FOP -> TMPF",
           fields=dict(src=SRC_FOP)),
+
+    # P2i Lab (fptr, 2026-12-10): the x87 pointers as a 486 keeps them (data_unit.sv, "the x87
+    # pointers": CSOPCD = FDS << 16 | FCS, the last opcode FOP in a register of its own). The
+    # FNSTENV / FNSAVE routines take FOP from it: real / V86 mode at 423 (TMPF held the opcode
+    # bytes, ESC first, as the 80386's IMM did; 424 swaps the bytes and 427 keeps 10:0 as before),
+    # 32-bit protected mode at 431 (FOP << 16 | FCS; a 16-bit image stores its low half, FCS).
+    # FLDENV / FRSTOR load it: real / V86 mode at 487 (the image's FOP word as read; 488-48D
+    # still make TMPF from it, where a 32-bit image's FOP 7:0 is lost), protected mode at 49D
+    # (from the word FOP << 16 | FCS of a 32-bit image; 0 from a 16-bit one). A non-control
+    # instruction records the pointers: 4CF (register forms) and 3D6
+    # (DB E0-E4: FENI, FDISI and FSETPM record them, FNINIT clears them, FNCLEX leaves them), 502,
+    # 532 and 56B (memory forms, beside the FSVeIP and OPROFF words of their routines; they wrote
+    # CSOPCD <- TMPB = FOP << 16 | CS). FNSAVE clears them once stored, at 44A (protected mode)
+    # and 452 (real / V86 mode), the words after the JMISC1 by which FNSTENV leaves for 457 (the
+    # destination tests the opcode, so FNSTENV may pass them). Only destination and source fields
+    # change: no word is added, moved or timed differently. (The last pointer word of each image,
+    # 42E / 435, the delay slot of the FSAVE test's redirect, now reaches memory: protection.sv,
+    # redirect_prev_bus.)
+    Patch(0x423, "FNSTENV/FNSAVE (real/V86): FOP in its opcode-byte order (was TMPF)",
+          fields=dict(src=SRC_X87_FOPRAW)),
+    Patch(0x431, "FNSTENV/FNSAVE (protected): FOP << 16 | FCS (was CSOPCD)",
+          fields=dict(src=SRC_X87_CSFOP)),
+    Patch(0x487, "FLDENV/FRSTOR (real/V86): FOP from the image's FOP word (was no destination)",
+          fields=dict(dst=DEST_X87_FOPIMG)),
+    Patch(0x49D, "FLDENV/FRSTOR (protected): FOP from a 32-bit image",
+          fields=dict(dst=DEST_X87_FOPHI)),
+    Patch(0x4CF, "x87 register form: record FIP, FCS, FOP, FDP 0, FDS = DS (was CSOPCD <- CS)",
+          fields=dict(dst=DEST_X87_RECREG)),
+    Patch(0x3D6, "FENI/FDISI/FSETPM: record the x87 pointers; FNINIT: clear them",
+          fields=dict(dst=DEST_X87_RECREG)),
+    Patch(0x502, "x87 memory operand: record FCS, FDS, FOP (was CSOPCD <- TMPB)",
+          fields=dict(dst=DEST_X87_RECMEM)),
+    Patch(0x532, "x87 load: record FCS, FDS, FOP (was CSOPCD <- TMPB)",
+          fields=dict(dst=DEST_X87_RECMEM)),
+    Patch(0x56B, "x87 store: record FCS, FDS, FOP (was CSOPCD <- TMPB)",
+          fields=dict(dst=DEST_X87_RECMEM)),
+    Patch(0x44A, "FNSAVE (protected): clear the x87 pointers once stored",
+          fields=dict(dst=DEST_X87_SAVECLR)),
+    Patch(0x452, "FNSAVE (real/V86): clear the x87 pointers once stored",
+          fields=dict(dst=DEST_X87_SAVECLR)),
+
+    # P2i Lab (fptr, 2026-12-10): the probes of the FNSTENV / FNSAVE (400) and FLDENV / FRSTOR (474)
+    # images stopped 2 bytes short of the image's end. Both routines set IND = EA + 13 (3EF / 45B,
+    # FNSTENV / FLDENV) or EA + 93 (3F2 / 45E, FNSAVE / FRSTOR), then add 8t - W (3FA-3FF, 46E-473;
+    # W = 2 or 4, the operand size, t = W - 2): -2 or +12, so the probe read EA + 11 / 25 / 91 / 105
+    # for images whose last bytes are EA + 13 / 27 / 93 / 107 (14, 28, 94 and 108 bytes). An image
+    # whose last one or two bytes lay in an absent page was then not refused before the routine began:
+    # FLDENV / FRSTOR hung, and the last word of an FNSTENV / FNSAVE image (42E / 435, written since
+    # fptr) faulted only after the 387 had masked its exceptions or been initialized, so the restarted
+    # instruction stored another state. 3FD / 471 now subtract t instead of W: 8t - t = 7t, 0 or +14,
+    # the image's last byte in every format (gen_pf_matrix.py, forms *_l and fnstenv16_x).
+    Patch(0x3FD, "FNSTENV/FNSAVE probe: the image's last byte (was 2 bytes short)",
+          fields=dict(alusrc=0x0C)),
+    Patch(0x471, "FLDENV/FRSTOR probe: the image's last byte (was 2 bytes short)",
+          fields=dict(alusrc=0x0C)),
 
     # AAD's final ADC must behave as ADD regardless of the incoming carry.
     # Mark its preceding barrel step explicitly instead of recognizing opcode

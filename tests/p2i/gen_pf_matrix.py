@@ -16,6 +16,10 @@ address inside the absent page (the 386 microcode probes the last byte of the op
 Forms *_c1 (P2i Lab, R21): an exact store (FXCH, FCHS, FXAM before it: ST0 = -1.0, ST1 = pi,
 C1 = 1, the sign): restart stores it and clears C1; abandon leaves C1 = 1 (an exact FST m32 /
 m64 changes nothing before its destination is checked).
+Forms fnstenv_x, fnstenv16_x (P2i Lab, fptr): an FNSTENV image (28 or 14 bytes) whose last word
+alone lies in the absent page: abandon must leave every byte before the page unchanged, restart
+must write the whole image, its last word included. Forms *_l (P2i Lab, fptr): only the operand's
+last byte in the absent page (stores and loads of 2 to 108 bytes, see L_FORMS).
 Status codes: 01 pass, F1 wrong stored value or memory changed, F2 wrong TOP, F3 wrong
 control word, F4 wrong register contents or FPU not usable, F5 wrong C1, F9 wrong fault
 count, FE unexpected fault (address, error code or EIP); a hang ends as TIMEOUT.
@@ -208,7 +212,26 @@ STORES = {
     "fnsave":     ("fnsave [%s - 40]" % A, 0, ["    mov ax, [%s - 40 + 4]" % A, "    and ax, 0x3800",
                                                "    cmp ax, 0x3000", "    jne fail1",
                                                "    cmp word [%s - 40 + 8], 0x0FFF" % A, "    jne fail1"]),
+    # P2i Lab (fptr, 2026-12-10): only the image's last word, the FDS, in the absent page (the 28-byte
+    # image at -24, the 14-byte one at -12). It is the word the delay slot of the FSAVE test's redirect
+    # writes (42E / 435), which reached memory only with fptr. A completed image holds the pointers of
+    # FLDPI, a register form: FCS 8, FOP 1EBh (32-bit image), FDP 0, FDS = DS (10h).
+    "fnstenv_x":  ("fnstenv [%s - 24]" % A, 0, ["    cmp word [%s - 24], 0x0360" % A, "    jne fail1",
+                                                "    mov ax, [%s - 24 + 4]" % A, "    and ax, 0x3800",
+                                                "    cmp ax, 0x3000", "    jne fail1",
+                                                "    cmp dword [%s - 24 + 16], 0x01EB0008" % A, "    jne fail1",
+                                                "    cmp dword [%s - 24 + 20], 0" % A, "    jne fail1",
+                                                "    cmp word [%s], 0x0010" % A, "    jne fail1"]),
+    "fnstenv16_x": ("o16 fnstenv [%s - 12]" % A, 0, ["    cmp word [%s - 12], 0x0360" % A, "    jne fail1",
+                                                     "    mov ax, [%s - 12 + 2]" % A, "    and ax, 0x3800",
+                                                     "    cmp ax, 0x3000", "    jne fail1",
+                                                     "    cmp word [%s - 12 + 8], 0x0008" % A, "    jne fail1",
+                                                     "    cmp word [%s - 12 + 10], 0" % A, "    jne fail1",
+                                                     "    cmp word [%s], 0x0010" % A, "    jne fail1"]),
 }
+# the bytes before the absent page of the forms whose image ends in it (all marked before the instruction,
+# with the image's first dword in the absent page: abandon must leave them all, restart must write them all)
+ENV_X = {"fnstenv_x": 24, "fnstenv16_x": 12}
 MARK = 0x5A5AA5A5
 
 # exact store forms (R21): (instruction, pops, checks of the stored value after a completed store)
@@ -244,27 +267,61 @@ LOADS = {
     "frstor":     ("frstor [%s - 40]" % A, ["    fnsave [%s - 40]" % A], "state", None),
 }
 
+# P2i Lab (fptr, 2026-12-10): forms *_l, only the operand's LAST byte in the absent page (the base form's
+# instruction, initialization and checks moved down by "shift" bytes; d = the operand's size - 1). The 386
+# routines probe the last and the first byte of the operand before they write or change the 387; a probe
+# short of the last byte lets the last access fault after the 387 has moved on (FNSTENV has masked the
+# exceptions, FNSAVE has initialized the 387, FLDENV / FRSTOR have loaded part of the state). (No FNSTCW
+# or FNSTSW m16 across the page: on z486 the byte before the page changes before the fault, and what a
+# 486 does with a word write split by an absent page is not established here. Not yet FSTP m64 / m80
+# either: z486's direct store writes the bytes before the page and pops before the last part, in the
+# absent page, faults; the restarted FSTP then stores the next register.)
+L_FORMS = {  # name: (base form, d, shift)
+    "fst_m32_l": ("fst_m32", 3, 3), "fbstp_l": ("fbstp", 9, 9),
+    "fnstenv_l": ("fnstenv", 27, 27), "fnsave_l": ("fnsave", 107, 67),
+    "fld_m32_l": ("fld_m32", 3, 3), "fld_m64_l": ("fld_m64", 7, 7), "fld_m80_l": ("fld_m80", 9, 9),
+    "fild_m16_l": ("fild_m16", 1, 1), "fbld_l": ("fbld", 9, 9), "fldcw_l": ("fldcw", 1, 1),
+    "fldenv_l": ("fldenv", 27, 27), "frstor_l": ("frstor", 107, 67),
+}
+
+
+def shifted(s, k):
+    return s.replace(A, "%s - %d" % (A, k))
+
+
+for _f, (_b, _d, _k) in L_FORMS.items():
+    if _b in STORES:
+        STORES[_f] = (shifted(STORES[_b][0], _k), STORES[_b][1], [shifted(s, _k) for s in STORES[_b][2]])
+    else:
+        LOADS[_f] = (shifted(LOADS[_b][0], _k), [shifted(s, _k) for s in LOADS[_b][1]], LOADS[_b][2], LOADS[_b][3])
+
 
 def store_program(form, scen):
     ins, pops, stored = STORES[form]
-    pre = "    fldcw [cs:cw_test]" if form == "fnstenv" else ""
-    init = w32(X, MARK) if form.endswith("_x") else []
+    base = L_FORMS[form][0] if form in L_FORMS else form
+    env = base.startswith("fnstenv")
+    pre = "    fldcw [cs:cw_test]" if env else ""
+    n = ENV_X.get(form, 0) or (((L_FORMS[form][1] + 4) // 4) * 4 if form in L_FORMS else 0)
+    init = w32("%s - %d" % (A, n), *([MARK] * (n // 4 + 1))) if n else w32(X, MARK) if form.endswith("_x") else []
     c = []
     if scen == "restart":
         c += stored
-        if form == "fnsave":
+        if base == "fnsave":
             c += top_is(0)                                  # initialized after the save
-        elif form == "fnstenv":
+        elif env:
             c += top_is(6) + cw_is(0x037F) + st0_is_pi_then_one()
         else:
             c += top_is(6 + pops)
             c += pop_is(ONE) if pops else st0_is_pi_then_one()
     else:
         # nothing happened: memory, TOP, both values, the control word
-        if form.endswith("_x"):
+        if n:
+            for i in range(n // 4 + 1):
+                c += ["    cmp dword [%s - %d], 0x%08X" % (A, n - 4 * i, MARK), "    jne fail1"]
+        elif form.endswith("_x"):
             c += ["    cmp dword [%s], 0x%08X" % (X, MARK), "    jne fail1"]
         c += top_is(6)
-        if form == "fnstenv":
+        if env:
             c += cw_is(0x0360)
         c += st0_is_pi_then_one()
     return dict(ins=ins, pre=pre, init="\n".join(init), checks="\n".join(c), err=2)

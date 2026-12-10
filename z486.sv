@@ -695,6 +695,7 @@ wire        d2_bjh_nt;                 //   the D2 instruction is a Jcc predicte
 wire        d2_bjh_nt = 1'b0;
 `endif
 wire        prot_redirect_prev;
+wire        prot_redirect_prev_bus;     // P2i Lab (fptr): ...and its delay slot loses its bus operation
 wire        prot_redirect_taken;
 
 // Empty D2 may launch directly from D1. Otherwise the resident D2 skeleton
@@ -2753,7 +2754,8 @@ assign mem_op_eligible = core_live && !mem_servicing && !recipe_slot_stale && !s
                          !throttle_parked_r && !stall_pace && !vipt_load_exec_block &&
                          !(i_rni_delay && d2_vipt_candidate);
 // A failed protection test blocks bus operations in its delay slots.
-wire uc_data_busreq = !prot_redirect_prev && !ldf_wslot_r &&
+// (P2i Lab, fptr: not the FSAVE / FRSTOR tests' redirects: protection.sv, redirect_prev_bus.)
+wire uc_data_busreq = !prot_redirect_prev_bus && !ldf_wslot_r &&
                       ((uc_is_mem_busop && !mem_is_io) ||
                        io_busop_rd || io_busop_wr);
 assign uc_busreq = uc_data_busreq || iack_busop;
@@ -3357,6 +3359,7 @@ protection_unit protection_unit_inst (
     .result_now(prot_result_now),
     .redirect_taken(prot_redirect_taken),
     .redirect_prev(prot_redirect_prev),
+    .redirect_prev_bus(prot_redirect_prev_bus),
     .is_ptovrr(prot_is_ptovrr),
     .saved_test_const(prot_saved_test_const),
     .result_ptovrr(prot_result_ptovrr),
@@ -4490,6 +4493,18 @@ always_ff @(posedge clk)
         $fatal(1, "ALU OP SELECT MISMATCH: %h vs %h", alu_op5, map_alu_op(uc_aluop_shift));
 // synthesis translate_on
 
+// P2i Lab (fptr, 2026-12-10): a direct load records the x87 pointers in its overlay's first word,
+// but its transport (x87_direct_active) ends when the operand is taken, which can come while that
+// word still waits on a memory stall (stall_ucrd): it then executed with x87_direct_active = 0 and
+// the pointers stayed those of the instruction before (seen after FNINIT, MOV ES, MOV DI). The
+// load is remembered until the next instruction issues (or a fault, interrupt or flush).
+logic x87_dload_r;
+always_ff @(posedge clk)
+    if (!reset_n || i_issue || gp_fault_trigger || page_fault || interrupt_entry || q_flush)
+        x87_dload_r <= 1'b0;
+    else if (x87_direct_active)
+        x87_dload_r <= 1'b1;
+
 data_unit data_unit_inst (
     // Clock and reset
     .clk(clk),
@@ -4592,8 +4607,11 @@ data_unit data_unit_inst (
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     // (the pointers once: not with the second double word of an m64 store)
-    .x87_store_commit(x87_store_opr_commit && (uc_dest == DEST_USTEP_X87_STORE)),
-    .x87_load_commit(uc_exec && i_first && x87_direct_active &&
+    // P2i Lab (fptr, 2026-12-10): when the store word executes. The result's arrival
+    // (x87_store_opr_commit) comes while store_hold stalls that word, and the data unit takes
+    // these commits only in an executing cycle: a direct store recorded nothing.
+    .x87_store_commit(uc_exec && (uc_dest == DEST_USTEP_X87_STORE) && x87_direct_taken),
+    .x87_load_commit(uc_exec && i_first && (x87_direct_active || x87_dload_r) &&
                      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .ind(IND),
     .ea(ea_reg),

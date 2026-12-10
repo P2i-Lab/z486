@@ -192,6 +192,41 @@ logic [31:0] load_wb_forward_data_r;
 
 logic [31:0] tmpb, tmpd, tmpe, tmpf, tmph;
 logic [31:0] csopcd, fsveip, oproff;
+// P2i Lab (fptr, 2026-12-10): the x87 pointers, as a 486 keeps them. The 80386 routines store
+// and load them from three registers: FSVeIP (FIP, the offset of the instruction's first byte,
+// prefixes included), CSOPCD and OPROFF (FDP, the operand offset). The FNSTENV / FNSAVE routines
+// read CSOPCD 15:0 as FCS and CSOPCD 31:16 as FDS (402-406: the FDS word and, in real mode, the
+// linear FDP); so CSOPCD = FDS << 16 | FCS here, and the last opcode FOP (11 bits) has a register
+// of its own, x87_fop (the 80386 kept it in TMPF, a temporary that other routines overwrite).
+// The image words that carry FOP read it through SRC_X87_FOPRAW (real mode, 423) and
+// SRC_X87_CSFOP (32-bit protected mode, 431); FLDENV / FRSTOR load it through DEST_X87_FOPIMG
+// (real mode, 487) and DEST_X87_FOPHI (protected mode, 49D). A non-control instruction records
+// them: the direct paths below (x87_reg_commit, x87_load_commit, x87_store_commit) and the
+// 80386 routines (DEST_X87_RECREG at 4CF and 3D6, DEST_X87_RECMEM at 502, 532 and 56B, with
+// FSVeIP and OPROFF from their own words); a register form sets FDP = 0 and FDS = DS (Linux
+// math-emu, written against a real 80486); FNINIT (3D6) and FNSAVE (44A / 452, once stored:
+// DEST_X87_SAVECLR) clear them all. Before: FIP read 0 (SRC 1Bh had no wiring), the FDS word and
+// the real-mode FDP held FOP, the real-mode FOP was taken from a byte order TMPF did not have,
+// register forms kept FDP and stored FDS = 0, FENI / FDISI / FSETPM recorded nothing, FNINIT and
+// FNSAVE cleared nothing, a protected-mode FLDENV dropped FOP.
+logic [10:0] x87_fop;
+logic [15:0] x87_mem_sel;            // the memory operand's segment selector (FDS of a memory form)
+always_comb begin
+    case (instr.mem_seg)
+        SEG_ES:  x87_mem_sel = es;
+        SEG_CS:  x87_mem_sel = cs;
+        SEG_SS:  x87_mem_sel = ss;
+        SEG_FS:  x87_mem_sel = fs;
+        SEG_GS:  x87_mem_sel = gs;
+        default: x87_mem_sel = ds;
+    endcase
+end
+// FNINIT (DB E3) and the two instructions that leave the pointers (FNCLEX DB E2, FNSTSW AX DF E0)
+// among the register forms that reach DEST_X87_RECREG; FNSAVE (DD /6) for DEST_X87_SAVECLR
+wire x87_fop_fninit = (instr.fop == 11'h3E3);
+wire x87_fop_keep   = (instr.fop == 11'h3E2) || (instr.fop == 11'h7E0);
+wire x87_fop_fnsave = (instr.fop[10:8] == 3'b101) && (instr.fop[7:6] != 2'b11) &&
+                      (instr.fop[5:3] == 3'b110);
 logic [2:0] src_reg_sel_r;           // EX-local copies of issued GPR selectors
 logic [2:0] dst_reg_sel_r;
 logic [2:0] recipe_shift_widx;       // Byte-normalized deferred-shift GPR
@@ -737,6 +772,10 @@ function automatic logic [31:0] read_source(input logic [5:0] field);
         SRC_DR7: read_source = dr7;
         SRC_CSOPCD: read_source = csopcd;
         SRC_OPROFF: read_source = oproff;
+        // P2i Lab (fptr): the x87 pointers (see "the x87 pointers" above)
+        SRC_FSVeIP: read_source = fsveip;
+        SRC_X87_FOPRAW: read_source = {16'd0, x87_fop[7:0], 5'b11011, x87_fop[10:8]};
+        SRC_X87_CSFOP: read_source = {5'd0, x87_fop, csopcd[15:0]};
         // MDTMP is factored beside this generic mux below. Keeping its
         // registered mul/div result out of this large source tree shortens
         // the common quotient/product-to-GPR writeback path.
@@ -920,6 +959,7 @@ always_ff @(posedge clk) begin
         csopcd <= 32'd0;
         fsveip <= 32'd0;
         oproff <= 32'd0;
+        x87_fop <= 11'd0;
         opr_w  <= 32'd0;
     end else if (exec) begin
         case (dest)
@@ -934,6 +974,36 @@ always_ff @(posedge clk) begin
             DEST_FSVeIP: fsveip <= dest_value;
             DEST_OPROFF: oproff <= dest_value;
             DEST_OPR_W:  opr_w  <= dest_value;
+            // P2i Lab (fptr): the x87 pointers (see "the x87 pointers" above).
+            // 487: the image's FOP word as read (FIP 19:16 or 31:16 << 12 | FOP). (488-48D still
+            // make TMPF from it as the 80386 did, but a 32-bit image's FOP 7:0 is lost there.)
+            DEST_X87_FOPIMG: x87_fop <= dest_value[10:0];
+            // 49D: the word after FIP (FCS; in a 32-bit image FOP << 16 | FCS)
+            DEST_X87_FOPHI: x87_fop <= instr.data32 ? dest_value[26:16] : 11'd0;
+            DEST_X87_RECREG:
+                if (x87_fop_fninit) begin
+                    fsveip  <= 32'd0;
+                    csopcd  <= 32'd0;
+                    oproff  <= 32'd0;
+                    x87_fop <= 11'd0;
+                end else if (!x87_fop_keep) begin
+                    fsveip  <= tmpeip;
+                    csopcd  <= {ds, cs};
+                    oproff  <= 32'd0;
+                    x87_fop <= instr.fop;
+                end
+            // 502 / 532 / 56B (FSVeIP and OPROFF have their own words in these routines)
+            DEST_X87_RECMEM: begin
+                csopcd  <= {x87_mem_sel, cs};
+                x87_fop <= instr.fop;
+            end
+            DEST_X87_SAVECLR:
+                if (x87_fop_fnsave) begin
+                    fsveip  <= 32'd0;
+                    csopcd  <= 32'd0;
+                    oproff  <= 32'd0;
+                    x87_fop <= 11'd0;
+                end
             default: ;
         endcase
 
@@ -942,19 +1012,23 @@ always_ff @(posedge clk) begin
 
         // The 4CE/4CF/4D0 moves of the original routine, for a register-form
         // x87 instruction that posted its command directly.
+        // P2i Lab (fptr): as DEST_X87_RECREG (FDP = 0, FDS = DS).
         if (x87_reg_commit) begin
-            fsveip <= tmpeip;
-            csopcd <= {16'd0, cs};
-            tmpf   <= {21'd0, instr.fop};
+            fsveip  <= tmpeip;
+            csopcd  <= {ds, cs};
+            oproff  <= 32'd0;
+            x87_fop <= instr.fop;
+            tmpf    <= {21'd0, instr.fop};
         end
-        // The store routine's moves: CSOPCD = FOP << 16 | CS (53D/555/557),
-        // OPROFF = the operand offset (53E/575), FSVeIP (56E), TMPF (56A).
-        // P2i Lab: and the load routine's (531-534) for a direct m32 load.
+        // The store routine's moves (FSVeIP, CSOPCD, OPROFF, TMPF).
+        // P2i Lab: and the load routine's (531-534) for a direct load.
+        // P2i Lab (fptr): CSOPCD = FDS << 16 | FCS, FOP in x87_fop.
         if (x87_store_commit || x87_load_commit) begin
-            fsveip <= tmpeip;
-            csopcd <= {5'd0, instr.fop, cs};
-            oproff <= ind;
-            tmpf   <= {21'd0, instr.fop};
+            fsveip  <= tmpeip;
+            csopcd  <= {x87_mem_sel, cs};
+            oproff  <= ind;
+            x87_fop <= instr.fop;
+            tmpf    <= {21'd0, instr.fop};
         end
 
         if (gate_detect) begin

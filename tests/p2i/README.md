@@ -1,7 +1,9 @@
 # P2i Lab tests (local branch)
 
-- `gen_pf_matrix.py`, `pf_matrix.sh`: x87 memory operands and page faults. 32 instruction
-  forms (stores, loads, FNSAVE / FRSTOR images, operands across two pages), each in two
+- `gen_pf_matrix.py`, `pf_matrix.sh`: x87 memory operands and page faults. 48 instruction
+  forms (stores, loads, FNSTENV / FNSAVE / FRSTOR images, operands across two pages, FNSTENV
+  images whose last word alone lies in the absent page, operands whose last byte alone lies
+  there), each in two
   scenarios: the handler maps the page and the instruction restarts, or the handler skips the
   instruction. A 486 instruction that faults has changed nothing.
 - `trans_486.py`, `trans_486.sh`: the 280 results of `programs/x87_trans_poly.asm` compared
@@ -80,5 +82,17 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   is known in advance. Status E0: 01 pass, FF fail (port E4 then: the index of the first wrong
   dword, its value, the expected value). Each `+p2i_rd2_break=N` (fpu_core.v, the second read
   port of ST(i)) fails it. Run it on the Fast bench (`+define+P2I_CORE_FAST=1`).
+- `p2i_x87_fptr.asm`, `.json`: the x87 instruction and operand pointers and the last opcode (FIP,
+  FCS, FOP, FDP, FDS) in the FNSTENV / FNSAVE images, as a 486 keeps them: real mode (R1-R13),
+  16-bit protected mode (P1-P7, with the image an #MF handler takes) and virtual-8086 mode
+  (V1-V3), in the 14-byte and 28-byte formats. Memory forms with segment overrides and BP-based
+  addresses, register forms (FDP 0, FDS = DS), prefixes (FIP is the first one), stores, the
+  control instructions that leave the pointers, FNINIT and FNSAVE that clear them, and FLDENV /
+  FRSTOR images stored again: 193 checks. Port E4 at the end: F0F0h, the number of checks, the
+  number of failures, then per failure its case, the image offset, the word read and the word
+  expected. Status E0: 01 pass, FF fail. z486 before fptr failed 127 checks (FIP read 0, the FDS
+  word held FOP, the last pointer word of every image was never written, register forms kept the
+  old FDP, direct stores and some direct loads recorded nothing, FNINIT and FNSAVE cleared
+  nothing). Passes on both cores, also with `+z486_fast_off`.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

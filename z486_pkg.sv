@@ -857,6 +857,16 @@ localparam DEST_FSVeIP = 7'h1B;  // Saved EIP for FPU/segment operations
 localparam DEST_OPROFF = 7'h1C;  // Operand offset
 localparam DEST_MDTMP = 7'h1D;       // Multiplier/divider temp register
 localparam DEST_MDTMP4 = 7'h14;     // Multiplier/divider temp register (alternate)
+// P2i Lab (fptr, 2026-12-10): the x87 pointer state's own destinations, on codes the 80386 ROM
+// does not use (data_unit.sv, "the x87 pointers"; the words that use them: ucode_optimize.py).
+localparam DEST_X87_FOPIMG  = 7'h1E;  // FOP <- value 10:0, the image's FOP word as read (FLDENV, real
+                                      // and V86 mode)
+localparam DEST_X87_FOPHI   = 7'h1F;  // FOP <- value 26:16 of a 32-bit image, 0 from a 16-bit one
+                                      // (FLDENV, protected mode)
+localparam DEST_X87_RECREG  = 7'h27;  // a register form records FIP, FCS, FOP, FDP = 0, FDS = DS;
+                                      // FNINIT clears them all, FNCLEX and FNSTSW AX leave them
+localparam DEST_X87_RECMEM  = 7'h2C;  // a memory form records FCS, FOP and FDS (its operand's selector)
+localparam DEST_X87_SAVECLR = 7'h2E;  // FNSAVE: clears them once stored (FNSTENV: nothing)
 
 localparam DEST_ES = 7'h20;
 localparam DEST_CS = 7'h21;
@@ -1036,7 +1046,11 @@ localparam SRC_TMPeSP = 6'h17;        // Saved ESP for fault handling
 localparam SRC_DR6 = 6'h18;           // Debug register 6
 localparam SRC_DR7 = 6'h19;           // Debug register 7
 localparam SRC_CSOPCD = 6'h1A;        // CS opcode temp (also called TMPM)
+localparam SRC_FSVeIP = 6'h1B;        // P2i Lab (fptr): the x87 instruction offset (FIP)
 localparam SRC_OPROFF = 6'h1C;        // Operand offset
+// P2i Lab (fptr, 2026-12-10): on codes the 80386 ROM does not use as sources
+localparam SRC_X87_FOPRAW = 6'h27;    // FOP as the opcode bytes (ESC byte in 7:0, ModR/M in 15:8)
+localparam SRC_X87_CSFOP  = 6'h2C;    // FOP << 16 | FCS (the 32-bit protected-mode image's word)
 localparam SRC_MDTMP = 6'h1D;         // Multiplier/divider temp (quotient/product)
 localparam SRC_SIGMA = 6'h1E;
 localparam SRC_IMM = 6'h1F;
