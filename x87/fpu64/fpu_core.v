@@ -166,6 +166,8 @@ module fpu_core (
     input             cmd_spec,       // z486: a memory store started ahead of the CPU's check of its
                                       // destination: no flag, no result, no pop before spec_go
     input             spec_go,        // ...the destination is checked (held to the end of the store)
+    output            spec_res,       // P2i Lab (umx2): ...such a store waits for spec_go with its result
+    output            spec_stop,      //   ...and its write-back would stop it (an unmasked exception)
     input             cmd_ld,         // z486 (R15): the command brings its whole memory operand (a
     input      [79:0] cmd_opnd,       //   load or FLDCW from x87_control's direct queue), top-aligned
                                       //   as the units leave it in obuf (m32 79:48, m64 79:16, m80
@@ -1242,6 +1244,19 @@ wire [4:0] cvt_op = (d_mfmt == MF_F32) ? A_FROMF32 : (d_mfmt == MF_F64) ? A_FROM
 // store conversion op
 wire [4:0] st_op = (d_mfmt == MF_F32) ? A_TOF32 : (d_mfmt == MF_F64) ? A_TOF64 :
                    (d_mfmt == MF_I16) ? A_TOI16 : (d_mfmt == MF_I32) ? A_TOI32 : A_TOI64;
+
+// P2i Lab (umx2): a memory store started ahead of its destination check (i_spec) waits in S_WB
+// with its result and its flags for spec_go (spec_res); spec_stop: S_WB's write-back (wb_store)
+// would stop it, as it gives st_skip_r there: an unmasked exception, nothing stored. x87_unit
+// takes such stores under a control word that leaves an exception unmasked and drops a store that
+// would stop before anything changes; the 80386 routine then runs it through the port cycles.
+assign spec_res  = (state == S_WB) && i_spec && i_mem && (d_cls == CLS_STORE);
+assign spec_stop = fault ? !im :
+                   (d_mfmt == MF_F80) ? 1'b0 :
+                   (d_mfmt == MF_BCD) ? (a_ie && !im) :
+                   st_ex ? 1'b0 :
+                   ((a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
+                    (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64)));
 
 // R14-lite (P2i Lab): fpu_arith starts in the operand state itself, on the operands as that state
 // reads them (ram_q, the converted m32 / m64 operand f_cv, the memory operand to convert), instead

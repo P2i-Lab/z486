@@ -95,6 +95,9 @@ module x87_control (
                                                 //   started ahead of its destination check;
     input  logic        spec_go,                //   the destination is checked (held);
     input  logic        spec_drop,              //   the CPU gave that instruction up.
+    output logic        spec_res,               // P2i Lab (umx2): such a store holds its result
+    output logic        spec_stop,              //   (waits for spec_go); its write-back would stop
+                                                //   it (an unmasked exception: nothing stored).
     output logic        st_unit_valid,          // P2i Lab: a unit of a data store is ready;
     output logic [31:0] st_unit_data,
     input  logic        st_take,                //   x87_unit takes it (no port cycle).
@@ -182,6 +185,7 @@ logic        core_cmd_direct;
 logic        direct_spec_r;             // The queued direct command is a store ahead of its check.
 logic        direct_cw_r;               // The queued direct command is FLDCW.
 logic        core_spec_r;               // ...the store in the FPU is one.
+logic        f_spec_res, f_spec_stop;   // P2i Lab (umx2): fpu_core's spec_res, spec_stop
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 fpu_core core (
@@ -198,8 +202,12 @@ fpu_core core (
     .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
-    .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted()
+    .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
+    .spec_res(f_spec_res), .spec_stop(f_spec_stop)
 );
+// P2i Lab (umx2): the store ahead of its check that x87_unit waits for (not one it drops)
+assign spec_res  = f_spec_res && core_spec_r && !rx_cancelling;
+assign spec_stop = f_spec_stop;
 // Once the CPU is released, an instruction still running beyond its 486 duration delays it:
 // the credit is not absorbed (t_late: the pacer counts that time, the next instructions catch up).
 // Not for an image load that the CPU abandoned before its first word (rx_left_alone): the FPU

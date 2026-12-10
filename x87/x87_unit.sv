@@ -139,12 +139,24 @@ logic        umx_idle;             // x87_control's quiet: the FPU idle, nothing
 logic        direct_umx_r;         // The direct load was taken without queue_safe_iss: it waits.
 logic        direct_rel_r;         // ...and it was released: taken until the next issue.
 logic        reg_umx_r;            // The register form waits for the FPU before its command goes.
+// P2i Lab (umx2): the direct stores (FST(P) m32 / m64, FIST(P) m32, FSTP m80) under such a
+// control word too: see st_wait below.
+logic        st_umx_r;             // The direct store was taken without queue_safe_iss: it waits.
+logic        st_rel_r;             // ...and it was released (its result does not stop it).
+logic        spec_res;             // x87_control: the store ahead of its check holds its result,
+logic        spec_stop;            // ...and its write-back would stop it (an unmasked exception).
+wire         st_release;           // The waiting store goes on,
+wire         st_abandon;           // ...or falls back to the 80386 routine.
 reg          umx_off_sim = 1'b0;
 reg          umx_break_sim = 1'b0;
+reg          umxst_off_sim = 1'b0;
+reg          umxst_break_sim = 1'b0;
 // synthesis translate_off
 initial begin
     if ($test$plusargs("p2i_umx_off")) umx_off_sim = 1'b1;
     if ($test$plusargs("p2i_umx_break")) umx_break_sim = 1'b1;
+    if ($test$plusargs("p2i_umxst_off")) umxst_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umxst_break")) umxst_break_sim = 1'b1;
 end
 // synthesis translate_on
 `ifdef X87_FPU64
@@ -152,6 +164,7 @@ wire         umx_en = !umx_off_sim;
 `else
 wire         umx_en = 1'b0;
 `endif
+wire         st_umx_en = umx_en && !umxst_off_sim;
 logic        br_accepted, br_complete;
 logic        br_read_complete;
 logic [31:0] br_rdata;
@@ -177,9 +190,10 @@ logic        st_gone_r;            // The store word was reached: the destinatio
 // or the last operand word of one on the 80386 route): the direct queue goes first in
 // x87_control, and a queued command would there drop an operand still expected. The store is
 // taken at its issue with a posted write too; its command waits here, its store word waits.
-wire         spec_valid = ST_SPEC && spec_pending_r && !cancel && !posted_pending;
+// (umx2: nor in the cycle a waiting store falls back, which drops it)
+wire         spec_valid = ST_SPEC && spec_pending_r && !cancel && !posted_pending && !st_abandon;
 wire         spec_go    = ST_SPEC && direct_st_r && (st_gone_r || st_cmd);
-wire         spec_drop  = ST_SPEC && direct_st_r && cancel;
+wire         spec_drop  = ST_SPEC && direct_st_r && (cancel || st_abandon);
 logic        st_unit_valid;        // x87_control: a result double word is ready.
 logic [31:0] st_unit_data;
 // P2i Lab, fpu64: FLDCW m16. The microcode reads the word operand into OPR_R (split_rdata);
@@ -232,6 +246,23 @@ wire         umx_go   = umx_free && (error_n || umx_break_sim);
 logic        umx_go_r;             // umx_go one cycle later (a waiting load's release)
 always_ff @(posedge clk)
     umx_go_r <= reset_n && umx_go;
+// P2i Lab (umx2): a direct store taken under a control word that leaves an exception unmasked
+// (st_umx_r) waits at its fallback point, the overlay's first word held with the ROM
+// (store_hold), until the FPU has run it ahead of its check (the direct queue takes its command
+// once the FPU is idle with no error pending) and holds its result (spec_res). It then goes on
+// as under a masked control word, unless its write-back would stop it (spec_stop: an unmasked
+// exception, nothing stored): it falls back to the 80386 routine then, as when the instruction
+// before ends with an error pending, an interrupt comes or CR0 no longer allows the x87 during the
+// wait: the FPU drops it with nothing changed (spec_drop) and the routine runs it (stops it, or
+// raises #MF, as before). A 486 runs these stores at the same speed whatever the masks; the
+// 80386 routine made them about twice as long. +p2i_umxst_off (simulation): stores as before;
+// +p2i_umxst_break (a broken version for the checks): spec_stop is not looked at (a store that
+// stops then waits for ever for its result).
+wire         st_wait    = direct_st_r && st_umx_r && !st_rel_r;
+assign       st_release = st_wait && spec_res && error_n && (!spec_stop || umxst_break_sim);
+assign       st_abandon = st_wait && !st_release &&
+                          ((spec_res && spec_stop) || (!error_n && (umx_free || spec_res)) ||
+                           int_pending || !direct_allowed);
 // P2i Lab: a direct m64 load reads two double words. The first read is the m32 one; its
 // data moves to direct_lo_r and the sequencer goes on (IND += 4) to the second wait word,
 // where the second read runs and both halves go to x87_control together.
@@ -280,10 +311,12 @@ assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != 
                     // (R13: the ROM keeps the overlay's first word, which does nothing; if
                     // the hold ends in a fallback, the RNI word after it is the delay slot
                     // of the redirect to the 80386 routine, as in any fallback; umx: the same
-                    // for a register form that waits for the FPU, and for a load)
+                    // for a register form that waits for the FPU, and for a load; umx2: and
+                    // for a store, until the FPU holds its result)
                     reg_hold || reg_umx_r ||
                     (direct_active && direct_umx_r && !direct_m64_r && !direct_release) ||
-                    (direct_m64_lo && direct_umx_r && !direct_lo_take);
+                    (direct_m64_lo && direct_umx_r && !direct_lo_take) ||
+                    (st_wait && !st_release);
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take) || store_hold;
 
@@ -372,6 +405,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
+        .spec_res(spec_res), .spec_stop(spec_stop),
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
 `else
@@ -392,6 +426,8 @@ if (ENABLE_X87) begin : gen_x87
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
+    assign spec_res = 1'b0;
+    assign spec_stop = 1'b0;
     assign sw_quiet = 1'b0;
     assign cw_quiet = 1'b0;
     assign sw_now = 16'h0;
@@ -411,6 +447,8 @@ end else begin : gen_no_x87
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
+    assign spec_res = 1'b0;
+    assign spec_stop = 1'b0;
     assign sw_quiet = 1'b0;
     assign cw_quiet = 1'b0;
     assign sw_now = 16'h0;
@@ -497,6 +535,8 @@ always_ff @(posedge clk) begin
         direct_umx_r        <= 1'b0;
         direct_rel_r        <= 1'b0;
         reg_umx_r           <= 1'b0;
+        st_umx_r            <= 1'b0;
+        st_rel_r            <= 1'b0;
     end else begin
         ldcw_go_r <= ldcw_go && direct_cw_r;
         if (cw_valid && direct_ready)
@@ -505,6 +545,15 @@ always_ff @(posedge clk) begin
             spec_pending_r <= 1'b0;
         if (st_cmd)
             st_gone_r <= 1'b1;
+        // P2i Lab (umx2): a waiting store goes on, or falls back: direct_st_r drops while its
+        // first word is held, and the FPU drops the store (spec_drop)
+        if (st_release)
+            st_rel_r <= 1'b1;
+        if (st_abandon) begin
+            direct_st_r    <= 1'b0;
+            spec_pending_r <= 1'b0;
+            st_umx_r       <= 1'b0;
+        end
 
         if (direct_release) begin
             direct_rel_r        <= direct_umx_r;   // (umx: its first word may still wait)
@@ -571,16 +620,19 @@ always_ff @(posedge clk) begin
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
             // (R13: behind a posted write too: spec_valid waits for it. dcmd_pending_r is
             // 0 at every issue then: a register form ends once the bridge has its command.)
+            // (umx2: under an unmasked exception too, with no error pending: the store waits)
             direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
-                                 direct_allowed && error_n && direct_st_ok &&
+                                 direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
                                  (st_state == ST_IDLE);
             spec_pending_r      <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_store &&
                                  (!direct_store64 || DIRECT_M64_OK) &&
-                                 direct_allowed && error_n && direct_st_ok &&
+                                 direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
                                  (st_state == ST_IDLE);
+            st_umx_r            <= !direct_st_ok;
+            st_rel_r            <= 1'b0;
             st_gone_r           <= 1'b0;
             // FLDCW: only with every exception masked and no error (the queue then takes it)
             // (R13: behind a posted write too: cw_valid waits for it)
@@ -669,6 +721,8 @@ always_ff @(posedge clk) begin
             direct_umx_r        <= 1'b0;
             direct_rel_r        <= 1'b0;
             reg_umx_r           <= 1'b0;
+            st_umx_r            <= 1'b0;
+            st_rel_r            <= 1'b0;
         end
     end
 end
@@ -688,6 +742,12 @@ always @(posedge clk) begin
     // ...and a waiting load is either released or abandoned, never both
     if (reset_n && direct_release && umx_abandon)
         $fatal(1, "x87_unit: a load released and abandoned in the same cycle (umx)");
+    // P2i Lab (umx2): the same for a waiting store, and no issue while one waits (its first word
+    // is held)
+    if (reset_n && st_release && st_abandon)
+        $fatal(1, "x87_unit: a store released and abandoned in the same cycle (umx2)");
+    if (reset_n && direct_launch && st_wait)
+        $fatal(1, "x87_unit: an issue while a store waits for the FPU (umx2)");
 end
 // synthesis translate_on
 
