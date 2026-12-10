@@ -407,6 +407,21 @@ initial begin
     if ($test$plusargs("p2i_toi1_break")) t1_break_sim = 1'b1;
 end
 // synthesis translate_on
+// R25 (P2i Lab, rnd1m, simulation switches; Fast core only): +p2i_rnd1m_off, the rounding in S_RND1
+// and S_RND2 as before; +p2i_rnd1m_break=N, a broken version for the checks: 1 a tie is not rounded
+// to even, 2 the carry of the increment is lost, 3 PE is lost, 4 the range also takes an r_exp in
+// [0, 1FFFh] (a tiny result then skips its denormalization; R25-BAND reports it)
+`ifdef P2I_CORE_FAST
+reg       rm_off_sim = 1'b0;
+reg [2:0] rm_break_sim = 3'd0;
+// synthesis translate_off
+integer rm_bv;
+initial begin
+    if ($test$plusargs("p2i_rnd1m_off")) rm_off_sim = 1'b1;
+    if ($value$plusargs("p2i_rnd1m_break=%d", rm_bv)) rm_break_sim = rm_bv[2:0];
+end
+// synthesis translate_on
+`endif
 wire op_toi  =(r_op == OP_TOI16) || (r_op == OP_TOI32) || (r_op == OP_TOI64);
 wire op_cmp  = (r_op == OP_CMP) || (r_op == OP_UCMP);
 wire unsup   = ca_unsup || (two_ops && cb_unsup);
@@ -507,10 +522,12 @@ wire [17:0] den_dist = clamp68(18'sd1 - r_exp);
 // for FIST, the first pass of FRNDINT, the second rounding of a tiny result, FPREM (S_OUT)
 wire        e20_other = is_toi || ((r_op == OP_RNDINT) && !r_pass2) || r_den || op_prem ||
                         r5_off_sim || r20_off_sim;
+`ifndef P2I_CORE_FAST
 assign early = r_in2 && (rnd_carry ? r_ea1 : r_ea0);
 assign z_n   = pack(r_fmt, r_sign,
                     (rnd_carry && !r5_break_sim && (r20_break_sim != 2'd1)) ? r_expp : r_exp[14:0], r_sigf);
 assign fl_n  = { r_ie, r_ze, 1'b0, 1'b0, (r_rnz || r_pe1) && (r20_break_sim != 2'd2), r_de, r_c1r || r_c1 };
+`endif
 // R24 (P2i Lab, toi1): at Fast, FIST's S_RND2 also does S_TOINT's work, the range check and the two's
 // complement of the rounded magnitude r_sigf (FIST rounds at 64 bits with no carry out: r_sigf is R
 // with bit 3 cleared for a tie), and gives done from there: one cycle less
@@ -546,6 +563,41 @@ always @(*) begin
 end
 wire [68:0] add_r  = { 1'b0, add_p } + { 1'b0, add_sub ? ~add_q : add_q } + { 68'd0, add_sub };
 wire        add_z  = (add_r[67:0] == 68'd0);
+
+// R25 (P2i Lab, rnd1m): at Fast, S_RND1 also does S_RND2's last branch (a result in range: R5 and
+// R20) on the adder's output add_r = X + rnd_inc: the significand rounded at the precision (the
+// tie's lsb cleared, SIG_ONE for a carry out), the exponent + the carry, PE and C1 from X (x_rnz,
+// x_c1), and done from there with early in that cycle: fpu_core writes the result back and may take
+// the next command in it (R19), one cycle less for every rounded result in range. The decision does
+// not wait for the adder: r_rmb, registered in the cycle before S_RND1, says that r_exp was in
+// [2000h, 5FFFh] then, and the states that go to S_RND1 move r_exp by +1 at most (S_ADD's and
+// S_NORM's carry) or down by 63 at most (S_NORM's shift, S_MUL_END, R18, S_M27; S_DIV / S_SQRT's
+// end keep it): 0 < r_exp < 7FFEh in S_RND1, in range with or without the carry, in the extended
+// format (r_fmt is FMT_EXT for these operations). r_rmgo, from the start: add, sub, mul, div, sqrt
+// (FIST, FRNDINT, FPREM, FSCALE and the conversions keep S_RND2), not with +p2i_r5_off /
+// +p2i_r20_off; r_den: never for a tiny result's second rounding. With r_rmb registered, rm_go
+// is a state decode and one register: early stays as short as R20's.
+`ifdef P2I_CORE_FAST
+reg         r_rmgo;               // R25: this operation may finish in S_RND1 (from the start)
+reg         r_rmb;                // R25: ...and r_exp was in [2000h, 5FFFh] in the cycle before
+always @(posedge clk)
+    r_rmb <= r_rmgo && !r_den && ((r_exp[17:13] == 5'd1) || (r_exp[17:13] == 5'd2) ||
+                                  ((rm_break_sim == 3'd4) && (r_exp[17:13] == 5'd0)));
+wire        rm_go   = r_rmb && (state == S_RND1);
+wire        rm_cy   = add_r[67] && (rm_break_sim != 3'd2);
+wire [63:0] rm_sigf = rm_cy ? SIG_ONE :
+                      (add_r[66:3] & ~sig_mask & ~((x_tie && (rm_break_sim != 3'd1)) ? sig_lsb : 64'd0));
+wire [14:0] rm_exp  = rm_cy ? (r_exp[14:0] + 15'd1) : r_exp[14:0];
+wire [79:0] rm_z    = { r_sign, rm_exp, rm_sigf };      // pack(FMT_EXT, ...)
+wire [6:0]  rm_fl   = { r_ie, r_ze, 1'b0, 1'b0, (x_rnz || r_pe1) && (rm_break_sim != 3'd3), r_de,
+                        x_c1 || r_c1 };
+assign early = (r_in2 && (rnd_carry ? r_ea1 : r_ea0)) || rm_go;
+assign z_n   = rm_go ? rm_z :
+               pack(r_fmt, r_sign,
+                    (rnd_carry && !r5_break_sim && (r20_break_sim != 2'd1)) ? r_expp : r_exp[14:0], r_sigf);
+assign fl_n  = rm_go ? rm_fl :
+               { r_ie, r_ze, 1'b0, 1'b0, (r_rnz || r_pe1) && (r20_break_sim != 2'd2), r_de, r_c1r || r_c1 };
+`endif
 
 // right shifter (R17, P2i Lab): the whole distance r_dist (at most 68) in one cycle, first
 // 16 x r_dist[5:4] positions (64 when r_dist[6]: r_dist is then 64 to 68), then r_dist[3:0];
@@ -722,6 +774,10 @@ always @(posedge clk) begin
             r_de     <= ((ea == 15'd0) && (ma != 64'd0)) || (two_ops_in && (eb == 15'd0) && (mb != 64'd0)) || de_in;
             r_dein   <= de_in;
             r_fast   <= fast;
+`ifdef P2I_CORE_FAST
+            // R25 (rnd1m): add, sub, mul, div, sqrt may finish in S_RND1
+            r_rmgo   <= fast && !rm_off_sim && !r5_off_sim && !r20_off_sim && (op <= OP_SQRT);
+`endif
             if (op == OP_TRED) begin
                 // the modulus: the 486's pi/2 on 66 bits, in the 68-bit frame (bits 66:1)
                 r_sb     <= 1'b0;
@@ -1402,12 +1458,29 @@ always @(posedge clk) begin
             r_rnz <= x_rnz;
             r_tie <= x_tie;
             r_c1r <= x_c1;
+`ifdef P2I_CORE_FAST
+            if (rm_go) begin
+                // R25 (P2i Lab, rnd1m): S_RND2's last branch here: z_n and fl_n are rm_z and rm_fl
+                // in this cycle (the result rounded on add_r, its flags); done, with early in this
+                // cycle (r_in2 stays clear: no second early). X and r_exp, which S_RND2 also writes,
+                // are read by nothing after done (the next start and S_SETUP write them): kept.
+                { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= fl_n;
+                z     <= z_n;
+                f_q   <= 5'd0;
+                busy  <= 1'b0;
+                done  <= 1'b1;
+                state <= S_IDLE;
+            end else begin
+`endif
             // R20 (P2i Lab): S_RND2's decisions that do not depend on the carry (its early result)
             r_in2  <= 1'b1;
             r_ea0  <= !e20_other && (r_exp > 18'sd0) && (r_exp <= r_emax);
             r_ea1  <= !e20_other && (r_exp >= 18'sd0) && ((r_exp < r_emax) || (r20_break_sim == 2'd3));
             r_expp <= r_exp[14:0] + 15'd1;
             state <= S_RND2;
+`ifdef P2I_CORE_FAST
+            end
+`endif
         end
 
         S_RND2: begin
@@ -1584,5 +1657,15 @@ always @(posedge clk) begin
                  done, z, { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 });
 end
 // synthesis translate_on
+// R25 (P2i Lab, simulation check): a result finished in S_RND1 is one that S_RND2's last branch would
+// have finished: 0 < r_exp < emax, the extended format, no FIST / FRNDINT / tiny / FPREM case (a line
+// R25-BAND otherwise). R20-CHECK above also covers it: early, then done with the same z and flags.
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+always @(posedge clk)
+    if (rst_n && rm_go && !((r_exp > 18'sd0) && (r_exp < r_emax) && (r_fmt == FMT_EXT) && !e20_other))
+        $display("R25-BAND %t: r_exp %h fmt %0d op %0d", $time, r_exp, r_fmt, r_op);
+// synthesis translate_on
+`endif
 
 endmodule
