@@ -770,6 +770,15 @@ PATCHES = [
           copy_from=0x20E),
     Patch(0x9D2, "x87 register direct overlay: retire",
           copy_from=0x20F),
+    # P2i Lab (x87rf1, the Fast core): the same overlay in one word, entered by decoder.sv
+    # instr_x87rf1 in the Fast core only (OVERLAY_ALIASES: B30 is 9D1 for the recipe functions,
+    # under P2I_CORE_FAST). B30 is the fallback point and the retirement word at once: a fallback
+    # voids its RNI (z486.sv x87rf1_kill) and redirects to 4C1, B31 being that jump's delay slot;
+    # going direct, B31 is the RNI delay slot. Neither writes state.
+    Patch(0xB30, "x87 register direct overlay, one word (Fast): fallback point and retire",
+          copy_from=0x20F, fresh=True),
+    Patch(0xB31, "x87 register direct overlay, one word (Fast): RNI / fallback delay slot",
+          copy_from=0x20E, fresh=True),
 
     # FST/FSTP/FIST/FISTP m32 (53C) in 32-bit code: check the destination for
     # writing first (FSTP pops, so the store must not fault after the
@@ -1263,6 +1272,17 @@ OVERLAY_RECIPES = [
 # Semantic execution actions for ordinary generated microcode entries.  Keep
 # literal entry addresses in this generated decode table; execution registers
 # and consumes only the action.
+# P2i Lab (x87rf1, the Fast core): alternate entries of a qualified overlay, entered by the decoder
+# in the Fast core only. ucode_recipes.svh gives them their overlay's fallback entry, action, early
+# kind and metadata under `ifdef P2I_CORE_FAST; their word carries that early kind
+# (annotate_recipes), is an RNI word (a one-word overlay) and the next word is not.
+OVERLAY_ALIASES = {0xB30: 0x9D1}
+
+
+def overlay_alias_base(alias: int) -> "OverlayRecipe":
+    return next(r for r in OVERLAY_RECIPES if r.entry == OVERLAY_ALIASES[alias])
+
+
 ENTRY_ACTIONS = {
     0x9C7: RecipeAction.INVLPG,
 }
@@ -1515,6 +1535,8 @@ def annotate_recipes(words: list[int]) -> list[int]:
         annotated[recipe.entry] |= int(recipe.early) << UCODE_BITS
     for recipe in OVERLAY_RECIPES:
         annotated[recipe.entry] |= int(recipe.early) << UCODE_BITS
+    for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
+        annotated[alias] |= int(overlay_alias_base(alias).early) << UCODE_BITS
     if any(word >= (1 << ROM_BITS) for word in annotated):
         raise ValueError(f"annotated word exceeds {ROM_BITS}-bit ROM width")
     return annotated
@@ -1591,6 +1613,13 @@ def validate_recipes(words: list[int]) -> None:
         if get_field(words[rni_addr], "op") != 0:
             raise ValueError(f"overlay {recipe.name}: retirement word is not RNI")
         overlay_entries.add(recipe.entry)
+
+    # P2i Lab (x87rf1): the overlay aliases
+    for alias, base in OVERLAY_ALIASES.items():
+        if base not in overlay_entries or alias in overlay_entries or alias in entries:
+            raise ValueError(f"overlay alias 0x{alias:03X}: bad base 0x{base:03X} or duplicate entry")
+        if get_field(words[alias], "op") != 0 or get_field(words[alias + 1], "op") == 0:
+            raise ValueError(f"overlay alias 0x{alias:03X}: not an RNI word followed by a non-RNI word")
 
     for entry, action in ENTRY_ACTIONS.items():
         if not 0 <= entry < ROM_DEPTH or words[entry] == default_word:
@@ -1746,6 +1775,11 @@ def render_recipe_svh(words: list[int]) -> str:
         lines.append(
             f"        12'h{recipe.entry:03X}: recipe_fallback_entry = 12'h{recipe.source_entry:03X};"
         )
+    for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
+        lines += ["`ifdef P2I_CORE_FAST",
+                  f"        12'h{alias:03X}: recipe_fallback_entry = "
+                  f"12'h{overlay_alias_base(alias).source_entry:03X};",
+                  "`endif"]
     lines += [
         "        default: recipe_fallback_entry = entry;",
         "    endcase",
@@ -1762,6 +1796,11 @@ def render_recipe_svh(words: list[int]) -> str:
         lines.append(
             f"        12'h{entry:03X}: recipe_action = RECIPE_ACTION_{action.name};"
         )
+    for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
+        lines += ["`ifdef P2I_CORE_FAST",
+                  f"        12'h{alias:03X}: recipe_action = "
+                  f"RECIPE_ACTION_{overlay_alias_base(alias).action.name};",
+                  "`endif"]
     lines += [
         "        default: recipe_action = RECIPE_ACTION_NONE;",
         "    endcase",
@@ -1780,6 +1819,11 @@ def render_recipe_svh(words: list[int]) -> str:
             continue
         entry_list = ", ".join(f"12'h{addr:03X}" for addr in sorted(by_kind[kind]))
         lines.append(f"        {entry_list}: recipe_early_kind = RECIPE_EARLY_{kind.name};")
+    for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
+        lines += ["`ifdef P2I_CORE_FAST",
+                  f"        12'h{alias:03X}: recipe_early_kind = "
+                  f"RECIPE_EARLY_{overlay_alias_base(alias).early.name};",
+                  "`endif"]
     lines += [
         "        default: recipe_early_kind = RECIPE_EARLY_SEQ;",
         "    endcase",
@@ -2062,6 +2106,16 @@ def render_recipe_svh(words: list[int]) -> str:
             raise ValueError(
                 f"overlay {recipe.name}: no hardwired class for action {recipe.action}"
             )
+    for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
+        base = overlay_alias_base(alias)
+        uses_ea = "1'b0" if base.qualifier in (OverlayQualifier.X87_REG,
+                                              OverlayQualifier.X87_FNSTSW_AX) else "1'b1"
+        lines += ["`ifdef P2I_CORE_FAST",
+                  f"            12'h{alias:03X}: begin",
+                  "                // P2i Lab (x87rf1): the Fast core's one-word entry of this overlay.",
+                  f"                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = {uses_ea};",
+                  "            end",
+                  "`endif"]
     lines += [
         "            default: ;",
         "        endcase",

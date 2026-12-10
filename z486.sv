@@ -3699,6 +3699,34 @@ assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req ||
 assign gp_fault_wr_op = rd_fast_valid_r || uc_is_write ||
                         (uc_is_check_write && !uc_check_read);
 
+`ifdef P2I_CORE_FAST
+// P2i Lab (x87rf1, the Fast core): an x87 register form issued at its one-word overlay B30
+// (decoder.sv instr_x87rf1). B30 is also its fallback point: when it falls back (no direct path at
+// the issue, or R13's withdrawal in the hold) recipe_fallback_taken redirects to 4C1 and
+// x87rf1_kill voids B30's RNI. Only the register path can be taken by these forms, so
+// direct_reg_taken is the test. +p2i_x87rf1_break (simulation): the RNI is not voided (a fallback
+// loses the instruction).
+reg  x87rf1_r;
+reg  x87rf1_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87rf1_break")) x87rf1_break_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        x87rf1_r <= 1'b0;
+    else if (i_issue)
+        x87rf1_r <= (issue_entry == UADDR_X87_RF1);
+end
+wire x87rf1_kill = i_first && x87rf1_r && !x87_direct_reg_taken && !x87rf1_break_sim;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && uc_exec && i_first && x87rf1_r && (x87_direct_taken != x87_direct_reg_taken))
+        $fatal(1, "x87rf1: a one-word register overlay with a direct path other than the register one");
+// synthesis translate_on
+`else
+wire x87rf1_kill = 1'b0;
+`endif
+
 // The sequencer consumes the execution, fault, and instruction-boundary
 // commands above and owns the microcode ROM pipeline and address arbitration.
 microsequencer microsequencer_inst (
@@ -3755,6 +3783,7 @@ microsequencer microsequencer_inst (
     .jcc_fold_active(jcc_fold_active),
     .branch_ustep_rni(branch_ustep_rni),
     .load_wb_retire(direct_wb_retire),
+    .rni_kill(x87rf1_kill),
     .i_rni(i_rni_raw),
     .i_rni_delay(i_rni_delay),
     .i_rni_delay_ea(i_rni_delay_ea),

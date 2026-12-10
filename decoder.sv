@@ -154,6 +154,14 @@ logic      fmul_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_fmul_off")) fmul_off_sim = 1'b1;
 // synthesis translate_on
 `endif
+`ifdef P2I_CORE_FAST
+// P2i Lab (x87rf1, the Fast core): +p2i_x87rf1_off (simulation) keeps the x87 register forms on
+// their two-word overlay 9D1 (instr_x87rf1 below).
+logic      x87rf1_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87rf1_off")) x87rf1_off_sim = 1'b1;
+// synthesis translate_on
+`endif
 logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
 wire consume_prefix = !prefix_0f && is_prefix(opcode) &&
@@ -990,6 +998,7 @@ task automatic build_struct_work(
     logic [11:0] entry_486;
     logic        instr_fmul;                 // P2i Lab (fmul): IMUL / MUL at the fast routines
     logic [11:0] entry_fmul;                 // P2i Lab (fmul): their entry, from opcode and mod
+    logic        instr_x87rf1;               // P2i Lab (x87rf1): an x87 register form at B30
     logic        is_setcc;
     logic        is_movzx_movsx;
     logic        is_movzx_word;
@@ -1101,6 +1110,15 @@ task automatic build_struct_work(
         instr_fmul = 1'b0;
         entry_fmul = 12'h000;
 `endif
+`ifdef P2I_CORE_FAST
+        // P2i Lab (x87rf1, the Fast core): the x87 register forms of the overlay 9D1 (4C1, mod 11)
+        // enter its one-word copy B30 (ucode_optimize.py OVERLAY_ALIASES), 3 -> 2 cycles. The
+        // recipe stays 9D1's (this ROM slot). The other cores, the fast-off switch and
+        // +p2i_x87rf1_off keep 9D1.
+        instr_x87rf1 = (entry_final[11:0] == 12'h9D1) && !fast_off && !x87rf1_off_sim;
+`else
+        instr_x87rf1 = 1'b0;
+`endif
         w.entry.boundary_action = invalid_lock ? BOUNDARY_ACTION_NONE :
             decode_boundary_action(prefix_0f, opcode, has_modrm, modrm);
         w.entry.seg_reg_sel = decode_segment_register(prefix_0f, opcode,
@@ -1156,6 +1174,7 @@ task automatic build_struct_work(
                               instr_popa ? UADDR_POPA486 :
                               (instr_popsr_rm || instr_lxs_rm || instr_sh1w) ? entry_rm :
                               instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
+                              instr_x87rf1 ? UADDR_X87_RF1 :     // P2i Lab (x87rf1): Fast core only
                               entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];

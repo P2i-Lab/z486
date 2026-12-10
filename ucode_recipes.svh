@@ -91,6 +91,9 @@ function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
         12'hA20: recipe_fallback_entry = 12'h4DF;
         12'h9CB: recipe_fallback_entry = 12'h04A;
         12'h9CE: recipe_fallback_entry = 12'h04E;
+`ifdef P2I_CORE_FAST
+        12'hB30: recipe_fallback_entry = 12'h4C1;
+`endif
         default: recipe_fallback_entry = entry;
     endcase
 endfunction
@@ -110,6 +113,9 @@ function automatic logic [1:0] recipe_action(input logic [11:0] entry);
         12'h9CB: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9CE: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9C7: recipe_action = RECIPE_ACTION_INVLPG;
+`ifdef P2I_CORE_FAST
+        12'hB30: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+`endif
         default: recipe_action = RECIPE_ACTION_NONE;
     endcase
 endfunction
@@ -123,6 +129,9 @@ function automatic logic [2:0] recipe_early_kind(input logic [11:0] entry);
         12'h039, 12'h04A, 12'h9CB, 12'h9CE: recipe_early_kind = RECIPE_EARLY_RMW;
         12'h065, 12'h06A: recipe_early_kind = RECIPE_EARLY_BRANCH;
         12'h072, 12'h075, 12'h086, 12'h09B, 12'h09D, 12'h09F: recipe_early_kind = RECIPE_EARLY_STACK;
+`ifdef P2I_CORE_FAST
+        12'hB30: recipe_early_kind = RECIPE_EARLY_NONE;
+`endif
         default: recipe_early_kind = RECIPE_EARLY_SEQ;
     endcase
 endfunction
@@ -430,6 +439,12 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
                 // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
                 r.uses_ea = 1'b1;
             end
+`ifdef P2I_CORE_FAST
+            12'hB30: begin
+                // P2i Lab (x87rf1): the Fast core's one-word entry of this overlay.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b0;
+            end
+`endif
             default: ;
         endcase
     end

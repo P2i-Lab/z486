@@ -65,6 +65,7 @@ module microsequencer
     input  logic        jcc_fold_active,      // a folded Jcc supplies a synthetic RNI
     input  logic        branch_ustep_rni,     // a hardwired branch supplies a synthetic RNI
     input  logic        load_wb_retire,       // a direct-load hit supplies a synthetic RNI
+    input  logic        rni_kill,             // P2i Lab (x87rf1): the executing word's RNI is void
     output logic        i_rni,                // the executing word ends the instruction
     output logic        i_rni_delay,          // the RNI delay slot is executing
     output logic        i_rni_delay_ea,       // low-fanout copy for the D2 EA bypass
@@ -127,9 +128,10 @@ wire normal_jump_taken = reljump_taken || prot_redirect_valid ||
     ((uc_aluop == ALUJMP_LJUMP) && !prot_redirect_prev)));
 wire flow_call = uc_exec && (uc_aluop == ALUJMP_LCALL);
 wire flow_return = uc_exec && (uc_aluop == ALUJMP_RETURN);
-wire rni_base = (((uc_opcode == 3'b000) || (uc_opcode == 3'b010)) &&
-                 !jump_taken_prev) ||
-                ((uc_opcode == 3'b001) && jump_taken_prev);
+// P2i Lab (x87rf1): rni_kill voids the RNI of a one-word x87 overlay that falls back (z486.sv)
+wire rni_base = ((((uc_opcode == 3'b000) || (uc_opcode == 3'b010)) &&
+                  !jump_taken_prev) ||
+                 ((uc_opcode == 3'b001) && jump_taken_prev)) && !rni_kill;
 assign i_rni = rni_base || jcc_fold_active || branch_ustep_rni ||
                load_wb_retire;
 
