@@ -119,6 +119,11 @@ module x87_control (
     output logic        error_n,                // Active-low unmasked-error status.
     output logic        queue_safe,             // Masked exceptions permit one queued command.
     output logic        queue_safe_iss,         // P2i Lab (cwla): queue_safe for x87_unit's issue decisions.
+    output logic        p3_quiet,               // P2i Lab (umx3): one instruction runs that can raise no
+                                                //   unmasked exception (an arithmetic one; umx5: FLD ST(i),
+                                                //   FXCH), nothing else in flight.
+    output logic        p3_st,                  // P2i Lab (umx3s): ...its result is ST(0) once it is over
+                                                //   (OM, UM masked); only a store's command may wait.
 
     output logic [31:0] debug_state             // Not used by this implementation.
 );
@@ -186,6 +191,8 @@ logic        direct_spec_r;             // The queued direct command is a store 
 logic        direct_cw_r;               // The queued direct command is FLDCW.
 logic        core_spec_r;               // ...the store in the FPU is one.
 logic        f_spec_res, f_spec_stop;   // P2i Lab (umx2): fpu_core's spec_res, spec_stop
+logic        f_p3_safe;                 // P2i Lab (umx3): fpu_core's p3_safe
+logic        f_p3_res0;                 // P2i Lab (umx3s): fpu_core's p3_res0
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 fpu_core core (
@@ -203,7 +210,7 @@ fpu_core core (
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
     .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
-    .spec_res(f_spec_res), .spec_stop(f_spec_stop)
+    .spec_res(f_spec_res), .spec_stop(f_spec_stop), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0)
 );
 // P2i Lab (umx2): the store ahead of its check that x87_unit waits for (not one it drops)
 assign spec_res  = f_spec_res && core_spec_r && !rx_cancelling;
@@ -401,8 +408,14 @@ assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_r
 // goes with the command. A store queued at its issue (direct_spec) can come that early.)
 // (R19: idle, as before: a command taken in a last state needs every exception masked, where
 // queue_safe holds; and this path reaches the CPU's stall through x87_unit's direct_release)
+// P2i Lab (umx3, the Fast core): also behind an instruction that can raise no unmasked exception (an
+// arithmetic one; umx5: an FLD ST(i) or FXCH) (p3_quiet in the cycle before, p3q_r: from a register
+// on this path); the command then
+// waits in the queue until that instruction is over (fpu_core takes it in its last state, R19, or
+// in S_IDLE), as under a masked control word.
+logic p3q_r;
 assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
-                          (queue_safe || (protocol_idle && f_cmd_idle && error_n));
+                          (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r);
 
 //----------------------------------------------------------------------------- operands in
 
@@ -463,6 +476,23 @@ wire   cw_la_fly      = (direct_m32_pending && direct_cw_r) || cw_busy_d;
 wire   queue_safe_la  = error_n && !(cw_busy && !cw_busy_d) &&
                         (cw_la_fly ? (cw_la_r || cwla_break_sim) : (&f_cw[5:0]));
 assign queue_safe_iss = ((t_rate == 17'd0) && !cwla_off_sim) ? queue_safe_la : queue_safe;
+// P2i Lab (umx3, the Fast core): the FPU runs one instruction that can raise no unmasked exception
+// (an arithmetic one; umx5: an FLD ST(i) or FXCH: fpu_core's p3_safe; never at the 486 settings), with
+// no error pending, no control-word
+// change in flight, and nothing else queued, in transfer or to read: the next x87 instruction may
+// send its command under a control word that leaves an exception unmasked (x87_unit's umx_go); it
+// runs once that instruction is over, which ends with ES as it started. Nothing can be taken by
+// the FPU in the cycle after (nothing is queued), so p3q_r still holds for direct_m32_ready then.
+assign p3_quiet = f_p3_safe && error_n && !cw_busy && !cmd_valid && !direct_m32_pending &&
+                  protocol_idle && !status_read_pending;
+always_ff @(posedge clk)
+    p3q_r <= !reset && p3_quiet;
+// P2i Lab (umx3s, the Fast core): the same instruction, whose result is ST(0) once it is over with OM
+// and UM masked (fpu_core's p3_res0), and nothing else queued, in transfer or to read but a store
+// taken ahead of its check (x87_unit holds such a store at its first word: nothing comes after it):
+// that store, if it is the next instruction, can raise no unmasked exception (x87_unit's st_release).
+assign p3_st = f_p3_res0 && error_n && !cw_busy && !cmd_valid && (!direct_m32_pending || direct_spec_r) &&
+               protocol_idle && !status_read_pending;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
 // it is queued (its operand goes with it: the FPU never waits for one then): FWAIT and the

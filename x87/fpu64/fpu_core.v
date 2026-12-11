@@ -168,6 +168,11 @@ module fpu_core (
     input             spec_go,        // ...the destination is checked (held to the end of the store)
     output            spec_res,       // P2i Lab (umx2): ...such a store waits for spec_go with its result
     output            spec_stop,      //   ...and its write-back would stop it (an unmasked exception)
+    output            p3_safe,        // P2i Lab (umx3, the Fast core): the instruction running (an
+                                      //   arithmetic one; umx5: FLD ST(i), FXCH) can raise no unmasked
+                                      //   exception (ES stays as it is)
+    output            p3_res0,        // P2i Lab (umx3s): ...its result is ST(0) once it is over, with
+                                      //   OM and UM masked (a float store of ST(0) can then raise none)
     input             cmd_ld,         // z486 (R15): the command brings its whole memory operand (a
     input      [79:0] cmd_opnd,       //   load or FLDCW from x87_control's direct queue), top-aligned
                                       //   as the units leave it in obuf (m32 79:48, m64 79:16, m80
@@ -374,6 +379,7 @@ reg [4:0]  state;
 reg [10:0] i_fop;
 reg        i_o32, i_pm;
 reg        i_spec;                  // the store waits for spec_go before its write-back
+reg        p3s_r;                   // P2i Lab (umx5): FLD ST(i) / FXCH found safe at its command
 reg [3:0]  d_cls, d_sub;
 reg [2:0]  d_mfmt;
 reg        d_dest_sti, d_rev;
@@ -424,6 +430,25 @@ wire [2:0] c_top = (r19_break_sim == 3'd2) ? top : top_c;
 wire [7:0] c_emp = (r19_break_sim == 3'd2) ? empty : empty_c;
 wire [2:0] c_px  = c_top + cmd_fop[2:0];
 wire       c_xren = (c_cls == CLS_XCH) && (t_rate == 17'd0) && !c_emp[c_top] && !c_emp[c_px];
+// P2i Lab (umx5, the Fast core, 2026-12-11): an FLD ST(i) whose ST(i) is valid and whose ST(7) is
+// empty, or an FXCH renamed at its command (c_xren: both registers valid), can raise no exception:
+// these two raise only the stack faults (no IE for a signaling NaN in a register, no DE, no PE), and
+// the stack they see is checked here, at their command (c_top, c_emp: R19's stack after this cycle).
+// p3s_r holds it for the instruction; fpu_core's p3_safe (below) then lets the next x87 instruction
+// go before it ends, as for an arithmetic one. +p2i_umx5_off (simulation): not used;
+// +p2i_umx5_break (simulation, a broken version for the checks): the stack is not looked at.
+reg        umx5_off_sim = 1'b0;
+reg        umx5_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx5_off")) umx5_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx5_break")) umx5_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire       p3s_n  = !umx5_off_sim &&
+                    (((c_cls == CLS_LOAD) && !c_mem &&
+                      ((!c_emp[c_px] && c_emp[c_top - 3'd1]) || umx5_break_sim)) ||
+                     ((c_cls == CLS_XCH) && (c_xren || umx5_break_sim)));
 wire [2:0] p_st1 = top + 3'd1;
 wire [2:0] p_m1  = top - 3'd1;       // ST(7): the register a push writes
 // D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check; an empty
@@ -598,6 +623,7 @@ wire        a_ie_r, a_ze_r, a_oe_r, a_ue_r, a_pe_r, a_de_r, a_c1_r;
 wire        a_early;
 wire [79:0] a_zn;
 wire [6:0]  a_fln;
+wire        a_p3ok;                  // P2i Lab (umx3): no exception but PE can come (p3_safe below)
 reg         a_early_d;
 always @(posedge clk) a_early_d <= rst_n && a_early;
 wire        a_done = a_early || (a_done_r && !a_early_d);
@@ -695,7 +721,7 @@ fpu_arith u_arith (
     .fast(t_rate == 17'd0),
     .busy(a_busy), .done(a_done_r), .z(a_z_r),
     .f_ie(a_ie_r), .f_ze(a_ze_r), .f_oe(a_oe_r), .f_ue(a_ue_r), .f_pe(a_pe_r), .f_de(a_de_r), .f_c1(a_c1_r),
-    .f_q(a_q), .zexp(a_zexp), .early(a_early), .z_n(a_zn), .fl_n(a_fln)
+    .f_q(a_q), .zexp(a_zexp), .early(a_early), .z_n(a_zn), .fl_n(a_fln), .p3ok(a_p3ok)
 );
 wire [5:0] a_flags = { a_pe, a_ue, a_oe, a_ze, a_de, a_ie };
 
@@ -1157,8 +1183,15 @@ wire        cvtw_wb    = (state == S_CVTW) && a_done && (d_cls == CLS_LOAD) && !
 // acc_pre: the stack (top_c, empty_c) and the read address follow the last state without the
 // conversion's denormal check (an FLD m32 / m64 of a denormal goes on to S_CVT, which does not
 // use this cycle's read): the check stays off the RAM address path
-wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && acc_masked && !i_spec &&
-                         (acc_wb || acc_fcvt || acc_fin || cvtw_wb);
+// P2i Lab (umx3, the Fast core): also under a control word that leaves an exception unmasked, in
+// the write-back of an arithmetic instruction that can raise none (p3_safe, below): its result is
+// written and its pops do not depend on its flags, as with every exception masked, and it ends with
+// ES as it started (es_hold of the command taken here: es_live, 0). (umx5: and in the write-back of
+// an FLD ST(i), or the S_FIN of a renamed FXCH, found safe at its command: its push, or nothing,
+// as with every exception masked.)
+wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && !i_spec &&
+                         ((acc_masked && (acc_wb || acc_fcvt || acc_fin || cvtw_wb)) ||
+                          (p3_safe && (acc_wb || acc_fin)));
 assign      acc_ok     = acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && f_cv[81]);
 assign      acc_take   = acc_ok && cmd_valid;
 // the stack after this cycle's write-back (as S_OPW / S_WB and S_FCVT change it, every exception
@@ -1251,6 +1284,57 @@ wire [4:0] st_op = (d_mfmt == MF_F32) ? A_TOF32 : (d_mfmt == MF_F64) ? A_TOF64 :
 // takes such stores under a control word that leaves an exception unmasked and drops a store that
 // would stop before anything changes; the 80386 routine then runs it through the port cycles.
 assign spec_res  = (state == S_WB) && i_spec && i_mem && (d_cls == CLS_STORE);
+// P2i Lab (umx3, the Fast core): p3_safe, the instruction running is an arithmetic one (FADD, FSUB,
+// FSUBR, FMUL, FDIV, FDIVR and their P / memory / integer forms) whose fpu_arith operation can give
+// no exception but PE (fpu_arith's p3ok, from the cycle after its start), with PE masked: it ends
+// with its result written and ES as it was when it started. Its stack check is over: fpu_arith runs
+// only for valid operands (S_OPW); a stack fault goes to S_WB with fault set, where p3ok is an older
+// operation's and is not looked at. x87_control and x87_unit then let the next x87 instruction's
+// command go under a control word that leaves an exception unmasked, as the queue does under a
+// masked one (that command runs once this instruction is over: taken in its last state, R19's
+// acc_pre above, or in S_IDLE). Not when an exception was pending as it started (es_hold: IGNNE#
+// lets an instruction run then; x87_control's p3_quiet needs error_n anyway). +p2i_umx3_off
+// (simulation): 0, as before; +p2i_umx3_break (simulation, a broken version for the checks): p3ok
+// is not looked at.
+// P2i Lab (umx5): also an FLD ST(i) or a renamed FXCH found safe at its command (p3s_r), from the
+// cycle after it to its end (S_WB, S_FIN: R19 takes the next command there too): it ends with its
+// push or its exchange and ES as it started.
+`ifdef P2I_CORE_FAST
+reg umx3_off_sim = 1'b0;
+reg umx3_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx3_off")) umx3_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx3_break")) umx3_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire   p3_safe_a = !umx3_off_sim && (t_rate == 17'd0) && cw[5] && !es_hold && (d_cls == CLS_ARITH) &&
+                   ((state == S_OPW) || ((state == S_WB) && !fault)) && (a_p3ok || umx3_break_sim);
+wire   p3_safe_s = !umx3_off_sim && (t_rate == 17'd0) && !es_hold && p3s_r && (state != S_IDLE);
+assign p3_safe   = p3_safe_a || p3_safe_s;
+`else
+wire   p3_safe_a = 1'b0;
+assign p3_safe   = 1'b0;
+`endif
+// P2i Lab (umx3s, the Fast core): p3_res0, p3_safe, and the instruction's result is ST(0) once it is
+// over (written to ST(0) with no pop: the memory forms, FADD ST(0), ST(i)...; or to ST(1) with a pop:
+// FADDP ST(1), ST(0)...), with OM and UM masked. A store of ST(0) to an m32, m64 or m80 float (FST,
+// FSTP) right after it can then raise no unmasked exception: its source is a number (p3ok: no NaN,
+// not empty, so no IE and no stack fault), OE and UE are masked, and PE does not stop a store
+// (spec_stop below). x87_unit lets such a store go on before its result (st_release). With OM
+// unmasked (the C runtimes' 0x1332) the store still waits for it. +p2i_umx3st_break (simulation, a
+// broken version for the checks): the result's register and the masks are not looked at.
+`ifdef P2I_CORE_FAST
+reg umx3st_break_c = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_umx3st_break")) umx3st_break_c = 1'b1;
+// synthesis translate_on
+assign p3_res0 = p3_safe_a &&
+                 ((om && um && (d_dest_sti ? (i_sti == ((d_pops != 2'd0) ? 3'd1 : 3'd0)) : (d_pops == 2'd0))) ||
+                  umx3st_break_c);
+`else
+assign p3_res0 = 1'b0;
+`endif
 // spec_stop takes its flag terms from a register (spec_stopf_r): the terms of the cycle before,
 // whose inputs S_WB holds. The format, st_ex and the control word are set before S_OPW, and S_OPW
 // goes to S_WB in the cycle of fpu_arith's done, early or not, whose flags fpu_arith then holds
@@ -1285,6 +1369,34 @@ always @(posedge clk)
             $display("UMX2-MISMATCH %0d t=%0t spec_stop=%0d, the write-back's stop=%0d",
                      umx2_mis, $time, spec_stop, fault ? !im : spec_stopf);
     end
+// P2i Lab (umx5): UMX5-CHECK, an FLD ST(i) or FXCH found safe at its command (p3s_r) whose write-back
+// finds a stack fault (an empty ST(i), a full ST(7); FXCH: an empty register, on its S_WB path)
+integer umx5_bad = 0;
+always @(posedge clk)
+    if (rst_n && p3s_r && (state == S_WB) &&
+        (((d_cls == CLS_LOAD) && !i_mem && (empty[p_sti] || !empty[top - 3'd1])) ||
+         ((d_cls == CLS_XCH) && (e0 || ei)))) begin
+        umx5_bad = umx5_bad + 1;
+        if (umx5_bad <= 5)
+            $display("UMX5-CHECK %0d t=%0t fop %03x: an FLD ST(i) / FXCH found safe finds a stack fault",
+                     umx5_bad, $time, i_fop);
+    end
+// P2i Lab (umx3s): UMX3-STCHECK, a memory store started ahead of its check (i_spec) whose write-back,
+// once the CPU let it go on (spec_go), stops it (an unmasked exception: abort, nothing stored; the
+// CPU's store word would wait for ever). x87_unit gives spec_go only to a store that cannot stop:
+// after its result (spec_stop 0), or before it when the instruction before can raise nothing and
+// leaves a number in ST(0) (umx3s); a store that stops is dropped (spec_drop) before its write-back.
+reg     umx3st_seen = 1'b0;
+integer umx3st_bad = 0;
+always @(posedge clk) begin
+    umx3st_seen <= rst_n && i_spec && i_mem && (d_cls == CLS_STORE) && (state == S_STOUT) && abort;
+    if (rst_n && i_spec && i_mem && (d_cls == CLS_STORE) && (state == S_STOUT) && abort && !umx3st_seen) begin
+        umx3st_bad = umx3st_bad + 1;
+        if (umx3st_bad <= 5)
+            $display("UMX3-STCHECK %0d t=%0t fop %03x: a store let go on by the CPU stops (an unmasked exception, nothing stored)",
+                     umx3st_bad, $time, i_fop);
+    end
+end
 // synthesis translate_on
 
 // R14-lite (P2i Lab): fpu_arith starts in the operand state itself, on the operands as that state
@@ -1423,6 +1535,7 @@ always @(posedge clk) begin : fsm_main
         st_skip_r <= 1'b0;
         st_ex   <= 1'b0;
         i_spec  <= 1'b0;
+        p3s_r   <= 1'b0;
         t_on    <= 1'b0;
         t_acc   <= 16'd0;
         t_half  <= 10'd0;
@@ -2573,6 +2686,7 @@ always @(posedge clk) begin : fsm_main
             i_o32      <= cmd_o32;
             i_pm       <= cmd_pm;
             i_spec     <= cmd_spec;
+            p3s_r      <= p3s_n;
             d_cls      <= c_cls;
             d_sub      <= c_sub;
             d_mfmt     <= c_mfmt;

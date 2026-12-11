@@ -242,8 +242,40 @@ assign direct_reg_taken = direct_reg_r;
 // instruction before it is over (its error flags final) and nothing of it is queued, posted or in
 // transfer; umx_go: and no error is pending (+p2i_umx_break: not looked at).
 wire         umx_free = umx_idle && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
-wire         umx_go   = umx_free && (error_n || umx_break_sim);
+// P2i Lab (umx3, the Fast core, 2026-12-11): or the instruction before it still runs but can raise
+// no unmasked exception (an add, subtract, multiply or divide of plain operands with PE masked:
+// x87_control's p3_quiet, fpu_core's p3_safe), with nothing else queued, posted or in transfer: its
+// command may go, and runs once that instruction is over, as under a masked control word (a 486
+// starts it then too; that instruction leaves no exception to raise before it). One instruction
+// ahead only: the next one waits until this one runs and is found safe in its turn, or is over.
+// WinPlay3's loops under 0x133A ran 91059 cycles at Fast for 74724 under an all-masked word.
+logic        p3_quiet;
+logic        p3_st;                // P2i Lab (umx3s): see st_release
+wire         p3_free  = p3_quiet && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+wire         umx_go   = (umx_free || p3_free) && (error_n || umx_break_sim);
 logic        umx_go_r;             // umx_go one cycle later (a waiting load's release)
+// P2i Lab (umx4, the Fast core, 2026-12-11): a load (or an arithmetic form with a memory operand)
+// issued while umx_go already holds (the FPU free, or running an instruction found safe, p3_free,
+// with no error pending) has nothing to wait for: no x87 instruction can come before it any more
+// (the CPU is at it), and none in the FPU can raise an exception. It goes as under a masked control
+// word (direct_umx_r = 0 at its issue: no hold of its first word, no fallback; its command waits
+// for x87_control's direct_ready, which an FPU found safe, p3q_r, or idle with no error gives).
+// The hold cost it a cycle (the ROM, held on the first word, goes on to the next one only after the
+// release). +p2i_umx4_off (simulation): as before; +p2i_umx4_break (a broken version for the
+// checks): every load under an unmasked control word goes so (behind an error it waits for ever).
+reg          umx4_off_sim = 1'b0;
+reg          umx4_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx4_off")) umx4_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx4_break")) umx4_break_sim = 1'b1;
+end
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire         umx4_go  = (t_rate == 17'd0) && !umx4_off_sim && (umx_go || umx4_break_sim);
+`else
+wire         umx4_go  = 1'b0;
+`endif
 always_ff @(posedge clk)
     umx_go_r <= reset_n && umx_go;
 // P2i Lab (umx2): a direct store taken under a control word that leaves an exception unmasked
@@ -258,8 +290,35 @@ always_ff @(posedge clk)
 // 80386 routine made them about twice as long. +p2i_umxst_off (simulation): stores as before;
 // +p2i_umxst_break (a broken version for the checks): spec_stop is not looked at (a store that
 // stops then waits for ever for its result).
+// P2i Lab (umx3s, the Fast core, 2026-12-11): it also goes on before its result when the instruction
+// before it is an arithmetic one that can raise no unmasked exception and leaves its result in
+// ST(0), with OM and UM masked (x87_control's p3_st, from the cycle before: p3st_r), and the store
+// is a float one (FST, FSTP m32, m64, FSTP m80; not FIST, FISTP: an integer out of range raises IE):
+// its source is then that number, which it stores with no unmasked exception (spec_stop stays 0: IE
+// needs a NaN, an empty register or an unsupported operand, OE and UE are masked, PE does not stop
+// a store). It then goes on as under a masked control word (its store word waits for the result).
+// Nothing else is in flight between the two (p3_st: nothing queued but the store; here: nothing
+// posted or pending). WinPlay3's FMUL / FSTP m32 pairs under 0x133A waited about 4.5 cycles more
+// than under a masked word. +p2i_umx3st_off (simulation): as before; +p2i_umx3st_break (a broken
+// version for the checks): integer stores too, and fpu_core looks neither at the result's register
+// nor at the masks. UMX3-STCHECK (simulation, fpu_core): a line when a store let go before its
+// result stops.
+reg          umx3st_off_sim = 1'b0;
+reg          umx3st_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx3st_off")) umx3st_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx3st_break")) umx3st_break_sim = 1'b1;
+end
+// synthesis translate_on
+logic        p3st_r;
+always_ff @(posedge clk)
+    p3st_r <= reset_n && p3_st && !umx3st_off_sim;
+wire         st_int     = (direct_fop[10:8] == 3'b011) && (direct_fop[5:3] != 3'd7);  // FIST, FISTP
+wire         st_early   = p3st_r && (!st_int || umx3st_break_sim) && !posted_pending && !dcmd_pending_r;
 wire         st_wait    = direct_st_r && st_umx_r && !st_rel_r;
-assign       st_release = st_wait && spec_res && error_n && (!spec_stop || umxst_break_sim);
+assign       st_release = st_wait && error_n &&
+                          ((spec_res && (!spec_stop || umxst_break_sim)) || st_early);
 assign       st_abandon = st_wait && !st_release &&
                           ((spec_res && spec_stop) || (!error_n && (umx_free || spec_res)) ||
                            int_pending || !direct_allowed);
@@ -408,6 +467,7 @@ if (ENABLE_X87) begin : gen_x87
         .spec_res(spec_res), .spec_stop(spec_stop),
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
+        .p3_quiet(p3_quiet), .p3_st(p3_st),
 `else
         .direct_m32_valid(direct_valid), .direct_m32_fop(direct_fop),
         .direct_m32_data(direct_data_r), .direct_m32_ready(direct_ready),
@@ -430,6 +490,8 @@ if (ENABLE_X87) begin : gen_x87
     assign spec_stop = 1'b0;
     assign sw_quiet = 1'b0;
     assign cw_quiet = 1'b0;
+    assign p3_quiet = 1'b0;
+    assign p3_st = 1'b0;
     assign sw_now = 16'h0;
     assign t_take = 25'd0;
     assign t_take_v = 1'b0;
@@ -450,6 +512,8 @@ end else begin : gen_no_x87
     assign spec_res = 1'b0;
     assign spec_stop = 1'b0;
     assign sw_quiet = 1'b0;
+    assign p3_quiet = 1'b0;
+    assign p3_st = 1'b0;
     assign cw_quiet = 1'b0;
     assign sw_now = 16'h0;
     assign t_take = 25'd0;
@@ -609,7 +673,7 @@ always_ff @(posedge clk) begin
                                  !direct_store && !direct_status && !direct_ldcw &&
                                  direct_allowed && (queue_safe_iss || (umx_en && error_n)) &&
                                  (!direct_m64 || DIRECT_M64_OK);
-            direct_umx_r        <= !queue_safe_iss;
+            direct_umx_r        <= !queue_safe_iss && !umx4_go;   // (umx4: no wait if the FPU is free)
             direct_rel_r        <= 1'b0;
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
@@ -642,15 +706,18 @@ always_ff @(posedge clk) begin
                                  (st_state == ST_IDLE);
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
-            // (umx: with the FPU busy under an unmasked exception, the form waits in reg_umx_r)
+            // (umx: with the FPU busy under an unmasked exception, the form waits in reg_umx_r;
+            // umx3: not behind an instruction already found safe, p3_free: its command goes)
             direct_reg_r        <= ENABLE_X87 && direct_candidate && direct_reg &&
                                  direct_allowed && error_n && (busy_n || queue_safe_iss || umx_en) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             dcmd_pending_r      <= ENABLE_X87 && direct_candidate && direct_reg &&
-                                 direct_allowed && error_n && (busy_n || queue_safe_iss) &&
+                                 direct_allowed && error_n &&
+                                 (busy_n || queue_safe_iss || (umx_en && p3_free)) &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             reg_umx_r           <= ENABLE_X87 && direct_candidate && direct_reg &&
-                                 direct_allowed && error_n && !(busy_n || queue_safe_iss) && umx_en &&
+                                 direct_allowed && error_n &&
+                                 !(busy_n || queue_safe_iss || (umx_en && p3_free)) && umx_en &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
             direct_issued_r     <= 1'b0;
             direct_crossing_r   <= 1'b0;

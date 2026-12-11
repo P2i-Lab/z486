@@ -98,7 +98,11 @@ module fpu_arith (
     // next cycle on, where done still pulses (fpu_core takes the early result and skips that done)
     output            early,
     output     [79:0] z_n,
-    output     [6:0]  fl_n
+    output     [6:0]  fl_n,
+    // P2i Lab (umx3, the Fast core): from the cycle after S_SETUP of an add, subtract, multiply or
+    // divide that can give no exception but PE, to the next start (see p3ok below); 0 at the 486
+    // core
+    output reg        p3ok
 );
 
 localparam [4:0] OP_ADD    = 5'd0;
@@ -1666,6 +1670,48 @@ always @(posedge clk)
     if (rst_n && rm_go && !((r_exp > 18'sd0) && (r_exp < r_emax) && (r_fmt == FMT_EXT) && !e20_other))
         $display("R25-BAND %t: r_exp %h fmt %0d op %0d", $time, r_exp, r_fmt, r_op);
 // synthesis translate_on
+`endif
+
+// P2i Lab (umx3, the Fast core): p3ok, set from the start of an add, subtract, multiply or divide
+// whose two operands are true zeros or normal numbers (integer bit set) of exponent field
+// 3000h-4FFFh (2^-4095 to 2^4097), neither a denormal in its memory format (de_in), and that divides
+// by no zero: no IE (no NaN, infinity, denormal or unsupported operand, no 0 / 0), no ZE, no DE, and
+// no OE or UE whatever RC and PC (a sum or difference of such numbers is 0 or between 2^-4158 and
+// 2^4098, a product between 2^-8190 and 2^8194, a quotient between 2^-8192 and 2^8192, far inside the
+// extended range): only PE can come. Set (or cleared) at each start, from the start cycle's inputs
+// as the classes below are, it holds after done until the next start (fpu_core's write-back state
+// reads it). fpu_core lets the next x87 instruction go before such an instruction ends under a
+// control word that leaves an exception unmasked (p3_safe). +p2i_p3ok_break (simulation, a broken
+// version for the checks): the operands are not looked at. UMX3-CHECK (simulation): a line when an
+// operation with p3ok ends with IE, ZE, OE, UE or DE.
+`ifdef P2I_CORE_FAST
+reg p3ok_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_p3ok_break")) p3ok_break_sim = 1'b1;
+// synthesis translate_on
+wire p3_na = ((ea[14:12] == 3'd3) || (ea[14:12] == 3'd4)) && ma[63];
+wire p3_za = (ea == 15'd0) && (ma == 64'd0);
+wire p3_nb = ((eb[14:12] == 3'd3) || (eb[14:12] == 3'd4)) && mb[63];
+wire p3_zb = (eb == 15'd0) && (mb == 64'd0);
+always @(posedge clk)
+    if (!rst_n) p3ok <= 1'b0;
+    else if ((state == S_IDLE) && start)
+        p3ok <= (op <= OP_DIV) && !de_in && (p3_na || p3_za || p3ok_break_sim) &&
+                (p3_nb || (p3_zb && (op != OP_DIV)) || p3ok_break_sim);
+// synthesis translate_off
+integer umx3_bad = 0;
+always @(posedge clk)
+    if (rst_n && p3ok && ((early && ((fl_n[6:3] != 4'd0) || fl_n[1])) ||
+                          (done && (f_ie || f_ze || f_oe || f_ue || f_de)))) begin
+        umx3_bad = umx3_bad + 1;
+        if (umx3_bad <= 5)
+            $display("UMX3-CHECK %0d t=%0t op %0d: an operation with p3ok ends with IE ZE OE UE DE = %b%b%b%b%b",
+                     umx3_bad, $time, r_op, early ? fl_n[6] : f_ie, early ? fl_n[5] : f_ze,
+                     early ? fl_n[4] : f_oe, early ? fl_n[3] : f_ue, early ? fl_n[1] : f_de);
+    end
+// synthesis translate_on
+`else
+always @(posedge clk) p3ok <= 1'b0;
 `endif
 
 endmodule
