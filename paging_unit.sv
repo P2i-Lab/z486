@@ -410,6 +410,9 @@ wire idle_mem_ready = s_idle && !mem_servicing;
 assign demand_idle = idle_mem_ready;
 wire req_tlb_dirty_ok = !req_is_write || tlb_dirty;
 wire req_can_translate = !pg_enable || (tlb_hit && slow_tlb_access_ok && req_tlb_dirty_ok);
+// P2i Lab (cwx2): the second half of a crossing request is in the next page: req_linear2 =
+// {req_linear[31:2] + 1, 2'b00} carries into bit 12 only from a page's last doubleword.
+wire req_cross_page = req_linear2[12] ^ req_linear[12];
 wire req_perm_fault = pg_enable && tlb_hit && !slow_tlb_access_ok;
 wire [31:0] req_mem_phys = pg_enable ? {tlb_physical_addr[31:12], req_linear[11:0]} : req_linear;
 wire req_mem_dcache_candidate = (state == PG_MEM_TLB) && req_can_translate &&
@@ -1126,8 +1129,16 @@ always_ff @(posedge clk or negedge reset_n) begin
                         // doubleword ending in an absent page passed (ENTER; the direct x87 m64 / m80
                         // stores, whose write then faulted after the command: gen_pf_matrix.py *_l).
                         // After a walk, walk_cross_lookup_load does the same.
-                        if (req_crossing)
+                        // P2i Lab (cwx2, 2026-12-12): only a check whose second half is in the next
+                        // page (req_cross_page), paging on. Otherwise the TLB lookup already holds
+                        // the second half's page, or paging is off and no page is looked at:
+                        // PG_CROSS_TLB2 at once is right there, one cycle sooner, as before cwx
+                        // (which added that cycle to every check crossing a doubleword, in real
+                        // mode too).
+                        if (req_crossing && req_cross_page && pg_enable)
                             state <= PG_CROSS_PREP2;
+                        else if (req_crossing)
+                            state <= PG_CROSS_TLB2;
                         else
                             complete_mem_request();
                     end else if (req_mem_dcache_accept) begin
