@@ -47,6 +47,16 @@ module x87_unit #(
     output logic        direct_active,      // One direct transport owns instruction issue.
     output logic        direct_mem_req,     // Launch fault-checked demand read through paging.
     output logic        direct_stall,       // Hold retirement until control accepts the operand.
+    // P2i Lab (m64x, the Fast core): an m64 load entered at B38 (z486.sv x87m64x_r) asks for both
+    // double words in its first read (direct_wide); data_access answers with both at once
+    // (wide_hit: the high one on mem_rdata, the low one on wide_lo) or with the low one alone;
+    // then m64x_split tells z486.sv to redirect the load's first executing word (B38, or B39 when
+    // the ROM moved on while the read waited) to the second read of the overlay 9F6.
+    input  logic        m64x_entry,
+    output logic        direct_wide,
+    input  logic        wide_hit,
+    input  logic [31:0] wide_lo,
+    output logic        m64x_split,
 
     input  logic        mem_accepted,
     input  logic [1:0]  mem_addr_low,
@@ -332,9 +342,35 @@ logic        direct_lo_valid_r;    // ...and its low double word is read.
 logic [31:0] direct_lo_r;
 wire         direct_m64_lo  = direct_active && direct_m64_r && !direct_lo_valid_r;  // first read
 wire         direct_m64_hi  = direct_active && direct_m64_r && direct_lo_valid_r;   // second read
+// P2i Lab (m64x, the Fast core): an m64 load entered at B38 asks in its first read for both double
+// words (direct_wide: data_access.sv probes them one after the other as a crossing microcode read
+// does, when the operand is aligned and its high dword in the same page). Both came (wide_hit):
+// the low one goes to direct_lo_r, the high one to direct_data_r as any read's, direct_wide_r
+// is set and the load is released from the word that waits (B39, its RNI word, or B38 when it
+// was held), as an m32 one (direct_lo_valid_r stays 0). Only the low one came (any miss, a
+// misaligned operand, the next page): it is taken as before (direct_lo_take), and m64x_split makes
+// z486.sv redirect that first executing word to 9F8 (IND += 4, B39's RNI voided), whose 9F9
+// reads the high dword as in the overlay 9F6. +p2i_m64x_break (simulation, a broken version
+// for the check p2i_m64x): the high dword is taken for the low one too.
+logic        direct_wide_r;        // Both double words of the m64 load are read (m64x).
+reg          m64x_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m64x_break")) m64x_break_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+assign       direct_wide    = m64x_entry && direct_m64_lo && !direct_m80_r;
+`else
+assign       direct_wide    = 1'b0;
+`endif
 // (umx: an m64 or m80 load taken under an unmasked exception keeps its first read, and so its
 // first word, until the FPU is free with no error: its fallback point is there)
-wire         direct_lo_take = direct_m64_lo && direct_data_valid_r && (!direct_umx_r || umx_go_r);
+wire         direct_lo_take = direct_m64_lo && direct_data_valid_r && !direct_wide_r &&
+                              (!direct_umx_r || umx_go_r);
+`ifdef P2I_CORE_FAST
+assign       m64x_split     = m64x_entry && !direct_m80_r && (direct_lo_take || direct_m64_hi);
+`else
+assign       m64x_split     = 1'b0;
+`endif
 // P2i Lab: FLD m80 reads three double words, at +0, +4 and +6: its overlay has a second
 // and a third wait word; in the second one the double word at +4 moves to direct_mid_r and
 // the sequencer goes on (IND += 2); in the third one the read at +6 gives the last word (its
@@ -349,7 +385,8 @@ wire         direct_mid_take = direct_m80_mid && load2_word && direct_data_valid
 // the word in which the last read of a multi-part load runs
 wire         direct_last_word = direct_m80_r ? (direct_m80_end && load3_word) : load2_word;
 wire         direct_valid_x = direct_valid && (!direct_m64_r ||
-                                              (direct_lo_valid_r && direct_last_word));
+                                              (direct_lo_valid_r && direct_last_word) ||
+                                              direct_wide_r);      // P2i Lab (m64x)
 wire         direct_release = direct_valid_x && direct_ready && (!direct_umx_r || umx_go_r);
 // P2i Lab (umx): the wait ends. umx_go: the FPU is free with no error pending, the command goes
 // (umx_go_r, one cycle later).
@@ -376,10 +413,11 @@ assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != 
                     // for a store, until the FPU holds its result)
                     reg_hold || reg_umx_r ||
                     (direct_active && direct_umx_r && !direct_m64_r && !direct_release) ||
-                    (direct_m64_lo && direct_umx_r && !direct_lo_take) ||
+                    (direct_m64_lo && direct_umx_r && !direct_lo_take && !direct_release) ||
                     (st_wait && !st_release);
+// (m64x: a load whose two double words came is released from its first word)
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
-                      (direct_m64_lo && !direct_lo_take) || store_hold;
+                      (direct_m64_lo && !direct_lo_take && !direct_release) || store_hold;
 
 generate
 if (ENABLE_X87) begin : gen_x87
@@ -588,6 +626,7 @@ always_ff @(posedge clk) begin
         direct_data_r       <= 32'h0;
         direct_m64_r        <= 1'b0;
         direct_lo_valid_r   <= 1'b0;
+        direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
         direct_lo_r         <= 32'h0;
         direct_m80_r        <= 1'b0;
         direct_mid_valid_r  <= 1'b0;
@@ -628,6 +667,7 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
             direct_m80_r        <= 1'b0;
             direct_mid_valid_r  <= 1'b0;
         end
@@ -679,6 +719,7 @@ always_ff @(posedge clk) begin
             direct_rel_r        <= 1'b0;
             direct_m64_r        <= direct_m64;
             direct_lo_valid_r   <= 1'b0;
+            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
             direct_m80_r        <= direct_m80;
             direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
@@ -734,6 +775,11 @@ always_ff @(posedge clk) begin
         if (direct_issued_r && !direct_crossing_r && mem_read_complete) begin
             direct_data_r       <= mem_rdata;
             direct_data_valid_r <= 1'b1;
+            // P2i Lab (m64x): both double words of the first read (the high one is mem_rdata)
+            if (direct_wide && wide_hit) begin
+                direct_lo_r     <= m64x_break_sim ? mem_rdata : wide_lo;
+                direct_wide_r   <= 1'b1;
+            end
         end else if (direct_issued_r && direct_crossing_r && !mem_servicing) begin
             direct_data_r       <= split_rdata;
             direct_data_valid_r <= 1'b1;
@@ -764,6 +810,7 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
             direct_m80_r        <= 1'b0;
             direct_mid_valid_r  <= 1'b0;
             direct_umx_r        <= 1'b0;
@@ -780,6 +827,7 @@ always_ff @(posedge clk) begin
             direct_data_valid_r <= 1'b0;
             direct_m64_r        <= 1'b0;
             direct_lo_valid_r   <= 1'b0;
+            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
             direct_m80_r        <= 1'b0;
             direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= 1'b0;

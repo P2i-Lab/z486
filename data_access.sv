@@ -89,6 +89,7 @@ module data_access
     input  logic                    vm,
     input  logic                    seg_gp_fault,
     input  logic                    seg_limit_fault_any, // P2i Lab: the presented word's limit check
+    input  logic                    seg_room8,           // P2i Lab (m64x): 8 bytes from its offset fit
     input  logic                    seg_stack_fault,     //   and its segment is SS
     input  logic                    ss_flat32,
     // P2i Lab: 16-bit stack, pointer away from its ends (z486.sv's ss_direct16), in two parts:
@@ -169,6 +170,9 @@ module data_access
     input  logic                    uc_is_write,
     input  logic                    uc_p_pure_dly,
     input  logic                    x87_direct_mem_req,
+    input  logic                    x87_direct_wide,      // P2i Lab (m64x): ...an m64 load's, for both dwords
+    output logic                    ucrd_x87w_hit,        // P2i Lab (m64x): both dwords read (high: resolve data)
+    output logic [31:0]             ucrd_x87w_lo,         // P2i Lab (m64x): ...the low one
     output logic                    pop_direct_r,
     output logic                    rd_fast_finish,
     output logic                    rd_fast_valid_r,
@@ -477,7 +481,7 @@ wire [31:0] vipt_xm_data = (xload_break_sim == 4'd1)
 // store's part 2, xstore_cross_event)
 // P2i Lab (xucrd): and a crossing microcode read's, at its second dword's hit
 assign xload_cross_event = vipt_xm_r || (rd_fast_finish && rd_fast_x_r && rd_fast_hit) ||
-                           (ucrd_hit && ucrd_xb_r);
+                           (ucrd_hit && ucrd_xb_r && !ucrd_x87_r);    // (m64x: not an x87 m64 read)
 
 assign vipt_load_wb_data = vipt_load_wb_data_r;
 
@@ -1763,6 +1767,23 @@ wire [1:0]  ucrd_size_now = x87_direct_mem_req ? 2'd2 : mem_eff_size;
 // P2i Lab (xucrd): a crossing read (not x87, not at its page's last dword) takes phase A
 wire ucrd_cross_now = access_crosses_dword(ucrd_size_now, ind_linear[1:0]);
 wire ucrd_xok_now = !x87_direct_mem_req && (ind_linear[11:2] != 10'h3FF) && !xucrd_off_sim;
+// P2i Lab (m64x, the Fast core, 2026-12-11): the first read of an x87 m64 load entered at B38
+// (x87_direct_wide, x87_unit.sv) at an aligned address whose next dword is in the same page takes
+// both dwords as a crossing read: phase A probes the low dword (ucrd_xa_r on a hit), phase B the
+// high one (ucrd_xb_lin_r, the address + 4); B's hit gives both to x87_unit (ucrd_x87w_hit: the
+// high dword on the resolve data, the low one on ucrd_x87w_lo) in one completion. A miss of either
+// dword enters paging as any x87 read does, for the low dword alone (ucrd_linear_r, a dword; no
+// pretranslated address: ucrd_x_r), and x87_unit reads the high one as before (z486.sv redirects
+// the load's first executing word to the overlay 9F6's second read). The pacer counts no
+// misaligned access for it. The token is an x87 one (ucrd_x87_r): no fill from its probes, no OPR_R
+// hold; x87_unit holds the microcode.
+// Only when the segment has room for the 8 bytes (seg_room8, segmentation_unit.sv): the high dword
+// gets no limit check of its own here, and the second read would have faulted. A miss enters paging
+// with no pretranslated address (ucrd_x_r), as a crossing read's: B's translation is not A's address.
+wire ucrd_x87w_now = x87_direct_mem_req && x87_direct_wide && seg_room8 &&
+                     (ind_linear[1:0] == 2'b00) && (ind_linear[11:2] != 10'h3FF);
+assign ucrd_x87w_hit = ucrd_hit && ucrd_x87_r && ucrd_xb_r;
+assign ucrd_x87w_lo  = ucrd_xa_r;
 wire ucrd_route_pre0 = !hardwired_off && mem_op_eligible && (ucrd_uc_read || x87_direct_mem_req) &&
     ind_linear_valid && !vipt_load_slow_req_r && !ucrd_valid_r && !ucrd_held_r &&
     !ucrd_miss_busy && paging_demand_idle &&
@@ -1952,11 +1973,14 @@ always @(posedge clk)
         if (ucrd_xb_r && (xucrd_break_sim != 4'd3) &&
             (ucrd_xb_lin_r != {ucrd_linear_r[31:12], ucrd_linear_r[11:2] + 10'd1, 2'b00}))
             $fatal(1, "P2I XUCRD: phase B at %08x for the read at %08x", ucrd_xb_lin_r, ucrd_linear_r);
-        if ((ucrd_xb_r || ucrd_x_r) && (ucrd_x87_r || !access_crosses_dword(ucrd_size_r, ucrd_linear_r[1:0]) ||
-                                        (ucrd_linear_r[11:2] == 10'h3FF)))
+        // (m64x: an x87 token in two phases is an aligned dword read)
+        if ((ucrd_xb_r || ucrd_x_r) &&
+            ((ucrd_x87_r ? ((ucrd_linear_r[1:0] != 2'b00) || (ucrd_size_r != 2'd2))
+                         : !access_crosses_dword(ucrd_size_r, ucrd_linear_r[1:0])) ||
+             (ucrd_linear_r[11:2] == 10'h3FF)))
             $fatal(1, "P2I XUCRD: a crossing token for the read at %08x size %0d x87 %0d",
                    ucrd_linear_r, ucrd_size_r, ucrd_x87_r);
-        if ((ucrd_hit && ucrd_xb_r) + vipt_xm_r + (rd_fast_finish && rd_fast_x_r && rd_fast_hit) > 1)
+        if ((ucrd_hit && ucrd_xb_r && !ucrd_x87_r) + vipt_xm_r + (rd_fast_finish && rd_fast_x_r && rd_fast_hit) > 1)
             $fatal(1, "P2I XUCRD: two misaligned-access pulses in one cycle");
     end
 // coverage: crossing microcode reads taken, fast (both dwords hit; across a line), a first dword
@@ -1965,15 +1989,28 @@ longint p2i_xu_n = 0, p2i_xu_fast = 0, p2i_xu_line = 0, p2i_xu_amiss = 0, p2i_xu
 always @(posedge clk)
     if (reset_n) begin
         if (ucrd_take && ucrd_cross_now) p2i_xu_n <= p2i_xu_n + 1;
-        if (ucrd_hit && ucrd_xb_r) p2i_xu_fast <= p2i_xu_fast + 1;
-        if (ucrd_hit && ucrd_xb_r && (ucrd_linear_r[3:2] == 2'b11)) p2i_xu_line <= p2i_xu_line + 1;
-        if (ucrd_xa_res && !ucrd_hit_raw) p2i_xu_amiss <= p2i_xu_amiss + 1;
-        if (ucrd_valid_r && ucrd_xb_r && !ucrd_hit_raw) p2i_xu_bmiss <= p2i_xu_bmiss + 1;
+        if (ucrd_hit && ucrd_xb_r && !ucrd_x87_r) p2i_xu_fast <= p2i_xu_fast + 1;
+        if (ucrd_hit && ucrd_xb_r && !ucrd_x87_r && (ucrd_linear_r[3:2] == 2'b11)) p2i_xu_line <= p2i_xu_line + 1;
+        if (ucrd_xa_res && !ucrd_hit_raw && !ucrd_x87_r) p2i_xu_amiss <= p2i_xu_amiss + 1;
+        if (ucrd_valid_r && ucrd_xb_r && !ucrd_hit_raw && !ucrd_x87_r) p2i_xu_bmiss <= p2i_xu_bmiss + 1;
         if (ucrd_xb_r && !ucrd_valid_r && !(ucrd_xprobe && dcache_vipt_probe_direct_accepted))
             p2i_xu_wait <= p2i_xu_wait + 1;
     end
 final $display("[data_access] xucrd coverage: crossing microcode reads %0d, fast %0d (%0d across a line), first dword missed %0d, second dword missed %0d, phase-B clocks without a probe %0d",
                p2i_xu_n, p2i_xu_fast, p2i_xu_line, p2i_xu_amiss, p2i_xu_bmiss, p2i_xu_wait);
+// P2i Lab (m64x) coverage: x87 m64 first reads taken in two phases, both dwords hit (the high one in
+// the next line), the low dword missed, the high dword missed
+longint p2i_mx_n = 0, p2i_mx_fast = 0, p2i_mx_line = 0, p2i_mx_amiss = 0, p2i_mx_bmiss = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (ucrd_take && ucrd_x87w_now) p2i_mx_n <= p2i_mx_n + 1;
+        if (ucrd_x87w_hit) p2i_mx_fast <= p2i_mx_fast + 1;
+        if (ucrd_x87w_hit && (ucrd_linear_r[3:2] == 2'b11)) p2i_mx_line <= p2i_mx_line + 1;
+        if (ucrd_xa_res && !ucrd_hit_raw && ucrd_x87_r) p2i_mx_amiss <= p2i_mx_amiss + 1;
+        if (ucrd_valid_r && ucrd_xb_r && !ucrd_hit_raw && ucrd_x87_r) p2i_mx_bmiss <= p2i_mx_bmiss + 1;
+    end
+final $display("[data_access] m64x coverage: x87 m64 reads in two phases %0d, both hit %0d (%0d across a line), low dword missed %0d, high dword missed %0d",
+               p2i_mx_n, p2i_mx_fast, p2i_mx_line, p2i_mx_amiss, p2i_mx_bmiss);
 // +p2i_xucrd_wait=N: from phase A's hit, phase B's probe waits N clocks (ucrd_xwait_sim)
 logic [3:0] ucrd_xw_cnt = 4'd0;
 always @(posedge clk)
@@ -2037,7 +2074,8 @@ always_ff @(posedge clk) begin
             ucrd_x87_r <= x87_direct_mem_req;
             ucrd_strict_r <= i_first || x87_direct_mem_req;
             // P2i Lab (xucrd): a take that crosses passed ucrd_xok_now
-            ucrd_x_r <= ucrd_cross_now;
+            // (m64x: and an x87 m64 load's aligned first read takes both dwords)
+            ucrd_x_r <= ucrd_cross_now || ucrd_x87w_now;
             ucrd_xb_r <= 1'b0;
             ucrd_xb_lin_r <= (xucrd_break_sim == 4'd3) ? {ind_linear[31:2], 2'b00}
                            : {ind_linear[31:12], ind_linear[11:2] + 10'd1, 2'b00};

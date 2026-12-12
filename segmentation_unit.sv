@@ -82,6 +82,7 @@ module segmentation_unit
     output             seg_fault,          // Segment limit/protection fault
     output             is_stack_fault,     // Fault is on SS (→ #SS not #GP)
     output             limit_fault_any,    // P2i Lab: the limit part of seg_fault, check_en aside
+    output             room8,              // P2i Lab (m64x): 8 bytes from the offset fit (see below)
 
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     input  logic au_instr_issue,
@@ -341,6 +342,30 @@ assign seg_fault = check_en && is_mem_op &&
 // P2i Lab: the limit part of seg_fault for the presented memory word, whether or not the check
 // is enabled in this cycle: data_access's check of a direct load, whose token holds it off.
 assign limit_fault_any = is_mem_op && (seg_sel != SEG_IO) && (rm_limit_fault || pm_limit_fault);
+// P2i Lab (m64x, the Fast core, 2026-12-11): the presented offset has room for 8 bytes in an
+// expand-up segment (offset + 7 <= limit) with no 16-bit wrap of offset + 7 in 16-bit addressing.
+// data_access.sv takes an x87 m64 load's two double words in its first read only then: the second
+// read (at offset + 4, from the overlay's IND += 4) could not have raised a limit fault either.
+// The subtractor's sum (base_diff) is used here; the path ends in a register (ucrd_x_r).
+// +p2i_room8_break (simulation, a broken version for the check p2i_m64x_lim): room8 always.
+reg room8_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_room8_break")) room8_break_sim = 1'b1;
+// synthesis translate_on
+assign room8 = room8_break_sim ||
+               (!seg_expdown_r && !start_out_of_bounds &&
+                ((|diff_res[31:3]) || (&diff_res[2:0])) &&
+                (addr_size || is_dtable || !(&eff_offset[15:3])));
+// synthesis translate_off
+wire p2i_room8_ref = room8_break_sim ||
+                     (!seg_expdown_r && ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd7)) &&
+                      (addr_size || is_dtable || (eff_offset[15:0] <= 16'hFFF7)));
+always @(posedge clk)
+    if ((^{seg_limit_r, eff_offset, seg_expdown_r, addr_size, is_dtable} !== 1'bx) &&
+        (room8 !== p2i_room8_ref))
+        $fatal(1, "P2I ROOM8 MISMATCH: room8 %b ref %b (limit %08x offset %08x)",
+               room8, p2i_room8_ref, seg_limit_r, eff_offset);
+// synthesis translate_on
 
 function automatic [31:0] seg_base_for(input [3:0] sel, input dsw);
     case (sel)

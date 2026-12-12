@@ -788,6 +788,24 @@ PATCHES = [
           copy_from=0x20F, fresh=True),
     Patch(0xB31, "x87 register direct overlay, one word (Fast): RNI / fallback delay slot",
           copy_from=0x20E, fresh=True),
+    # P2i Lab (m64x, the Fast core, 2026-12-11): the m64 load overlay 9F6 in three words, entered
+    # by decoder.sv instr_x87m64x in the Fast core only (OVERLAY_ALIASES: B38 is 9F6 for the recipe
+    # functions, under P2I_CORE_FAST). Its first read takes both double words at once (data_access.sv:
+    # an aligned m64 operand inside its page probes its two dwords as a crossing microcode read
+    # does), and the command goes with the 64 bits; B39 retires. While that read waits, only the
+    # execution stalls: the ROM moves B39 into execution, so the first word that executes is B39
+    # (B38 when it was held). When only the low double word came (a miss of either dword, a
+    # misaligned operand, a high dword in the next page), z486.sv redirects that first word to 9F8
+    # (IND += 4, then 9F9's second read and 9FA's retirement, as in the overlay 9F6), B39's RNI
+    # voided there (z486.sv m64x_kill); a fallback (no direct path) redirects it to 4DB the same way.
+    # The next word (B39) is the delay slot of either jump, where its RNI does not act
+    # (microsequencer.sv jump_taken_prev). None of the three writes state.
+    Patch(0xB38, "x87 m64 direct-load overlay, three words (Fast): wait for both double words",
+          copy_from=0x20E, fresh=True),
+    Patch(0xB39, "x87 m64 direct-load overlay, three words (Fast): retire / redirect delay slot",
+          copy_from=0x20F, fresh=True),
+    Patch(0xB3A, "x87 m64 direct-load overlay, three words (Fast): RNI delay slot",
+          copy_from=0x20E, fresh=True),
 
     # FST/FSTP/FIST/FISTP m32 (53C) in 32-bit code: check the destination for
     # writing first (FSTP pops, so the store must not fault after the
@@ -1340,7 +1358,8 @@ OVERLAY_RECIPES = [
 # in the Fast core only. ucode_recipes.svh gives them their overlay's fallback entry, action, early
 # kind and metadata under `ifdef P2I_CORE_FAST; their word carries that early kind
 # (annotate_recipes), is an RNI word (a one-word overlay) and the next word is not.
-OVERLAY_ALIASES = {0xB30: 0x9D1}
+# P2i Lab (m64x): or the first of three words (B38): not RNI, RNI, not RNI.
+OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB38: 0x9F6}
 
 
 def overlay_alias_base(alias: int) -> "OverlayRecipe":
@@ -1682,8 +1701,12 @@ def validate_recipes(words: list[int]) -> None:
     for alias, base in OVERLAY_ALIASES.items():
         if base not in overlay_entries or alias in overlay_entries or alias in entries:
             raise ValueError(f"overlay alias 0x{alias:03X}: bad base 0x{base:03X} or duplicate entry")
-        if get_field(words[alias], "op") != 0 or get_field(words[alias + 1], "op") == 0:
-            raise ValueError(f"overlay alias 0x{alias:03X}: not an RNI word followed by a non-RNI word")
+        one_word = get_field(words[alias], "op") == 0 and get_field(words[alias + 1], "op") != 0
+        three_words = (get_field(words[alias], "op") != 0 and get_field(words[alias + 1], "op") == 0 and
+                       get_field(words[alias + 2], "op") != 0)     # P2i Lab (m64x)
+        if not (one_word or three_words):
+            raise ValueError(f"overlay alias 0x{alias:03X}: neither an RNI word followed by a non-RNI word"
+                             f" nor a non-RNI, RNI, non-RNI triple")
 
     for entry, action in ENTRY_ACTIONS.items():
         if not 0 <= entry < ROM_DEPTH or words[entry] == default_word:
@@ -2178,7 +2201,7 @@ def render_recipe_svh(words: list[int]) -> str:
                                               OverlayQualifier.X87_FNSTSW_AX) else "1'b1"
         lines += ["`ifdef P2I_CORE_FAST",
                   f"            12'h{alias:03X}: begin",
-                  "                // P2i Lab (x87rf1): the Fast core's one-word entry of this overlay.",
+                  "                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.",
                   f"                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = {uses_ea};",
                   "            end",
                   "`endif"]

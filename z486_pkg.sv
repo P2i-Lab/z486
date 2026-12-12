@@ -1188,6 +1188,8 @@ localparam [11:0] UADDR_FMUL_IMM_M     = 12'hB1B;  // IMUL r,m,imm (69 / 6B): 5 
 localparam [11:0] UADDR_FMUL_MD_R      = 12'hB20;  // MUL / IMUL r (F6 / F7 /4 /5): 4 words
 localparam [11:0] UADDR_FMUL_MD_M      = 12'hB24;  // MUL / IMUL m (F6 / F7 /4 /5): 6 words
 localparam [11:0] UADDR_X87_RF1        = 12'hB30;  // P2i Lab (x87rf1, the Fast core): x87 register form, one word
+localparam [11:0] UADDR_X87_M64X       = 12'hB38;  // P2i Lab (m64x, the Fast core): x87 m64 load, both dwords at once
+localparam [11:0] UADDR_X87_M64_SPLIT  = 12'h9F8;  // P2i Lab (m64x): its continuation when only the low dword came
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 

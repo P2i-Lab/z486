@@ -511,6 +511,10 @@ wire        x87_store_opr_commit;      // the x87 m32 store result arrived for O
 wire [31:0] x87_store_opr_data;
 wire        x87_store_hold;            // the store word waits for the x87 result
 wire        x87_direct_mem_req;
+wire        x87_direct_wide;           // P2i Lab (m64x): ...the first read of an m64 load at B38, both dwords
+wire        ucrd_x87w_hit;             // P2i Lab (m64x): both dwords read (the high one on the resolve data)
+wire [31:0] ucrd_x87w_lo;              // P2i Lab (m64x): ...the low one
+wire        x87_m64x_split;            // P2i Lab (m64x): the low dword came alone: B38 goes to 9F8
 
 // Microcode and macro-instruction lifecycle interconnect.
 // After a jump, the next micro-op still executes (delay slot) before jump takes effect.
@@ -2359,6 +2363,7 @@ wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
 // P2i Lab (dlim): the limit check of the presented word with check_en aside, and the segment
 // fault of a direct load dropped past its limit (data_access), with its vector
 wire        seg_limit_fault_any, vipt_seg_fault, vipt_seg_ss;
+wire        seg_room8;                  // P2i Lab (m64x): 8 bytes from the presented offset fit
 prot_transition_t prot_transition;
 
 segmentation_unit seg_unit (
@@ -2428,6 +2433,7 @@ segmentation_unit seg_unit (
     .seg_fault        (seg_gp_fault),
     .is_stack_fault   (ss_segment_fault),
     .limit_fault_any  (seg_limit_fault_any),
+    .room8            (seg_room8),
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     .au_instr_issue(i_issue),
     .au_instr(i_bus),
@@ -3018,6 +3024,7 @@ data_access data_access_inst (
     .vm(vm),
     .seg_gp_fault(seg_gp_fault),
     .seg_limit_fault_any(seg_limit_fault_any),
+    .seg_room8(seg_room8),                     // P2i Lab (m64x)
     .seg_stack_fault(ss_segment_fault),
     .ss_flat32(ss_flat32),
     .ss_direct16_pre(ss_direct16_pre),   // P2i Lab: ss_direct16 in two parts (stk5-1)
@@ -3098,6 +3105,9 @@ data_access data_access_inst (
     .uc_is_write(uc_is_write),
     .uc_p_pure_dly(uc_p_pure_dly),
     .x87_direct_mem_req(x87_direct_mem_req),
+    .x87_direct_wide(x87_direct_wide),         // P2i Lab (m64x)
+    .ucrd_x87w_hit(ucrd_x87w_hit),
+    .ucrd_x87w_lo(ucrd_x87w_lo),
     .pop_direct_r(pop_direct_r),
     .rd_fast_finish(rd_fast_finish),
     .rd_fast_valid_r(rd_fast_valid_r),
@@ -3726,8 +3736,57 @@ always @(posedge clk)
     if (reset_n && uc_exec && i_first && x87rf1_r && (x87_direct_taken != x87_direct_reg_taken))
         $fatal(1, "x87rf1: a one-word register overlay with a direct path other than the register one");
 // synthesis translate_on
+// P2i Lab (m64x, the Fast core, 2026-12-11): an x87 m64 load issued at its three-word overlay B38
+// (decoder.sv instr_x87m64x) reads both double words in its first read (x87_unit direct_wide,
+// data_access.sv ucrd_x87w_now) and retires from B39. While its direct read waits, only the
+// execution stalls (stall_x87_direct is not in microcode_rom_base_ce): in the first cycle the ROM
+// already moves B39 into execution, so the first word that executes is B39, or B38 when it was
+// held (stall_mem in that cycle, or x87_unit store_hold for a load under umx). When the low double
+// word came alone (a miss, a misaligned operand, a high dword in the next page: x87_unit
+// m64x_split), that first executing word redirects to 9F8 (IND += 4) of the overlay 9F6, whose 9F9
+// reads the high dword and 9FA retires: m64x_kill voids B39's RNI there (B38 has none), and the
+// next word (B39 again, or B39 after B38) is the jump's delay slot, where its RNI does not act: the
+// same words and cycles as the overlay 9F6 (9F7, 9F7, 9F8...). A fallback (no direct path, or the
+// umx withdrawal) redirects from the same first word to 4DB (recipe_fallback_taken), its RNI
+// voided the same way; the split needs the direct path (x87_unit direct_active), so the two never
+// coincide. Checked below: a kill with no redirect, both redirects at once, and a split still
+// waiting once the first word has executed. +p2i_m64x_nokill (simulation, a broken version for the
+// check p2i_m64x): no RNI voided, as in the first m64x build (a split from B39 lost the load).
+reg  x87m64x_r;
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        x87m64x_r <= 1'b0;
+    else if (i_issue)
+        x87m64x_r <= (issue_entry == UADDR_X87_M64X);
+end
+reg  m64x_nokill_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m64x_nokill")) m64x_nokill_sim = 1'b1;
+// synthesis translate_on
+wire m64x_split_sel   = x87m64x_r && x87_m64x_split;
+wire m64x_split_taken = uc_exec && i_first && m64x_split_sel;
+wire m64x_kill        = i_first && x87m64x_r && (x87_m64x_split || !x87_direct_taken) && !m64x_nokill_sim;
+// synthesis translate_off
+reg  m64x_went_r;
+always @(posedge clk) begin
+    if (!reset_n || i_issue)
+        m64x_went_r <= 1'b0;
+    else if (m64x_split_taken)
+        m64x_went_r <= 1'b1;
+    if (reset_n && m64x_split_taken && recipe_fallback_taken)
+        $fatal(1, "m64x: the split redirect and a fallback in one cycle");
+    if (reset_n && uc_exec && m64x_kill && !m64x_split_taken && !recipe_fallback_taken)
+        $fatal(1, "m64x: an RNI voided with no redirect (uc_addr %03x)", uc_addr);
+    if (reset_n && uc_exec && !i_first && m64x_split_sel && !m64x_went_r && !m64x_nokill_sim)
+        $fatal(1, "m64x: the low double word came alone but no word redirected (uc_addr %03x)", uc_addr);
+end
+// synthesis translate_on
 `else
 wire x87rf1_kill = 1'b0;
+wire x87m64x_r = 1'b0;
+wire m64x_split_sel = 1'b0;
+wire m64x_split_taken = 1'b0;
+wire m64x_kill = 1'b0;
 `endif
 
 // The sequencer consumes the execution, fault, and instruction-boundary
@@ -3774,8 +3833,8 @@ microsequencer microsequencer_inst (
     .prot_redirect_target(prot_jump_addr),
     .ldf_ret(ldf_ret),
     .ldf_w_ret(ldf_w_ret),
-    .recipe_redirect_valid(recipe_fallback_taken),
-    .recipe_redirect_target(recipe_fallback_entry(i.entry_point)),
+    .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken),     // P2i Lab (m64x)
+    .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : recipe_fallback_entry(i.entry_point)),
     .set_rpl_redirect(prot_transition.set_rpl_redirect),
     .div_redirect_valid(div_overflow),
     .div_redirect_target(double_fault_start ? UADDR_DOUBLE_FAULT : UADDR_DIVIDE_ERROR),
@@ -3786,7 +3845,7 @@ microsequencer microsequencer_inst (
     .jcc_fold_active(jcc_fold_active),
     .branch_ustep_rni(branch_ustep_rni),
     .load_wb_retire(direct_wb_retire),
-    .rni_kill(x87rf1_kill),
+    .rni_kill(x87rf1_kill || m64x_kill),       // P2i Lab (m64x)
     .i_rni(i_rni_raw),
     .i_rni_delay(i_rni_delay),
     .i_rni_delay_ea(i_rni_delay_ea),
@@ -4755,6 +4814,11 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_active(x87_direct_active),
     .direct_mem_req(x87_direct_mem_req),
     .direct_stall(stall_x87_direct),
+    .m64x_entry(x87m64x_r),                 // P2i Lab (m64x)
+    .direct_wide(x87_direct_wide),
+    .wide_hit(ucrd_x87w_hit),
+    .wide_lo(ucrd_x87w_lo),
+    .m64x_split(x87_m64x_split),
     .mem_accepted(mem_accepted),
     .mem_addr_low(ind_linear[1:0]),
     .mem_read_complete(mem_read_complete || (ucrd_hit && ucrd_x87_r)),
