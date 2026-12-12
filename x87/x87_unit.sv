@@ -395,6 +395,41 @@ wire         direct_release = direct_valid_x && direct_ready && (!direct_umx_r |
 wire         umx_stop    = !umx_go && ((umx_free && !error_n) || int_pending || !direct_allowed);
 wire         umx_abandon = direct_umx_r && umx_stop && !umx_break_sim &&
                            (direct_m64_r ? (direct_m64_lo && direct_data_valid_r) : direct_valid);
+// P2i Lab (umx8, the Fast core, 2026-12-12): a load (or an arithmetic form with a memory operand) that waits for the FPU
+// (direct_umx_r: umx_go did not hold at its issue) goes on as umx4's from the cycle umx_go holds during its wait: it can no
+// longer fall back (no x87 instruction can come before it, none in the FPU can raise an exception, and a free FPU stays free,
+// one found safe runs to its end, until the load's command is taken), so its first word is no longer held with the ROM
+// (store_hold): the ROM goes on to the word that waits for the read, as under a masked control word (umx4), and the load is
+// released there once its data came. Before, the ROM held the first word to the release and the next word ran only after
+// it, a cycle more (WinPlay3's synthesis loop: 77 cycles per pass under 0x133A, 70 under an all-masked word). The load stays
+// taken (direct_rel_r, to the next issue) as a released one: its first word may still wait on another stall (stall_ucrd)
+// when its data comes. +p2i_umx8_off (simulation): as before; +p2i_umx8_break (a broken version for the checks): the load
+// goes on whether umx_go holds or not (behind an error it no longer falls back). UMX8-CHECK (simulation): a line when an
+// error is pending while a load gone on so waits.
+reg          umx8_off_sim = 1'b0;
+reg          umx8_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx8_off")) umx8_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx8_break")) umx8_break_sim = 1'b1;
+end
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire         umx8_go     = (t_rate == 17'd0) && !umx8_off_sim && (umx_go || umx8_break_sim);
+`else
+wire         umx8_go     = 1'b0;
+`endif
+wire         umx8_commit = direct_active && direct_umx_r && umx8_go && !direct_release && !umx_abandon;
+// synthesis translate_off
+int          p2i_umx8_n = 0;
+always_ff @(posedge clk) begin
+    if (reset_n && umx8_commit && !cancel)
+        p2i_umx8_n <= p2i_umx8_n + 1;
+    if (reset_n && direct_active && !direct_umx_r && direct_rel_r && !error_n && !umx8_break_sim)
+        $display("UMX8-CHECK %0t: an error is pending while a load gone on (umx8) waits for its release", $time);
+end
+final $display("[z486] umx8 coverage: %0d loads went on during their wait", p2i_umx8_n);
+// synthesis translate_on
 
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
                         (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
@@ -661,7 +696,7 @@ always_ff @(posedge clk) begin
         end
 
         if (direct_release) begin
-            direct_rel_r        <= direct_umx_r;   // (umx: its first word may still wait)
+            direct_rel_r        <= direct_umx_r || direct_rel_r;   // (umx: its first word may still wait; umx8)
             direct_active       <= 1'b0;
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
@@ -799,6 +834,12 @@ always_ff @(posedge clk) begin
             direct_mid_valid_r  <= 1'b1;
             direct_issued_r     <= 1'b0;
             direct_data_valid_r <= 1'b0;
+        end
+
+        // P2i Lab (umx8): a load that waits for the FPU goes on once umx_go holds (umx8_commit above)
+        if (umx8_commit) begin
+            direct_umx_r <= 1'b0;
+            direct_rel_r <= 1'b1;
         end
 
         // P2i Lab (umx): a load that waits for the FPU falls back to the 80386 routine from its
