@@ -480,6 +480,8 @@ reg        fault;                    // stack fault of the current instruction
 reg        abort;                    // the instruction stops without result
 reg        st_ex;                    // FST m32 / m64 of an exact value: its image is in obuf, no
                                      // fpu_arith (fst_x)
+reg        st_c1;                    // P2i Lab (R29): ...or of a value rounded by fst_r32: its C1
+reg        st_pe;                    // ...and its PE (both 0 for an exact value)
 reg        st_skip_r;
 reg [15:0] tw;                       // tag word computed for FSTENV / FSAVE
 reg [3:0]  tcount;
@@ -912,8 +914,53 @@ function [64:0] fst_x; input [79:0] v; input f64;
     end
 endfunction
 // ST(0) as the register file gives it in S_RD0W: exact for its store to m32 / m64
+// (R29's simulation counters: after e_keep, below)
 wire [64:0] st_x    = fst_x(ram_q, d_mfmt == MF_F64);
 wire        st_x_ok = st_x[64] && ((d_mfmt == MF_F32) || (d_mfmt == MF_F64));
+// P2i Lab (R29, fst32r, the Fast core, 2026-12-12): FST / FSTP m32 of a normal value (integer bit set) with an exponent of the
+// format (3F81h-407Eh, as fst_x) that the format does not hold exactly: its image rounded here with RC, from ST(0) as the
+// register file gives it in S_RD0W, and the store goes out from S_RD0W as R21's exact one (no fpu_arith: its S_OPW took 4
+// cycles; WinPlay3's synthesis stores m32 results of products and sums, 14 % of its time in FSTP / FST m32). Rounding at bit
+// 40: lsb m[40], guard m[39], sticky m[38:0]; the increment (RC: nearest even, down, up, chop) adds to the fraction m[62:40];
+// when the fraction is all ones the increment would carry into the exponent: not here (fpu_arith, as before; at 407Eh that
+// overflows). PE = guard or sticky, C1 = the increment (rounded up), as fpu_arith's TOF32 gives them (f_pe = r_rnz, f_c1 =
+// r_c1r); no other flag can come (no NaN, no overflow, no underflow). With PE masked only (cw[5]): ES then stays as it was;
+// FST m64 and the rest as before. Result: { ok, C1, PE, image }. +p2i_r29_off (simulation): as before; +p2i_r29_break=N
+// (broken versions for the checks): 1 the increment dropped, 2 C1 left 0, 3 PE left out, 4 the all-ones fraction not excluded
+function [34:0] fst_r32; input [79:0] v; input [1:0] rc; input [2:0] brk;
+    reg [14:0] e;
+    reg [63:0] m;
+    reg        g, st, inc, n32, ones;
+    begin
+        e    = v[78:64];
+        m    = v[63:0];
+        g    = m[39];
+        st   = |m[38:0];
+        case (rc)
+        2'd0:    inc = g && (st || m[40]);                  // nearest even
+        2'd1:    inc = v[79] && (g || st);                  // down
+        2'd2:    inc = !v[79] && (g || st);                 // up
+        default: inc = 1'b0;                                // chop
+        endcase
+        if (brk == 3'd1) inc = 1'b0;
+        n32  = m[63] && (((e[14:7] == 8'h7F) && (e[6:0] != 7'h00)) ||
+                         ((e[14:7] == 8'h80) && (e[6:0] != 7'h7F)));
+        ones = (m[62:40] == 23'h7FFFFF) && (brk != 3'd4);
+        fst_r32 = { n32 && !(inc && ones), inc && (brk != 3'd2), (g || st) && (brk != 3'd3),
+                    v[79], e[14], e[6:0], m[62:40] + { 22'd0, inc } };
+    end
+endfunction
+reg       r29_off_sim = 1'b0;
+reg [2:0] r29_break_sim = 3'd0;
+// synthesis translate_off
+integer r29_bv;
+initial begin
+    if ($test$plusargs("p2i_r29_off")) r29_off_sim = 1'b1;
+    if ($value$plusargs("p2i_r29_break=%d", r29_bv)) r29_break_sim = r29_bv[2:0];
+end
+// synthesis translate_on
+wire [34:0] st_r    = fst_r32(ram_q, cw[11:10], r29_break_sim);
+// (R29: st_r_ok below, after e_keep)
 
 //------------------------------------------------------------------------------ 486 durations
 
@@ -1473,6 +1520,28 @@ assign e_start = !r14l_off_sim && (e_fcvt || e_cvt || e_rd0w_ac || e_rd0w_st || 
 assign e_op    = e_cvt ? cvt_op : e_rd0w_st ? st_op : e_rd0w_un ? ((d_sub == 4'd3) ? A_SQRT : A_RNDINT) : ac_op;
 assign e_pc    = (e_cvt || e_rd0w_st) ? 2'd3 : pcf;
 assign e_keep  = e_cvt && (d_cls != CLS_LOAD);
+// P2i Lab (R29): see fst_r32 above
+`ifdef P2I_CORE_FAST
+wire        st_r_ok = st_r[34] && !st_x[64] && (d_mfmt == MF_F32) && cw[5] && (t_rate == 17'd0) && !t_on &&
+                      !r29_off_sim;
+`else
+wire        st_r_ok = 1'b0;
+`endif
+wire        st_xr_ok = st_x_ok || st_r_ok;                 // the image from S_RD0W: exact (fst_x) or rounded (R29)
+// synthesis translate_off
+integer r29_n = 0, r29_inc = 0, r29_rc1 = 0, r29_rc2 = 0, r29_rc3 = 0, r29_wb = 0;
+always @(posedge clk)
+    if (rst_n && (state == S_RD0W) && (d_cls == CLS_STORE) && i_mem && !(empty[top] && !i_fstp1) && st_r_ok) begin
+        r29_n = r29_n + 1;
+        if (st_r[33]) r29_inc = r29_inc + 1;
+        if (cw[11:10] == 2'd1) r29_rc1 = r29_rc1 + 1;
+        if (cw[11:10] == 2'd2) r29_rc2 = r29_rc2 + 1;
+        if (cw[11:10] == 2'd3) r29_rc3 = r29_rc3 + 1;
+        if (i_spec && !spec_go) r29_wb = r29_wb + 1;
+    end
+final $display("[z486] r29 coverage: %0d m32 stores rounded in S_RD0W (%0d rounded up; RC down %0d, up %0d, chop %0d; %0d ahead of their check)",
+               r29_n, r29_inc, r29_rc1, r29_rc2, r29_rc3, r29_wb);
+// synthesis translate_on
 assign e_dein  = e_rd0w_ac && i_mem && cvt_fl[1];
 assign e_rev   = !(e_cvt || e_rd0w_st || e_rd0w_un) && d_rev;
 // M3 (area, P2i Lab): both starts share two narrow multiplexers and one exchange (before M3 the
@@ -1566,6 +1635,8 @@ always @(posedge clk) begin : fsm_main
         ram_we  <= 1'b0;
         st_skip_r <= 1'b0;
         st_ex   <= 1'b0;
+        st_c1   <= 1'b0;
+        st_pe   <= 1'b0;
         i_spec  <= 1'b0;
         p3s_r   <= 1'b0;
         t_on    <= 1'b0;
@@ -1922,14 +1993,17 @@ always @(posedge clk) begin : fsm_main
                         a_rev   <= 1'b0;
                         a_pc    <= 2'd3;
                         a_dein  <= 1'b0;
-                        a_start <= !st_x_ok && !e_start;            // R14-lite: integers started here
-                        st_ex   <= st_x_ok;
-                        if (st_x_ok && (!i_spec || spec_go || (r21_break_sim == 3'd3)) && !r21_off_sim) begin
+                        a_start <= !st_xr_ok && !e_start;           // R14-lite: integers started here
+                        st_ex   <= st_xr_ok;                        // (R29: or rounded, fst_r32)
+                        st_c1   <= st_r_ok && st_r[33];
+                        st_pe   <= st_r_ok && st_r[32];
+                        if (st_xr_ok && (!i_spec || spec_go || (r21_break_sim == 3'd3)) && !r21_off_sim) begin
                             // R21: the exact image goes out from the next cycle on (S_OPW's
                             // write-back of st_ex: no flag, C1 = 0), once the destination is
-                            // checked
+                            // checked (R29: a rounded one with its C1 and PE, PE masked)
                             m_off <= 7'd0;
-                            cc[1] <= 1'b0;
+                            cc[1] <= st_r_ok && st_r[33];
+                            if (st_r_ok && st_r[32]) flags[5] <= 1'b1;
                             state <= S_STOUT;
                         end else
                             state <= S_OPW;
@@ -2350,8 +2424,9 @@ always @(posedge clk) begin : fsm_main
                         end
                     end else if (st_ex) begin
                         // FST m32 / m64 of an exact value: the image is in obuf; no flag, C1 = 0
-                        // (as fpu_arith gives it)
-                        cc[1] <= 1'b0;
+                        // (as fpu_arith gives it); R29: of a value rounded by fst_r32, its C1 and PE
+                        cc[1] <= st_c1;
+                        if (st_pe) flags[5] <= 1'b1;
                     end else begin
                         stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
                                (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
@@ -2731,6 +2806,8 @@ always @(posedge clk) begin : fsm_main
             fault      <= 1'b0;
             abort      <= 1'b0;
             st_ex      <= 1'b0;
+            st_c1      <= 1'b0;
+            st_pe      <= 1'b0;
             st_skip_r  <= 1'b0;
             // 486 duration (adjusted later for the operands: notes 1, 2, 7, FPREM)
             t_on       <= (t_rate != 17'd0);
@@ -2797,7 +2874,7 @@ always @(posedge clk) begin : fsm_main
         OB_CMD:   obuf <= (m6_break_sim == 2'd1) ? obuf : cmd_opnd;
         OB_CW:    obuf <= { 64'd0, cw };
         OB_SW:    obuf <= { 64'd0, sw };
-        OB_STX:   obuf <= { 16'd0, st_x[63:0] };
+        OB_STX:   obuf <= st_r_ok ? { 48'd0, st_r[31:0] } : { 16'd0, st_x[63:0] };   // (R29: rounded)
         OB_INDM:  obuf <= indef_of(d_mfmt);
         OB_ST0:   obuf <= st0;
         OB_INDEF: obuf <= INDEF;
