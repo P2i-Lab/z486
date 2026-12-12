@@ -697,6 +697,76 @@ wire        me_stk  = mul_stk || (!r18_break_sim && (acc[15:0] != 16'd0));
 // S_MUL_END would (the same X and exponent), then S_RND1: S_M27 in place of two S_MUL and S_MUL_END
 wire        m27_ok  = r_fast && !m27_off_sim && (X[39:3] == 37'd0) && (Y[39:3] == 37'd0);
 wire [53:0] mul_p27 = X[66:40] * Y[66:40];
+// R27 (P2i Lab, mswap, the Fast core, 2026-12-12): the multiplier passes over Y's chunks from its lowest
+// non-zero one, so the operand whose significand has more low zero chunks is the better Y: at Fast, when
+// X has more (mx_k0 > mul_k0) and the product does not take S_M27, S_SETUP swaps them on entering S_MUL
+// (mul_a = Y's significand, Y = X, the chunks from mx_k0). The product, its exponent (ea + eb), sign
+// and sticky bits are the same; Y is read in S_MUL only (the chunks): S_MUL_END, the rounding and the
+// output read X. WinPlay3's 80486 Class synthesis loop multiplies an FLD m32 value (24 bits: 2 passes)
+// by an m64 coefficient (53 bits: 4 passes): 4 -> 2 passes. Not in S_NORMA / S_NORMB (a denormal
+// operand). +p2i_mswap_off (simulation): as before; +p2i_mswap_break (a broken version for the checks):
+// Y kept, so the passes after the first read the old Y's chunks (wrong products).
+reg mswap_off_sim = 1'b0;
+reg mswap_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_mswap_off")) mswap_off_sim = 1'b1;
+    if ($test$plusargs("p2i_mswap_break")) mswap_break_sim = 1'b1;
+end
+int p2i_mswap_n   = 0;          // coverage: products swapped
+int p2i_mswap_mul = 0;          // products of two normal significands started by S_SETUP
+int p2i_mswap_m27 = 0;          // of which through S_M27
+final $display("[z486] mswap coverage: %0d of %0d products of two normal significands swapped (%0d through S_M27)",
+               p2i_mswap_n, p2i_mswap_mul, p2i_mswap_m27);
+// synthesis translate_on
+wire [1:0]  mx_k0    = (X[50:3] == 48'd0) ? 2'd3 : (X[34:3] == 32'd0) ? 2'd2 :
+                       (X[18:3] == 16'd0) ? 2'd1 : 2'd0;
+wire [15:0] mx_chunk = (mx_k0 == 2'd0) ? X[18:3] :
+                       (mx_k0 == 2'd1) ? X[34:19] :
+                       (mx_k0 == 2'd2) ? X[50:35] : X[66:51];
+wire        mul_swap = r_fast && !mswap_off_sim && !m27_ok && (mx_k0 > mul_k0);
+// R28 (P2i Lab, mul1, the Fast core, 2026-12-12): the products of the multiplier's first chunk in
+// S_SETUP, one cycle less for every product through S_MUL. The start cycle loads the DSP input
+// registers from the operands as S_SETUP would choose them (ms_*: R27's swap and the first chunk,
+// from the inputs ma / mb, which X and Y take in that cycle: the same choice as mul_swap's whenever
+// the product does not take S_M27); S_SETUP registers the products of that chunk (p0_r..p2_r), loads
+// the next one and goes to S_MUL at count k0 + 1 with mul_v set (S_MUL's first cycle accumulates
+// them), or to S_MUL_END for a multiplier of one chunk (k0 = 3). The start's load is harmless for
+// every other operation: S_SETUP (R28 off), S_NORMA and S_NORMB load mul_a and chunk_r again before
+// S_MUL. Not with +p2i_r18_off (its S_MUL accumulates chunk 3 itself). +p2i_mul1_off (simulation):
+// as before; +p2i_mul1_break (a broken version for the checks): S_SETUP loads the first chunk again
+// in place of the next one; +p2i_mul1_nosw (another broken version): the start cycle never swaps.
+// R28-CHECK (simulation): in S_SETUP, mul_a and chunk_r are the multiplicand and the first chunk
+// that S_SETUP chooses.
+reg mul1_off_sim = 1'b0;
+reg mul1_break_sim = 1'b0;
+reg mul1_nosw_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_mul1_off")) mul1_off_sim = 1'b1;
+    if ($test$plusargs("p2i_mul1_break")) mul1_break_sim = 1'b1;
+    if ($test$plusargs("p2i_mul1_nosw")) mul1_nosw_sim = 1'b1;
+end
+int p2i_mul1_n = 0;             // coverage: products started by R28
+final $display("[z486] mul1 coverage: %0d products with their first chunk in S_SETUP", p2i_mul1_n);
+// synthesis translate_on
+wire [1:0]  ms_kx    = (ma[47:0] == 48'd0) ? 2'd3 : (ma[31:0] == 32'd0) ? 2'd2 :
+                       (ma[15:0] == 16'd0) ? 2'd1 : 2'd0;
+wire [1:0]  ms_ky    = (mb[47:0] == 48'd0) ? 2'd3 : (mb[31:0] == 32'd0) ? 2'd2 :
+                       (mb[15:0] == 16'd0) ? 2'd1 : 2'd0;
+wire        ms_swap  = fast && !mswap_off_sim && !mul1_nosw_sim && (ms_kx > ms_ky);
+wire [15:0] ms_cx    = (ms_kx == 2'd0) ? ma[15:0] : (ms_kx == 2'd1) ? ma[31:16] :
+                       (ms_kx == 2'd2) ? ma[47:32] : ma[63:48];
+wire [15:0] ms_cy    = (ms_ky == 2'd0) ? mb[15:0] : (ms_ky == 2'd1) ? mb[31:16] :
+                       (ms_ky == 2'd2) ? mb[47:32] : mb[63:48];
+wire        mul1_on  = r_fast && !mul1_off_sim && !r18_off_sim;
+// the chunk after the first, of the multiplier S_SETUP keeps (Y) or takes (X, swapped)
+wire [1:0]  my_k1     = mul_k0 + 2'd1;
+wire [15:0] my_chunk1 = (my_k1 == 2'd0) ? Y[18:3] : (my_k1 == 2'd1) ? Y[34:19] :
+                        (my_k1 == 2'd2) ? Y[50:35] : Y[66:51];
+wire [1:0]  mx_k1     = mx_k0 + 2'd1;
+wire [15:0] mx_chunk1 = (mx_k1 == 2'd0) ? X[18:3] : (mx_k1 == 2'd1) ? X[34:19] :
+                        (mx_k1 == 2'd2) ? X[50:35] : X[66:51];
 always @(posedge clk) if (r_fast) p27_r <= mul_p27;
 
 // FIST range: positive up to 2^(n-1) - 1, negative up to 2^(n-1)
@@ -778,6 +848,12 @@ always @(posedge clk) begin
             r_de     <= ((ea == 15'd0) && (ma != 64'd0)) || (two_ops_in && (eb == 15'd0) && (mb != 64'd0)) || de_in;
             r_dein   <= de_in;
             r_fast   <= fast;
+            // R28 (mul1): the DSP input registers as S_SETUP will choose them (a multiplication;
+            // harmless for the other operations); not at the 486 settings
+            if (fast) begin
+                mul_a   <= ms_swap ? mb : ma;
+                chunk_r <= ms_swap ? ms_cx : ms_cy;
+            end
 `ifdef P2I_CORE_FAST
             // R25 (rnd1m): add, sub, mul, div, sqrt may finish in S_RND1
             r_rmgo   <= fast && !rm_off_sim && !r5_off_sim && !r20_off_sim && (op <= OP_SQRT);
@@ -808,6 +884,16 @@ always @(posedge clk) begin
             Q       <= 65'd0;
             norm_y  <= 1'b0;
             lz_ok   <= 1'b0;
+            // R28 (mul1): the products of the first chunk (mul_a and chunk_r, loaded on the start
+            // cycle) and the next chunk of the multiplier, for every operation: only a
+            // multiplication through R28's branch below reads them (S_NORMA, S_NORMB and S_M27
+            // do not; +p2i_mul1_break: the first chunk kept)
+            if (mul1_on) begin
+                p0_r    <= mul_p0;
+                p1_r    <= mul_p1;
+                p2_r    <= mul_p2;
+                chunk_r <= mul1_break_sim ? chunk_r : mul_swap ? mx_chunk1 : my_chunk1;
+            end
             // the adder compares the significands (compare, two NaNs)
             r_cge   <= add_r[68];
             r_caz   <= add_z;
@@ -967,14 +1053,42 @@ always @(posedge clk) begin
                         r_exp <= ea_eff + eb_eff - 18'sh3FFE;
                         if (X[66] && Y[66]) begin
                             // both significands normal: the multiplier starts at once (as from
-                            // S_NORMA, which would change nothing)
-                            mul_a   <= X[66:3];
-                            chunk_r <= mul_chunk;
+                            // S_NORMA, which would change nothing); R27: the operands swapped
+                            // when X has more low zero chunks
+                            if (mul_swap && !mswap_break_sim) Y <= X;
                             acc     <= 80'd0;
                             mul_stk <= 1'b0;
-                            mul_v   <= 1'b0;
-                            count   <= { 5'd0, mul_k0 };
-                            state   <= m27_ok ? S_M27 : S_MUL;          // R22
+                            if (mul1_on && !m27_ok) begin
+                                // R28: S_SETUP's first lines registered the products of the first
+                                // chunk and loaded the next one; a multiplier of one chunk goes on
+                                // to S_MUL_END
+                                mul_v   <= 1'b1;
+                                count   <= { 5'd0, mul_swap ? mx_k0 : mul_k0 } + 7'd1;
+                                state   <= ((mul_swap ? mx_k0 : mul_k0) == 2'd3) ? S_MUL_END : S_MUL;
+                            end else begin
+                                if (!mul1_on) begin
+                                    mul_a   <= mul_swap ? Y[66:3] : X[66:3];
+                                    chunk_r <= mul_swap ? mx_chunk : mul_chunk;
+                                end
+                                mul_v   <= 1'b0;
+                                count   <= { 5'd0, mul_swap ? mx_k0 : mul_k0 };
+                                state   <= m27_ok ? S_M27 : S_MUL;      // R22
+                            end
+// synthesis translate_off
+                            if (mul1_on && !m27_ok) begin
+                                p2i_mul1_n <= p2i_mul1_n + 1;
+                                if ((mul_a != (mul_swap ? Y[66:3] : X[66:3])) ||
+                                    (chunk_r != (mul_swap ? mx_chunk : mul_chunk)))
+                                    $display("P2I R28-CHECK: the start cycle loaded mul_a %h chunk %h, S_SETUP chooses %h %h",
+                                             mul_a, chunk_r, mul_swap ? Y[66:3] : X[66:3],
+                                             mul_swap ? mx_chunk : mul_chunk);
+                            end
+// synthesis translate_on
+// synthesis translate_off
+                            p2i_mswap_mul <= p2i_mswap_mul + 1;
+                            if (mul_swap) p2i_mswap_n <= p2i_mswap_n + 1;
+                            if (m27_ok) p2i_mswap_m27 <= p2i_mswap_m27 + 1;
+// synthesis translate_on
                         end else state <= S_NORMA;
                     end
                 end
