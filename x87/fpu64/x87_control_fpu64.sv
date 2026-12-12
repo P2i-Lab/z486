@@ -193,6 +193,8 @@ logic        core_spec_r;               // ...the store in the FPU is one.
 logic        f_spec_res, f_spec_stop;   // P2i Lab (umx2): fpu_core's spec_res, spec_stop
 logic        f_p3_safe;                 // P2i Lab (umx3): fpu_core's p3_safe
 logic        f_p3_res0;                 // P2i Lab (umx3s): fpu_core's p3_res0
+logic        f_p3_push_ok;              // P2i Lab (umx6): fpu_core's p3_push_ok
+logic        f_cmd_u6;                  // P2i Lab (umx6): the command is an FLD found safe (its check)
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 fpu_core core (
@@ -210,7 +212,8 @@ fpu_core core (
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
     .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
-    .spec_res(f_spec_res), .spec_stop(f_spec_stop), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0)
+    .spec_res(f_spec_res), .spec_stop(f_spec_stop), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0),
+    .p3_push_ok(f_p3_push_ok), .cmd_u6(f_cmd_u6)
 );
 // P2i Lab (umx2): the store ahead of its check that x87_unit waits for (not one it drops)
 assign spec_res  = f_spec_res && core_spec_r && !rx_cancelling;
@@ -483,10 +486,44 @@ assign queue_safe_iss = ((t_rate == 17'd0) && !cwla_off_sim) ? queue_safe_la : q
 // send its command under a control word that leaves an exception unmasked (x87_unit's umx_go); it
 // runs once that instruction is over, which ends with ES as it started. Nothing can be taken by
 // the FPU in the cycle after (nothing is queued), so p3q_r still holds for direct_m32_ready then.
-assign p3_quiet = f_p3_safe && error_n && !cw_busy && !cmd_valid && !direct_m32_pending &&
+// P2i Lab (umx6, the Fast core, 2026-12-11): or with one command queued, an FLD m32 or m64 whose operand
+// is a normal number or a zero, behind an arithmetic instruction found safe that leaves the register
+// its push takes empty (fpu_core's p3_push_ok): that FLD can raise nothing either (IE needs a signaling
+// NaN or a full ST(7), DE a denormal; an infinity or a quiet NaN raise nothing, but are left out), so
+// the FPU's two instructions end with ES as it is: the next one may send its command (it runs after
+// the FLD), as behind the arithmetic one alone. In the cycle after (p3q_r), the queue may take a command
+// while the FPU runs that FLD: the same holds. WinPlay3's synthesis loop under 0x133A (FLD m32, FMUL
+// m64 pairs): each FMUL waited for the FLD before it read its operand. The operand test reads the
+// queued operand (direct_opnd_r, top-aligned: m32 79:48, m64 79:16). +p2i_umx6_off (simulation): as
+// before; +p2i_umx6_break (a broken version for the checks): neither the operand nor the stack is
+// looked at. UMX6-CHECK (fpu_core): a line when an FLD found safe raises an exception.
+reg   umx6_off_sim = 1'b0;
+reg   umx6_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx6_off")) umx6_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx6_break")) umx6_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire  dq_fld = !direct_spec_r && !direct_cw_r && (direct_m32_fop_r[7:6] != 2'b11) &&
+               (direct_m32_fop_r[5:3] == 3'd0) && (direct_m32_fop_r[9:8] == 2'b01);   // D9 /0, DD /0
+wire  dq_m64 = direct_m32_fop_r[10];                                                     // DD
+wire  dq_e1  = dq_m64 ? (&direct_opnd_r[78:68]) : (&direct_opnd_r[78:71]);     // infinity, NaN
+wire  dq_e0  = dq_m64 ? !(|direct_opnd_r[78:68]) : !(|direct_opnd_r[78:71]);   // zero, denormal
+wire  dq_f0  = dq_m64 ? !(|direct_opnd_r[67:16]) : !(|direct_opnd_r[70:48]);   // fraction 0
+wire  u6_ok  = !umx6_off_sim && dq_fld &&
+               (umx6_break_sim || (!dq_e1 && (!dq_e0 || dq_f0) && f_p3_push_ok));
+assign p3_quiet = f_p3_safe && error_n && !cw_busy && !cmd_valid && (!direct_m32_pending || u6_ok) &&
                   protocol_idle && !status_read_pending;
 always_ff @(posedge clk)
     p3q_r <= !reset && p3_quiet;
+// (for UMX6-CHECK: the queued FLD was found safe in a cycle since it was queued; Quartus drops it, as
+// fpu_core reads cmd_u6 only in simulation)
+logic u6_seen_r;
+always_ff @(posedge clk)
+    if (reset || (direct_m32_valid && direct_m32_ready)) u6_seen_r <= 1'b0;
+    else if (direct_m32_pending && u6_ok)              u6_seen_r <= 1'b1;
+assign f_cmd_u6 = core_cmd_direct && (u6_seen_r || u6_ok);
 // P2i Lab (umx3s, the Fast core): the same instruction, whose result is ST(0) once it is over with OM
 // and UM masked (fpu_core's p3_res0), and nothing else queued, in transfer or to read but a store
 // taken ahead of its check (x87_unit holds such a store at its first word: nothing comes after it):

@@ -638,6 +638,7 @@ PATCHES = [
     # P2i Lab: FST/FSTP m64 (540). As the m32 store overlay, twice: both halves of the
     # destination are checked for writing before the command (FSTP pops), then each double
     # word is read from the x87 into OPR_R and written. A01 does nothing (fallback delay slot).
+    # (P2i Lab, fist64, 2026-12-11: FISTP m64, DF /7, enters 540 too and takes this overlay)
     Patch(0xA00, "x87 m64 store overlay: fallback point, 32-bit operand size",
           copy_from=0x20E, fields=dict(aluop=0x27)),
     Patch(0xA01, "x87 m64 store overlay: fallback delay slot",
@@ -1757,8 +1758,10 @@ def render_recipe_svh(words: list[int]) -> str:
         if recipe.qualifier == OverlayQualifier.X87_M64_FLOAT:
             return "(opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0))"
         if recipe.qualifier == OverlayQualifier.X87_ST_M64:
-            return "(modrm[7:6] != 2'b11) && (opcode == 8'hDD) && " \
-                   "((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))"
+            # P2i Lab (fist64): FISTP m64 (DF /7) enters 540 too
+            return "(modrm[7:6] != 2'b11) && (((opcode == 8'hDD) && " \
+                   "((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))) || " \
+                   "((opcode == 8'hDF) && (modrm[5:3] == 3'd7)))"
         if recipe.qualifier == OverlayQualifier.X87_FNSTSW_AX:
             return "(opcode == 8'hDF) && (modrm[7:3] == 5'b11100)"
         if recipe.qualifier == OverlayQualifier.X87_FNST_M16:

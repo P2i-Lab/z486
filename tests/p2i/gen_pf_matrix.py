@@ -273,15 +273,22 @@ LOADS = {
 # short of the last byte lets the last access fault after the 387 has moved on (FNSTENV has masked the
 # exceptions, FNSAVE has initialized the 387, FLDENV / FRSTOR have loaded part of the state). (No FNSTCW
 # or FNSTSW m16 across the page: on z486 the byte before the page changes before the fault, and what a
-# 486 does with a word write split by an absent page is not established here. Not yet FSTP m64 / m80
-# either: z486's direct store writes the bytes before the page and pops before the last part, in the
-# absent page, faults; the restarted FSTP then stores the next register.)
+# 486 does with a word write split by an absent page is not established here.)
+# P2i Lab (cwx, 2026-12-11): the direct stores' forms too (FSTP m32, FISTP m32, FST / FSTP m64, FISTP m64,
+# FSTP m80, and FISTP m64 with its high double word in the absent page). The m64 / m80 overlays check
+# their double words for writing before the command; the paging unit's check of a double word crossing
+# into the absent page looked at the first page only when that one was in the TLB: the write of the
+# bytes before the page went through, and FSTP popped before the last part faulted (the restarted FSTP
+# then stored the next register).
 L_FORMS = {  # name: (base form, d, shift)
     "fst_m32_l": ("fst_m32", 3, 3), "fbstp_l": ("fbstp", 9, 9),
     "fnstenv_l": ("fnstenv", 27, 27), "fnsave_l": ("fnsave", 107, 67),
     "fld_m32_l": ("fld_m32", 3, 3), "fld_m64_l": ("fld_m64", 7, 7), "fld_m80_l": ("fld_m80", 9, 9),
     "fild_m16_l": ("fild_m16", 1, 1), "fbld_l": ("fbld", 9, 9), "fldcw_l": ("fldcw", 1, 1),
     "fldenv_l": ("fldenv", 27, 27), "frstor_l": ("frstor", 107, 67),
+    "fstp_m32_l": ("fstp_m32", 3, 3), "fistp_m32_l": ("fistp_m32", 3, 3),
+    "fst_m64_l": ("fst_m64", 7, 7), "fstp_m64_l": ("fstp_m64", 7, 7), "fistp_m64_l": ("fistp_m64", 7, 7),
+    "fstp_m80_l": ("fstp_m80", 9, 9), "fistp_m64_x": ("fistp_m64", 3, 4),
 }
 
 

@@ -4723,16 +4723,17 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_ldcw(x87_fldcw),
     .ldcw_word(uc_active && (uc_dest == DEST_USTEP_X87_LDCW)),
     .ldcw_go(uc_active && (uc_dest == DEST_USTEP_X87_LDCW) && !stall_mem),
-    // (P2i Lab: with DB /7, FSTP m80)
+    // (P2i Lab: with DB /7, FSTP m80; fist64, 2026-12-11: with DF /7, FISTP m64, which takes the
+    // m64 store overlay: x87_unit's st_int counts it as an integer store)
     .direct_store((i_bus.modrm[7:6] != 2'b11) &&
                   ((((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDD)) &&
                     ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
-                   ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)))),
+                   (((i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDF)) && (i_bus.modrm[5:3] == 3'd7)))),
     // (the m64 and the m80 forms: their overlays need the fpu64 x87)
     .direct_store64((i_bus.modrm[7:6] != 2'b11) &&
                     (((i_bus.opcode == 8'hDD) &&
                       ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
-                     ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd7)))),
+                     (((i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDF)) && (i_bus.modrm[5:3] == 3'd7)))),
     .store2_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE2)),
     .store2_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE2) && !stall_mem),
     .direct_data32(i_bus.data32),

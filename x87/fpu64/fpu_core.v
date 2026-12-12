@@ -173,6 +173,10 @@ module fpu_core (
                                       //   exception (ES stays as it is)
     output            p3_res0,        // P2i Lab (umx3s): ...its result is ST(0) once it is over, with
                                       //   OM and UM masked (a float store of ST(0) can then raise none)
+    output            p3_push_ok,     // P2i Lab (umx6): ...an arithmetic one, and a push right after it
+                                      //   finds its register empty (no stack overflow)
+    input             cmd_u6,         // P2i Lab (umx6, simulation check only): the command is an FLD
+                                      //   that x87_control found safe (UMX6-CHECK below)
     input             cmd_ld,         // z486 (R15): the command brings its whole memory operand (a
     input      [79:0] cmd_opnd,       //   load or FLDCW from x87_control's direct queue), top-aligned
                                       //   as the units leave it in obuf (m32 79:48, m64 79:16, m80
@@ -1335,6 +1339,34 @@ assign p3_res0 = p3_safe_a &&
 `else
 assign p3_res0 = 1'b0;
 `endif
+// P2i Lab (umx6, the Fast core, 2026-12-11): p3_push_ok, p3_safe_a, and a push right after this
+// instruction (an FLD m32 / m64 queued behind it: x87_control) finds its register empty: the
+// instruction pops (its pop empties the old ST(0), the register that push then takes), or ST(7) is
+// empty now (an arithmetic instruction writes only ST(0) or an ST(i) among its valid operands: an
+// empty ST(7) stays empty).
+`ifdef P2I_CORE_FAST
+assign p3_push_ok = p3_safe_a && ((d_pops != 2'd0) || empty[p_m1]);
+`else
+assign p3_push_ok = 1'b0;
+`endif
+// UMX6-CHECK (simulation): an FLD m32 / m64 that x87_control found safe (cmd_u6 at its command)
+// whose operand state finds an exception: a denormal (DE), a signaling NaN (IE) or a full ST(7)
+// (stack overflow). The next x87 instruction may have gone before it ended.
+// synthesis translate_off
+reg     i_u6 = 1'b0;
+integer umx6_bad = 0;
+always @(posedge clk) begin
+    if (cmd_valid && ((state == S_IDLE) || acc_ok))
+        i_u6 <= cmd_u6;
+    if (rst_n && i_u6 && (state == S_FCVT) && (d_cls == CLS_LOAD) &&
+        (f_cv[81] || f_cv[80] || !empty[p_m1])) begin
+        umx6_bad = umx6_bad + 1;
+        if (umx6_bad <= 5)
+            $display("UMX6-CHECK %0d t=%0t fop %03x: an FLD found safe raises %s",
+                     umx6_bad, $time, i_fop, f_cv[81] ? "DE" : f_cv[80] ? "IE (signaling NaN)" : "IE (stack overflow)");
+    end
+end
+// synthesis translate_on
 // spec_stop takes its flag terms from a register (spec_stopf_r): the terms of the cycle before,
 // whose inputs S_WB holds. The format, st_ex and the control word are set before S_OPW, and S_OPW
 // goes to S_WB in the cycle of fpu_arith's done, early or not, whose flags fpu_arith then holds

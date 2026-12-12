@@ -1119,8 +1119,15 @@ always_ff @(posedge clk or negedge reset_n) begin
                     raise_perm_fault(req_linear, req_is_write, slow_is_user_mode);
                 end else if (req_can_translate) begin
                     if (req_check_only) begin
+                        // P2i Lab (cwx, 2026-12-11): a check that crosses a doubleword goes through
+                        // PG_CROSS_PREP2, which loads the second half's address into the TLB lookup
+                        // (cross2_lookup_load), as a write's second half does. Straight to
+                        // PG_CROSS_TLB2, it looked at the first half's page again: a check of a
+                        // doubleword ending in an absent page passed (ENTER; the direct x87 m64 / m80
+                        // stores, whose write then faulted after the command: gen_pf_matrix.py *_l).
+                        // After a walk, walk_cross_lookup_load does the same.
                         if (req_crossing)
-                            state <= PG_CROSS_TLB2;
+                            state <= PG_CROSS_PREP2;
                         else
                             complete_mem_request();
                     end else if (req_mem_dcache_accept) begin

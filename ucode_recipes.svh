@@ -38,7 +38,7 @@ function automatic logic [11:0] recipe_effective_entry(
                 recipe_effective_entry = 12'h9D3;
         end
         12'h540: begin
-            if ((modrm[7:6] != 2'b11) && (opcode == 8'hDD) && ((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3)))
+            if ((modrm[7:6] != 2'b11) && (((opcode == 8'hDD) && ((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))) || ((opcode == 8'hDF) && (modrm[5:3] == 3'd7))))
                 recipe_effective_entry = 12'hA00;
         end
         12'h3DA: begin

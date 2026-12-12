@@ -139,7 +139,7 @@ logic        umx_idle;             // x87_control's quiet: the FPU idle, nothing
 logic        direct_umx_r;         // The direct load was taken without queue_safe_iss: it waits.
 logic        direct_rel_r;         // ...and it was released: taken until the next issue.
 logic        reg_umx_r;            // The register form waits for the FPU before its command goes.
-// P2i Lab (umx2): the direct stores (FST(P) m32 / m64, FIST(P) m32, FSTP m80) under such a
+// P2i Lab (umx2): the direct stores (FST(P) m32 / m64, FIST(P) m32, FSTP m80; fist64: FISTP m64) under such a
 // control word too: see st_wait below.
 logic        st_umx_r;             // The direct store was taken without queue_safe_iss: it waits.
 logic        st_rel_r;             // ...and it was released (its result does not stop it).
@@ -314,7 +314,9 @@ end
 logic        p3st_r;
 always_ff @(posedge clk)
     p3st_r <= reset_n && p3_st && !umx3st_off_sim;
-wire         st_int     = (direct_fop[10:8] == 3'b011) && (direct_fop[5:3] != 3'd7);  // FIST, FISTP
+// FIST, FISTP m32 (DB /2, /3); P2i Lab (fist64): FISTP m64 (DF /7)
+wire         st_int     = ((direct_fop[10:8] == 3'b011) && (direct_fop[5:3] != 3'd7)) ||
+                          ((direct_fop[10:8] == 3'b111) && (direct_fop[5:3] == 3'd7));
 wire         st_early   = p3st_r && (!st_int || umx3st_break_sim) && !posted_pending && !dcmd_pending_r;
 wire         st_wait    = direct_st_r && st_umx_r && !st_rel_r;
 assign       st_release = st_wait && error_n &&
