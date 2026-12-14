@@ -46,6 +46,10 @@ module x87_unit #(
     output logic        direct_reg_taken,   // ...as a register form (no operand).
     output logic        direct_active,      // One direct transport owns instruction issue.
     output logic        direct_mem_req,     // Launch fault-checked demand read through paging.
+    output logic        direct_iss_req,     // P2i Lab (xrd1): ...an m32 load may read its operand at its issue,
+    input  logic        direct_iss_take,    // ...and the data unit's probe of it went (data_access x87_iss_taken).
+    output logic        direct_chk,         // P2i Lab (xrd1): that operand's segment check, until it ran,
+    input  logic        chk_en,             // ...which it did in a cycle with the check enabled (z486 mem_op_eligible).
     output logic        direct_stall,       // Hold retirement until control accepts the operand.
     // P2i Lab (m64x, the Fast core): an m64 load entered at B38 (z486.sv x87m64x_r) asks for both
     // double words in its first read (direct_wide); data_access answers with both at once
@@ -101,7 +105,9 @@ logic        direct_issued_r;      // Demand read has crossed the paging handsha
 logic        direct_crossing_r;    // Dword spans two naturally aligned memory words.
 logic        direct_data_valid_r;  // Complete fault-checked operand is buffered.
 logic [31:0] direct_data_r;        // Buffered direct m32 operand.
-wire         direct_valid = direct_active && direct_data_valid_r;
+logic        direct_iss_r;         // P2i Lab (xrd1): the operand was read at the issue (the cycle after it)
+logic        direct_chkp_r;        // P2i Lab (xrd1 (chk)): ...and its segment check has not run yet
+wire         direct_valid = direct_active && direct_data_valid_r && !direct_chkp_r;   // (P2i Lab, xrd1 (chk))
 // Register forms: the FOP is posted to the bridge as a command write, in the
 // executing instruction's first cycle. Taken only when the 386 routine would
 // post it at once: CR0 allows x87 use, no unmasked exception is pending, the
@@ -467,6 +473,55 @@ end
 final $display("[z486] umx15 coverage: %0d store words released at their take", p2i_umx15_n);
 // synthesis translate_on
 
+// P2i Lab (xrd1, the Fast core, 2026-12-14): an m32 load (D8, DA, D9 /0, DB /0) reads its operand at its issue. The data
+// unit probes the L1 in the issue cycle with the D2 address (issue_load_linear, the one an integer D2 load probes with) when
+// the probe port and the microcode read are free and nothing older is in flight (data_access x87_iss_take: a microcode read
+// token marked ucrd_iss_r). Its hit gives the operand at the end of the next cycle, one cycle before the overlay's own read
+// (direct_mem_req in that cycle, resolved in the one after). In that next cycle the overlay's word presents the operand's
+// segment check as its own read would (direct_chk: gp_fault_mem_op, a 4-byte access): a fault cancels the load as before.
+// Anything else (a miss, the TLB or the permission, VGA memory, an operand not at a dword's address, a probe the L1 did not
+// take) drops the read with no paging and no fill, and the overlay reads the operand from the next cycle as before
+// (direct_issued_r cleared): a cycle later than without xrd1. -1 cycle for every m32 load that hits, +1 for one whose
+// read at the issue is dropped (x87_heap32 +2: two cold misses). +p2i_xrd1_off
+// (simulation): as before; +p2i_xrd1_break (a broken version for the checks, data_access): a read at the issue is used even
+// when it missed.
+reg          xrd1_off_sim = 1'b0;
+reg          xrd1_nochk_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xrd1_off")) xrd1_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_xrd1_nochk")) xrd1_nochk_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+assign direct_iss_req = (t_rate == 17'd0) && !xrd1_off_sim && direct_launch && ENABLE_X87 && direct_candidate &&
+                        !direct_reg && !direct_store && !direct_status && !direct_ldcw && !direct_m64 &&
+                        direct_allowed && (queue_safe_iss || (umx_en && error_n));
+`else
+assign direct_iss_req = 1'b0;
+`endif
+// (chk) The check needs a cycle in which it is enabled (mem_op_eligible: no stall_ucrd, no load token, paging idle...):
+// it is presented from the cycle after the issue until such a cycle (direct_chkp_r), as the overlay's own read presents it
+// until paging takes it, and the load is not valid before (direct_valid: no command, no release, no fallback). A fault
+// cancels the load in that cycle (cancel: gp_fault_trigger), before any command. +p2i_xrd1_nochk: no check (broken).
+assign direct_chk = direct_chkp_r && direct_active && !xrd1_nochk_sim;
+// synthesis translate_off
+int          p2i_xrd1_iss_n = 0, p2i_xrd1_got_n = 0, p2i_xrd1_late_n = 0;
+always_ff @(posedge clk) begin
+    if (reset_n && direct_launch && direct_iss_req && direct_iss_take)
+        p2i_xrd1_iss_n <= p2i_xrd1_iss_n + 1;
+    if (reset_n && direct_iss_r && direct_active && mem_read_complete && !cancel)
+        p2i_xrd1_got_n <= p2i_xrd1_got_n + 1;
+    if (reset_n && direct_iss_take && !direct_iss_req)
+        $display("XRD1-CHECK %0t: the data unit took an x87 read at the issue that was not asked for", $time);
+    if (reset_n && direct_iss_r && direct_mem_req)
+        $display("XRD1-CHECK %0t: an overlay read beside the read made at the issue", $time);
+    if (reset_n && direct_chkp_r && direct_active && !direct_iss_r)
+        p2i_xrd1_late_n <= p2i_xrd1_late_n + 1;
+    if (reset_n && direct_chkp_r && direct_active && direct_release)
+        $display("XRD1-CHECK %0t: an x87 load released before its segment check ran", $time);
+end
+final $display("[z486] xrd1 coverage: x87 operands read at their issue %0d, used %0d, cycles of a later segment check %0d", p2i_xrd1_iss_n, p2i_xrd1_got_n, p2i_xrd1_late_n);
+// synthesis translate_on
+
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
                         (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
@@ -695,6 +750,8 @@ always_ff @(posedge clk) begin
         direct_crossing_r   <= 1'b0;
         direct_data_valid_r <= 1'b0;
         direct_data_r       <= 32'h0;
+        direct_iss_r        <= 1'b0;
+        direct_chkp_r       <= 1'b0;
         direct_m64_r        <= 1'b0;
         direct_lo_valid_r   <= 1'b0;
         direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
@@ -715,6 +772,10 @@ always_ff @(posedge clk) begin
         st_rel_r            <= 1'b0;
     end else begin
         ldcw_go_r <= ldcw_go && direct_cw_r;
+        direct_iss_r <= 1'b0;                 // P2i Lab (xrd1): set by an issue below, for one cycle
+        // P2i Lab (xrd1 (chk)): the check ran (the launch below sets it again for a new load)
+        if (!direct_active || chk_en || xrd1_nochk_sim)
+            direct_chkp_r <= 1'b0;
         if (cw_valid && direct_ready)
             cw_sent_r <= 1'b1;
         if (spec_valid && direct_ready)
@@ -833,10 +894,18 @@ always_ff @(posedge clk) begin
                                  direct_allowed && error_n &&
                                  !(busy_n || queue_safe_iss || (umx_en && p3_free)) && umx_en &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r));
-            direct_issued_r     <= 1'b0;
+            // P2i Lab (xrd1): read at the issue: issued, its data comes in the next cycle
+            direct_issued_r     <= direct_iss_req && direct_iss_take;
+            direct_iss_r        <= direct_iss_req && direct_iss_take;
+            direct_chkp_r       <= direct_iss_req && direct_iss_take;
             direct_crossing_r   <= 1'b0;
             direct_data_valid_r <= 1'b0;
         end
+
+        // P2i Lab (xrd1): the read at the issue gave nothing (data_access dropped it): the overlay
+        // reads the operand from the next cycle, as a load that did not read at its issue
+        if (direct_iss_r && !mem_read_complete && !direct_launch)
+            direct_issued_r <= 1'b0;
 
         if (direct_mem_req && mem_accepted) begin
             direct_issued_r   <= 1'b1;
@@ -917,6 +986,7 @@ always_ff @(posedge clk) begin
             reg_umx_r           <= 1'b0;
             st_umx_r            <= 1'b0;
             st_rel_r            <= 1'b0;
+            direct_chkp_r       <= 1'b0;   // P2i Lab (xrd1 (chk))
         end
     end
 end

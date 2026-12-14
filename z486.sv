@@ -512,6 +512,9 @@ wire        x87_store_opr_commit;      // the x87 m32 store result arrived for O
 wire [31:0] x87_store_opr_data;
 wire        x87_store_hold;            // the store word waits for the x87 result
 wire        x87_direct_mem_req;
+wire        x87_iss_req;               // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue,
+wire        x87_iss_taken;             // ...the data unit's probe of it went,
+wire        x87_direct_chk;            // ...and its segment check, in the cycle after
 wire        x87_direct_wide;           // P2i Lab (m64x): ...the first read of an m64 load at B38, both dwords
 wire        ucrd_x87w_hit;             // P2i Lab (m64x): both dwords read (the high one on the resolve data)
 wire [31:0] ucrd_x87w_lo;              // P2i Lab (m64x): ...the low one
@@ -2357,7 +2360,7 @@ wire        issue_eff_mask = (i_bus.stack_op && pe)
 
 // Access width for the limit check (source width for MOVZX/MOVSX).
 // P2i Lab: a direct x87 load reads 4 bytes whatever the operand size of the code.
-wire [1:0] gp_access_adj = x87_direct_mem_req ? 2'd3 : uc_probe_byte ? 2'd0 : uc_is_word_op ? 2'd1 :
+wire [1:0] gp_access_adj = (x87_direct_mem_req || x87_direct_chk) ? 2'd3 : uc_probe_byte ? 2'd0 : uc_is_word_op ? 2'd1 :
                            (srcreg_size == 2'd0) ? 2'd0 : (srcreg_size == 2'd2) ? 2'd3 : 2'd1;
 
 wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
@@ -3107,6 +3110,8 @@ data_access data_access_inst (
     .uc_p_pure_dly(uc_p_pure_dly),
     .x87_direct_mem_req(x87_direct_mem_req),
     .x87_direct_wide(x87_direct_wide),         // P2i Lab (m64x)
+    .x87_iss_req(x87_iss_req),                 // P2i Lab (xrd1)
+    .x87_iss_taken(x87_iss_taken),
     .ucrd_x87w_hit(ucrd_x87w_hit),
     .ucrd_x87w_lo(ucrd_x87w_lo),
     .pop_direct_r(pop_direct_r),
@@ -3707,9 +3712,15 @@ assign uc_is_wio = uc_p_wio;  // WIO: wait for interrupt/IO (HLT, only with RPT)
 assign uc_is_rpt = uc_p_rpt;
 
 // GP Fault Detection — handled by segmentation_unit
-assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req ||
+assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req || x87_direct_chk ||    // (P2i Lab, xrd1)
                          rd_fast_valid_r ||
                          (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D));
+// synthesis translate_off
+// P2i Lab (xrd1): x87_unit takes mem_read_complete as its read at the issue's: no paging read completes then
+always @(posedge clk)
+    if (reset_n && data_access_inst.ucrd_valid_r && data_access_inst.ucrd_iss_r && mem_read_complete)
+        $display("XRD1-CHECK %0t: a paging read completed while an x87 read made at the issue resolved", $time);
+// synthesis translate_on
 assign gp_fault_wr_op = rd_fast_valid_r || uc_is_write ||
                         (uc_is_check_write && !uc_check_read);
 
@@ -4880,6 +4891,10 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_reg_taken(x87_direct_reg_taken),
     .direct_active(x87_direct_active),
     .direct_mem_req(x87_direct_mem_req),
+    .direct_iss_req(x87_iss_req),           // P2i Lab (xrd1)
+    .direct_iss_take(x87_iss_taken),
+    .direct_chk(x87_direct_chk),
+    .chk_en(mem_op_eligible),               // P2i Lab (xrd1 (chk))
     .direct_stall(stall_x87_direct),
     .m64x_entry(x87m64x_r),                 // P2i Lab (m64x)
     .direct_wide(x87_direct_wide),

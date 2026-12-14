@@ -171,6 +171,8 @@ module data_access
     input  logic                    uc_p_pure_dly,
     input  logic                    x87_direct_mem_req,
     input  logic                    x87_direct_wide,      // P2i Lab (m64x): ...an m64 load's, for both dwords
+    input  logic                    x87_iss_req,          // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue
+    output logic                    x87_iss_taken,        // ...the L1 took that probe
     output logic                    ucrd_x87w_hit,        // P2i Lab (m64x): both dwords read (high: resolve data)
     output logic [31:0]             ucrd_x87w_lo,         // P2i Lab (m64x): ...the low one
     output logic                    pop_direct_r,
@@ -276,6 +278,12 @@ wire       ucrd_miss_busy = ucrd_slow_req_r || ucrd_slow_wait_r || ucrd_fill_wai
 // order behind a possible miss. After a miss the uops wait as
 // ucrd_strict_r and stall_ucrd's last term say.
 reg        ucrd_tlbok_r;               // the resolve-cycle word may run
+reg        ucrd_iss_r;                 // P2i Lab (xrd1): the read is an x87 operand's, probed at its issue
+logic      xrd1_break_sim = 1'b0;      // P2i Lab (xrd1): +p2i_xrd1_break (simulation)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xrd1_break")) xrd1_break_sim = 1'b1;
+// synthesis translate_on
+wire       x87_iss_take;               // P2i Lab (xrd1): see ucrd_take
 // A pure DLY may pass the resolve cycle only on that rule: otherwise, after a
 // TLB miss, a DLY that folds its instruction's RNI (MOV r,m) would retire and
 // the delay slot copy a stale OPR_R before the slow path returns or faults.
@@ -317,7 +325,10 @@ reg [31:0] ucrd_xa_r;                  // the first dword
 reg [31:0] ucrd_xb_lin_r;              // the next dword's linear address
 wire       ucrd_xstall = (ucrd_valid_r && ucrd_x_r && !ucrd_xb_r) ||
                          (ucrd_xb_r && !ucrd_valid_r && (xucrd_break_sim != 4'd2));
-assign stall_ucrd = (ucrd_valid_r && (!ucrd_tlbok_r || (!uc_p_pure_dly && uc_busreq))) ||
+// (P2i Lab, xrd1 (chk): a read at the issue does not hold its resolve-cycle word for its translation: that word is
+// x87_unit's, held by direct_stall until the load's release, and presents the operand's segment check, which needs
+// mem_op_eligible (no stall_ucrd); a miss or a translation that fails is dropped and read again by the overlay)
+assign stall_ucrd = (ucrd_valid_r && ((!ucrd_tlbok_r && !ucrd_iss_r) || (!uc_p_pure_dly && uc_busreq))) ||
                         (ucrd_held_r && uc_bus_or_dly && !uc_p_pure_dly) ||
                         (ucrd_miss_busy && (ucrd_strict_r || uc_bus_or_dly || i_rni_delay)) ||
                         ucrd_xstall;
@@ -787,8 +798,10 @@ assign probe_linear_other = ex_reprobe
                               : ucrd_probe_linear;
 assign vipt_probe_linear = probe_not_issue ? probe_linear_other : issue_load_linear;
 
+// (P2i Lab, xrd1: x87_iss_take probes with the issue address, as a D2 load: probe_not_issue is 0 with it)
 assign dcache_vipt_probe_valid = vipt_issue_load || vipt_issue_rmw || ex_reprobe ||
-                                 vipt_replay_try || rmw_replay_try || ucrd_take || ucrd_xprobe;
+                                 vipt_replay_try || rmw_replay_try || ucrd_take || ucrd_xprobe ||
+                                 x87_iss_take;
 assign dcache_vipt_probe_offset = vipt_probe_linear[11:0];
 // The sidecar TLB translates the next access in advance, as the i486 TLB
 // translates in the access's own clock: an EA instruction that does not
@@ -892,7 +905,10 @@ assign dcache_vipt_resolve_valid = (((vipt_load_ex_r.valid &&
 wire ucrd_hit_raw = ucrd_valid_r && ucrd_translation_ok && !vipt_tlb_is_vga_mem &&
                     dcache_vipt_resolve_hit;
 wire ucrd_xa_res = ucrd_valid_r && ucrd_x_r && !ucrd_xb_r;
-assign ucrd_hit = ucrd_hit_raw && !ucrd_xa_res;
+// P2i Lab (xrd1): an x87 operand read at its issue is the instruction's only at a dword's address (the probe reads
+// that dword); +p2i_xrd1_break (a broken version): also when it missed
+wire ucrd_iss_ok = !ucrd_iss_r || (ucrd_linear_r[1:0] == 2'b00);
+assign ucrd_hit = (ucrd_hit_raw && !ucrd_xa_res && ucrd_iss_ok) || (xrd1_break_sim && ucrd_valid_r && ucrd_iss_r);
 assign dcache_vipt_resolve_phys_addr = vipt_resolve_phys;
 // P2i Lab (tlbsel, timing only, 2026-12-06): the resolve address's two sources and their select, for the
 // L1's late select of the sidecar's match. paging_tlb's vipt_tlb_phys_addr is vipt_tlb_hit ?
@@ -1793,6 +1809,43 @@ assign ucrd_route_pre = ucrd_route_pre0 && !spre_c1_r;
 // A held microcode uop must not probe twice; an x87 direct read is issued
 // while x87 holds the pipeline and marks itself issued on acceptance.
 assign ucrd_take = ucrd_route_pre && !gp_fault_trigger && (x87_direct_mem_req || !stall);
+// P2i Lab (xrd1, the Fast core, 2026-12-14): an x87 m32 load's operand read in its issue cycle (x87_unit direct_iss_req,
+// asked in the Fast core only). It probes with the D2 address as an integer D2 load does (probe_not_issue is 0: none of its
+// terms can be set with this one), when the L1 can take a probe, paging has no demand, no older read is in flight anywhere
+// (microcode read, EX token, the replay places, the slow path, RMW_FAST), no older write uop is presented
+// (d2_vipt_older_store) and the L1 is not in its first S_SPRE cycle, for an operand at a dword's address only
+// (issue_load_low: one that is not would be read again a cycle later). Taken by the L1 on its direct arm (not the sharing arm, not behind
+// a demand request's priority: x87_iss_taken), it is a microcode read token marked ucrd_iss_r (x87, a dword, no
+// pretranslated address: ucrd_tlbok_r stays 0), resolved in the next cycle: a hit at a dword's address is the operand
+// (x87_unit's mem_read_complete, and OPR_R as for any x87 read); anything else is dropped (no fill, no slow request) and
+// x87_unit's overlay reads the operand again from the cycle after (a cycle later than without the read at the issue).
+assign x87_iss_take = x87_iss_req && (issue_load_low == 2'b00) && !hardwired_off && dcache_vipt_probe_ready && paging_demand_idle &&
+                      !ucrd_busy && !ucrd_route_pre0 && !vipt_load_slow_req_r && !vipt_load_slow_busy &&
+                      !vipt_load_ex_r.valid && !vipt_load_replay_r.valid && !vipt_load_replay2_r.valid &&
+                      !rmw_fast_active_r && !rd_fast_valid_r && !ex_reprobe && !vipt_replay_try &&
+                      !rmw_replay_try && !stall_rmw_probe && !ucrd_xprobe && !spre_c1_r && !d2_vipt_older_store;
+assign x87_iss_taken = x87_iss_take && dcache_vipt_probe_direct_accepted;
+// synthesis translate_off
+longint    p2i_xrd1_take_n = 0, p2i_xrd1_na_n = 0, p2i_xrd1_hit_n = 0, p2i_xrd1_drop_n = 0, p2i_xrd1_noaddr_n = 0;
+always @(posedge clk) begin
+    if (reset_n && x87_iss_take) p2i_xrd1_take_n <= p2i_xrd1_take_n + 1;
+    if (reset_n && x87_iss_take && !dcache_vipt_probe_direct_accepted) p2i_xrd1_na_n <= p2i_xrd1_na_n + 1;
+    if (reset_n && x87_iss_take && probe_not_issue)
+        $display("XRD1-CHECK %0t: an x87 read at the issue whose probe address is not the issue's", $time);
+    if (reset_n && ucrd_valid_r && ucrd_iss_r) begin
+        if (ucrd_hit) p2i_xrd1_hit_n <= p2i_xrd1_hit_n + 1;
+        else p2i_xrd1_drop_n <= p2i_xrd1_drop_n + 1;
+        if (ucrd_hit && !(ucrd_hit_raw && (ucrd_linear_r[1:0] == 2'b00)))
+            $display("XRD1-CHECK %0t: an x87 operand read at the issue used without a hit at %08x", $time, ucrd_linear_r);
+        if (ucrd_hit && !ind_linear_valid) p2i_xrd1_noaddr_n <= p2i_xrd1_noaddr_n + 1;
+        if (ucrd_hit && ind_linear_valid && (ucrd_linear_r != ind_linear))
+            $display("XRD1-CHECK %0t: an x87 operand read at the issue at %08x, the overlay's operand is at %08x",
+                     $time, ucrd_linear_r, ind_linear);
+    end
+end
+final $display("[data_access] xrd1 coverage: x87 reads at the issue %0d (probe not taken by the L1 %0d), used %0d, dropped %0d, used with no address to compare %0d",
+               p2i_xrd1_take_n, p2i_xrd1_na_n, p2i_xrd1_hit_n, p2i_xrd1_drop_n, p2i_xrd1_noaddr_n);
+// synthesis translate_on
 // P2i Lab (timing study 6, str-p1, with its review's fixes): the string reads of MOVS and CMPS
 // (REP MOVS 1FD / 201, MOVS 212, REP CMPS 220 / 222, CMPS 22C / 22E) let their next word run in
 // the resolve cycle also when the sidecar did not hold the read's page. That word (1FE, 202, 213,
@@ -2032,6 +2085,7 @@ always_ff @(posedge clk) begin
     if (!reset_n) begin
         ucrd_valid_r <= 1'b0;
         ucrd_tlbok_r <= 1'b0;
+        ucrd_iss_r <= 1'b0;
         ucrd_linear_r <= 32'd0;
         ucrd_size_r <= 2'd0;
         ucrd_cpl_r <= 2'd0;
@@ -2050,7 +2104,8 @@ always_ff @(posedge clk) begin
         ucrd_xb_lin_r <= 32'd0;
     end else begin
         // P2i Lab (xucrd): phase B's probe resolves in the next cycle, as a take's
-        ucrd_valid_r <= ucrd_take || (ucrd_xprobe && dcache_vipt_probe_direct_accepted);
+        ucrd_valid_r <= ucrd_take || (ucrd_xprobe && dcache_vipt_probe_direct_accepted) || x87_iss_taken;
+        ucrd_iss_r <= x87_iss_taken;           // P2i Lab (xrd1)
         if (ucrd_held_commit)
             ucrd_held_r <= 1'b0;
         if (ucrd_hit_hold) begin
@@ -2080,6 +2135,16 @@ always_ff @(posedge clk) begin
             ucrd_xb_lin_r <= (xucrd_break_sim == 4'd3) ? {ind_linear[31:2], 2'b00}
                            : {ind_linear[31:12], ind_linear[11:2] + 10'd1, 2'b00};
         end
+        // P2i Lab (xrd1): an x87 operand read at its issue, with the D2 address (its byte lane as a D2 load's)
+        if (x87_iss_taken) begin
+            ucrd_linear_r <= {issue_load_linear[31:2], issue_load_low};
+            ucrd_size_r <= 2'd2;
+            ucrd_cpl_r <= pg_cpl;
+            ucrd_x87_r <= 1'b1;
+            ucrd_strict_r <= 1'b1;
+            ucrd_x_r <= 1'b0;
+            ucrd_xb_r <= 1'b0;
+        end
         // P2i Lab (xucrd): phase A's hit keeps the first dword; phase B then probes the next one
         if (ucrd_xa_res && ucrd_hit_raw) begin
             ucrd_xa_r <= dcache_vipt_resolve_data;
@@ -2094,7 +2159,7 @@ always_ff @(posedge clk) begin
         end
         // P2i Lab (xucrd): a crossing read's miss (either dword) starts no fill and enters paging
         // without a pretranslated address: paging splits the access
-        if (ucrd_valid_r && !ucrd_hit_raw) begin
+        if (ucrd_valid_r && !ucrd_hit_raw && !ucrd_iss_r) begin    // (P2i Lab, xrd1: a read at the issue is dropped)
             if (dcache_vipt_fill_start && !ucrd_x_r)
                 ucrd_fill_wait_r <= 1'b1;
             else
