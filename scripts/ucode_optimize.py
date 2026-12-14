@@ -788,6 +788,15 @@ PATCHES = [
           copy_from=0x20F, fresh=True),
     Patch(0xB31, "x87 register direct overlay, one word (Fast): RNI / fallback delay slot",
           copy_from=0x20E, fresh=True),
+    # P2i Lab (wait1, the Fast core, 2026-12-14): WAIT / FWAIT (3BD) in one word, entered by decoder.sv
+    # instr_wait1 in the Fast core only. B32 retires when the x87 was quiet with no error in the cycle
+    # before and CR0 raises no #NM (z486.sv wait1_go); otherwise z486.sv voids its RNI and redirects
+    # to 3BD, B33 being that jump's delay slot (going on, B33 is the RNI delay slot). Neither writes
+    # state. 6 -> 2 cycles.
+    Patch(0xB32, "WAIT one word (Fast): fallback point and retire",
+          copy_from=0x20F, fresh=True),
+    Patch(0xB33, "WAIT one word (Fast): RNI / fallback delay slot",
+          copy_from=0x20E, fresh=True),
     # P2i Lab (m64x, the Fast core, 2026-12-11): the m64 load overlay 9F6 in three words, entered
     # by decoder.sv instr_x87m64x in the Fast core only (OVERLAY_ALIASES: B38 is 9F6 for the recipe
     # functions, under P2I_CORE_FAST). Its first read takes both double words at once (data_access.sv:

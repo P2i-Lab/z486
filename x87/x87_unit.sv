@@ -87,6 +87,7 @@ module x87_unit #(
     output logic        t_late,
 
     output logic        busy_n,
+    output logic        quiet,              // P2i Lab (wait1): nothing in the x87 or on its way (umx_free)
     output logic        pereq,
     output logic        error_n,
     output logic [31:0] debug_state
@@ -252,6 +253,7 @@ assign direct_reg_taken = direct_reg_r;
 // instruction before it is over (its error flags final) and nothing of it is queued, posted or in
 // transfer; umx_go: and no error is pending (+p2i_umx_break: not looked at).
 wire         umx_free = umx_idle && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+assign       quiet    = umx_free;   // P2i Lab (wait1, z486.sv)
 // P2i Lab (umx3, the Fast core, 2026-12-11): or the instruction before it still runs but can raise
 // no unmasked exception (an add, subtract, multiply or divide of plain operands with PE masked:
 // x87_control's p3_quiet, fpu_core's p3_safe), with nothing else queued, posted or in transfer: its
@@ -431,12 +433,46 @@ end
 final $display("[z486] umx8 coverage: %0d loads went on during their wait", p2i_umx8_n);
 // synthesis translate_on
 
+// P2i Lab (umx15, the Fast core, 2026-12-14): a direct store's word (the store word: the command and first double word of an
+// FST(P) / FIST(P) m32, m64 or m80) is released in the cycle its double word is taken (st_take in ST_READ), no longer in the
+// cycle after (ST_DONE): the double word goes into OPR_R at the end of that cycle (store_opr_commit, as RD_FAST commits on
+// the edge that ends its own word), and the word after it (the write) reads it there. Every store overlay has a write word
+// after its store word, so the state is back to ST_IDLE before a second read word (store2_word). The release term has only
+// registered state and st_unit_valid (x87_control: registers): no stall_mem, no cancel (the take in ST_READ does not look at
+// them either). WinPlay3's M/S line: FSTP m32 and FST m32 one cycle each. +p2i_umx15_off (simulation): as before;
+// +p2i_umx15_break (a broken version for the checks): the word is released in ST_READ whether the double word came or not
+// (the write takes the OPR_R of before). UMX15-CHECK (simulation): a release with no double word taken in that cycle.
+reg          umx15_off_sim = 1'b0;
+reg          umx15_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_umx15_off")) umx15_off_sim = 1'b1;
+    if ($test$plusargs("p2i_umx15_break")) umx15_break_sim = 1'b1;
+end
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire         u15_rel = ST_SPEC && (t_rate == 17'd0) && !umx15_off_sim && direct_st_r && store_word &&
+                       (st_state == ST_READ) && (st_unit_valid || umx15_break_sim);
+`else
+wire         u15_rel = 1'b0;
+`endif
+// synthesis translate_off
+int          p2i_umx15_n = 0;
+always_ff @(posedge clk) begin
+    if (reset_n && u15_rel && st_take)
+        p2i_umx15_n <= p2i_umx15_n + 1;
+    if (reset_n && u15_rel && !st_take)
+        $display("UMX15-CHECK %0t: a store word released with no double word taken", $time);
+end
+final $display("[z486] umx15 coverage: %0d store words released at their take", p2i_umx15_n);
+// synthesis translate_on
+
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
                         (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
-assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE)) ||
+assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE) && !u15_rel) ||
                     (direct_m64_hi && direct_last_word && !direct_release) ||
                     (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||

@@ -102,7 +102,9 @@ module fpu_arith (
     // P2i Lab (umx3, the Fast core): from the cycle after S_SETUP of an add, subtract, multiply or
     // divide that can give no exception but PE, to the next start (see p3ok below); 0 at the 486
     // core
-    output reg        p3ok
+    output reg        p3ok,
+    // P2i Lab (umx12): the value p3ok takes at the end of a start cycle, in that cycle
+    output            p3ok_now
 );
 
 localparam [4:0] OP_ADD    = 5'd0;
@@ -1807,11 +1809,12 @@ wire p3_na = ((ea[14:12] == 3'd3) || (ea[14:12] == 3'd4)) && ma[63];
 wire p3_za = (ea == 15'd0) && (ma == 64'd0);
 wire p3_nb = ((eb[14:12] == 3'd3) || (eb[14:12] == 3'd4)) && mb[63];
 wire p3_zb = (eb == 15'd0) && (mb == 64'd0);
+assign p3ok_now = (op <= OP_DIV) && !de_in && (p3_na || p3_za || p3ok_break_sim) &&
+                  (p3_nb || (p3_zb && (op != OP_DIV)) || p3ok_break_sim);
 always @(posedge clk)
     if (!rst_n) p3ok <= 1'b0;
     else if ((state == S_IDLE) && start)
-        p3ok <= (op <= OP_DIV) && !de_in && (p3_na || p3_za || p3ok_break_sim) &&
-                (p3_nb || (p3_zb && (op != OP_DIV)) || p3ok_break_sim);
+        p3ok <= p3ok_now;
 // synthesis translate_off
 integer umx3_bad = 0;
 always @(posedge clk)
@@ -1826,6 +1829,7 @@ always @(posedge clk)
 // synthesis translate_on
 `else
 always @(posedge clk) p3ok <= 1'b0;
+assign p3ok_now = 1'b0;
 `endif
 
 endmodule

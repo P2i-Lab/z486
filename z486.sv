@@ -502,6 +502,7 @@ wire        x87_req_complete;
 wire        x87_read_complete;
 wire [31:0] x87_rdata;
 wire        x87_busy_n;
+wire        x87_quiet;                 // P2i Lab (wait1): x87_unit's umx_free
 wire        x87_pereq;
 wire        x87_error_n;
 wire        x87_direct_active;
@@ -3781,8 +3782,73 @@ always @(posedge clk) begin
         $fatal(1, "m64x: the low double word came alone but no word redirected (uc_addr %03x)", uc_addr);
 end
 // synthesis translate_on
+// P2i Lab (wait1, the Fast core, 2026-12-14): WAIT / FWAIT issued at its one-word overlay B32 (decoder.sv
+// instr_wait1). B32 retires (6 -> 2 cycles: the 80386's routine 3BD tests CR0 with PTGEN, then BUSY# and
+// ERROR# after it, and leaves through a NOP and an RNI word) when, in the cycle before, the x87 was quiet
+// (x87_unit umx_free: nothing executing, queued, posted or in transfer, so no exception can come later)
+// with no error (ERROR# inactive: no #MF, no freeze), and CR0 raises no #NM (MP and TS not both set);
+// without an x87 (x87_off) only the CR0 test. The cycle before B32 is WAIT's issue cycle, beside the RNI
+// delay slot of the instruction before: what that instruction gave the x87 up to its RNI word is in the
+// quiet of that cycle, and no RNI delay slot of the ROM starts x87 work (one of the 203 has a bus
+// operation, 71C's descriptor pointer); while WAIT executes no x87 command can start. Otherwise B32
+// falls back: wait1_kill voids its RNI and wait1_fb redirects to 3BD (B33 is that jump's delay slot),
+// which runs the routine as before (waits, takes interrupts, raises #NM or #MF, freezes). Checks
+// (simulation): WAIT1-CHECK, B32 retires while BUSY# or ERROR# is active or CR0 asks for #NM;
+// WAIT1-CHECK-LATE, BUSY# or ERROR# active in the next cycle or ERROR# in the one after (where the 80386
+// routine tests them). +p2i_wait1_break (simulation, a broken version for the checks): B32 always
+// retires (a pending exception is not reported there, a busy x87 is not waited for).
+reg  wait1_r;
+reg  wait1_quiet_r;
+reg  wait1_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_wait1_break")) wait1_break_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        wait1_r       <= 1'b0;
+        wait1_quiet_r <= 1'b0;
+    end else begin
+        if (i_issue)
+            wait1_r <= (issue_entry == UADDR_WAIT1);
+        wait1_quiet_r <= x87_quiet && x87_error_n;
+    end
+end
+wire wait1_go   = (!(CR0[1] && CR0[3]) && (x87_off || wait1_quiet_r)) || wait1_break_sim;
+wire wait1_kill = i_first && wait1_r && !wait1_go;
+wire wait1_fb   = uc_exec && i_first && wait1_r && !wait1_go;
+// synthesis translate_off
+integer wait1_n_go = 0, wait1_n_fb = 0, wait1_bad = 0, wait1_late = 0;
+reg     wait1_ret1 = 1'b0, wait1_ret2 = 1'b0;
+always @(posedge clk) begin
+    wait1_ret1 <= reset_n && uc_exec && i_first && wait1_r && wait1_go && !x87_off;
+    wait1_ret2 <= reset_n && wait1_ret1;
+    if (reset_n && ((wait1_ret1 && (!x87_busy_n || !x87_error_n)) || (wait1_ret2 && !x87_error_n))) begin
+        wait1_late = wait1_late + 1;
+        if (wait1_late <= 5)
+            $display("WAIT1-CHECK-LATE %0d t=%0t: %0d cycle(s) after a B32 retirement BUSY# %0d ERROR# %0d (the 80386 routine would have waited)",
+                     wait1_late, $time, wait1_ret1 ? 1 : 2, !x87_busy_n, !x87_error_n);
+    end
+    if (reset_n && wait1_r && recipe_fallback_taken)
+        $fatal(1, "wait1: a recipe fallback while a WAIT is in execution (its target would be 3BD)");
+end
+always @(posedge clk)
+    if (reset_n && uc_exec && i_first && wait1_r) begin
+        if (wait1_go) wait1_n_go = wait1_n_go + 1; else wait1_n_fb = wait1_n_fb + 1;
+        if (wait1_go && !x87_off && (!x87_busy_n || !x87_error_n || (CR0[1] && CR0[3]))) begin
+            wait1_bad = wait1_bad + 1;
+            if (wait1_bad <= 5)
+                $display("WAIT1-CHECK %0d t=%0t: WAIT retired at B32 with BUSY# %0d ERROR# %0d MP %0d TS %0d",
+                         wait1_bad, $time, !x87_busy_n, !x87_error_n, CR0[1], CR0[3]);
+        end
+    end
+final $display("[z486] wait1 coverage: %0d retired at B32, %0d fell back to 3BD, %0d bad, %0d late", wait1_n_go, wait1_n_fb,
+               wait1_bad, wait1_late);
+// synthesis translate_on
 `else
 wire x87rf1_kill = 1'b0;
+wire wait1_r = 1'b0;
+wire wait1_kill = 1'b0;
+wire wait1_fb = 1'b0;
 wire x87m64x_r = 1'b0;
 wire m64x_split_sel = 1'b0;
 wire m64x_split_taken = 1'b0;
@@ -3833,8 +3899,9 @@ microsequencer microsequencer_inst (
     .prot_redirect_target(prot_jump_addr),
     .ldf_ret(ldf_ret),
     .ldf_w_ret(ldf_w_ret),
-    .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken),     // P2i Lab (m64x)
-    .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : recipe_fallback_entry(i.entry_point)),
+    .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken || wait1_fb),     // P2i Lab (m64x, wait1)
+    .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : wait1_r ? UADDR_WAIT :
+                            recipe_fallback_entry(i.entry_point)),
     .set_rpl_redirect(prot_transition.set_rpl_redirect),
     .div_redirect_valid(div_overflow),
     .div_redirect_target(double_fault_start ? UADDR_DOUBLE_FAULT : UADDR_DIVIDE_ERROR),
@@ -3845,7 +3912,7 @@ microsequencer microsequencer_inst (
     .jcc_fold_active(jcc_fold_active),
     .branch_ustep_rni(branch_ustep_rni),
     .load_wb_retire(direct_wb_retire),
-    .rni_kill(x87rf1_kill || m64x_kill),       // P2i Lab (m64x)
+    .rni_kill(x87rf1_kill || m64x_kill || wait1_kill),       // P2i Lab (m64x, wait1)
     .i_rni(i_rni_raw),
     .i_rni_delay(i_rni_delay),
     .i_rni_delay_ea(i_rni_delay_ea),
@@ -4853,6 +4920,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .t_pend(pace_fpu_pend),
     .t_late(pace_fpu_late),
     .busy_n(x87_busy_n),
+    .quiet(x87_quiet),                  // P2i Lab (wait1)
     .pereq(x87_pereq),
     .error_n(x87_error_n),
     .debug_state(dbg_x87_state)
