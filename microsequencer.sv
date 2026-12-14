@@ -58,6 +58,7 @@ module microsequencer
     input  logic        div_redirect_valid,
     input  logic [11:0] div_redirect_target,
     input  logic        gate_redirect,
+    input  logic        dbl_redirect,         // P2i Lab: a fault raised by the microcode becomes #DF
     input  seq_redirect_t fault_redirect,     // highest-priority fault target
     input  seq_redirect_t boundary_redirect,  // interrupt/reset boundary target
 
@@ -203,6 +204,11 @@ always_comb begin
         if (gate_redirect) begin
             exec_redirect.valid = 1'b1;
             exec_redirect.target = UADDR_CALL_GATE_386;
+        end
+        // P2i Lab: at 874 during a delivery (event_control.sv, deliv_class_r); 875 is the delay slot
+        if (dbl_redirect) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = UADDR_DOUBLE_FAULT;
         end
     end
 

@@ -286,6 +286,7 @@ reg [15:0] DS = 16'h0000;
 reg [15:0] FS = 16'h0000;
 reg [15:0] GS = 16'h0000;
 reg [15:0] LDTR, TR;                // Task Register
+reg        ldt_null_r = 1'b0;       // P2i Lab: LDTR holds a null selector (LLDT 0, or a task with none)
 reg [31:0] SLCTR;                   // Selector temp used by protected-mode descriptor microcode (32-bit: LAR/LSL store full descriptor hi DWORD)
 // Forward SLCTR from dest_value when being written in the same cycle
 wire        slctr_fwd_en = uc_exec && (uc_dest == DEST_SLCTR || uc_dest == DEST_TMP_TR) && !prot_is_ptovrr;
@@ -3319,10 +3320,14 @@ wire prot_jump_valid;               // Status outputs retained for debug visibil
 wire prot_validation_ok;
 wire prot_result_valid;
 wire [15:0] selector_desc_end = {slctr_fwd[15:3], 3'b111};
-// The LDT limit is page-granular when its descriptor's G is set.
+// The LDT limit is page-granular when its descriptor's G is set. P2i Lab: a
+// null LDT (LLDT 0, or a task without one) holds no descriptor at all.
 wire selector_oob_wire = slctr_fwd[2]
-    ? (seg_effective_limit(desc_cache[7]) < {16'h0, selector_desc_end})
+    ? (ldt_null_r || (seg_effective_limit(desc_cache[7]) < {16'h0, selector_desc_end}))
     : (gdt_limit[15:0] < selector_desc_end);
+// P2i Lab: at an interrupt's gate test (PTF INT_SW / INT_HW) SLCTR, written
+// as TMP_TR at 8B3, holds vector * 8: its gate must lie within the IDT limit.
+wire idt_gate_oob_wire = (idt_limit[15:0] < selector_desc_end);
 
 wire [1:0]  prot_desc_dpl;
 wire        protun_write_low16_nonzero;
@@ -3347,6 +3352,7 @@ protection_unit protection_unit_inst (
     .selector_ti(slctr_fwd[2]),
     .selector_null(selector_null_wire),
     .selector_oob(selector_oob_wire),
+    .idt_gate_oob(idt_gate_oob_wire),
 
     .cpl(cpl),
     .transition_rpl(SLCTR[1:0]),
@@ -3465,6 +3471,7 @@ assign ldf_tail = ldf_commit || ldf_w_commit;
 
 wire double_fault_start;
 wire gate_detect_now;
+wire uc_double_now;          // P2i Lab: a fault raised by the microcode becomes #DF (event_control)
 wire instr_eip_written;
 wire misc2_flag;
 wire recipe_fallback_taken;
@@ -3552,6 +3559,7 @@ event_control #(.ENABLE_X87(ENABLE_X87)) event_control_inst (
     .seq_boundary_redirect(seq_boundary_redirect),
     .recipe_fallback_taken(recipe_fallback_taken),
     .gate_detect_now(gate_detect_now),
+    .uc_double_now(uc_double_now),
     .gate_detect_cond(gate_detect_cond),
     .double_fault_start(double_fault_start),
     // Macro-instruction lifecycle and delivery state
@@ -3917,6 +3925,7 @@ microsequencer microsequencer_inst (
     .div_redirect_valid(div_overflow),
     .div_redirect_target(double_fault_start ? UADDR_DOUBLE_FAULT : UADDR_DIVIDE_ERROR),
     .gate_redirect(gate_detect_now),
+    .dbl_redirect(uc_double_now),
     .fault_redirect(seq_fault_redirect),
     .boundary_redirect(seq_boundary_redirect),
     // End of instruction: RNI, synthetic RNIs and the delay slot
@@ -4376,6 +4385,7 @@ always_ff @(posedge clk) begin
         FS <= 16'h0000;
         GS <= 16'h0000;
         LDTR <= 16'h0000;
+        ldt_null_r <= 1'b0;
         TR <= 16'h0000;
         SLCTR <= 32'h0;
 
@@ -4433,7 +4443,10 @@ always_ff @(posedge clk) begin
             DEST_DS: DS <= external_dest_value[15:0];
             DEST_FS: FS <= external_dest_value[15:0];
             DEST_GS: GS <= external_dest_value[15:0];
-            DEST_LDTR: LDTR <= external_dest_value[15:0];
+            DEST_LDTR: begin
+                LDTR <= external_dest_value[15:0];
+                ldt_null_r <= (external_dest_value[15:2] == 14'b0);
+            end
             DEST_TR: TR <= external_dest_value[15:0];
             DEST_SLCTR: begin
                 SLCTR <= external_dest_value;

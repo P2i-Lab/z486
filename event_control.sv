@@ -101,6 +101,7 @@ module event_control
     output seq_redirect_t seq_boundary_redirect,
     output logic recipe_fallback_taken,
     output logic gate_detect_now,
+    output logic uc_double_now,      // P2i Lab: a fault raised by the microcode becomes #DF (874)
     output logic gate_detect_cond,
     output logic double_fault_start,
 
@@ -361,6 +362,42 @@ wire fault_delivery_done = uc_exec &&
     ((uc_aluop == ALUJMP_USTEP_FAULT_DONE) ||
      (uc_dest == DEST_USTEP_FAULT_DONE));
 
+// P2i Lab: the double fault of a fault raised by the microcode. The microcode's own tests
+// (gates, selectors, descriptors: the PLA's redirects to 85A-871, 8BD's jump to 865) raise a
+// contributory fault without the fault request above, so a fault met while a contributory
+// fault or a page fault was being delivered was delivered after it, and without end when it
+// met the same gate again (a #GP whose gate 13 is invalid or past the IDT limit). Every such
+// fault, and the hardware #GP and #SS (85B, 863), passes 874, the common tail (its JNOFLT
+// leaves there for a LAR/LSL/VERR/VERW probe). As in the Intel486 manual's double-fault table
+// (contributory then contributory, page fault then contributory: #DF; such a fault while #DF is
+// being delivered: shutdown), 874 then goes to the #DF entry 83F, which clears the error code
+// and restores EIP, ESP and EFLAGS as for a hardware #DF (875, the delay slot, only adds to
+// SIGMA), or, while #DF is being delivered, requests the reset of a shutdown. deliv_class_r is
+// the class being delivered: set by the words that begin delivering a contributory fault or a
+// page fault (876, the tail's SCNTFF; AA4, the private #GP of INT n; 824, #DE; 8EE, #PF) or #DF
+// (83F), cleared when the delivery is done (as below) or at the next instruction. SCNTFF alone
+// does not tell the class: the NMI (83C) and the task switch (9B2) execute it too. Once a
+// shutdown has been requested (shutdown_r, until the reset the board then gives), 874 asks for
+// neither: unlike a real 486, which stops, this processor goes on running until that reset.
+localparam logic [1:0] DCLS_NONE    = 2'd0;
+localparam logic [1:0] DCLS_CONTRIB = 2'd1;   // a contributory fault or a page fault
+localparam logic [1:0] DCLS_DOUBLE  = 2'd2;   // #DF
+reg  [1:0] deliv_class_r;
+reg        shutdown_r;
+wire       uc_fault_tail = uc_exec && (uc_addr == 12'h874) && !no_fault_flag;
+assign     uc_double_now = uc_fault_tail && (deliv_class_r == DCLS_CONTRIB) && !shutdown_r;
+wire       uc_triple_now = uc_fault_tail && (deliv_class_r == DCLS_DOUBLE) && !shutdown_r;
+always_ff @(posedge clk) begin
+    if (!reset_n || i_issue || (fault_delivery_done && !any_fault))
+        deliv_class_r <= DCLS_NONE;
+    else if (uc_exec && (uc_addr == UADDR_DOUBLE_FAULT))
+        deliv_class_r <= DCLS_DOUBLE;
+    else if (uc_exec && (deliv_class_r == DCLS_NONE) &&
+             ((uc_addr == 12'h876) || (uc_addr == 12'hAA4) ||
+              (uc_addr == UADDR_DIVIDE_ERROR) || (uc_addr == 12'h8EE)))
+        deliv_class_r <= DCLS_CONTRIB;
+end
+
 // Interrupt paths clear delivery state only after committing handler CS/SS.
 // A fault while #DF is being delivered requests processor reset.
 always_ff @(posedge clk) begin
@@ -370,6 +407,7 @@ always_ff @(posedge clk) begin
         fault_combine_active <= 1'b0;
         gp_fault_double_r <= 1'b0;
         triple_fault_reset <= 1'b0;
+        shutdown_r <= 1'b0;
     end else begin
         fault_seen_r <= any_fault;
         triple_fault_reset <= 1'b0;
@@ -392,8 +430,20 @@ always_ff @(posedge clk) begin
                         fault_combine_active <= 1'b0;
                     end
                 end
-                default:          triple_fault_reset <= 1'b1;
+                default: begin
+                    triple_fault_reset <= 1'b1;
+                    shutdown_r <= 1'b1;
+                end
             endcase
+        end
+        // P2i Lab: a fault raised by the microcode during a delivery (deliv_class_r above)
+        if (uc_double_now) begin
+            fault_delivery_state <= FAULT_DOUBLE;
+            fault_combine_active <= 1'b0;
+        end
+        if (uc_triple_now) begin
+            triple_fault_reset <= 1'b1;
+            shutdown_r <= 1'b1;
         end
 
         if (fault_delivery_done && !any_fault) begin
@@ -421,6 +471,9 @@ always @(posedge clk) begin
             $display("%0t FAULT-DONE state=%0d", $time, fault_delivery_state);
         if (triple_fault_reset)
             $display("%0t TRIPLE-FAULT RESET", $time);
+        if (uc_double_now || uc_triple_now)
+            $display("%0t UC-%s class=%0d state=%0d", $time, uc_double_now ? "DOUBLE" : "TRIPLE",
+                     deliv_class_r, fault_delivery_state);
     end
 end
 // synthesis translate_on
