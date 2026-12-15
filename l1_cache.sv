@@ -330,6 +330,18 @@ reg fill_target_returned;
 reg [127:0] wide_fill_line;
 reg wide_fill_install;
 reg fill_direct_r;          // the fill answers vipt_fill_resp, not the CPU port
+// P2i Lab (dmafill, 2026-12-15): a DMA write that memory takes after a line's request, before the
+// line's last dword is in, clears tags that are not written yet; the line, read before that write,
+// was then made valid with the old bytes (tests/tb_l1_cache.sv; the DMA snoop lasts until memory
+// takes the write). A snoop of the fill's set during the fill now leaves the line out of the cache:
+// its tag is written not valid. The waiting load keeps its dword, which memory gave before the DMA
+// write. A snoop in the last dword's clock is seen a clock later (snoop_valid_r clears the set).
+// +p2i_dmafill_off (simulation): as before.
+reg fill_snooped_r;
+logic dmafill_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dmafill_off")) dmafill_off_sim = 1'b1;
+// synthesis translate_on
 reg fill_resp_valid_r;
 reg probe_in_fill_r;        // the resolving probe preread during a fill
 
@@ -901,7 +913,7 @@ wire tag_clear_all = (state == S_RESET_INIT) || snoop_valid_r;
 wire [SET_BITS-1:0] tag_clear_set = (state == S_RESET_INIT) ?
                                     init_set : snoop_set_r;
 wire [TAG_RAM_BITS-1:0] tag_fill_entry =
-    {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, 1'b1, fill_tag};
+    {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, !fill_snooped_r, fill_tag};    // P2i Lab (dmafill)
 wire tag_fill_way0 = tag_fill_write && (fill_way == 2'd0);
 wire tag_fill_way1 = tag_fill_write && (fill_way == 2'd1);
 wire tag_fill_way2 = tag_fill_write && (fill_way == 2'd2);
@@ -974,6 +986,7 @@ always_ff @(posedge clk) begin
         fill_resp_valid_r <= 1'b0;
         snoop_set_r <= {SET_BITS{1'b0}};
         snoop_valid_r <= 1'b0;
+        fill_snooped_r <= 1'b0;
         for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
             storeq_valid[i] <= 1'b0;
         for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
@@ -985,6 +998,9 @@ always_ff @(posedge clk) begin
         snoop_valid_r <= snoop_valid;
         if (snoop_valid)
             snoop_set_r <= snoop_set;
+        // P2i Lab (dmafill)
+        fill_snooped_r <= (state == S_FILL) && !dmafill_off_sim &&
+                          (fill_snooped_r || (snoop_valid && (snoop_set == fill_set)));
 
         if (mem_valid_r && mem_ready)
             mem_valid_r <= 1'b0;

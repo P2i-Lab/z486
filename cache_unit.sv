@@ -220,27 +220,27 @@ wire dcache_read_done = dcache_cpu_resp_valid &&
 wire icache_read_done = icache_cpu_resp_valid &&
                         (icache_cpu_rd_pending || icache_read_accept);
 
-logic       icache_write_snoop_pending;
-logic [31:0] icache_write_snoop_addr_r;
-logic [31:0] icache_write_snoop_data_r;
-logic  [3:0] icache_write_snoop_be_r;
-// Normally the I-cache consumes the D-cache's registered S_LOOKUP store
-// directly.  The one-entry pending slot only resolves an external invalidate
-// collision (or holds the following store while an older pending patch is
-// consumed), preserving invalidate priority without returning to live paging
-// request signals.
-wire icache_write_patch_valid = !snoop_valid &&
-                                (icache_write_snoop_pending ||
-                                 dcache_store_patch_valid);
-wire [31:0] icache_write_patch_addr = icache_write_snoop_pending
-                                    ? icache_write_snoop_addr_r
-                                    : dcache_store_patch_addr;
-wire [31:0] icache_write_patch_data = icache_write_snoop_pending
-                                    ? icache_write_snoop_data_r
-                                    : dcache_store_patch_data;
-wire [3:0] icache_write_patch_be = icache_write_snoop_pending
-                                 ? icache_write_snoop_be_r
-                                 : dcache_store_patch_be;
+// The I-cache takes one address per clock on this side: a CPU store (the D-cache's registered
+// S_LOOKUP store, its bytes and its line's invalidation) or a DMA write's address.
+// P2i Lab (snoopq, 2026-12-15): the store always goes at once, and the DMA address waits in the
+// one-entry slot when a store is there. It was the other way round: a DMA write shows its address
+// until memory takes it (2 clocks to some 20), the store waited in the slot all that time, and a
+// second store took the slot: the first one's line stayed in the instruction cache with the old
+// code (tests/tb_memory_order.sv). store_patch_busy keeps a free clock between two stores while a
+// DMA address is there, so it waits one clock at most. +p2i_snoopq_break=1 (simulation only, a
+// broken version for the tests): a DMA address beside a store is dropped.
+logic        icache_inv_pending;
+logic [31:4] icache_inv_addr_r;
+logic [3:0]  snoopq_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_snoopq_break=%d", snoopq_break_sim)) snoopq_break_sim = 4'd0;
+// synthesis translate_on
+wire        icache_write_patch_valid = dcache_store_patch_valid;
+wire [31:0] icache_write_patch_addr = dcache_store_patch_addr;
+wire [31:0] icache_write_patch_data = dcache_store_patch_data;
+wire  [3:0] icache_write_patch_be = dcache_store_patch_be;
+wire        icache_inv_valid = (snoop_valid || icache_inv_pending) && !dcache_store_patch_valid;
+wire [31:0] icache_inv_addr = icache_inv_pending ? {icache_inv_addr_r, 4'h0} : snoop_addr;
 
 assign fast_store_accepted = fast_store_valid && dcache_cpu_wr_ready;
 
@@ -263,26 +263,22 @@ assign icache_req_accepted = icache_cpu_ready;
 assign icache_req_complete = icache_cpu_resp_valid;
 assign icache_rdata = icache_cpu_line;
 
-// Cache-side request tracking and the I-cache write-patch slot.
+// Cache-side request tracking and the I-cache's DMA address slot.
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         dcache_cpu_rd_pending <= 1'b0;
         icache_cpu_rd_pending <= 1'b0;
-        icache_write_snoop_pending <= 1'b0;
-        icache_write_snoop_addr_r <= 32'h0;
-        icache_write_snoop_data_r <= 32'h0;
-        icache_write_snoop_be_r <= 4'h0;
+        icache_inv_pending <= 1'b0;
+        icache_inv_addr_r <= 28'h0;
     end else begin
-        if (dcache_store_patch_valid &&
-            (snoop_valid || icache_write_snoop_pending)) begin
-            // The pending patch, when present, is consumed on this edge. Keep
-            // the newly accepted store for the following cycle.
-            icache_write_snoop_pending <= 1'b1;
-            icache_write_snoop_addr_r <= dcache_store_patch_addr;
-            icache_write_snoop_data_r <= dcache_store_patch_data;
-            icache_write_snoop_be_r <= dcache_store_patch_be;
-        end else if (icache_write_snoop_pending && !snoop_valid) begin
-            icache_write_snoop_pending <= 1'b0;
+        // P2i Lab (snoopq): beside a store, or behind another address still in the slot
+        if (snoop_valid && (snoopq_break_sim != 4'd1) &&
+            (dcache_store_patch_valid ||
+             (icache_inv_pending && (snoop_addr[31:4] != icache_inv_addr_r)))) begin
+            icache_inv_pending <= 1'b1;
+            icache_inv_addr_r <= snoop_addr[31:4];
+        end else if (!dcache_store_patch_valid) begin
+            icache_inv_pending <= 1'b0;
         end
 
         if (dcache_read_accept && !dcache_read_done)
@@ -320,7 +316,7 @@ l1_cache #(
     .cpu_uncacheable(1'b0),
     .cpu_ready(dcache_cpu_ready),
     .cpu_wr_ready(dcache_cpu_wr_ready),
-    .store_patch_busy(snoop_valid || icache_write_snoop_pending),
+    .store_patch_busy(snoop_valid || icache_inv_pending),
     .cpu_resp_valid(dcache_cpu_resp_valid),
     .stores_drained(dcache_stores_drained),
     .ifill_idx(icache_fill_idx),
@@ -368,15 +364,22 @@ l1_cache #(
 
 // P2i Lab (fline, 2026-12-05): an instruction-cache line fill does not read memory while a store
 // to its line is still on its way there (dcache_ifill_store_hit: a queued store, or the store in
-// S_SPRE / S_LOOKUP, with the fill line's address bits 11:4, a superset of the line). The I-cache
-// patches a fill with the last three stores it saw (l1_icache PATCHQ_DEPTH = 3), but the store
-// queue holds 8 (4 upstream): a fill that took the memory port in a gap of the drain read memory
-// under a store to its line still queued behind three later ones, and returned the old code (code
-// written, three more stores, then a CALL to it: tests/p2i/p2i_smc_hot). Stores taken after the
-// fill's request reach it as patches, as before. +p2i_fline_off (simulation): as before.
+// S_SPRE / S_LOOKUP, with the fill line's address bits 11:4, a superset of the line). A fill that
+// took the memory port in a gap of the drain read memory under a store to its line still queued
+// behind three later ones, and returned the old code (code written, three more stores, then a CALL
+// to it: tests/p2i/p2i_smc_hot). Stores taken after the fill's request are written into the fill
+// line (l1_icache, icmerge). +p2i_fline_off (simulation): as before.
 logic fline_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_fline_off")) fline_off_sim = 1'b1;
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (snoopq): nothing may be lost on the way to the I-cache's side port
+always @(posedge clk)
+    if (reset_n && icache_inv_pending && dcache_store_patch_valid && snoop_valid &&
+        (snoop_addr[31:4] != icache_inv_addr_r))
+        $display("P2I SNOOPQ MISMATCH: the address %08x is lost behind a store", {icache_inv_addr_r, 4'h0});
 // synthesis translate_on
 
 l1_icache #(
@@ -406,8 +409,8 @@ l1_icache #(
     .patch_data(icache_write_patch_data),
     .patch_be(icache_write_patch_be),
     .patch_valid(icache_write_patch_valid),
-    .invalidate_addr(snoop_addr),
-    .invalidate_valid(snoop_valid),
+    .invalidate_addr(icache_inv_addr),
+    .invalidate_valid(icache_inv_valid),
     .cache_enable(cache_enable)
 );
 

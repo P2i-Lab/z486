@@ -29,6 +29,55 @@ module tb_memory_order;
     wire        io;
     reg         resp_valid = 1'b0;
     wire        inta;
+    reg         cache_on = 1'b0;                // P2i Lab (snoopq): these, for the last case
+    reg         icache_req_valid = 1'b0;
+    reg  [31:0] icache_req_phys_addr_raw = 32'h0;
+    wire        icache_req_accepted;
+    wire        icache_req_complete;
+    wire [127:0] icache_rdata;
+    reg  [31:0] snoop_addr = 32'h0;
+    reg         snoop_valid = 1'b0;
+    reg         serve = 1'b0;                   // the bench answers the bus by itself
+    reg  [31:0] line_mem [0:3];                 // the line at 300h
+    integer     beats = 0;
+    integer     code_reads = 0;
+    reg         acc = 1'b0, acc_write = 1'b0;   // taken by memory at the last rising edge
+    reg  [31:2] acc_addr = 30'h0;
+    reg  [31:0] acc_data = 32'h0;
+    always @(posedge clk) begin
+        acc = serve && valid && ready;
+        acc_write = write;
+        acc_addr = addr;
+        acc_data = dout;
+    end
+    always @(negedge clk) if (serve) begin
+        resp_valid = 1'b0;
+        if (beats != 0) begin
+            resp_valid = 1'b1;
+            din = line_mem[4 - beats];
+            beats = beats - 1;
+        end
+        if (acc && acc_write && (acc_addr[31:4] == 28'h30)) line_mem[acc_addr[3:2]] = acc_data;
+        if (acc && !acc_write) begin
+            beats = 4;
+            code_reads = code_reads + 1;
+        end
+        ready = (beats == 0);
+    end
+    task fetch_300(input [127:0] expected, input integer reads);
+        @(negedge clk);
+        icache_req_phys_addr_raw = 32'h300;
+        icache_req_valid = 1'b1;
+        do @(posedge clk); while (!icache_req_accepted);
+        @(negedge clk);
+        icache_req_valid = 1'b0;
+        while (!icache_req_complete) @(negedge clk);
+        if ((icache_rdata !== expected) || (code_reads != reads)) begin
+            $display("MEMORY ORDER FAIL instruction line: %032x expected %032x, %0d lines read from memory, expected %0d",
+                     icache_rdata, expected, code_reads, reads);
+            $fatal(1);
+        end
+    endtask
 
     memory #(
         .DCACHE_SET_BITS(3),
@@ -39,6 +88,7 @@ module tb_memory_order;
         .clk(clk),
         .reset_n(reset_n),
         .a20_enable(1'b1),
+        .cache_enable(cache_on),
         .device_mmio_enable(1'b1),
         .device_mmio_base(32'hd000_0000),
 
@@ -84,14 +134,14 @@ module tb_memory_order;
         .x87_read_complete(1'b0),
         .x87_rdata(32'h0),
 
-        .icache_req_valid(1'b0),
-        .icache_req_phys_addr_raw(32'h0),
-        .icache_req_accepted(),
-        .icache_req_complete(),
-        .icache_rdata(),
+        .icache_req_valid(icache_req_valid),
+        .icache_req_phys_addr_raw(icache_req_phys_addr_raw),
+        .icache_req_accepted(icache_req_accepted),
+        .icache_req_complete(icache_req_complete),
+        .icache_rdata(icache_rdata),
 
-        .snoop_addr(32'h0),
-        .snoop_valid(1'b0),
+        .snoop_addr(snoop_addr),
+        .snoop_valid(snoop_valid),
 
         .addr(addr),
         .be(be),
@@ -112,7 +162,7 @@ module tb_memory_order;
     initial begin
         fork
             begin
-                repeat (500) @(posedge clk);
+                repeat (3000) @(posedge clk);
                 $display("MEMORY ORDER TIMEOUT");
                 $fatal(1);
             end
@@ -236,6 +286,76 @@ module tb_memory_order;
             $display("MEMORY ORDER FAIL uncached device MMIO: io=%0b write=%0b addr=%08x burst=%0d",
                      io, write, {addr, 2'b00}, burstcount);
             $fatal(1);
+        end
+
+        ready = 1'b1;
+        @(negedge clk);
+        ready = 1'b0;
+        resp_valid = 1'b1;
+        @(negedge clk);
+        resp_valid = 1'b0;
+        dcache_req_valid = 1'b0;
+
+        // P2i Lab (snoopq): two CPU stores while a DMA write (to another line) waits for memory, the
+        // first one to a line of the instruction cache: the next fetch of that line gets the new
+        // bytes. Then a DMA write to the line itself, its address shown in the clock of a store only.
+        for (integer n = 0; n < 6; n = n + 1) begin
+            reset_n = 1'b0;
+            cache_on = 1'b1;
+            repeat (5) @(posedge clk);
+            reset_n = 1'b1;
+            repeat (20) @(posedge clk);
+            line_mem[0] = 32'h3000_0000;
+            line_mem[1] = 32'h3000_0001;
+            line_mem[2] = 32'h3000_0002;
+            line_mem[3] = 32'h3000_0003;
+            code_reads = 0;
+            beats = 0;
+            serve = 1'b1;
+            fetch_300(128'h3000_0003_3000_0002_3000_0001_3000_0000, 1);
+            fetch_300(128'h3000_0003_3000_0002_3000_0001_3000_0000, 1);
+            repeat (4) @(negedge clk);
+            snoop_addr = 32'h0000_5010;
+            snoop_valid = 1'b1;
+            repeat (n) @(negedge clk);
+            dcache_req_phys_addr_raw = 32'h0000_0304;
+            dcache_req_wdata = 32'hC0DE_C0DE;
+            dcache_req_write = 1'b1;
+            dcache_req_is_io = 1'b0;
+            dcache_req_is_vga_mem = 1'b0;
+            dcache_req_valid = 1'b1;
+            do @(negedge clk); while (!dcache_req_accepted);
+            dcache_req_phys_addr_raw = 32'h0000_0728;
+            dcache_req_wdata = 32'h7777_7777;
+            do @(negedge clk); while (!dcache_req_accepted);
+            dcache_req_valid = 1'b0;
+            dcache_req_write = 1'b0;
+            repeat (6) @(negedge clk);
+            snoop_valid = 1'b0;
+            repeat (20) @(negedge clk);
+            fetch_300(128'h3000_0003_3000_0002_C0DE_C0DE_3000_0000, 2);
+
+            repeat (4) @(negedge clk);
+            dcache_req_phys_addr_raw = 32'h0000_0728;
+            dcache_req_wdata = 32'h8888_8888;
+            dcache_req_write = 1'b1;
+            dcache_req_valid = 1'b1;
+            do @(posedge clk); while (!dcache_req_accepted);
+            @(negedge clk);
+            dcache_req_valid = 1'b0;
+            dcache_req_write = 1'b0;
+            while (!dut.cache_unit_inst.dcache_store_patch_valid) @(negedge clk);
+            line_mem[2] = 32'hD1AD_1AD0;
+            snoop_addr = 32'h0000_0308;
+            snoop_valid = 1'b1;
+            @(negedge clk);
+            snoop_valid = 1'b0;
+            repeat (20) @(negedge clk);
+            fetch_300(128'h3000_0003_D1AD_1AD0_C0DE_C0DE_3000_0000, 3);
+            repeat (4) @(negedge clk);
+            serve = 1'b0;
+            ready = 1'b0;
+            resp_valid = 1'b0;
         end
 
         $display("Memory device-ordering unit test PASS");

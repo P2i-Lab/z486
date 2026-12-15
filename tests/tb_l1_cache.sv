@@ -356,6 +356,33 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
         snoop_valid <= 1'b0;
         cache_read(32'h40, 4'hF, 32'hCAFE_BABE);       // snoop invalidated line
 
+        // P2i Lab (dmafill): a DMA write that memory takes after a fill read its dword, at each
+        // dword of the fill: the load gets the old dword, the next one the new one.
+        for (integer w = 0; w < 4; w = w + 1) begin
+            repeat (4) @(negedge clk);
+            mem_put32(32'h1C0 + 32'h40 * w, 32'h1C00_0000 + w);
+            mem_put32(32'h1C4 + 32'h40 * w, 32'h1C00_1000 + w);
+            mem_put32(32'h1C8 + 32'h40 * w, 32'h1C00_2000 + w);
+            mem_put32(32'h1CC + 32'h40 * w, 32'h1C00_3000 + w);
+            do @(negedge clk); while (!cpu_ready);
+            cpu_addr = 32'h1C0 + 32'h40 * w;
+            cpu_be = 4'hF;
+            cpu_write = 1'b0;
+            cpu_valid = 1'b1;
+            @(negedge clk);
+            cpu_valid = 1'b0;
+            do @(negedge clk); while (!((dut.state == 3'd3) && (dut.fill_count == w[1:0]) &&
+                                        mem_resp_valid));
+            mem_put32(32'h1C0 + 32'h40 * w, 32'hD1AD_1AD0 + w);
+            snoop_addr = 32'h1C0 + 32'h40 * w;
+            snoop_valid = 1'b1;
+            @(negedge clk);
+            snoop_valid = 1'b0;
+            repeat (10) @(negedge clk);
+            cache_read(32'h1C0 + 32'h40 * w, 4'hF, 32'hD1AD_1AD0 + w);
+            cache_read(32'h1C4 + 32'h40 * w, 4'hF, 32'h1C00_1000 + w);
+        end
+
         // The KV260 DDR backend returns a complete 16-byte cache line in one
         // response. No four-DWORD response sequence is required at this port.
         mem_put32(32'h180, 32'h1800_0000);

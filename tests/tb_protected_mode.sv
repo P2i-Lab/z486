@@ -33,6 +33,8 @@ module tb_protected_mode #(
     reg  [31:0] din;        // Data input to CPU
     reg         ready;
     reg         resp_valid;
+    reg  [31:0] dma_addr = 32'h0;               // P2i Lab (dmafill): +dma_period, at the end
+    reg         dma_valid = 1'b0;
     reg         intr = 0;
     reg         nmi = 0;
     wire        inta;
@@ -65,8 +67,8 @@ module tb_protected_mode #(
         .inta(inta),
         .x87_ferr(),
         .x87_ignne(1'b0),
-        .snoop_addr(32'h0),
-        .snoop_valid(1'b0),
+        .snoop_addr(dma_addr),
+        .snoop_valid(dma_valid),
         .a20_enable(1'b1),
         .cpu_speed_sel(3'd0),
         .pace_sel(2'd0),
@@ -780,8 +782,8 @@ module tb_protected_mode #(
                                 (burst_len - 8'd1) : burst_len;
                 ready <= (mem_latency <= 1 && burst_len <= 8'd1);
             end else begin
-                // Write
-                ready <= 1'b1;
+                // Write (P2i Lab: not ready while the model is busy with it, +mem_wr_latency)
+                ready <= io || (mem_wr_latency <= 1);
                 if (io) begin
                 // I/O writes - check result ports
                 reg [15:0] port;
@@ -1611,6 +1613,10 @@ module tb_protected_mode #(
 
             // Test completed
             if (test_done) begin
+                if ($test$plusargs("cache_audit")) begin
+                    #400;
+                    cache_audit;
+                end
                 #50;
                 $finish;
             end
@@ -1749,5 +1755,148 @@ module tb_protected_mode #(
                 $display("PAGING: linear=%08X servicing=%0d", dut.ind_linear, dut.mem_servicing);
         end
     end
+
+    // P2i Lab (dmafill): DMA writes beside the CPU, as the PC's DMA controller makes them (a floppy
+    // read). +dma_period=N: one about every N clocks. The CPU sees the address (snoop) from the
+    // request until memory takes the byte, 2 to +dma_hold=K clocks later (default 20), in a clock
+    // where memory is idle or gives the last dword of a read (+dma_rude: in any clock). The address
+    // is one of the last lines that the caches asked for, so that many hit a line on its way.
+    // +dma_mode=1: the byte is written with the value it has (a program's results must not change).
+    // +dma_mode=2: a new value, in the data at 20000h-2EFFFh or in a CCh filler of the code at
+    // 10000h-1FFFFh (memrand.py's layout): the results change, +cache_audit must find nothing.
+    int dma_period = 0, dma_mode = 1, dma_hold = 20, dma_wait = 0;
+    bit dma_rude = 1'b0;
+    logic [31:0] dma_rng = 32'h1234_5678;
+    logic [31:0] dma_lines [0:7];
+    longint dma_n = 0, dma_d = 0, dma_c = 0, dma_p = 0;
+    initial begin
+        for (int k = 0; k < 8; k++) dma_lines[k] = 32'h0002_0000;
+        void'($value$plusargs("dma_period=%d", dma_period));
+        void'($value$plusargs("dma_mode=%d", dma_mode));
+        void'($value$plusargs("dma_hold=%d", dma_hold));
+        if ($value$plusargs("dma_seed=%d", dma_rng)) dma_rng = dma_rng * 32'd2654435761 + 32'd1;
+        dma_rude = $test$plusargs("dma_rude");
+    end
+    function automatic logic [31:0] dma_next(input logic [31:0] x);
+        logic [31:0] y;
+        y = x ^ (x << 13); y = y ^ (y >> 17); y = y ^ (y << 5);
+        return (y == 32'd0) ? 32'd1 : y;
+    endfunction
+    wire dma_room = dma_rude || ((!rd_busy || ((rd_remaining == 8'd1) && (rd_wait_count == 0))) &&
+                                 !(valid && ready));
+    always @(posedge clk) if (reset_n && (dma_period > 0)) begin
+        dma_rng <= dma_next(dma_rng);
+        if (valid && ready && !rd_busy && !write && !io && (burstcount == 8'd4)) begin
+            for (int k = 1; k < 8; k++) dma_lines[k] <= dma_lines[k - 1];
+            dma_lines[0] <= {addr[31:4], 4'h0};
+        end
+        if (dma_valid) begin
+            if (dut.memory_inst.cache_unit_inst.dcache_store_patch_valid) dma_p <= dma_p + 1;
+            if (dma_wait != 0) dma_wait <= dma_wait - 1;
+            else if (dma_room && !(valid && ready && write)) begin
+                dma_valid <= 1'b0;
+                dma_n <= dma_n + 1;
+                if (dma_mode == 2) mem[dma_addr & (MEM_SIZE - 1)] <= dma_rng[15:8];
+                if ((dut.memory_inst.cache_unit_inst.dcache_inst.state == 3'd3) &&
+                    (dut.memory_inst.cache_unit_inst.dcache_inst.req_addr_r[31:4] == dma_addr[31:4]))
+                    dma_d <= dma_d + 1;
+                if ((dut.memory_inst.cache_unit_inst.icache_inst.state == 3'd3) &&
+                    (dut.memory_inst.cache_unit_inst.icache_inst.req_addr_r[31:4] == dma_addr[31:4]))
+                    dma_c <= dma_c + 1;
+            end
+        end else if (!test_done && ((dma_rng[31:8] % dma_period) == 0)) begin
+            automatic logic [2:0] k = (dma_rng[2:0] < dma_rng[5:3]) ? dma_rng[2:0] : dma_rng[5:3];
+            automatic logic [31:0] a = dma_lines[k] + {28'd0, dma_rng[11:8]};
+            automatic logic [31:0] m = a & (MEM_SIZE - 1);
+            if ((dma_mode != 2) || ((a >= 32'h0002_0000) && (a < 32'h0002_F000)) ||
+                ((a > 32'h0001_0000) && (a < 32'h0001_FFFF) && (mem[m] == 8'hCC) &&
+                 (mem[m - 1] == 8'hCC) && (mem[m + 1] == 8'hCC))) begin
+                dma_addr <= a;
+                dma_valid <= 1'b1;
+                dma_wait <= (dma_rng[23:12] % (dma_hold - 1));
+            end
+        end
+    end
+    final if (dma_period > 0)
+        $display("[TB] DMA writes %0d (into a data line being filled %0d, an instruction line %0d), clocks with a CPU store beside one %0d",
+                 dma_n, dma_d, dma_c, dma_p);
+
+    // +cache_audit: after the program's end (its last OUT waits until every store is in memory),
+    // every valid line of both caches must hold what memory holds. (Both caches keep 27 physical
+    // address bits: a tag entry is the valid bit and the bits above the set.)
+    int audit_bad = 0, audit_d = 0, audit_i = 0;
+    function automatic logic [31:0] audit_mem(input logic [31:0] a);
+        automatic logic [31:0] m = a & (MEM_SIZE - 1);
+        return {mem[m + 3], mem[m + 2], mem[m + 1], mem[m]};
+    endfunction
+    task cache_audit;
+        automatic int ds = $size(dut.memory_inst.cache_unit_inst.dcache_inst.tag_way0);
+        automatic int is = $size(dut.memory_inst.cache_unit_inst.icache_inst.tag_way0);
+        automatic int db = $clog2(ds), ib = $clog2(is);
+        for (int w = 0; w < 4; w++) begin
+            for (int s = 0; s < ds; s++) begin
+                automatic logic [31:0] e, a, c;
+                case (w)
+                    0: e = 32'(dut.memory_inst.cache_unit_inst.dcache_inst.tag_way0[s]);
+                    1: e = 32'(dut.memory_inst.cache_unit_inst.dcache_inst.tag_way1[s]);
+                    2: e = 32'(dut.memory_inst.cache_unit_inst.dcache_inst.tag_way2[s]);
+                    default: e = 32'(dut.memory_inst.cache_unit_inst.dcache_inst.tag_way3[s]);
+                endcase
+                a = ((e & ((32'd1 << (23 - db)) - 32'd1)) << (db + 4)) | (s << 4);
+                if (e[23 - db]) begin
+                    audit_d = audit_d + 1;
+                    for (int d = 0; d < 4; d++) begin
+                        case (w)
+                            0: c = dut.memory_inst.cache_unit_inst.dcache_inst.data_way0[4 * s + d];
+                            1: c = dut.memory_inst.cache_unit_inst.dcache_inst.data_way1[4 * s + d];
+                            2: c = dut.memory_inst.cache_unit_inst.dcache_inst.data_way2[4 * s + d];
+                            default: c = dut.memory_inst.cache_unit_inst.dcache_inst.data_way3[4 * s + d];
+                        endcase
+                        if (c !== audit_mem(a + 4 * d)) begin
+                            audit_bad = audit_bad + 1;
+                            if (audit_bad <= 8)
+                                $display("P2I CACHE AUDIT: data cache %08x way %0d holds %08x, memory %08x",
+                                         a + 4 * d, w, c, audit_mem(a + 4 * d));
+                        end
+                    end
+                end
+            end
+            for (int s = 0; s < is; s++) begin
+                automatic logic [31:0] e, a;
+                automatic logic [127:0] c;
+                case (w)
+                    0: begin
+                        e = 32'(dut.memory_inst.cache_unit_inst.icache_inst.tag_way0[s]);
+                        c = dut.memory_inst.cache_unit_inst.icache_inst.data_way0[s];
+                    end
+                    1: begin
+                        e = 32'(dut.memory_inst.cache_unit_inst.icache_inst.tag_way1[s]);
+                        c = dut.memory_inst.cache_unit_inst.icache_inst.data_way1[s];
+                    end
+                    2: begin
+                        e = 32'(dut.memory_inst.cache_unit_inst.icache_inst.tag_way2[s]);
+                        c = dut.memory_inst.cache_unit_inst.icache_inst.data_way2[s];
+                    end
+                    default: begin
+                        e = 32'(dut.memory_inst.cache_unit_inst.icache_inst.tag_way3[s]);
+                        c = dut.memory_inst.cache_unit_inst.icache_inst.data_way3[s];
+                    end
+                endcase
+                a = ((e & ((32'd1 << (23 - ib)) - 32'd1)) << (ib + 4)) | (s << 4);
+                if (e[23 - ib]) begin
+                    audit_i = audit_i + 1;
+                    for (int d = 0; d < 4; d++)
+                        if (c[32 * d +: 32] !== audit_mem(a + 4 * d)) begin
+                            audit_bad = audit_bad + 1;
+                            if (audit_bad <= 8)
+                                $display("P2I CACHE AUDIT: instruction cache %08x way %0d holds %08x, memory %08x",
+                                         a + 4 * d, w, c[32 * d +: 32], audit_mem(a + 4 * d));
+                        end
+                end
+            end
+        end
+        $display("[TB] cache audit: %0d data lines, %0d instruction lines, %0d dwords that memory does not hold",
+                 audit_d, audit_i, audit_bad);
+    endtask
 
 endmodule

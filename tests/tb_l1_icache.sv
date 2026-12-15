@@ -171,7 +171,7 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
     initial begin
         fork
             begin
-                for (p2i_watchdog = 0; p2i_watchdog < 2000; p2i_watchdog = p2i_watchdog + 1)
+                for (p2i_watchdog = 0; p2i_watchdog < 4000; p2i_watchdog = p2i_watchdog + 1)
                     @(posedge clk);
                 $display("L1 ICACHE TIMEOUT state=%0d ready=%0b resp=%0b",
                          dut.state, cpu_ready, cpu_resp_valid);
@@ -479,6 +479,82 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         repeat (2) @(negedge clk);
         cache_read(32'h200, 128'h2000_0003_2000_0002_2000_0001_2000_D0D0);
         cache_read(32'h230, 128'h2300_0003_2300_0002_2300_0001_2300_0000);
+
+        // P2i Lab (dmafill): a DMA write that memory takes after a fill read its dword, at each
+        // dword of the fill: the prefetcher gets the old line, the next fetch the new one.
+        for (integer w = 0; w < 4; w = w + 1) begin
+            reset = 1'b1;
+            repeat (5) @(posedge clk);
+            reset = 1'b0;
+            repeat (20) @(posedge clk);
+            mem_put_line(32'h240, 32'h2400_0000, 32'h2400_0001,
+                         32'h2400_0002, 32'h2400_0003);
+            do @(negedge clk); while (!cpu_ready);
+            p2i_resp_before = p2i_resp_count;
+            cpu_addr = 32'h240;
+            cpu_valid = 1'b1;
+            @(negedge clk);
+            cpu_valid = 1'b0;
+            do @(negedge clk); while (!((dut.state == 3'd3) && (dut.fill_count == w[1:0]) &&
+                                        mem_resp_valid));
+            mem_put32(32'h240, 32'hD1AD_1AD0);
+            invalidate_addr = 32'h240;
+            invalidate_valid = 1'b1;
+            @(negedge clk);
+            invalidate_valid = 1'b0;
+            repeat (10) @(negedge clk);
+            if ((p2i_resp_count != p2i_resp_before + 1) ||
+                (p2i_resp_line !== 128'h2400_0003_2400_0002_2400_0001_2400_0000)) begin
+                $display("L1 ICACHE DMA DURING FILL RESPONSE FAIL got=%032x", p2i_resp_line);
+                $fatal(1);
+            end
+            cache_read(32'h240, 128'h2400_0003_2400_0002_2400_0001_D1AD_1AD0);
+        end
+
+        // P2i Lab (icmerge): CPU stores during a fill: bytes of the line's last dword just after its
+        // request, then three stores to other lines before that dword comes in (a queue of the last
+        // three stores used to forget the first one); memory still gives the old dword, as when the
+        // store is still on its way there. Then a store to a dword already in.
+        reset = 1'b1;
+        repeat (5) @(posedge clk);
+        reset = 1'b0;
+        repeat (20) @(posedge clk);
+        mem_put_line(32'h250, 32'h2500_0000, 32'h2500_0001,
+                     32'h2500_0002, 32'h2500_0003);
+        do @(negedge clk); while (!cpu_ready);
+        p2i_resp_before = p2i_resp_count;
+        cpu_addr = 32'h250;
+        cpu_valid = 1'b1;
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        do @(negedge clk); while (!mem_ready);
+        patch_valid = 1'b1;
+        patch_addr = 32'h25C;
+        patch_data = 32'hAABB_CCDD;
+        patch_be = 4'b0110;
+        @(negedge clk);
+        patch_addr = 32'h600;
+        patch_data = 32'h6000_0600;
+        patch_be = 4'b1111;
+        @(negedge clk);
+        patch_addr = 32'h614;
+        @(negedge clk);
+        patch_addr = 32'h628;
+        @(negedge clk);
+        patch_addr = 32'h250;
+        patch_data = 32'h1122_3344;
+        patch_be = 4'b1000;
+        @(negedge clk);
+        patch_valid = 1'b0;
+        repeat (10) @(negedge clk);
+        if ((p2i_resp_count != p2i_resp_before + 1) ||
+            (p2i_resp_line[127:32] !== 96'h25BB_CC03_2500_0002_2500_0001)) begin
+            $display("L1 ICACHE STORES DURING FILL RESPONSE FAIL got=%032x", p2i_resp_line);
+            $fatal(1);
+        end
+        mem_put32(32'h25C, 32'h25BB_CC03);
+        mem_put32(32'h250, 32'h1100_0000);
+        cache_read(32'h250, 128'h25BB_CC03_2500_0002_2500_0001_1100_0000);
 
         // A native KV260 DDR line arrives as one 128-bit response pulse.
         reset = 1'b1;

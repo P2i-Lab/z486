@@ -94,5 +94,30 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   word held FOP, the last pointer word of every image was never written, register forms kept the
   old FDP, direct stores and some direct loads recorded nothing, FNINIT and FNSAVE cleared
   nothing). Passes on both cores, also with `+z486_fast_off`.
+- `p2i_smc_fill.asm`, `.json`: code written while its line is on its way from memory. The
+  prefetcher has asked for the line of the routine that follows; the program stores into the
+  line's last dword, makes 0 to 5 more stores and a PUSH, and jumps there (96 cases, 0 to 15 NOPs
+  before the code store, three rounds, each target run twice: from the fill, then from the
+  cache). The `.json` runs it with a memory as slow as the board's (`mem_latency=6`,
+  `mem_beat_gap=1`, `mem_wr_latency=4`). The instruction cache used to patch a fill from the last
+  three stores it had seen: with three more stores behind the code store, the old bytes ran, and
+  stayed in the cache. Port E4: the wrong first runs, the wrong second runs, the first wrong case
+  (FFFFh: none); status 1 when there is none. z486 before icmerge: 12, 12, 0020h on both cores.
+- `memrand.py`, `memrand.sh`: random programs for the caches and the store queue, in 16-bit real
+  mode. `memrand.py SEED NOPS MODE [LOOPS]` writes one: loads, stores, read-modify-writes, string
+  instructions, PUSH and POP, far pointers, x87 operands, video window and port accesses, calls
+  and self-modified code, all in a few cache sets so that lines leave the caches all the time.
+  Mode 0 is a mix, 1 misses, 2 bursts of stores, 3 code, 4 x87, 5 code written just ahead of its
+  execution, 6 loads that miss with an instruction of any kind just behind them. The program sends
+  a hash as it goes, then the registers and every line it used, to port E4.
+  `memrand.sh DIR SEEDS MODES` (from `tests/`, x87 bench built) runs each program with the caches
+  off, then with them on at four memory latencies: every word must be the same.
+  `IRQ=150` adds random interrupts (`+fuzz_irq_period`). `DMA=30` adds DMA writes beside the
+  program, as a floppy read makes them, about one every 30 clocks, aimed at the lines the caches
+  have just asked for: first writes that keep the bytes (the words must not change), then writes
+  that change data and code fillers; after each run every valid line of both caches is compared
+  with memory (bench options `+dma_period`, `+dma_mode`, `+dma_hold`, `+dma_rude`,
+  `+cache_audit`). z486 before icmerge, dmafill and snoopq: wrong words in 5 of 24 programs of
+  modes 3 and 5 without DMA; with `DMA=30`, 6 of 12 programs differ.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.
