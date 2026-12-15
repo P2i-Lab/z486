@@ -552,7 +552,8 @@ PATCHES = [
     # P2i Lab, 25 November: LD_DESCRIPTOR for the segment-register instructions with the
     # low-dword read and the protection test in one word (A8B): OPR_R still holds the high
     # dword there (the read commits at the next bus or DLY word), as at 5CD. 5C9-5D2 stay for
-    # the far transfers, gates and task switches.
+    # the gates, the task switches and the other loads (the far JMP, CALL and RETF / IRET call
+    # LDD486 since 15 December, below).
     Patch(0xA88, "LDD486: IND = selector + 4", copy_from=0x5C9),
     Patch(0xA89, "LDD486: RD_D the high dword", copy_from=0x5CA),
     Patch(0xA8A, "LDD486: DLY, IND -= 4", copy_from=0x5CB),
@@ -610,6 +611,12 @@ PATCHES = [
     Patch(0x58E, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
     Patch(0x596, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
     Patch(0x5A0, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    # P2i Lab, 15 December: the CS load of a far JMP, CALL and RETF / IRET through LDD486 too
+    # (one word less). A8B has subcode 11 where 5CD has 01 (UNL), which no predecode reads.
+    # The return to an outer level (686) still enters 5C9's copy at 5CE.
+    Patch(0x5AD, "far JMP: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x5E1, "far CALL: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    Patch(0x681, "far RETF / IRET: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
 
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87

@@ -618,6 +618,7 @@ wire       recipe_slot_stale;               // Reclaimed RNI slot is stale
 logic      fast_off_sim = 1'b0;           // simulation plusargs below
 logic      ldf_off_sim = 1'b0;            // +p2i_ldf_off: the 386's descriptor load (always writes Accessed)
 logic      ldf_w_off_sim = 1'b0;          // +p2i_ldf_w_off: only the shortcut of DS, ES, FS, GS loads
+logic      ldf_far_off_sim = 1'b0;        // +p2i_ldf_far_off: far JMP, CALL, RETF keep the shortcut (2)
 logic      call16_off_sim = 1'b0;         // +p2i_call16_off: a 16-bit CALL rel keeps its microcode flush
 logic      ts_race_off_sim = 1'b0;        // +p2i_ts_race_off: the direct x87 paths read CR0 alone (x87_cr0_ok)
 logic      regform_off_sim = 1'b0;        // +p2i_regform_off: (Fast) the D2 hold reads a register form's r/m as an EA
@@ -656,6 +657,8 @@ initial begin
         ldf_off_sim = 1'b1;
     if ($test$plusargs("p2i_ldf_w_off"))
         ldf_w_off_sim = 1'b1;
+    if ($test$plusargs("p2i_ldf_far_off"))
+        ldf_far_off_sim = 1'b1;
     if ($test$plusargs("p2i_call16_off"))
         call16_off_sim = 1'b1;
     if ($test$plusargs("p2i_ts_race_off"))
@@ -3408,6 +3411,12 @@ protection_unit protection_unit_inst (
 // with SDEL and RNI and read none of them.
 // The verdict of the test at 5CD (or 5C8) arrives while 5CF executes; 5CE runs just before
 // it on every path, with the descriptor's high dword already in desc_raw_hi.
+// (1) also takes the CS of a far JMP, CALL, RETF or IRET (classes TST_DES_JMP, TST_DES_CALL,
+// TST_DES_RETF, saved only at 5AC, 5E0 and 67F) when the routine was entered at its top
+// (their LCALL at 5AD, 5E1, 681: the test word just before is A8B or 5CD). Their words after
+// the return (5AF-5B2, 5E3-5EB, 683-685, then 2F0-2F4) set IND (2F0, 5E5, 685) and OPR_W
+// (5E6) before they read them. The return to an outer level enters at 5CE (686), after its
+// own test at 687, and keeps (2).
 //
 // (2) Any other load (CS and SS of far transfers, interrupts and returns, the task
 // switch): 5D5 executes as usual (TMPC <- SIGMA, IND += 4) and returns to the caller; 5D6,
@@ -3423,7 +3432,12 @@ localparam [11:0] UADDR_LDD_PASSED_GATE    = 12'h5DA;   // the same for a gate's
 wire        ldf_enabled = pe && !hardwired_off && !ldf_off_sim;
 wire        ldf_desc_accessed = desc_raw_hi[12] && desc_raw_hi[8];   // code or data, Accessed set
 reg         ldf_t_site_r;           // the class was saved by a segment-register instruction
-wire        ldf_class_ok = (prot_saved_test_const == TST_DES_SIMPLE) && ldf_t_site_r;
+reg         ldf_top_r;              // the word executed last is the routine's own test (5CD, A8B)
+wire        ldf_far_class = (prot_saved_test_const == TST_DES_JMP) ||
+                            (prot_saved_test_const == TST_DES_CALL) ||
+                            (prot_saved_test_const == TST_DES_RETF);
+wire        ldf_class_ok = ((prot_saved_test_const == TST_DES_SIMPLE) && ldf_t_site_r) ||
+                           (ldf_far_class && ldf_top_r && !ldf_far_off_sim);
 reg         ldf_arm_r;              // (1) the verdict word of such a load executes next
 reg         ldf_w1_r, ldf_w2_r;     // (2) the test passed to 5D5: its delay slot, then 5D5
 wire        ldf_pass_to_tail = prot_redirect_taken && prot_result_ptovrr &&
@@ -3440,7 +3454,9 @@ always_ff @(posedge clk) begin
         ldf_w2_r <= 1'b0;
         ldf_wslot_r <= 1'b0;
         ldf_w_gate_r <= 1'b0;
+        ldf_top_r <= 1'b0;
     end else if (uc_exec) begin
+        ldf_top_r <= (uc_addr == 12'h5CD) || (uc_addr == 12'hA8B);
         if (prot_redirect_taken)
             ldf_w_gate_r <= (prot_jump_addr == UADDR_LDD_PASSED_GATE);
         // P2i Lab: A8C is the same word in the segment-register copy LDD486 (A88-A90)
