@@ -429,6 +429,7 @@ initial begin
 end
 // synthesis translate_on
 wire       acc_ok;                   // R19: a command may be taken in this last state
+wire       p3_safe_as;               // P2i Lab (p3e): p3_safe without p3_safe_e, for acc_pre (see p3e below)
 wire       acc_take;                 // ...and one is
 wire [2:0] top_c;                    // the top a command taken in this cycle sees
 wire [7:0] empty_c;                  // ...and the empty bits
@@ -1280,9 +1281,12 @@ wire        cvtw_wb    = (state == S_CVTW) && a_done && (d_cls == CLS_LOAD) && !
 // as with every exception masked.)
 // (umx10: and in the S_FCVT of an FLD m32 / m64 found safe at its command: its push, as with every
 // exception masked; its operand is no denormal, so it does not go on to S_CVT)
+// (p3e: p3_safe_as, p3_safe without p3_safe_e: p3_safe_e holds only in a start in the operand state of an
+// arithmetic instruction, S_FCVT, S_CVT, S_RD0W or S_RDIW, none of the last states below; the S_FCVT of
+// acc_fcvt is a load's. The same value, without p3_safe_e's cone in the stack and RAM address paths.)
 wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && !i_spec &&
                          ((acc_masked && (acc_wb || acc_fcvt || acc_fin || cvtw_wb)) ||
-                          (p3_safe && (acc_wb || acc_fin || (acc_fcvt && !umx10_off_sim))));
+                          (p3_safe_as && (acc_wb || acc_fin || (acc_fcvt && !umx10_off_sim))));
 assign      acc_ok     = acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && f_cv[81]);
 assign      acc_take   = acc_ok && cmd_valid;
 // the stack after this cycle's write-back (as S_OPW / S_WB and S_FCVT change it, every exception
@@ -1435,9 +1439,12 @@ initial begin
     if ($test$plusargs("p2i_umx12_break")) umx12_break_sim = 1'b1;
 end
 // synthesis translate_on
+// (p3e: the operand test is p3e_ok, below, equal to fpu_arith's p3ok_now in every e_start cycle)
+wire   p3e_ok;
 wire   p3_safe_e = !umx12_off_sim && !umx3_off_sim && (t_rate == 17'd0) && cw[5] && !es_hold &&
-                   (d_cls == CLS_ARITH) && e_start && (a_p3ok_now || umx12_break_sim);
+                   (d_cls == CLS_ARITH) && e_start && (p3e_ok || umx12_break_sim);
 assign p3_safe   = p3_safe_a || p3_safe_s || p3_safe_e;
+assign p3_safe_as = p3_safe_a || p3_safe_s;
 // P2i Lab (umx11, the Fast core, 2026-12-14): p3s_take, the command taken in this cycle (cmd_valid, in S_IDLE or
 // R19's last state) is one found safe at its command (p3s_n, which p3s_r takes on this edge): p3_safe_s holds
 // from the next cycle on. x87_control's p3_quiet takes it in this cycle already. Its ES hold is 0 then
@@ -1456,6 +1463,7 @@ assign p3s_take  = !umx11_off_sim && !umx3_off_sim && (t_rate == 17'd0) && cmd_v
 `else
 wire   p3_safe_a = 1'b0;
 assign p3_safe   = 1'b0;
+assign p3_safe_as = 1'b0;
 assign p3s_take  = 1'b0;
 `endif
 // P2i Lab (umx3s, the Fast core): p3_res0, p3_safe, and the instruction's result is ST(0) once it is
@@ -1738,6 +1746,73 @@ assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
 `endif
 // exchanged for a reversed operation (never a conversion: a_in is then its input, b_in 0)
 assign x_rev = e_start ? e_rev : (a_rev && !a_cvt);
+`ifdef P2I_CORE_FAST
+// P2i Lab (p3e, the Fast core, 2026-12-15): p3_safe_e's operand test p3e_ok, equal to fpu_arith's p3ok_now in
+// every e_start cycle, without its operand path. p3ok_now looks at the operands after the selects above (x0,
+// x1, then a_in / b_in by x_rev), which wait for the start's state and the conversion's denormal check (e_fcvt):
+// on kit z486m-fast55-s1 the 200 worst paths ran from obuf through those selects and p3ok_now's compares, then
+// p3_safe_e, into acc_pre (top_c, rmap) and through x87_control's p3_quiet into x87_unit (its direct path's
+// registers): -7.112 ns. Here the class of each operand source (p3c: a normal number of exponent field
+// 3000h-4FFFh, a true zero) is found from the source itself, beside those selects, and the classes go through
+// the same selects for the starts whose operation can be an add, subtract, multiply or divide: e_op is at most
+// A_DIV only as ac_op of a class other than CLS_CMP, in the starts e_fcvt (ST(0), the converted m32 / m64
+// operand), e_rd0w_ac (ST(0), opb), e_rdiw (st0, ST(i)) and e_rd0w_rr (ST(0), ST(i) from port 2). A conversion,
+// a store, FSQRT, FRNDINT, a compare or FTST has e_op above A_DIV, so the class taken for it does not matter.
+// P2I P3E-CHECK (simulation): p3e_ok and fpu_arith's p3ok_now differ in an e_start cycle, or p3_safe_e holds
+// in a last state that takes a command (acc_pre takes p3_safe_as). +p2i_p3e_break=1 / 2 (simulation, broken versions
+// for the check): the second operand's class of a register form started in S_RD0W is ST(0)'s / of a start in
+// S_FCVT is opb's.
+reg [1:0] p3e_break_sim = 2'd0;
+reg       p3e_okbrk_sim = 1'b0;      // fpu_arith's +p2i_p3ok_break (its operands not looked at), read here too
+// synthesis translate_off
+integer   p3e_bv;
+initial begin
+    if ($value$plusargs("p2i_p3e_break=%d", p3e_bv)) p3e_break_sim = p3e_bv[1:0];
+    if ($test$plusargs("p2i_p3ok_break")) p3e_okbrk_sim = 1'b1;
+end
+// synthesis translate_on
+function [1:0] p3c;                  // { a normal number of exponent field 3000h-4FFFh, a true zero }
+    input [79:0] v;
+    p3c = { ((v[78:76] == 3'd3) || (v[78:76] == 3'd4)) && v[63], (v[78:64] == 15'd0) && (v[63:0] == 64'd0) };
+endfunction
+wire [1:0] p3c_ramq  = p3c(ram_q);
+wire [1:0] p3c_ramq2 = p3c(ram_q2);
+wire [1:0] p3c_st0   = p3c(st0);
+wire [1:0] p3c_fcv   = p3c(f_cv[79:0]);
+wire [1:0] p3c_opb   = p3c(opb);
+// x0 and x1 at e_start for those starts (the selects above), then a_in and b_in (e_rev)
+wire [1:0] p3e_c0 = ((state == S_RDIW) || (r14l_break_sim && (state == S_FCVT))) ? p3c_st0 : p3c_ramq;
+wire [1:0] p3e_c1 = (state == S_FCVT) ? ((p3e_break_sim == 2'd2) ? p3c_opb : p3c_fcv) :
+                    ((state == S_RDIW) && !m3_break_sim) ? p3c_ramq :
+                    e_rd0w_rr ? ((p3e_break_sim == 2'd1) ? p3c_ramq : p3c_ramq2) : p3c_opb;
+wire [1:0] p3e_ca = e_rev ? p3e_c1 : p3e_c0;
+wire [1:0] p3e_cb = e_rev ? p3e_c0 : p3e_c1;
+assign     p3e_ok = (e_op <= A_DIV) && !e_dein && (p3e_ca[1] || p3e_ca[0] || p3e_okbrk_sim) &&
+                    (p3e_cb[1] || (p3e_cb[0] && (e_op != A_DIV)) || p3e_okbrk_sim);
+// synthesis translate_off
+integer p3e_bad = 0, p3e_n = 0, p3e_t = 0, p3e_acc = 0;
+always @(posedge clk) begin
+    if (rst_n && e_start) begin
+        p3e_n = p3e_n + 1;
+        if (p3e_ok) p3e_t = p3e_t + 1;
+        if (p3e_ok !== a_p3ok_now) begin
+            p3e_bad = p3e_bad + 1;
+            if (p3e_bad <= 5)
+                $display("P2I P3E-CHECK %0d t=%0t: state %0d class %0d op %0d rev %b: p3e_ok %b, p3ok_now %b",
+                         p3e_bad, $time, state, d_cls, e_op, e_rev, p3e_ok, a_p3ok_now);
+        end
+    end
+    if (rst_n && p3_safe_e && (acc_wb || acc_fin || acc_fcvt)) begin
+        p3e_acc = p3e_acc + 1;
+        if (p3e_acc <= 5)
+            $display("P2I P3E-CHECK t=%0t: p3_safe_e in a last state (acc_wb %b acc_fin %b acc_fcvt %b)",
+                     $time, acc_wb, acc_fin, acc_fcvt);
+    end
+end
+final $display("[z486] p3e coverage: starts in the operand state %0d, p3e_ok %0d, mismatches %0d, in a last state %0d",
+               p3e_n, p3e_t, p3e_bad, p3e_acc);
+// synthesis translate_on
+`endif
 // synthesis translate_off
 // checks: a start meets fpu_arith idle, and an early start goes on to the state that waits for it
 reg e_prev = 1'b0;
