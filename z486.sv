@@ -538,6 +538,7 @@ wire        ucrd_x87w_hit;             // P2i Lab (m64x): both dwords read (the 
 wire [31:0] ucrd_x87w_lo;              // P2i Lab (m64x): ...the low one
 wire        ucrd_x87_fill;             // P2i Lab (x87fill): an x87 read's missing dword comes from its fill
 wire        x87_iss_fill;              // P2i Lab (x87fill): the read at the issue waits for its fill
+wire        x87_m16_commit;            // P2i Lab (fint): an m16 integer form's command word (it records the pointers)
 wire        x87_m64x_split;            // P2i Lab (m64x): the low dword came alone: B38 goes to 9F8
 
 // Microcode and macro-instruction lifecycle interconnect.
@@ -5157,8 +5158,9 @@ data_unit data_unit_inst (
     // these commits only in an executing cycle: a direct store recorded nothing.
     // (P2i Lab, st8: not by a store word that does nothing but redirect)
     .x87_store_commit(uc_exec && (uc_dest == DEST_USTEP_X87_STORE) && x87_direct_taken && !x87_st4_void),
-    .x87_load_commit(uc_exec && i_first && (x87_direct_active || x87_dload_r) &&
-                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
+    // (P2i Lab, fint: an m16 integer form with its command word)
+    .x87_load_commit((uc_exec && i_first && (x87_direct_active || x87_dload_r) &&
+                      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)) || (uc_exec && x87_m16_commit)),
     .ind(IND),
     .ea(ea_reg),
     // Segmentation and protection: selectors, descriptor and protection sources
@@ -5237,6 +5239,34 @@ wire x87_fnst_m16  = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modr
                      ((i_bus.opcode == 8'hD9) || (i_bus.opcode == 8'hDD));
 wire x87_fldcw     = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modrm[5:3] == 3'd5) &&
                      (i_bus.opcode == 8'hD9);
+// P2i Lab (fint, 2026-12-16): FILD m16 (DF /0) and the integer arithmetic with an m16 operand (DE /0-7) go the same way
+// (x87_unit.sv direct_m16); FILD m64 (DF /5) goes as FLD m64. +p2i_fint_off (simulation): their 80386 routines, as before.
+wire x87_m16int    = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) &&
+                     ((i_bus.opcode == 8'hDE) || ((i_bus.opcode == 8'hDF) && (i_bus.modrm[5:3] == 3'd0)));
+wire x87_m64int    = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDF) && (i_bus.modrm[5:3] == 3'd5);
+logic fint_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fint_off")) fint_off_sim = 1'b1;
+longint p2i_fint_n [0:3];              // the m16 forms issued, gone direct; the FILD m64 issued, gone direct
+logic   p2i_fint_m16_r = 1'b0, p2i_fint_m64_r = 1'b0;
+initial for (int k = 0; k < 4; k++) p2i_fint_n[k] = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (i_issue) begin
+            p2i_fint_m16_r <= x87_m16int;
+            p2i_fint_m64_r <= x87_m64int;
+            if (x87_m16int) p2i_fint_n[0] <= p2i_fint_n[0] + 1;
+            if (x87_m64int) p2i_fint_n[2] <= p2i_fint_n[2] + 1;
+        end else if (uc_exec && i_first) begin
+            p2i_fint_m16_r <= 1'b0;
+            p2i_fint_m64_r <= 1'b0;
+        end
+        if (uc_exec && i_first && p2i_fint_m16_r && x87_direct_taken) p2i_fint_n[1] <= p2i_fint_n[1] + 1;
+        if (uc_exec && i_first && p2i_fint_m64_r && x87_direct_taken) p2i_fint_n[3] <= p2i_fint_n[3] + 1;
+    end
+final $display("[z486] fint coverage: m16 integer operands issued %0d, direct %0d; FILD m64 issued %0d, direct %0d",
+               p2i_fint_n[0], p2i_fint_n[1], p2i_fint_n[2], p2i_fint_n[3]);
+// synthesis translate_on
 
 // P2i Lab: the direct x87 paths decide at the issue, and the issue overlaps the last word of the
 // instruction before. When that word writes CR0 (LMSW, CLTS, MOV CR0, a task switch) the issue still
@@ -5272,12 +5302,14 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .req_rdata(x87_rdata),
     .direct_launch(i_issue),
     .direct_candidate(x87_direct_candidate),
-    .direct_allowed(x87_cr0_ok),
+    .direct_allowed(x87_cr0_ok && !(fint_off_sim && (x87_m16int || x87_m64int))),      // (fint_off_sim: 0 in the chip)
     .direct_fop(i.fop),
     .direct_reg((i_bus.modrm[7:6] == 2'b11) && !x87_fnstsw_ax),
     .direct_status(x87_fnstsw_ax || x87_fnst_m16),
     .status_word(uc_active && (uc_dest == DEST_USTEP_X87_STATUS)),
-    .direct_ldcw(x87_fldcw),
+    .direct_ldcw(x87_fldcw || x87_m16int),
+    .direct_m16(x87_m16int),                        // P2i Lab (fint)
+    .m16_commit(x87_m16_commit),
     .ldcw_word(uc_active && (uc_dest == DEST_USTEP_X87_LDCW)),
     .ldcw_go(uc_active && (uc_dest == DEST_USTEP_X87_LDCW) && !stall_mem),
     // (P2i Lab: with DB /7, FSTP m80; fist64, 2026-12-11: with DF /7, FISTP m64, which takes the
@@ -5294,10 +5326,10 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .store2_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE2)),
     .store2_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE2) && !stall_mem),
     .direct_data32(i_bus.data32),
-    // (the forms read in several double words: m64, and DB /5 FLD m80)
+    // (the forms read in several double words: m64 (fint: DF /5 FILD m64 too), and DB /5 FLD m80)
     .direct_m64((i_bus.modrm[7:6] != 2'b11) &&
                 ((i_bus.opcode == 8'hDC) || ((i_bus.opcode == 8'hDD) && (i_bus.modrm[5:3] == 3'd0)) ||
-                 ((i_bus.opcode == 8'hDB) && (i_bus.modrm[5:3] == 3'd5)))),
+                 (((i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDF)) && (i_bus.modrm[5:3] == 3'd5)))),
     .direct_m80((i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDB) &&
                 (i_bus.modrm[5:3] == 3'd5)),
     .load2_word(uc_active && (uc_dest == DEST_USTEP_X87_LOAD2)),

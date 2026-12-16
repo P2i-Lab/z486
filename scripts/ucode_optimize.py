@@ -127,6 +127,7 @@ class OverlayQualifier(IntEnum):
     X87_FLDCW = 10
     X87_ST_M80 = 11
     X87_M80_LOAD = 12
+    X87_M16_INT = 13
 
 
 class RecipeAction(IntEnum):
@@ -767,6 +768,22 @@ PATCHES = [
           copy_from=0x20F),
     Patch(0xA25, "FLDCW overlay: RNI delay slot",
           copy_from=0x20E),
+
+    # P2i Lab (fint, 2026-12-16): FILD m16 (DF /0) and the integer arithmetic with an m16 operand (DE /0-7), the routine 4E0:
+    # FLDCW's words. The word is read into OPR_R, then hardware posts the command and the operand to the x87 together and
+    # records the instruction's pointers (z486.sv x87_load_commit).
+    Patch(0xB50, "x87 m16 integer overlay: fallback point",
+          copy_from=0x20E, fresh=True),
+    Patch(0xB51, "x87 m16 integer overlay: fallback delay slot",
+          copy_from=0x20E, fresh=True),
+    Patch(0xB52, "x87 m16 integer overlay: read the word operand",
+          copy_from=0x517, fresh=True),
+    Patch(0xB53, "x87 m16 integer overlay: after the read (DLY), command and operand to the x87",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0), fresh=True),
+    Patch(0xB54, "x87 m16 integer overlay: retire",
+          copy_from=0x20F, fresh=True),
+    Patch(0xB55, "x87 m16 integer overlay: RNI delay slot",
+          copy_from=0x20E, fresh=True),
 
     # P2i Lab: FSTP m80 (538). The destination is checked for writing where it will be
     # written and with the same double-word accesses (the double words at +4, at +6 and at
@@ -1422,6 +1439,10 @@ OVERLAY_RECIPES = [
                   (0xA20, 0xA21, 0xA22, 0xA23, 0xA24), OverlayQualifier.X87_FLDCW,
                   RecipeAction.X87_OVERLAY, "x87-direct-ldcw",
                   ("ea", "paging", "x87-order")),
+    OverlayRecipe("x87-m16-int", 0x4E0, 0xB50, EarlyKind.SEQ,
+                  (0xB50, 0xB51, 0xB52, 0xB53, 0xB54), OverlayQualifier.X87_M16_INT,
+                  RecipeAction.X87_OVERLAY, "x87-direct-m16",
+                  ("ea", "paging", "x87-order")),
     OverlayRecipe("rmw-m-r-fast", 0x04A, 0x9CB, EarlyKind.RMW,
                   (0x9CB, 0x9CC, 0x9CD), OverlayQualifier.RMW_MEMORY,
                   RecipeAction.RMW_FAST, "store/flags",
@@ -1866,7 +1887,11 @@ def render_recipe_svh(words: list[int]) -> str:
             return "(opcode == 8'hD8) || (opcode == 8'hDA) || " \
                    "(((opcode == 8'hD9) || (opcode == 8'hDB)) && (modrm[5:3] == 3'd0))"
         if recipe.qualifier == OverlayQualifier.X87_M64_FLOAT:
-            return "(opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0))"
+            # P2i Lab (fint): FILD m64 (DF /5) enters 4DB too
+            return "(opcode == 8'hDC) || ((opcode == 8'hDD) && (modrm[5:3] == 3'd0)) || " \
+                   "((opcode == 8'hDF) && (modrm[5:3] == 3'd5))"
+        if recipe.qualifier == OverlayQualifier.X87_M16_INT:
+            return "(modrm[7:6] != 2'b11) && ((opcode == 8'hDE) || ((opcode == 8'hDF) && (modrm[5:3] == 3'd0)))"
         if recipe.qualifier == OverlayQualifier.X87_ST_M64:
             # P2i Lab (fist64): FISTP m64 (DF /7) enters 540 too
             return "(modrm[7:6] != 2'b11) && (((opcode == 8'hDD) && " \

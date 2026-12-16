@@ -184,6 +184,12 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   segment and of 64 KB, and in pages that the TLB has just lost. Port E4: the number of comparisons and
   a checksum of the stores behind 66h. Each `+p2i_st8_break=1` to `3` (x87_unit.sv) fails it on the Fast
   core. Passes on both cores.
+- `p2i_fint.asm`, `.json`: the x87's 16-bit and 64-bit integer operands (FILD m16, FIADD to FIDIVR m16, FILD
+  m64), which both cores take on the direct paths of the m32 and m64 loads (fint, x87_unit.sv), against the
+  same operation's m32 form on the word sign-extended, or FLD m80 of the same number: 20 sequences, 10 forms,
+  3 control words, the values in turn, compared as in `p2i_x87st4.asm`; then FNSTENV's pointers behind each
+  kind of form and an operand on the segment's last bytes. Port E4: the number of checks and a checksum of the
+  records. `+p2i_fint_break=1` and `2` (x87_unit.sv) fail it. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

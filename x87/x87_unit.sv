@@ -32,7 +32,8 @@ module x87_unit #(
     input  logic        store_go,           // ...and its destination check completed (no memory stall).
     input  logic        direct_status,      // P2i Lab: the issuing form is FNSTSW AX,
     input  logic        status_word,        // ...and its status word is current.
-    input  logic        direct_ldcw,        // P2i Lab: the issuing form is FLDCW m16,
+    input  logic        direct_ldcw,        // P2i Lab: the issuing form is FLDCW m16 (fint: or has an m16 integer operand),
+    input  logic        direct_m16,         // P2i Lab (fint): ...the latter,
     input  logic        ldcw_word,          // ...its command word is current,
     input  logic        ldcw_go,            // ...with its operand read (no memory stall).
     input  logic        direct_store64,     // P2i Lab: the issuing store form is an m64 one.
@@ -53,6 +54,7 @@ module x87_unit #(
     output logic        st4_void,           // The bus operation of its word is void in this cycle.
     output logic        st4_fwd,            // Its write takes st4_data, not OPR_R.
     output logic [31:0] st4_data,
+    output logic        m16_commit,         // P2i Lab (fint): an m16 integer form's command word (it records the pointers).
     output logic        direct_taken,       // The issued x87 overlay went direct.
     output logic        direct_reg_taken,   // ...as a register form (no operand).
     output logic        direct_reg_go,      // P2i Lab (x87sl): ...and its command is in the bridge or goes there now.
@@ -315,6 +317,17 @@ logic [31:0] st_unit_data;
 // P2i Lab, fpu64: FLDCW m16. The microcode reads the word operand into OPR_R (split_rdata);
 // in the command word the FOP and that word go to x87_control through its direct queue.
 logic        direct_cw_r;          // The issued instruction took the FLDCW path.
+// P2i Lab (fint, 2026-12-16): the same path for FILD m16 (DF /0) and the integer arithmetic with an m16 operand (DE /0-7): the
+// microcode reads the word into OPR_R (the overlay B50: FLDCW's words), and the command goes with it. x87_control takes it as
+// an m32 command whose operand's upper half is the word (fpu_core's operand is top-aligned). As FLDCW: only with every
+// exception masked and no error; otherwise the 80386 routine (4E0). +p2i_fint_break=N (simulation, broken versions for the
+// checks): 1, the word in the lower half; 2, the pointers are not recorded.
+logic        direct_m16_r;         // ...as one of these.
+logic  [1:0] fint_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_fint_break=%d", fint_break_sim)) fint_break_sim = 2'd0;
+// synthesis translate_on
+assign       m16_commit = direct_cw_r && direct_m16_r && ldcw_word && (fint_break_sim != 2'd2);
 logic        cw_sent_r;            // ...and its command is in the direct queue.
 // The read ends in the first cycle of the command word (the grace cycle of a DLY word):
 // OPR_R holds the operand from the cycle after.
@@ -741,14 +754,15 @@ if (ENABLE_X87) begin : gen_x87
         // (umx: a waiting load hands its operand over with its release only)
         .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq),
         .direct_m32_fop(st_iss ? iss_fop : direct_fop),        // P2i Lab (st4: st_iss)
-        .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
+        .direct_m32_data(cw_valid ? ((direct_m16_r && (fint_break_sim != 2'd1)) ? {split_rdata[15:0], 16'h0} :
+                                                                                 {16'h0, split_rdata[15:0]}) :      // (fint)
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
         .direct_m64(direct_m64_r && !cw_valid),
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_m32_free(direct_free),                          // P2i Lab (x87sl)
-        .direct_one(direct_m64_r || direct_cw_r),               // P2i Lab (xq2)
-        .direct_cw(cw_valid), .cw_now(cw_now),
+        .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
+        .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
         .direct_spec(spec_valid || st_iss), .spec_go(spec_go), .spec_drop(spec_drop),
         .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
@@ -1005,6 +1019,7 @@ always_ff @(posedge clk) begin
         spec_pending_r      <= 1'b0;
         st_gone_r           <= 1'b0;
         direct_cw_r         <= 1'b0;
+        direct_m16_r        <= 1'b0;   // P2i Lab (fint)
         cw_sent_r           <= 1'b0;
         ldcw_go_r           <= 1'b0;
         direct_umx_r        <= 1'b0;
@@ -1113,6 +1128,7 @@ always_ff @(posedge clk) begin
                                  direct_allowed && error_n && queue_safe_iss &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
                                  st_idle;
+            direct_m16_r        <= direct_m16;      // P2i Lab (fint)
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
             // (umx: with the FPU busy under an unmasked exception, the form waits in reg_umx_r;
