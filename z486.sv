@@ -2476,6 +2476,18 @@ wire        mem_op_eligible, gp_fault_mem_op, gp_fault_wr_op, ss_segment_fault;
 // fault of a direct load dropped past its limit (data_access), with its vector
 wire        seg_limit_fault_any, vipt_seg_fault, vipt_seg_ss;
 wire        seg_room8;                  // P2i Lab (m64x): 8 bytes from the presented offset fit
+wire        seg_room16;                 // P2i Lab (fmv): 16 bytes from it
+// P2i Lab (fmv, the Fast core only, 2026-12-16): REP MOVS's short loop (the words B48-B4F; see "REP MOVS in two clocks a
+// double word" below): its read, write and end words in EX
+`ifdef P2I_CORE_FAST
+localparam bit FMV = 1'b1;
+`else
+localparam bit FMV = 1'b0;
+`endif
+wire        uc_fmv_rd  = FMV && uc_active && (uc_buscode == BUSOP_RD_FMV);
+wire        uc_fmv_wr  = FMV && uc_active && (uc_buscode == BUSOP_WR_FMV);
+wire        uc_fmv_ind = FMV && (uc_buscode == BUSOP_IND_FMV);
+wire        uc_fmv_sub1 = (uc[7:6] == 2'b01);
 prot_transition_t prot_transition;
 
 segmentation_unit seg_unit (
@@ -2543,6 +2555,7 @@ segmentation_unit seg_unit (
     .is_stack_fault   (ss_segment_fault),
     .limit_fault_any  (seg_limit_fault_any),
     .room8            (seg_room8),
+    .room16           (seg_room16),                 // P2i Lab (fmv)
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     .au_instr_issue(i_issue),
     .au_instr(i_bus),
@@ -2598,7 +2611,8 @@ always_comb begin
     uc_seg_cmd = SEG_CMD_NONE;
     uc_seg_data = dest_value;
     if ((uc_buscode == BUSOP_IND_PLUS_ALU || uc_buscode == BUSOP_IND_ALU2 ||
-         uc_buscode == BUSOP_IND_SRC) &&
+         uc_buscode == BUSOP_IND_SRC || uc_buscode == BUSOP_RD_FMV || uc_buscode == BUSOP_WR_FMV ||    // (P2i Lab, fmv)
+         uc_buscode == BUSOP_IND_FMV) &&
         (uc_dest == DEST_DES_OS || uc_dest == DEST_DES_SR))
         uc_seg_target = modrm_resolved_seg;
     else
@@ -2610,6 +2624,9 @@ always_comb begin
         case (uc_buscode)
             BUSOP_IND_PLUS_ALU,
             BUSOP_IND_ALU2,
+            BUSOP_RD_FMV,                  // P2i Lab (fmv)
+            BUSOP_WR_FMV,
+            BUSOP_IND_FMV,
             BUSOP_IND_SRC: begin
                 uc_seg_cmd = SEG_CMD_UPDATE_SEG;
             end
@@ -2692,6 +2709,7 @@ wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           uc_is_dword_op ? 2'd2 : srcreg_size;
 
 wire [31:0] mem_wdata = (uc_buscode == BUSOP_WR_OPR || uc_buscode == BUSOP_WR_PLUS ||     // (P2i Lab, st8: WR_PLUS)
+                         uc_buscode == BUSOP_WR_FMV ||                                    // (P2i Lab, fmv)
                          uc_buscode == BUSOP_WR_OPR_WORD) ? (x87_st4_fwd ? x87_st4_data : OPR_R) :     // P2i Lab (st4)
     uc_is_word_op ? memory_write_source_value :
     (uc_dest == DEST_OPR_W) ? (stack_init_pending ? source_value_live : dest_value) :
@@ -2947,7 +2965,17 @@ initial if ($test$plusargs("p2i_rmwkill_off")) rmwkill_off_sim = 1'b1;
 wire        rmw_store_kill = rmw_fast_active_r && i_rni_delay && !rmwkill_off_sim;
 assign      paging_store_now = mem_req_to_paging && mem_write_now && mem_accepted;
 assign pf_spec_store = paging_store_now || st_take || rmw_store_kill;
-assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, rmw_fast_lo_r} : paging_linear_addr;
+// P2i Lab (fmv): a write of REP MOVS's short loop may run while the read ahead of it has missed (ucrd_slow_req_r):
+// paging_linear_addr is then the read's. +p2i_fmv_break=6 (simulation only, a broken version): that address all the same.
+logic fmv_break6_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    automatic logic [3:0] n;
+    if ($value$plusargs("p2i_fmv_break=%d", n)) fmv_break6_sim = (n == 4'd6);
+end
+// synthesis translate_on
+assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, rmw_fast_lo_r} :
+                              (uc_fmv_wr && !fmv_break6_sim) ? ind_linear : paging_linear_addr;
 // synthesis translate_off
 // P2I RMWKILL: the prefetcher takes one store address a clock
 always @(posedge clk)
@@ -3052,6 +3080,137 @@ always_ff @(posedge clk) begin
     end
 end
 
+
+//=============================================================================
+// P2i Lab (fmv, the Fast core only, 2026-12-16): REP MOVS in two clocks a double word
+//=============================================================================
+// The routine's loop (201 RD, 202 IND <- ES:TMPC, 203 WR_OPR and the jump, 204 IND <- DS:TMPB) moves an element in four clocks.
+// The words B48-B4F (scripts/ucode_optimize.py) read a double word ahead of the write of the one before it, so that a clock
+// with a read and a clock with a write make a double word, the L1 taking a probe beside a store's lookup; bytes and words
+// go by double words too. 203 enters them instead of going back to 201 (fmv_enter) when:
+//   the core runs at full speed (no 486 pace, no fast path switched off, no trap flag) and upwards (DF = 0);
+//   two double words of elements at least are left (four for double words, where two would gain nothing);
+//   the next elements begin a double word on both sides (linear addresses);
+//   on both sides the next double words are in the page and inside the segment of the last element (fmv_room: not the
+//   last 16 bytes of either, no 16-bit wrap);
+//   the last element's source was read through a D-cache probe with a good translation, hence not from the VGA aperture
+//   (fmv_ram_r), and its write went through the direct store port (the page is present, writable, dirty and no device),
+//   whose physical page the short loop writes to (fmv_page_r);
+//   the destination is not the double word after the source in its page: the read ahead would come before the write it
+//   depends on (any other distance is safe, whatever the pages' physical addresses).
+// The loop goes on (fmv_go_r, for the read after the next one) while three double words are left, both sides have room as
+// above and no interrupt waits. So no fault can come from its words, and it ends with every register as the routine's own
+// loop leaves them.
+// +p2i_fmv_off (simulation only): the routine's loop only. +p2i_fmv_break=N (simulation only, broken versions for the tests): 1, the
+// data read ahead goes into OPR_R before a waiting write has taken it (data_access.sv); 2, the distance is not tested; 3, nor the
+// room in the destination's page; 4, nor the source's read (VGA); 5, nor the count of the last double words; 6, the
+// prefetcher is told the read's address (above); 7, nor the interrupt; 8, nor the alignment of the source.
+logic       fmv_off_sim = 1'b0;
+logic [3:0] fmv_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_fmv_off")) fmv_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_fmv_break=%d", fmv_break_sim)) fmv_break_sim = 4'd0;
+end
+// synthesis translate_on
+localparam [11:0] UADDR_MOVS_RD1 = 12'h1FD;        // REP MOVS: the first element's read and write,
+localparam [11:0] UADDR_MOVS_WR1 = 12'h1FF;
+localparam [11:0] UADDR_MOVS_RD  = 12'h201;        // the loop's read,
+localparam [11:0] UADDR_MOVS_ES  = 12'h202;        // the word between,
+localparam [11:0] UADDR_MOVS_WR  = 12'h203;        // and its write
+reg         fmv_on_r;                  // the core's settings allow the short loop
+reg         fmv_src_ok_r;              // the last read's side has room (and, in the routine's loop, the next one is aligned)
+reg         fmv_dst_ok_r;              // the last write's side too (the alignment after one more element), and the distance is good
+reg         fmv_rdn_r;                 // the routine's read ran in the last clock
+reg         fmv_ram_r;                 // it was a probe with a good translation, not of the VGA aperture
+reg  [9:0]  fmv_srcw_r;                // the double word after the last read, in its page
+reg  [19:0] fmv_page_r;                // the physical page of the last write
+reg         fmv_enter_r;
+reg         fmv_go_r;
+wire [31:0] fmv_left = i.addr32 ? COUNTR : {16'd0, COUNTR[15:0]};
+wire        fmv_left2 = (|fmv_left[31:3]) || ((op_size != 2'd0) && fmv_left[2]);
+wire        fmv_left3 = (op_size == 2'd0) ? ((|fmv_left[31:4]) || (&fmv_left[3:2]))
+                      : (op_size == 2'd1) ? ((|fmv_left[31:3]) || (&fmv_left[2:1]))
+                                          : ((|fmv_left[31:2]) || (&fmv_left[1:0]));
+wire        fmv_room = seg_room16 && (ind_linear[11:4] != 8'hFF);
+wire [1:0]  fmv_low1 = ind_linear[1:0] + {op_size == 2'd1, op_size == 2'd0};     // the next element's byte lane
+wire [1:0]  fmv_low2 = ind_linear[1:0] + {op_size == 2'd0, 1'b0};                // the one after it
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        fmv_on_r <= 1'b0;
+        fmv_src_ok_r <= 1'b0;
+        fmv_dst_ok_r <= 1'b0;
+        fmv_rdn_r <= 1'b0;
+        fmv_ram_r <= 1'b0;
+        fmv_srcw_r <= 10'd0;
+        fmv_page_r <= 20'd0;
+        fmv_enter_r <= 1'b0;
+        fmv_go_r <= 1'b0;
+    end else begin
+        fmv_on_r <= FMV && !fmv_off_sim && !hardwired_off && (pace_rate == 17'd0) && !EFLAGS[10] && !EFLAGS[8];
+        if (uc_exec && ((uc_addr == UADDR_MOVS_RD1) || (uc_addr == UADDR_MOVS_RD) || uc_fmv_rd)) begin
+            fmv_src_ok_r <= fmv_room && (uc_fmv_rd || (fmv_low1 == 2'b00) || (fmv_break_sim == 4'd8));
+            fmv_srcw_r <= ind_linear[11:2] + 10'd1;
+        end
+        fmv_rdn_r <= uc_exec && (uc_addr == UADDR_MOVS_RD);
+        if (fmv_rdn_r)
+            fmv_ram_r <= dcache_vipt_resolve_valid;
+        if (uc_exec && ((uc_addr == UADDR_MOVS_WR1) || (uc_addr == UADDR_MOVS_WR))) begin
+            fmv_dst_ok_r <= st_take && fmv_room && (fmv_low2 == 2'b00) &&
+                            ((ind_linear[11:2] != fmv_srcw_r) || (fmv_break_sim == 4'd2));
+            fmv_page_r <= st_phys[31:12];
+        end else if (uc_exec && uc_fmv_rd)
+            fmv_dst_ok_r <= 1'b0;          // for the routine's loop after the short one: from its own next write
+        if (uc_addr == UADDR_MOVS_ES)
+            fmv_enter_r <= fmv_on_r && fmv_src_ok_r && fmv_dst_ok_r && fmv_left2 && !interrupt_pending;
+        else if (uc_addr != UADDR_MOVS_WR)
+            fmv_enter_r <= 1'b0;
+        // the words before a read of the loop: IND is the destination there
+        if (!uc_fmv_rd)
+            fmv_go_r <= (fmv_left3 || (fmv_break_sim == 4'd5)) && (fmv_room || (fmv_break_sim == 4'd3)) && fmv_src_ok_r &&
+                        (!interrupt_pending || (fmv_break_sim == 4'd7));
+    end
+end
+wire        fmv_enter = fmv_enter_r && (fmv_ram_r || (fmv_break_sim == 4'd4));
+wire        fmv_loop  = uc_fmv_rd && uc_fmv_sub1 && fmv_go_r;
+wire        fmv_exit  = uc_fmv_wr && uc_fmv_sub1;
+// synthesis translate_off
+// "P2I FMV MISMATCH": the short loop's pages and its registers. Kept from the jump into it: the linear page of the last write, TMPB,
+// TMPC and COUNTR. Every write is in that page; after the last one both addresses have moved by the same number of bytes, the
+// elements taken off COUNTR times their size. Coverage: the entries, by size, the double words, the ends (nothing left, an
+// interrupt, the end of a page or of a segment, fewer than three double words).
+reg  [19:0] p2i_fmv_lin_r;
+reg  [31:0] p2i_fmv_b_r, p2i_fmv_c_r, p2i_fmv_n_r;
+reg         p2i_fmv_x_r = 1'b0;
+longint     p2i_fmv_ent_n [0:2], p2i_fmv_end_n [0:3];
+initial begin for (int k = 0; k < 3; k++) p2i_fmv_ent_n[k] = 0; for (int k = 0; k < 4; k++) p2i_fmv_end_n[k] = 0; end
+wire [31:0] p2i_fmv_moved = (p2i_fmv_n_r - COUNTR) << op_size;
+always @(posedge clk)
+    if (reset_n) begin
+        p2i_fmv_x_r <= uc_exec && fmv_exit;
+        if (uc_exec && ((uc_addr == UADDR_MOVS_WR1) || (uc_addr == UADDR_MOVS_WR)))
+            p2i_fmv_lin_r <= ind_linear[31:12];
+        if (uc_exec && (uc_addr == UADDR_FMV)) begin
+            p2i_fmv_b_r <= data_unit_inst.tmpb;
+            p2i_fmv_c_r <= data_unit_inst.tmpc;
+            p2i_fmv_n_r <= COUNTR;
+            p2i_fmv_ent_n[op_size] <= p2i_fmv_ent_n[op_size] + 1;
+        end
+        if (uc_exec && uc_fmv_wr && (pf_spec_store_linear !== ind_linear))
+            $fatal(1, "P2I FMV MISMATCH: a write at %08x, the prefetcher told %08x", ind_linear, pf_spec_store_linear);
+        if (uc_exec && uc_fmv_wr && (ind_linear[31:12] != p2i_fmv_lin_r))
+            $fatal(1, "P2I FMV MISMATCH: a write at %08x, the last one of the routine in page %05x", ind_linear, p2i_fmv_lin_r);
+        if (p2i_fmv_x_r && ((data_unit_inst.tmpb - p2i_fmv_b_r != p2i_fmv_moved) || (data_unit_inst.tmpc - p2i_fmv_c_r != p2i_fmv_moved) ||
+                            (p2i_fmv_moved[1:0] != 2'b00) || (p2i_fmv_moved == 32'd0) || (fmv_left > (i.addr32 ? p2i_fmv_n_r : {16'd0, p2i_fmv_n_r[15:0]}))))
+            $fatal(1, "P2I FMV MISMATCH: at its end TMPB %08x -> %08x, TMPC %08x -> %08x, COUNTR %08x -> %08x (size %0d)", p2i_fmv_b_r,
+                   data_unit_inst.tmpb, p2i_fmv_c_r, data_unit_inst.tmpc, p2i_fmv_n_r, COUNTR, op_size);
+        if (uc_exec && fmv_exit)
+            p2i_fmv_end_n[(fmv_left == 0) ? 0 : interrupt_pending ? 1 : fmv_left3 ? 2 : 3]
+                <= p2i_fmv_end_n[(fmv_left == 0) ? 0 : interrupt_pending ? 1 : fmv_left3 ? 2 : 3] + 1;
+    end
+final $display("[z486] fmv coverage (compiled in: %0d): entries with bytes %0d, words %0d, double words %0d; ends: nothing left %0d, interrupt %0d, a page or a limit %0d, under three double words %0d",
+               FMV, p2i_fmv_ent_n[0], p2i_fmv_ent_n[1], p2i_fmv_ent_n[2], p2i_fmv_end_n[0], p2i_fmv_end_n[1], p2i_fmv_end_n[2], p2i_fmv_end_n[3]);
+// synthesis translate_on
 
 data_access data_access_inst (
     // Clock and reset
@@ -3217,6 +3376,9 @@ data_access data_access_inst (
     .uc_is_mem_busop(uc_is_mem_busop),
     .uc_is_write(uc_is_write),
     .uc_p_pure_dly(uc_p_pure_dly),
+    .fmv_rd(uc_fmv_rd),                        // P2i Lab (fmv)
+    .fmv_wr(uc_fmv_wr),
+    .fmv_page(fmv_page_r),
     .x87_direct_mem_req(x87_direct_mem_req),
     .x87_direct_wide(x87_direct_wide),         // P2i Lab (m64x)
     .x87_iss_req(x87_iss_req),                 // P2i Lab (xrd1)
@@ -3260,8 +3422,9 @@ always @(posedge clk)
     if (ucrd_take)
         p2i_strrd_rd_word_r <= uc[36:0];
 function automatic logic p2i_strrd_rd_ok(input logic [36:0] w);
-    p2i_strrd_rd_ok = (w[5:0] == BUSOP_RD) && (w[10:8] == 3'b111) &&
-                      ((w[17:11] == ALUJMP_NOPMOVE) || (w[17:11] == ALUJMP_DECNTR));
+    p2i_strrd_rd_ok = ((w[5:0] == BUSOP_RD) && (w[10:8] == 3'b111) &&
+                       ((w[17:11] == ALUJMP_NOPMOVE) || (w[17:11] == ALUJMP_DECNTR))) ||
+                      ((w[5:0] == BUSOP_RD_FMV) && (w[10:8] == 3'b111) && (w[17:11] == ALUJMP_ADD));      // (fmv: B49)
 endfunction
 function automatic logic p2i_strrd_next_ok(input logic [36:0] w);
     p2i_strrd_next_ok = (w[10:8] == 3'b111) &&
@@ -4112,6 +4275,9 @@ microsequencer microsequencer_inst (
     .div_redirect_target(double_fault_start ? UADDR_DOUBLE_FAULT : UADDR_DIVIDE_ERROR),
     .gate_redirect(gate_detect_now),
     .dbl_redirect(uc_double_now),
+    .fmv_enter(fmv_enter),                                   // P2i Lab (fmv)
+    .fmv_loop(fmv_loop),
+    .fmv_exit(fmv_exit),
     .fault_redirect(seq_fault_redirect),
     .boundary_redirect(seq_boundary_redirect),
     // End of instruction: RNI, synthetic RNIs and the delay slot
@@ -4979,6 +5145,9 @@ data_unit data_unit_inst (
     .forwarded_esp(forwarded_esp),
     .pend_write_mask(pend_write_mask),
     .ldf_commit(ldf_tail),
+    .fmv_tmpb(uc_fmv_rd),                                    // P2i Lab (fmv)
+    .fmv_tmpc(uc_fmv_wr),
+    .fmv_count(uc_fmv_ind || (uc_fmv_rd && uc_fmv_sub1)),
     .ldf_sigma(ldf_commit || (ldf_w_commit && !ldf_w_gate_r)),
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),

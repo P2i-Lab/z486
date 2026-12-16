@@ -170,6 +170,9 @@ module data_access
     input  logic                    uc_is_mem_busop,
     input  logic                    uc_is_write,
     input  logic                    uc_p_pure_dly,
+    input  logic                    fmv_rd,               // P2i Lab (fmv): a read word of REP MOVS's short loop is in EX
+    input  logic                    fmv_wr,               // P2i Lab (fmv): ...a write word
+    input  logic [19:0]             fmv_page,             // P2i Lab (fmv): the physical page it writes
     input  logic                    x87_direct_mem_req,
     input  logic                    x87_direct_wide,      // P2i Lab (m64x): ...an m64 load's, for both dwords
     input  logic                    x87_iss_req,          // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue
@@ -357,10 +360,24 @@ wire       ucrd_xstall = (ucrd_valid_r && ucrd_x_r && !ucrd_xb_r) ||
 // (P2i Lab, xrd1 (chk): a read at the issue does not hold its resolve-cycle word for its translation: that word is
 // x87_unit's, held by direct_stall until the load's release, and presents the operand's segment check, which needs
 // mem_op_eligible (no stall_ucrd); a miss or a translation that fails is dropped and read again by the overlay)
-assign stall_ucrd = (ucrd_valid_r && ((!ucrd_tlbok_r && !ucrd_iss_r) || (!uc_p_pure_dly && uc_busreq))) ||
+// P2i Lab (fmv, the Fast core, 2026-12-16): REP MOVS's short loop (z486.sv) reads a double word (fmv_rd) and, in that read's
+// resolve cycle, writes the one before it (fmv_wr), still in OPR_R. Both words keep to the two fast ports of the L1:
+//   the read waits until it can probe, and never enters paging itself (its miss does, or starts its fill, as any
+//   microcode read's: the read after it waits for the data);
+//   the write never waits for the read: it takes the direct store port as soon as the L1 and paging can, at its own offset
+//   in the physical page that the routine's last write went to (fmv_page, z486.sv), which holds the loop's whole burst;
+//   the read's data stays out of OPR_R until the write has taken it (ucrd_hit_hold, ucrd_held_commit below), and a
+//   missed read is not given to paging before that (ucrd_slow_submit).
+// No fault can come from either word: z486.sv enters and goes on only where the next double words of both sides are in
+// their pages and inside their segments (checks "P2I FMV MISMATCH" there and below).
+wire       fmv_rd_ready;
+wire       fmv_wr_ready;
+wire       fmv_wr_take;
+assign stall_ucrd = !fmv_wr &&
+                       ((ucrd_valid_r && ((!ucrd_tlbok_r && !ucrd_iss_r) || (!uc_p_pure_dly && uc_busreq))) ||
                         (ucrd_held_r && uc_bus_or_dly && !uc_p_pure_dly) ||
                         (ucrd_miss_busy && (ucrd_strict_r || uc_bus_or_dly || i_rni_delay)) ||
-                        ucrd_xstall;
+                        ucrd_xstall);
 wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy || ucrd_xb_r;
 // P2i Lab (pshare, 2026-12-07): RMW_FAST's rd_fast_probed_r and the EX token's vipt_load_ex_probed_r ("the D2
 // probe was accepted") are each kept in two registers: the direct arm (vipt_probe_fire) and every other
@@ -451,7 +468,8 @@ assign fast_store_wdata = st_take ? st_wdata : (SIGMA << {rmw_fast_lane_r, 3'b00
 // does a part 2 the L1 or paging cannot take yet (st_x_stall; see st_route_pre below)
 reg        st_x2_r;
 wire       st_x_stall;
-assign stall_fast_store = (rmw_store_valid && !(fast_store_accepted && !rmw_fast_x_r)) || st_x_stall;
+assign stall_fast_store = (rmw_store_valid && !(fast_store_accepted && !rmw_fast_x_r)) || st_x_stall ||
+                          (fmv_wr && !fmv_wr_ready) || (fmv_rd && !fmv_rd_ready);      // P2i Lab (fmv)
 // A qualified RMW whose D2 preread was denied (for example by an older store
 // still in L1 lookup in the same set) holds its overlay entry uStep and
 // replays the preread from the registered linear address, instead of taking
@@ -1703,10 +1721,20 @@ wire [31:0] ucrd_hit_data = ucrd_xb_r
           ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
 // The missing dword of a fill arrives like a hit, unless every uop waits.
 wire        ucrd_data_now = ucrd_hit || ucrd_fill_done;
-wire        ucrd_hit_hold = ucrd_data_now && !ucrd_x87_r && !uc_bus_or_dly && !i_rni_delay &&
-                            !(ucrd_fill_wait_r && ucrd_strict_r);
+// P2i Lab (fmv): behind a write of REP MOVS's short loop, until that write has taken OPR_R.
+// +p2i_fmv_break=1 (simulation only, a broken version for the tests): at once.
+logic       fmv_break1_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    automatic logic [3:0] n;
+    if ($value$plusargs("p2i_fmv_break=%d", n)) fmv_break1_sim = (n == 4'd1);
+end
+// synthesis translate_on
+wire        ucrd_hit_hold = ucrd_data_now && !ucrd_x87_r &&
+                            (fmv_wr ? (!fmv_wr_take && !fmv_break1_sim)
+                                    : (!uc_bus_or_dly && !i_rni_delay && !(ucrd_fill_wait_r && ucrd_strict_r)));
 wire        ucrd_held_commit = ucrd_held_r &&
-    (uc_bus_or_dly || i_rni_delay || !uc_active || q_flush || any_fault || interrupt_entry);
+    (fmv_wr ? fmv_wr_take : (uc_bus_or_dly || i_rni_delay || !uc_active || q_flush || any_fault || interrupt_entry));
 assign fast_opr_commit = (rd_fast_finish && rd_fast_hit) || (ucrd_data_now && !ucrd_hit_hold) ||
                          ucrd_held_commit;
 // P2i Lab (xrmw): a crossing operand from its two dwords (registers)
@@ -1916,6 +1944,9 @@ wire ucrd_route_pre0 = !hardwired_off && mem_op_eligible && (ucrd_uc_read || x87
     (!ucrd_cross_now || ucrd_xok_now) && !ucrd_xb_r &&
     dcache_vipt_probe_ready && !ex_reprobe;
 assign ucrd_route_pre = ucrd_route_pre0 && !spre_c1_r;
+// P2i Lab (fmv): what ucrd_route_pre asks beyond the word itself (checked below: the word runs only with its probe)
+assign fmv_rd_ready = dcache_vipt_probe_ready && paging_demand_idle && !ucrd_busy && !vipt_load_slow_req_r &&
+                      !ex_reprobe && !spre_c1_r;
 // A held microcode uop must not probe twice; an x87 direct read is issued
 // while x87 holds the pipeline and marks itself issued on acceptance.
 assign ucrd_take = ucrd_route_pre && !gp_fault_trigger && (x87_direct_mem_req || !stall);
@@ -2050,8 +2081,11 @@ wire        st_postable = vipt_page_enabled
        (vipt_tlb_dirty || (st_cw_word && cwfast_break_sim)) &&
        (vipt_tlb_writable || (!st_user && !CR0[16]) || (st_cw_word && cwfast_break_sim)))
     : !is_device_page(ind_linear[31:12]);
-assign st_route = st_x2_r || (st_route_pre && st_postable);
-wire        st_take1 = st_route_pre && st_postable && st_wr_word && !gp_fault_trigger &&
+// P2i Lab (fmv): a write of REP MOVS's short loop: the page and its permission are those of the routine's last write
+assign      fmv_wr_ready = dcache_wr_ready && paging_demand_idle && !vipt_load_slow_req_r && !rmw_store_valid;
+assign      fmv_wr_take = fmv_wr && mem_op_eligible && uc_data_busreq && fmv_wr_ready && !gp_fault_trigger;
+assign st_route = st_x2_r || (st_route_pre && st_postable) || fmv_wr || fmv_rd;
+wire        st_take1 = ((st_route_pre && st_postable && st_wr_word) || fmv_wr_take) && !gp_fault_trigger &&
                        !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
 wire        st_x2_take = st_x2_r && dcache_wr_ready && paging_demand_idle;
 assign st_take = st_x2_r ? st_x2_take : st_take1;
@@ -2068,7 +2102,8 @@ always @(posedge clk)
         $fatal(1, "P2I SPRE: a yielding store beside another probe (reprobe %0d replay %0d rmw %0d/%0d ucrd %0d)",
                ex_reprobe, vipt_replay_try, rmw_replay_try, vipt_issue_rmw, ucrd_take);
 // synthesis translate_on
-wire [31:0] st_phys1 = vipt_page_enabled ? {vipt_tlb_phys_addr[31:12], ind_linear[11:0]} : ind_linear;
+wire [31:0] st_phys1 = fmv_wr ? {fmv_page, ind_linear[11:0]}                                // P2i Lab (fmv)
+                     : vipt_page_enabled ? {vipt_tlb_phys_addr[31:12], ind_linear[11:0]} : ind_linear;
 assign st_phys = st_x2_r ? st_x2_phys_r : st_phys1;
 // A crossing word at offset 3 has the same first part as before (calc_be and shift_write_data give
 // byte 3 and the low byte there); a crossing dword's first part is its bytes up to the dword's end.
@@ -2221,7 +2256,7 @@ always @(posedge clk)
         ucrd_xwait_sim <= (ucrd_xw_cnt != 4'd1);
     end
 // synthesis translate_on
-assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing;
+assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing && !fmv_wr;      // P2i Lab (fmv)
 
 
 // Microcode read token: probe in the RD cycle, resolve the next. A miss
@@ -2630,7 +2665,7 @@ always @(posedge clk) begin
         if (uc_exec && WSC_ON && (uc_addr == WSC_UADDR) && (uc_buscode != BUSOP_IND_SRC))
             $fatal(1, "P2I WSC MISMATCH (a): word %03x runs with bus code %02x, not IND_SRC", uc_addr,
                    uc_buscode);
-        if (st_take1 && !st_x2_r && vipt_page_enabled &&
+        if (st_take1 && !st_x2_r && vipt_page_enabled && !fmv_wr &&       // (fmv: its own check below)
             !(sidecar_valid_r && (sidecar_page == ind_linear[31:12])))
             $fatal(1, "P2I WSC MISMATCH (b): a direct store to %08x while the sidecar holds page %05x",
                    ind_linear, sidecar_page);
@@ -2646,6 +2681,33 @@ always @(posedge clk) begin
         end
     end
 end
+// P2i Lab (fmv): "P2I FMV MISMATCH" here: the read words run exactly with their probe, the write words exactly with their store,
+// of a whole double word, and a missed read is not in paging beside a write. Coverage: the clocks a write waited, the reads
+// whose data waited for it, the reads that missed.
+longint p2i_fmv_w_n = 0, p2i_fmv_wait_n = 0, p2i_fmv_hold_n = 0, p2i_fmv_miss_n = 0, p2i_fmv_rwait_n = 0;
+always @(posedge clk) if (reset_n) begin
+    if (fmv_rd && ((uc_exec !== 1'b0) || (ucrd_take !== 1'b0)) && (uc_exec !== ucrd_take))
+        $fatal(1, "P2I FMV MISMATCH: read word %03x runs %0d, probes %0d", uc_addr, uc_exec, ucrd_take);
+    if (fmv_wr && ((uc_exec !== st_take) || (fmv_wr_take !== st_take)))
+        $fatal(1, "P2I FMV MISMATCH: write word %03x runs %0d, stores %0d (%0d)", uc_addr, uc_exec, st_take, fmv_wr_take);
+    if (fmv_wr && uc_exec && ((st_be != 4'hF) || (ind_linear[1:0] != 2'b00) || (fast_store_wdata !== OPR_R)))
+        $fatal(1, "P2I FMV MISMATCH: write word %03x at %08x, bytes %h, data %08x, OPR_R %08x", uc_addr, ind_linear, st_be,
+               fast_store_wdata, OPR_R);
+    if (fmv_wr && (mem_servicing || ucrd_slow_wait_r))
+        $fatal(1, "P2I FMV MISMATCH: write word %03x beside a demand access in paging", uc_addr);
+    if (fmv_wr && ucrd_valid_r && ucrd_translation_ok && vipt_tlb_is_vga_mem)
+        $fatal(1, "P2I FMV MISMATCH: a read ahead of the VGA aperture at %08x beside write word %03x", ucrd_linear_r, uc_addr);
+    if ((fmv_rd || fmv_wr) && (any_fault || hardwired_off))
+        $fatal(1, "P2I FMV MISMATCH: word %03x with a fault %0d (hardwired off %0d), linear address %08x", uc_addr, any_fault,
+               hardwired_off, ind_linear);
+    if (fmv_wr && uc_exec) p2i_fmv_w_n <= p2i_fmv_w_n + 1;
+    if (fmv_wr && !uc_exec) p2i_fmv_wait_n <= p2i_fmv_wait_n + 1;
+    if (fmv_rd && !uc_exec) p2i_fmv_rwait_n <= p2i_fmv_rwait_n + 1;
+    if (fmv_wr && ucrd_hit_hold) p2i_fmv_hold_n <= p2i_fmv_hold_n + 1;
+    if (fmv_wr && ucrd_valid_r && !ucrd_hit_raw) p2i_fmv_miss_n <= p2i_fmv_miss_n + 1;
+end
+final $display("[data_access] fmv coverage: double words written %0d, clocks a write waited %0d, a read waited %0d, data held behind a write %0d, reads that missed beside a write %0d",
+               p2i_fmv_w_n, p2i_fmv_wait_n, p2i_fmv_rwait_n, p2i_fmv_hold_n, p2i_fmv_miss_n);
 final $display("[data_access] wsc coverage (rule compiled in: %0d): destination prereads %0d; the write after one: direct %0d, into paging %0d",
                WSC_ON, p2i_wsc_pre_n, p2i_wsc_direct_n, p2i_wsc_paged_n);
 // synthesis translate_on

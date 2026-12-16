@@ -111,6 +111,9 @@ module data_unit
     output logic [7:0]  pend_write_mask,          // GPRs a late producer writes on this edge
     input  logic        ldf_commit,               // P2i Lab: a descriptor load skips its tail: TMPC <- OPR_R (5D9, 5DE, 5DF)
     input  logic        ldf_sigma,                //   ... and SIGMA <- TMPD (5D9 only)
+    input  logic        fmv_tmpb,                 // P2i Lab (fmv): the word also puts SIGMA into TMPB
+    input  logic        fmv_tmpc,                 // P2i Lab (fmv): ... into TMPC
+    input  logic        fmv_count,                // P2i Lab (fmv): ... and takes a double word's elements off COUNTR
     input  logic        x87_reg_commit,           // a direct register-form x87 op records FIP/FCS/FOP
     input  logic        x87_store_commit,         // a direct m32 store records FIP/FCS:FOP/operand
     input  logic        x87_load_commit,          // P2i Lab: a direct m32 load does the same
@@ -1039,6 +1042,9 @@ always_ff @(posedge clk) begin
         x87_fop <= 11'd0;
         opr_w  <= 32'd0;
     end else if (exec) begin
+        // P2i Lab (fmv): REP MOVS's short loop: the next source or destination, which the word before computed
+        if (fmv_tmpb) tmpb <= sigma;
+        if (fmv_tmpc) tmpc <= sigma;
         case (dest)
             DEST_TMPB:   tmpb   <= dest_value;
             DEST_TMPC:   tmpc   <= dest_value;
@@ -1603,8 +1609,10 @@ always_ff @(posedge clk) begin
         if (aluop == ALUJMP_LDCNTR)
             countr <= alu_source[5] ? {26'd0, alu_source_value_live[5:0]}
                                     : alu_source_value_live;
-        else if (aluop == ALUJMP_DECNTR)
-            countr <= countr - 32'd1;
+        else if ((aluop == ALUJMP_DECNTR) || fmv_count)
+            // P2i Lab (fmv): one element, or the elements of a double word (4 bytes, 2 words, 1 double word)
+            countr <= countr - {29'd0, fmv_count && (op_size == 2'd0), fmv_count && (op_size == 2'd1),
+                                !fmv_count || op_size[1]};
         else if (dest == DEST_COUNT5)
             countr <= {27'd0, dest_value[4:0]};
         else if (dest == DEST_COUNTR)

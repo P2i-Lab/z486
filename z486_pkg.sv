@@ -1147,6 +1147,12 @@ localparam BUSOP_WR_PLUS = 6'h1B;     // wr (OPR_R), then IND = IND + alu_src (a
 localparam BUSOP_CW_PLUS = 6'h0B;     // CW, then IND = IND + alu_src
 localparam BUSOP_WR_STEP = 6'h1E;     // WR, then IND += IND_DELTA (as IN+D)
 localparam BUSOP_RD_STEP = 6'h20;     // RD, then IND += IND_DELTA (as IN+D)
+// P2i Lab (fmv, the Fast core, 2026-12-16): the words of REP MOVS's short loop. Each moves IND as IND_SRC does, after the
+// access of a double word at the old IND: RD_FMV reads it and puts SIGMA into TMPB, WR_FMV writes OPR_R and puts SIGMA
+// into TMPC; IND_FMV makes no access. IND_FMV, and an RD_FMV with the subcode 1, take a double word's elements off COUNTR.
+localparam BUSOP_RD_FMV = 6'h21;
+localparam BUSOP_WR_FMV = 6'h22;
+localparam BUSOP_IND_FMV = 6'h23;
 
 // Microcode fault entry points
 // Fault entry points - these set SIGMA to vector-9, then at FAULT_ERR_CODE adds 9 to get vector
@@ -1195,6 +1201,10 @@ localparam [11:0] UADDR_X87_ST4        = 12'hB34;  // P2i Lab (st4, the Fast cor
 localparam [11:0] UADDR_X87_SW3        = 12'hB3C;  // P2i Lab (sw3, the Fast core): FNSTSW AX in three words
 localparam [11:0] UADDR_WAIT1          = 12'hB32;  // P2i Lab (wait1, the Fast core): WAIT / FWAIT, one word
 localparam [11:0] UADDR_WAIT           = 12'h3BD;  // P2i Lab (wait1): the 80386's WAIT routine, its fallback
+localparam [11:0] UADDR_FMV            = 12'hB48;  // P2i Lab (fmv, the Fast core): REP MOVS in two clocks a double word
+localparam [11:0] UADDR_FMV_LOOP       = 12'hB4B;  // P2i Lab (fmv): its loop
+localparam [11:0] UADDR_REP_MOVS_LOOP  = 12'h201;  // P2i Lab (fmv): REP MOVS's own loop
+localparam [11:0] UADDR_REP_MOVS_END   = 12'h205;  // P2i Lab (fmv): and what follows it
 localparam [11:0] UADDR_X87_ST8        = 12'hB40;  // P2i Lab (st8, the Fast core): x87 m64 store, one check for its eight bytes
 localparam [11:0] UADDR_X87_ST8_SPLIT  = 12'hA03;  // P2i Lab (st8): its continuation when they are in two pages or near a limit
 localparam [11:0] UADDR_X87_M64_SPLIT  = 12'h9F8;  // P2i Lab (m64x): its continuation when only the low dword came

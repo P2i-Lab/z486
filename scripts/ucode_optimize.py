@@ -688,6 +688,32 @@ PATCHES = [
     Patch(0xB46, "x87 m64 store overlay, four words (Fast), fallback: delay slot",
           copy_from=0x20E, fresh=True),
 
+    # P2i Lab (fmv, the Fast core, 2026-12-16): REP MOVS's short loop, two clocks a double word. The routine's own loop
+    # (201-204) moves one element in four words. Its write (203) goes on at B48 instead of 201 when z486.sv finds that the
+    # next double words of both sides are aligned, in their pages and inside their segments (fmv_enter); the elements may
+    # be bytes or words: they go by double words. B49 reads the first double word; the loop B4B / B4C reads the next one
+    # and, in that read's resolve cycle, writes the one before it; B4D / B4E write the last one and go back to 201, or to
+    # 205 when nothing is left or an interrupt waits, with the registers the routine expects there (TMPB and TMPC the next
+    # source and destination, COUNTR the elements left, SIGMA = TMPB + INCREM). The bus codes 21-23 do what the words'
+    # fields have no room for: TMPB and TMPC <- SIGMA, COUNTR, and the jumps (z486_pkg.sv BUSOP_RD_FMV).
+    Patch(0xB48, "REP MOVS short loop (Fast): IND <- the source, SIGMA = TMPB + 4",
+          copy_from=0x204, fields=dict(alusrc=0x33), fresh=True),
+    Patch(0xB49, "REP MOVS short loop (Fast): read the first double word, TMPB <- SIGMA, IND <- the destination",
+          copy_from=0x202, fields=dict(bus=0x21, sub=3, alusrc=0x33), fresh=True),
+    Patch(0xB4A, "REP MOVS short loop (Fast): IND <- the source, SIGMA = TMPB + 4",
+          copy_from=0x204, fields=dict(alusrc=0x33), fresh=True),
+    Patch(0xB4B, "REP MOVS short loop (Fast), loop: read the next double word, TMPB <- SIGMA, IND <- the destination, "
+                 "COUNTR less a double word, again while three are left",
+          copy_from=0x202, fields=dict(bus=0x21, sub=1, alusrc=0x33), fresh=True),
+    Patch(0xB4C, "REP MOVS short loop (Fast), loop: write the double word before it, TMPC <- SIGMA, IND <- the source",
+          copy_from=0x204, fields=dict(bus=0x22, sub=3, alusrc=0x33), fresh=True),
+    Patch(0xB4D, "REP MOVS short loop (Fast), end: IND <- the destination, SIGMA = TMPC + 4, COUNTR less a double word",
+          copy_from=0x202, fields=dict(bus=0x23, alusrc=0x33), fresh=True),
+    Patch(0xB4E, "REP MOVS short loop (Fast), end: write the last double word, TMPC <- SIGMA, go to 201 or 205",
+          copy_from=0x204, fields=dict(bus=0x22, sub=1, alusrc=0x33), fresh=True),
+    Patch(0xB4F, "REP MOVS short loop (Fast), end: delay slot, IND <- the source, SIGMA = TMPB + INCREM (as 204)",
+          copy_from=0x204, fresh=True),
+
     # P2i Lab: FNSTSW AX (3DA). Hardware waits for the x87 to be idle and puts its status
     # word into OPR_R; the routine's own last words (3E6, 3E7) retire and move it to AX.
     Patch(0xA10, "FNSTSW AX overlay: fallback point",
@@ -1444,8 +1470,9 @@ ENTRY_ACTIONS = {
 # reads COUNTR, ECX, ESI and EDI only. The LODS (252, 25B) and SCAS (23D, 248) reads pass the same
 # rule but are not listed (str-p1 does not cover them; str-p3 rewrites 235-243). Never list a
 # SCAS read whose next word writes EDI (str-p3's 23A / 23B).
-RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E)
-RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC = 0x3F, 0x16, 0x25
+# P2i Lab (fmv): and B49, the first read of REP MOVS's short loop (bus RD_FMV, ALU ADD: SIGMA only).
+RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E, 0xB49)
+RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC, RS_BUS_RD_FMV = 0x3F, 0x16, 0x25, 0x21
 RS_DEST_SCRATCH = (0x60, 0x5D, 0x0C, 0x7F)   # DES_ES, DES_OS, TMPC, none
 RS_ALU_ADD, RS_ALU_NOPMOVE, RS_ALU_DECNTR = 0x0C, 0x7F, 0x3F
 RS_SRC_OPR_R, RS_ALUSRC_OPR_R = 0x2D, 0x0F
@@ -1455,11 +1482,12 @@ def resolve_scratch_problems(words: list[int], addr: int) -> list[str]:
     """Why the read at addr may not let its next word run in its resolve cycle (empty: it may)."""
     rd, nxt, prev = words[addr], words[addr + 1], words[addr - 1]
     problems = []
-    if get_field(rd, "bus") != RS_BUS_RD:
+    if get_field(rd, "bus") not in (RS_BUS_RD, RS_BUS_RD_FMV):
         problems.append("the word is not a RD")
     if get_field(rd, "op") != 7:
         problems.append("the read has an RNI or RPT op")
-    if get_field(rd, "aluop") not in (RS_ALU_NOPMOVE, RS_ALU_DECNTR):
+    if get_field(rd, "aluop") not in ((RS_ALU_ADD,) if get_field(rd, "bus") == RS_BUS_RD_FMV
+                                      else (RS_ALU_NOPMOVE, RS_ALU_DECNTR)):
         problems.append("the read's ALU field may jump")
     if get_field(prev, "aluop") not in (RS_ALU_ADD, RS_ALU_NOPMOVE):
         problems.append("the word before the read may jump (the read would be a delay slot)")

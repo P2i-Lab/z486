@@ -168,6 +168,16 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   `+p2i_st4_break=1` to `5` (x87_unit.sv) fails it. Passes on both cores. (`+p2i_sw3_break`, FNSTSW AX
   taken too early, fails `p2i_x87sp.asm`. So do the broken versions of the x87 queue's second place,
   `+p2i_xq2_break=1`, `=3` and `+p2i_xq2r_break`; `+p2i_xq2_break=2` fails `p2i_x87_queue.asm`.)
+- `p2i_fmv.asm`, `.json`: REP MOVS, which the Fast core finishes in a short loop of two clocks a double
+  word (fmv in z486.sv), against a model in plain moves in a second window: bytes, words and double words
+  at every place in a double word, counts of 0 to 600, overlaps at every distance, the ends of pages and
+  of segments, page faults on either side, 16-bit addresses with their wrap, two linear pages of one
+  frame, the video memory's window, downwards, code just behind the copy, interrupts and the trap flag.
+  After each copy the memory, ECX, ESI, EDI and the direction flag are compared. Port 80h: the clocks of
+  four copies of 1 KB. Port E4: one word a part and the mask of the parts that failed.
+  `+p2i_fmv_break=1` and `2` (z486.sv) fail it; `3`, `4`, `5`, `8` and, with `+mem_latency=6 +mem_beat_gap=1
+  +mem_wr_latency=4`, `6` are stopped by the core's own checks; `7` only takes an interrupt later.
+  Passes on both cores.
 - `p2i_x87st8.asm`, `.json`: FST, FSTP and FISTP m64 in 32-bit code, which the Fast core runs from the
   short overlay B40, against the same stores behind 66h (A00): 26 sequences, 3 stores, 4 control words,
   compared as in `p2i_x87st4.asm`. Among them operands across two pages, at the end of a page, of a

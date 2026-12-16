@@ -80,5 +80,6 @@ with no RNI, bus operation or jump.
 | `222` | `1F8D7BFFD6` | `1F8CB7FF7F` |
 | `22C` | `1F8B7BFFD6` | `1DDD186725` |
 | `22E` | `1FFFFFFFD6` | `1F8CB7FF7F` |
+| `B49` | `19E03067E1` | `19DD2C6725` |
 
-Reads: 7.
+Reads: 8.

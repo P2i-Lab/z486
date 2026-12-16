@@ -226,7 +226,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                 (buscode == BUSOP_WR_D) || (buscode == BUSOP_CW) ||
                 (buscode == BUSOP_CWB) || (buscode == BUSOP_CRB) ||
                 (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP) ||
-                (buscode == BUSOP_RD_STEP) || (buscode == BUSOP_CW_PLUS);
+                (buscode == BUSOP_RD_STEP) || (buscode == BUSOP_CW_PLUS) ||
+                (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV);
     // bit37: ALU group op (arithmetic flags path)
     ucode_predecode[0] = (aluop == ALUJMP_ALU) || (aluop == ALUJMP_INCDEC) ||
                          (aluop == ALUJMP_CMPTST) || (aluop == ALUJMP_ADC) ||
@@ -240,7 +241,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
     ucode_predecode[3] = (buscode == BUSOP_WR) || (buscode == BUSOP_WR_OPR) ||
                          (buscode == BUSOP_WR_OPR_WORD) ||
                          (buscode == BUSOP_WR_WORD) || (buscode == BUSOP_WR_D) ||
-                         (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP);
+                         (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP) ||
+                         (buscode == BUSOP_WR_FMV);
     // bit41: check write (CW)
     //        and the one-byte operand probes: check only, no bus cycle
     ucode_predecode[4] = (buscode == BUSOP_CW) || (buscode == BUSOP_CWB) ||
@@ -253,7 +255,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
     // bit43: descriptor/auxiliary dword access (always 32-bit regardless of
     // operand size); includes the SGDT/SIDT base store
     ucode_predecode[6] = (buscode == BUSOP_RD_D) || (buscode == BUSOP_RD_IND) ||
-                         (buscode == BUSOP_WR_D);
+                         (buscode == BUSOP_WR_D) ||
+                         (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV);
     // bit44: JPEREQ with jump offset (coprocessor jump, always taken)
     ucode_predecode[7] = (aluop == ALUJMP_JPEREQ) && (alusrc != 6'h3F);
     // bit45: IO-capable read buscode (issues an IO read when seg_sel == SEG_IO)
@@ -302,7 +305,10 @@ function automatic [8:0] ind_ctrl_predecode(input [36:0] w);
         case (buscode)
             BUSOP_IND_PLUS_ALU: op = 4'd1;
             BUSOP_IND_ALU2:     op = 4'd2;
-            BUSOP_IND_SRC:      op = 4'd3;
+            BUSOP_IND_SRC,
+            BUSOP_RD_FMV,
+            BUSOP_WR_FMV,
+            BUSOP_IND_FMV:      op = 4'd3;
             BUSOP_IND_PLUS,
             BUSOP_CW_PLUS,
             BUSOP_WR_PLUS:      op = 4'd4;

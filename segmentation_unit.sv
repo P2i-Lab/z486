@@ -78,6 +78,7 @@ module segmentation_unit
     output             is_stack_fault,     // Fault is on SS (→ #SS not #GP)
     output             limit_fault_any,    // P2i Lab: the limit part of seg_fault, check_en aside
     output             room8,              // P2i Lab (m64x): 8 bytes from the offset fit (see below)
+    output             room16,             // P2i Lab (fmv): 16 bytes from the offset fit, and one more
 
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     input  logic au_instr_issue,
@@ -385,6 +386,18 @@ assign room8 = room8_break_sim ||
                (!seg_expdown_r && !start_out_of_bounds &&
                 ((|diff_res[31:3]) || (&diff_res[2:0])) &&
                 (addr_size || is_dtable || !(&eff_offset[15:3])));
+// P2i Lab (fmv, the Fast core, 2026-12-16): the same for 16 bytes (offset + 16 <= limit, expand-up, no 16-bit wrap
+// up to offset + 15): REP MOVS's short loop (z486.sv), which then needs no limit check of its next double words.
+// It ends in registers too (fmv_src_ok_r, fmv_dst_ok_r, fmv_go_r).
+assign room16 = !seg_expdown_r && !start_out_of_bounds && (|diff_res[31:4]) &&
+                (addr_size || is_dtable || !(&eff_offset[15:4]));
+// synthesis translate_off
+always @(posedge clk)
+    if ((^{seg_limit_r, eff_offset, seg_expdown_r, addr_size, is_dtable} !== 1'bx) &&
+        (room16 !== (!seg_expdown_r && ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd16)) &&
+                     (addr_size || is_dtable || (eff_offset[15:0] < 16'hFFF0)))))
+        $fatal(1, "P2I ROOM16 MISMATCH: room16 %b (limit %08x offset %08x)", room16, seg_limit_r, eff_offset);
+// synthesis translate_on
 // synthesis translate_off
 wire p2i_room8_ref = room8_break_sim ||
                      (!seg_expdown_r && ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd7)) &&

@@ -59,6 +59,9 @@ module microsequencer
     input  logic [11:0] div_redirect_target,
     input  logic        gate_redirect,
     input  logic        dbl_redirect,         // P2i Lab: a fault raised by the microcode becomes #DF
+    input  logic        fmv_enter,            // P2i Lab (fmv): 203's jump goes to REP MOVS's short loop
+    input  logic        fmv_loop,             // P2i Lab (fmv): that loop goes round again (B4B)
+    input  logic        fmv_exit,             // P2i Lab (fmv): its last write goes back to the routine (B4E)
     input  seq_redirect_t fault_redirect,     // highest-priority fault target
     input  seq_redirect_t boundary_redirect,  // interrupt/reset boundary target
 
@@ -147,8 +150,19 @@ always_comb begin
     if (uc_exec) begin
         if (reljump_taken) begin
             exec_redirect.valid = 1'b1;
-            exec_redirect.target = uc_addr + 12'd1 +
+            exec_redirect.target = fmv_enter ? UADDR_FMV :      // P2i Lab (fmv)
+                                   uc_addr + 12'd1 +
                                    {{6{uc_alu_src[5]}}, uc_alu_src};
+        end
+        // P2i Lab (fmv): the jumps of REP MOVS's short loop, whose words hold an addition (no jump of their own)
+        if (fmv_loop) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = UADDR_FMV_LOOP;
+        end
+        if (fmv_exit) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = (conditions.count_nonzero && conditions.no_interrupt) ? UADDR_REP_MOVS_LOOP
+                                                                                         : UADDR_REP_MOVS_END;
         end
 
         case (uc_aluop)
