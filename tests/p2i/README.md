@@ -173,7 +173,9 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   string, PUSH, x87, through another linear address, waiting for a page walk), its page given another
   frame or taken away (INVLPG, MOV CR3, paging off and on), a target across two pages, a jump at CPL 3
   into a supervisor line fetched at CPL 0. Port E4: the number of cases; after a failure the case, the
-  pass, EAX, the value expected. `+p2i_spkill_break=1` and `=2` (z486.sv) fail it. Passes on both cores.
+  pass, EAX, the value expected. `+p2i_spkill_break=1` (z486.sv) fails it on both cores, `=2` on the 486
+  core (the Fast core's kept lines hold their level), and each `+p2i_tline_break=1` to `6` (prefetch.sv)
+  on the Fast core. Passes on both cores, on the Fast core with `+p2i_tline_off` and `+p2i_tline_late` too.
 - `pgrand.py`, `xsrand.py`: two more random generators for `memrand.sh` (`GEN=pgrand.py`). `pgrand.py`:
   paging on, pages chosen to miss the TLBs, entries whose Accessed and Dirty bits are cleared, pages
   moved with INVLPG or a CR3 reload; the words include every page entry used; its mode 5 is string

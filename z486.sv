@@ -717,7 +717,11 @@ wire [31:0] pf_spec_store_linear;
 wire        pf_spec_global_kill;
 wire        invlpg_active;             // P2i Lab (spkill): an INVLPG's word runs (assigned further down)
 `ifdef P2I_CORE_FAST
-wire        pf_qcap_kill;              // P2i Lab (qcap): an INVLPG runs (prefetch.sv qcap_kill)
+wire        pf_tl_rd;                  // P2i Lab (tline): a branch in D2 reads the target lines
+wire        pf_tl_kill_all;            //   every target line ends (prefetch.sv "TARGET LINES")
+wire        spec_owner_release;        // (tline) declared here for the prefetch's ports
+wire        paging_store_now;
+wire        paging_walk_wr;            //   the page walker writes a table entry
 wire [5:0]  pf_bjh_ridx;               // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
 wire [7:0]  dec_skel_bjh;              //   the D2 Jcc's {index, counter} as read in D1 (decoder.sv)
 wire        d2_bjh_nt;                 //   the D2 instruction is a Jcc predicted not taken
@@ -1285,7 +1289,12 @@ prefetch prefetch_inst (
     .spec_store_valid(pf_spec_store),
     .spec_store_linear(pf_spec_store_linear),
 `ifdef P2I_CORE_FAST
-    .qcap_kill(pf_qcap_kill),
+    .tl_rd(pf_tl_rd),                  // P2i Lab (tline)
+    .spec_nofetch(d2_bjh_nt),
+    .spec_drop(spec_owner_release),
+    .tl_user(cpl == 2'd3),
+    .tl_puser((ucrd_slow_submit ? ucrd_cpl_r : pg_cpl) == 2'd3),
+    .tl_kill_all(pf_tl_kill_all),
     .bjh_ridx(pf_bjh_ridx),
 `endif
     .spec_global_kill(pf_spec_global_kill)
@@ -1306,19 +1315,88 @@ prefetch prefetch_inst (
 // (spec_flush_hit without spec_data_now), the words it seeds (from spec_off) must equal the
 // mirror's. The mirror is cleared while reset_n is low and written only from the core's own
 // signals: the testbench's register writes after reset release do not reach it.
+`ifdef P2I_CORE_FAST
+// P2i Lab (tline), the Fast core: the same mirror for the target lines (prefetch.sv tl_ram0, tl_ram1),
+// for the answer that the RAMs' outputs hold (read in D2, used by the flush), and for the line
+// fetched for a branch (spec_line). "P2I TLINE (c)": the words a flush seeds are what memory holds.
+logic [255:0] p2i_tlm_k = '0;                 // the target lines, by linear bits 11:4
+logic [27:0]  p2i_tlm_l [0:255];
+logic [127:0] p2i_tlm_m [0:255];
+logic [1:0]        p2i_tlh_k;                 // the answer: [1] the RAM of the lines with bit 4 set
+logic [1:0][27:0]  p2i_tlh_l;
+logic [1:0][127:0] p2i_tlh_m;
+logic         p2i_tls_k;                      // spec_line
+logic [27:0]  p2i_tls_l;
+logic [127:0] p2i_tls_m;
+wire          p2i_smc_pv   = memory_inst.cache_unit_inst.icache_write_patch_valid;
+wire [31:0]   p2i_smc_pa   = memory_inst.cache_unit_inst.icache_write_patch_addr;
+wire [31:0]   p2i_smc_pd   = memory_inst.cache_unit_inst.icache_write_patch_data;
+wire [3:0]    p2i_smc_pb   = memory_inst.cache_unit_inst.icache_write_patch_be;
+// line m of physical line l with this clock's store
+function automatic [127:0] p2i_tl_st(input [27:0] l, input [127:0] m);
+    begin
+        p2i_tl_st = m;
+        if (p2i_smc_pv && (l == p2i_smc_pa[31:4]))
+            for (int b = 0; b < 4; b++)
+                if (p2i_smc_pb[b])
+                    p2i_tl_st[int'(p2i_smc_pa[3:2]) * 32 + b * 8 +: 8] = p2i_smc_pd[b * 8 +: 8];
+    end
+endfunction
+wire [27:0]   p2i_tl_fl  = memory_inst.cache_unit_inst.icache_inst.p2i_icap_addr[31:4];
+wire [31:0]   p2i_tl_t   = prefetch_inst.tl_t_r;
+wire [1:0][127:0] p2i_tl_q = {prefetch_inst.tl_q1[127:0], prefetch_inst.tl_q0[127:0]};
+wire [1:0][7:0]   p2i_tl_ra = {{prefetch_inst.tl_ra1, 1'b1}, {prefetch_inst.tl_ra0, 1'b0}};
+always @(posedge clk) begin
+    if (!reset_n || snoop_valid) begin         // an external write: unknown
+        p2i_tlm_k <= '0;
+        p2i_tlh_k <= 2'b00;
+        p2i_tls_k <= 1'b0;
+    end else begin
+        if (p2i_smc_pv && (p2i_tlm_l[p2i_smc_pa[11:4]] == p2i_smc_pa[31:4]))
+            p2i_tlm_m[p2i_smc_pa[11:4]] <= p2i_tl_st(p2i_smc_pa[31:4], p2i_tlm_m[p2i_smc_pa[11:4]]);
+        // (a fill gives way to a store's end on the same RAM's write port: the entry keeps its line)
+        if (prefetch_inst.tl_fill && !(pf_linear_addr[4] ? prefetch_inst.tl_end1 : prefetch_inst.tl_end0)) begin
+            p2i_tlm_k[pf_linear_addr[11:4]] <= 1'b1;
+            p2i_tlm_l[pf_linear_addr[11:4]] <= p2i_tl_fl;
+            p2i_tlm_m[pf_linear_addr[11:4]] <= p2i_tl_st(p2i_tl_fl, pf_rdata);
+        end
+        for (int h = 0; h < 2; h++)
+            if (pf_tl_rd) begin
+                p2i_tlh_k[h] <= p2i_tlm_k[p2i_tl_ra[h]];
+                p2i_tlh_l[h] <= p2i_tlm_l[p2i_tl_ra[h]];
+                p2i_tlh_m[h] <= p2i_tl_st(p2i_tlm_l[p2i_tl_ra[h]], p2i_tlm_m[p2i_tl_ra[h]]);
+            end else
+                p2i_tlh_m[h] <= p2i_tl_st(p2i_tlh_l[h], p2i_tlh_m[h]);
+        if (prefetch_inst.pf_ack_edge && prefetch_inst.spec_inflight) begin
+            p2i_tls_k <= 1'b1;
+            p2i_tls_l <= p2i_tl_fl;
+            p2i_tls_m <= p2i_tl_st(p2i_tl_fl, pf_rdata);
+        end else
+            p2i_tls_m <= p2i_tl_st(p2i_tls_l, p2i_tls_m);
+    end
+    if (reset_n && q_flush && prefetch_inst.spec_line_match)
+        for (int h = 0; h < 2; h++)
+            for (int j = 0; j < 4; j++) begin
+                if (prefetch_inst.tl_hit_t && p2i_tlh_k[h] &&
+                    ((h[0] == p2i_tl_t[4]) ? (j >= int'(p2i_tl_t[3:2])) : prefetch_inst.tl_hit_n) &&
+                    (p2i_tl_q[h][j * 32 +: 32] !== 32'(p2i_tl_st(p2i_tlh_l[h], p2i_tlh_m[h]) >> (j * 32))))
+                    $fatal(1, "P2I TLINE (c): flush to %08x seeded from a target line that differs from memory: physical line %07x0 word %0d kept %08x memory %08x",
+                           pf_flush_addr, p2i_tlh_l[h], j, p2i_tl_q[h][j * 32 +: 32],
+                           32'(p2i_tl_st(p2i_tlh_l[h], p2i_tlh_m[h]) >> (j * 32)));
+                if (!prefetch_inst.tl_hit_t && p2i_tls_k && (h == 0) && (j >= int'(p2i_tl_t[3:2])) &&
+                    (prefetch_inst.spec_line[j * 32 +: 32] !== 32'(p2i_tl_st(p2i_tls_l, p2i_tls_m) >> (j * 32))))
+                    $fatal(1, "P2I TLINE (c): flush to %08x seeded from a fetched line that differs from memory: physical line %07x0 word %0d kept %08x memory %08x",
+                           pf_flush_addr, p2i_tls_l, j, prefetch_inst.spec_line[j * 32 +: 32],
+                           32'(p2i_tl_st(p2i_tls_l, p2i_tls_m) >> (j * 32)));
+            end
+end
+`else
 logic         p2i_smc_a_known, p2i_smc_b_known;
 logic [31:4]  p2i_smc_a_line,  p2i_smc_b_line;        // physical lines of the two copies
 logic [127:0] p2i_smc_a_mem,   p2i_smc_b_mem;         // what memory holds there now
 logic         p2i_smc_an_known, p2i_smc_bn_known;     // next values
 logic [31:4]  p2i_smc_an_line,  p2i_smc_bn_line;
 logic [127:0] p2i_smc_an_mem,   p2i_smc_bn_mem;
-`ifdef P2I_CORE_FAST
-// P2i Lab (qcap): the same mirror for the two halves of the prefetch queue (the line each holds,
-// physical, and what memory holds there now); a copy from the queue takes its half's (qcap)
-logic [1:0]        p2i_qcap_hk, p2i_qcap_hkn;
-logic [1:0][27:0]  p2i_qcap_hl, p2i_qcap_hln;
-logic [1:0][127:0] p2i_qcap_hm, p2i_qcap_hmn;
-`endif
 wire          p2i_smc_fill = (q_flush && prefetch_inst.spec_data_now) ||
                              (prefetch_inst.pf_ack_edge && !q_flush &&
                               (prefetch_inst.spec_inflight ||
@@ -1329,8 +1407,7 @@ wire          p2i_smc_req  = pf_spec_req && !q_flush &&
 wire          p2i_smc_swap = p2i_smc_req && prefetch_inst.spec_b_match;
 wire          p2i_smc_move = p2i_smc_req && !prefetch_inst.spec_b_match &&
                              prefetch_inst.spec_valid && !prefetch_inst.spec_poison &&
-                             !prefetch_inst.spec_inflight &&
-                             !prefetch_inst.spec_part;   // P2i Lab (qcap): a copy is not moved
+                             !prefetch_inst.spec_inflight;
 wire          p2i_smc_pv   = memory_inst.cache_unit_inst.icache_write_patch_valid;
 wire [31:0]   p2i_smc_pa   = memory_inst.cache_unit_inst.icache_write_patch_addr;
 wire [31:0]   p2i_smc_pd   = memory_inst.cache_unit_inst.icache_write_patch_data;
@@ -1363,14 +1440,6 @@ always_comb begin
         p2i_smc_an_line  = p2i_smc_b_line;
         p2i_smc_an_mem   = p2i_smc_b_mem;
     end
-`ifdef P2I_CORE_FAST
-    // P2i Lab (qcap): a copy from the queue takes the mirror of its half
-    if (prefetch_inst.qcap_take) begin
-        p2i_smc_an_known = p2i_qcap_hk[prefetch_inst.qcap_half];
-        p2i_smc_an_line  = p2i_qcap_hl[prefetch_inst.qcap_half];
-        p2i_smc_an_mem   = p2i_qcap_hm[prefetch_inst.qcap_half];
-    end
-`endif
     if (p2i_smc_swap || p2i_smc_move) begin
         p2i_smc_bn_known = p2i_smc_a_known;
         p2i_smc_bn_line  = p2i_smc_a_line;
@@ -1387,29 +1456,6 @@ always_comb begin
         p2i_smc_an_known = 1'b0;
         p2i_smc_bn_known = 1'b0;
     end
-`ifdef P2I_CORE_FAST
-    // P2i Lab (qcap): the queue halves: a flush seeded from the buffer gives half 0 the active
-    // line's mirror (this clock's, as seeded); a fill gives its half the line the I-cache returned;
-    // then this clock's store and snoop, as above
-    p2i_qcap_hkn = p2i_qcap_hk;
-    p2i_qcap_hln = p2i_qcap_hl;
-    p2i_qcap_hmn = p2i_qcap_hm;
-    if (q_flush && prefetch_inst.spec_flush_hit) begin
-        p2i_qcap_hkn[0] = p2i_smc_an_known;
-        p2i_qcap_hln[0] = p2i_smc_an_line;
-        p2i_qcap_hmn[0] = p2i_smc_an_mem;
-    end else if (prefetch_inst.fill_commit) begin
-        p2i_qcap_hkn[prefetch_inst.pf_wptr[2]] = 1'b1;
-        p2i_qcap_hln[prefetch_inst.pf_wptr[2]] = memory_inst.cache_unit_inst.icache_inst.p2i_icap_addr[31:4];   // P2i Lab (icap)
-        p2i_qcap_hmn[prefetch_inst.pf_wptr[2]] = pf_rdata;
-    end
-    for (int h = 0; h < 2; h++) begin
-        if (p2i_smc_pv && (p2i_qcap_hln[h] == p2i_smc_pa[31:4]))
-            p2i_qcap_hmn[h] = p2i_smc_store(p2i_qcap_hmn[h], p2i_smc_pa[3:2], p2i_smc_pd, p2i_smc_pb);
-        if (snoop_valid)
-            p2i_qcap_hkn[h] = 1'b0;
-    end
-`endif
 end
 always @(posedge clk) begin
     if (!reset_n) begin
@@ -1419,11 +1465,6 @@ always @(posedge clk) begin
         p2i_smc_b_line  <= '0;
         p2i_smc_a_mem   <= '0;
         p2i_smc_b_mem   <= '0;
-`ifdef P2I_CORE_FAST
-        p2i_qcap_hk     <= '0;
-        p2i_qcap_hl     <= '0;
-        p2i_qcap_hm     <= '0;
-`endif
     end else begin
         if (q_flush && prefetch_inst.spec_flush_hit && !prefetch_inst.spec_data_now &&
             p2i_smc_a_known)
@@ -1433,23 +1474,6 @@ always @(posedge clk) begin
                     $fatal(1, "P2I SMC MISMATCH: flush to %08x seeded from a buffered line that differs from memory: line %07x0 (physical %07x0) word %0d buffered %08x memory %08x",
                            pf_flush_addr, prefetch_inst.spec_addr, p2i_smc_a_line, j,
                            prefetch_inst.spec_line[j * 32 +: 32], p2i_smc_a_mem[j * 32 +: 32]);
-`ifdef P2I_CORE_FAST
-        // P2i Lab (qcap), P2I QCAP MISMATCH (b): the words a copy from the queue keeps (the
-        // target's word on) are what memory holds, when its half's mirror is known
-        if (prefetch_inst.qcap_take && p2i_qcap_hk[prefetch_inst.qcap_half])
-            for (int j = 0; j < 4; j++)
-                if ((j >= int'(prefetch_inst.qcap_t[3:2])) &&
-                    (prefetch_inst.qcap_line[j * 32 +: 32] !==
-                     p2i_qcap_hm[prefetch_inst.qcap_half][j * 32 +: 32]))
-                    $fatal(1, "P2I QCAP MISMATCH: target %08x copied from queue half %0d that differs from memory: physical line %07x0 word %0d queue %08x memory %08x",
-                           spec_target_lin, prefetch_inst.qcap_half,
-                           p2i_qcap_hl[prefetch_inst.qcap_half], j,
-                           prefetch_inst.qcap_line[j * 32 +: 32],
-                           p2i_qcap_hm[prefetch_inst.qcap_half][j * 32 +: 32]);
-        p2i_qcap_hk <= p2i_qcap_hkn;
-        p2i_qcap_hl <= p2i_qcap_hln;
-        p2i_qcap_hm <= p2i_qcap_hmn;
-`endif
         p2i_smc_a_known <= p2i_smc_an_known;
         p2i_smc_b_known <= p2i_smc_bn_known;
         p2i_smc_a_line  <= p2i_smc_an_line;
@@ -1458,6 +1482,7 @@ always @(posedge clk) begin
         p2i_smc_b_mem   <= p2i_smc_bn_mem;
     end
 end
+`endif
 // synthesis translate_on
 
 // synthesis translate_off
@@ -1486,6 +1511,9 @@ always @(posedge clk) begin
     p2i_nopf_seq_r    <= reset_n && (ind_xfer_r === 1'b1) && (q_flush === 1'b0) &&
                          (prefetch_inst.spec_launch === 1'b0);
     p2i_nopf_flfree_r <= reset_n && (q_flush === 1'b1) && (page_fault === 1'b0) &&
+`ifdef P2I_CORE_FAST
+                         (prefetch_inst.fl_two === 1'b0) &&   // P2i Lab (tline): two lines seeded: no room
+`endif
                          (pf_req_toggle === pf_ack_toggle);
     p2i_nopf_req_r    <= pf_req_toggle;
     if (!reset_n) begin
@@ -1637,12 +1665,22 @@ wire        eip_write_now = branch_ustep_redirect || ret_redirect ||
                                          (uc_dest == DEST_USTEP_RPTI_EIP)));
 reg         d2_spec_sent_r;            // the D2 branch's target line is requested
 // A hardwired branch uStep that executes not taken no longer needs its line.
-wire        spec_owner_release = branch_ustep_exec && !branch_ustep_redirect;
+assign      spec_owner_release = branch_ustep_exec && !branch_ustep_redirect;
+`ifdef P2I_CORE_FAST
+// P2i Lab (tline): the target lines (prefetch.sv) are read without waiting for the outcome of the
+// branch in EX nor for an EIP write (the late terms): a read that the request does not follow is
+// made again with it. A Jcc predicted not taken (bjh) asks too, but fetches nothing.
+wire        d2_tl_ask = d2_resident && d2_push &&
+                        ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
+                        !hardwired_off && !d2_spec_sent_r;
+assign pf_tl_rd    = d2_tl_ask && !(pf_spec_owner_r && !branch_ustep_exec);
+assign pf_spec_req = d2_tl_ask && !eip_write_now && !(pf_spec_owner_r && !spec_owner_release);
+`else
 assign pf_spec_req = d2_resident && d2_push &&
                      ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
                      !hardwired_off && !d2_spec_sent_r && !eip_write_now &&
-                     !(pf_spec_owner_r && !spec_owner_release) &&
-                     !d2_bjh_nt;   // P2i Lab (bjh, the Fast core): a Jcc predicted not taken
+                     !(pf_spec_owner_r && !spec_owner_release);
+`endif
 // A RET checks its prediction when its probe resolves in EX.
 // P2i Lab: a 16-bit RET loads a word, in its byte lane.
 wire [31:0] ret_ex_shifted = dcache_vipt_resolve_data >> {vipt_load_ex_r.lane, 3'b000};
@@ -1714,7 +1752,9 @@ always_ff @(posedge clk) begin
     spkill_a20_r  <= a20_enable;
 end
 wire        spkill_event = (invlpg_active && (spkill_break_sim != 4'd1)) ||
+`ifndef P2I_CORE_FAST    // the Fast core's target lines carry the level of their fetch (prefetch.sv)
                            ((spkill_user_r != (cpl == 2'd3)) && (spkill_break_sim != 4'd2)) ||
+`endif
                            (spkill_a20_r != a20_enable);
 assign pf_spec_global_kill = pf_snoop_kill_r || cr3_write ||
                              (uc_exec && (uc_dest == DEST_CR0)) || spkill_event;
@@ -2666,9 +2706,9 @@ always @(posedge clk)
 assign invlpg_active = uc_active && i_first &&
     (i.ucode_action == RECIPE_ACTION_INVLPG);
 `ifdef P2I_CORE_FAST
-// P2i Lab (qcap): from the INVLPG word's first clock to the clock paging takes it (stall_invlpg
-// holds the word until invlpg_ack), no branch target is copied from a line fetched before it
-assign pf_qcap_kill = invlpg_active;
+// P2i Lab (tline): more events, with pf_spec_global_kill, that end every target line: the caches switched
+// off, a page table entry written by the page walker
+assign pf_tl_kill_all = cache_off_req || cache_off_sim || paging_walk_wr;
 `endif
 wire invlpg_priv_fault = invlpg_active && pe && (cpl != 2'b00);
 wire invlpg_request = invlpg_active && !invlpg_priv_fault && !seg_gp_fault;
@@ -2900,7 +2940,7 @@ logic rmwkill_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_rmwkill_off")) rmwkill_off_sim = 1'b1;
 // synthesis translate_on
 wire        rmw_store_kill = rmw_fast_active_r && i_rni_delay && !rmwkill_off_sim;
-wire        paging_store_now = mem_req_to_paging && mem_write_now && mem_accepted;
+assign      paging_store_now = mem_req_to_paging && mem_write_now && mem_accepted;
 assign pf_spec_store = paging_store_now || st_take || rmw_store_kill;
 assign pf_spec_store_linear = rmw_store_kill ? {rmw_fast_line_r, rmw_fast_lo_r} : paging_linear_addr;
 // synthesis translate_off
@@ -3314,6 +3354,9 @@ paging_unit paging_inst (
     .pf_fault           (pf_fault),
     .pf_fault_code      (pf_fault_code),
     .pf_fault_addr      (pf_fault_addr),
+`ifdef P2I_CORE_FAST
+    .walker_wr          (paging_walk_wr),    // P2i Lab (tline)
+`endif
 
     // Demand-side physical request interface
     .dcache_req_valid   (dcache_req_valid),
@@ -3756,6 +3799,17 @@ wire [31:0] pf_other_next  = ret_redirect        ? (fl16_ret_base + vipt_load_wb
                              uc_ctl_pref_opr     ? (pf_opr_addr + 32'd16) :
                                                    (CS_base_p16 + pf_flush_ip);
 assign pf_flush_next_line = branch_ustep_redirect ? pf_branch_next[31:4] : pf_other_next[31:4];
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2I TLINE (d): no store of an older instruction is taken in the clock of a flush that its branch's kept
+// target lines serve, near them: the comparison with the last stores (prefetch.sv tl_k_now) would miss it.
+// A CALL's own push is taken in that clock: it is no older store, the target is read beside it.
+always @(posedge clk)
+    if (reset_n && q_flush && prefetch_inst.spec_line_match && prefetch_inst.tl_st_now && !br_is_call_rel)
+        $fatal(1, "P2I TLINE (d): a store to %08x taken in the clock of the flush to %08x (op %02x EIP %08x)",
+               pf_spec_store_linear, pf_flush_addr, i.opcode, EIP);
+// synthesis translate_on
+`endif
 // synthesis translate_off
 integer p2i_fl16_n = 0;
 integer p2i_fl16_hit = 0;

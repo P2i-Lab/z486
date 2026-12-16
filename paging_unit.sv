@@ -94,6 +94,9 @@ module paging_unit
     output reg          pf_fault,          // Page fault response to prefetch
     output reg   [2:0]  pf_fault_code,     // Saved prefetch fault code ([U,W,P])
     output reg   [31:0] pf_fault_addr,     // Linear address of faulted prefetch
+`ifdef P2I_CORE_FAST
+    output              walker_wr,         // P2i Lab (tline): the page walker writes a table entry
+`endif
 
     //=========================================================================
     // PA bus to the cache unit: demand side (and walker PDE/PTE traffic)
@@ -292,6 +295,9 @@ wire        walker_mem_rd;
 wire        walker_mem_wr;
 wire [31:0] walker_mem_addr;
 wire [31:0] walker_mem_wdata;
+`ifdef P2I_CORE_FAST
+assign walker_wr = walker_mem_wr;
+`endif
 
 reg        mem_accepted_r;
 reg        dcache_req_valid_r;

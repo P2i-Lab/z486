@@ -16,7 +16,8 @@
 ;  G  a line of a supervisor page fetched at CPL 0, then a jump to it at CPL 3: #PF, error code 5.
 ; Port E4: the number of cases; after a failure: the case, the pass, EAX, the value expected. Status
 ; port E0: 01 pass, FF fail. Run it at several memory timings (+mem_latency=N +mem_beat_gap=N).
-; +p2i_spkill_break=1 and 2 (z486.sv) must fail, in part D (Fast core) or E, and in part G.
+; It must fail with +p2i_spkill_break=1 (z486.sv; part D on the Fast core, part E on the 486 core), with =2 on the 486 core
+; (part G), and with each +p2i_tline_break=1 to 6 (prefetch.sv) on the Fast core.
 
 BITS 32
 ORG 0
