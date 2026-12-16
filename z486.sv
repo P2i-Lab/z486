@@ -475,6 +475,7 @@ wire        dcache_vipt_hit_core;       // P2i Lab: the L1 hit without resolve_v
 wire [31:0] dcache_vipt_resolve_data;
 wire        dcache_vipt_resolve_fill;   // a direct-load miss may fill at once
 wire        dcache_vipt_fill_start;
+wire        dcache_vipt_miss_retry;    // P2i Lab (fillrp)
 wire        dcache_vipt_fill_resp_valid;
 wire [31:0] dcache_vipt_fill_resp_data;
 wire        vipt_tlb_hit;
@@ -509,6 +510,10 @@ wire        x87_error_n;
 wire        x87_direct_active;
 wire        x87_direct_taken;          // the issued x87 overlay went direct
 wire        x87_direct_reg_taken;      // ...as a register form
+wire        x87_reg_go;                // P2i Lab (x87sl): ...and it is over in this cycle
+wire        x87_mem_go;                // P2i Lab (x87sl): the direct m32 form in execution is over in this cycle
+wire        x87sl_reg;                 // P2i Lab (x87sl): a one-word x87 register overlay issues (Fast setting)
+wire        x87sl_mem;                 // P2i Lab (x87sl): a direct m32 load or arithmetic form issues (Fast setting)
 wire        x87_store_opr_commit;      // the x87 m32 store result arrived for OPR_R
 wire [31:0] x87_store_opr_data;
 wire        x87_store_hold;            // the store word waits for the x87 result
@@ -519,6 +524,8 @@ wire        x87_direct_chk;            // ...and its segment check, in the cycle
 wire        x87_direct_wide;           // P2i Lab (m64x): ...the first read of an m64 load at B38, both dwords
 wire        ucrd_x87w_hit;             // P2i Lab (m64x): both dwords read (the high one on the resolve data)
 wire [31:0] ucrd_x87w_lo;              // P2i Lab (m64x): ...the low one
+wire        ucrd_x87_fill;             // P2i Lab (x87fill): an x87 read's missing dword comes from its fill
+wire        x87_iss_fill;              // P2i Lab (x87fill): the read at the issue waits for its fill
 wire        x87_m64x_split;            // P2i Lab (m64x): the low dword came alone: B38 goes to 9F8
 
 // Microcode and macro-instruction lifecycle interconnect.
@@ -1136,6 +1143,7 @@ memory #(
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
+    .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
 
@@ -1564,8 +1572,9 @@ end
 // synthesis translate_off
 // P2I BJH MISMATCH (simulation), at the issue of a Jcc:
 // (a) the index read in D1 is the linear bits 7:2 of its opcode byte, CS_base + its end - (1 + the
-//     displacement size: rel8, or rel16 / rel32 by the operand size); an end past FFFF from a start
-//     below 64K (a 16-bit IP that may wrap) is skipped;
+//     displacement size: rel8, or rel16 / rel32 by the operand size), or of the 0F byte before it
+//     (njcc: the pair decoded in one clock); an end past FFFF from a start below 64K (a 16-bit IP
+//     that may wrap) is skipped;
 // (b) the hint it carries is its counter's (below 2), unless +p2i_bjh_off (+p2i_bjh_flip fails here).
 // The final line counts the Jcc uSteps, those predicted not taken, and the mispredictions.
 logic       bjh_off2_sim = 1'b0;
@@ -1573,11 +1582,13 @@ initial if ($test$plusargs("p2i_bjh_off")) bjh_off2_sim = 1'b1;
 wire [31:0] p2i_bjh_end  = issue_start + {27'd0, i_bus.length};
 wire [31:0] p2i_bjh_op   = CS_base + p2i_bjh_end -
                            (!i_bus.has_0f ? 32'd2 : (i_bus.data32 ? 32'd5 : 32'd3));
+wire [31:0] p2i_bjh_0f   = p2i_bjh_op - 32'd1;
 longint bjh_n = 0, bjh_pnt = 0, bjh_mis_t = 0, bjh_mis_nt = 0;
 always @(posedge clk) begin
     if (reset_n && i_issue && (i_bus.rel_branch_kind == REL_BRANCH_JCC)) begin
         if (!((issue_start[31:16] == 16'h0) && (p2i_bjh_end[31:16] != 16'h0)) &&
-            (dec_skel_bjh[7:2] !== p2i_bjh_op[7:2]))
+            (dec_skel_bjh[7:2] !== p2i_bjh_op[7:2]) &&
+            !(i_bus.has_0f && (dec_skel_bjh[7:2] === p2i_bjh_0f[7:2])))
             $fatal(1, "P2I BJH MISMATCH (a): Jcc at %08x (start %08x len %0d 0f %b d32 %b): index %02x, opcode bits 7:2 %02x",
                    p2i_bjh_op, issue_start, i_bus.length, i_bus.has_0f, i_bus.data32,
                    dec_skel_bjh[7:2], p2i_bjh_op[7:2]);
@@ -1849,6 +1860,10 @@ hardwired_control hardwired_control_inst (
     .issue_hardwired(d2_hardwired),
     .x87_direct_candidate(x87_direct_candidate),
     .disabled(hardwired_off),
+    .x87sl_reg(x87sl_reg),                  // P2i Lab (x87sl)
+    .x87sl_mem(x87sl_mem),
+    .x87_reg_go(x87_reg_go),
+    .x87_mem_go(x87_mem_go),
     .pb_issue(pb_issue),
     .pb_slot(pb_slot),
     .recipe_rni(recipe_rni),
@@ -2963,6 +2978,7 @@ data_access data_access_inst (
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
     .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
+    .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
     .dcache_wr_ready(dcache_wr_ready),
@@ -3118,6 +3134,8 @@ data_access data_access_inst (
     .x87_iss_taken(x87_iss_taken),
     .ucrd_x87w_hit(ucrd_x87w_hit),
     .ucrd_x87w_lo(ucrd_x87w_lo),
+    .ucrd_x87_fill(ucrd_x87_fill),             // P2i Lab (x87fill)
+    .x87_iss_fill(x87_iss_fill),
     .pop_direct_r(pop_direct_r),
     .rd_fast_finish(rd_fast_finish),
     .rd_fast_valid_r(rd_fast_valid_r),
@@ -3767,6 +3785,14 @@ always_ff @(posedge clk) begin
         x87rf1_r <= (issue_entry == UADDR_X87_RF1);
 end
 wire x87rf1_kill = i_first && x87rf1_r && !x87_direct_reg_taken && !x87rf1_break_sim;
+// P2i Lab (x87sl): the x87 forms whose last word may hold their successor's issue (hardwired_control.sv), in the Fast
+// setting only: the paced rates keep their cycles, and the fast paths are on.
+localparam [11:0] UADDR_X87_M32 = 12'h9C5;   // the m32 overlay's first word (ucode_recipes.svh)
+reg  x87sl_rate_r;
+always_ff @(posedge clk)
+    x87sl_rate_r <= reset_n && (pace_rate == 17'd0) && !hardwired_off;
+assign x87sl_reg = x87sl_rate_r && (issue_entry == UADDR_X87_RF1);
+assign x87sl_mem = x87sl_rate_r && (issue_entry == UADDR_X87_M32);
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && uc_exec && i_first && x87rf1_r && (x87_direct_taken != x87_direct_reg_taken))
@@ -3880,6 +3906,8 @@ final $display("[z486] wait1 coverage: %0d retired at B32, %0d fell back to 3BD,
                wait1_bad, wait1_late);
 // synthesis translate_on
 `else
+assign x87sl_reg = 1'b0;
+assign x87sl_mem = 1'b0;
 wire x87rf1_kill = 1'b0;
 wire wait1_r = 1'b0;
 wire wait1_kill = 1'b0;
@@ -4867,6 +4895,20 @@ wire x87_fldcw     = !i_bus.has_0f && (i_bus.modrm[7:6] != 2'b11) && (i_bus.modr
 // new CR0 (#NM when TS or EM is set, as on a 486).
 wire x87_cr0_ok    = !CR0[3] && !CR0[2] && !x87_off && ((uc_dest != DEST_CR0) || ts_race_off_sim);
 
+logic       x87fill_break1_sim = 1'b0;
+wire        x87_fill_sel = ucrd_x87_fill && !x87fill_break1_sim;
+// synthesis translate_off
+// P2i Lab (x87fill): the dword of a fill comes to a read that waits for it (+p2i_x87fill_break=1:
+// x87_unit takes other data)
+initial begin
+    automatic logic [3:0] n;
+    if ($value$plusargs("p2i_x87fill_break=%d", n)) x87fill_break1_sim = (n == 4'd1);
+end
+always @(posedge clk)
+    if (reset_n && ucrd_x87_fill && !(x87.direct_active && x87.direct_issued_r && !x87.direct_crossing_r))
+        $display("P2I X87FILL MISMATCH at %0t: the fill's dword with no read waiting (active %0d issued %0d crossing %0d)",
+                 $time, x87.direct_active, x87.direct_issued_r, x87.direct_crossing_r);
+// synthesis translate_on
 x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .clk(clk),
     .reset_n(reset_n),
@@ -4918,10 +4960,13 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .store_hold(x87_store_hold),
     .direct_taken(x87_direct_taken),
     .direct_reg_taken(x87_direct_reg_taken),
+    .direct_reg_go(x87_reg_go),             // P2i Lab (x87sl)
+    .direct_mem_go(x87_mem_go),
     .direct_active(x87_direct_active),
     .direct_mem_req(x87_direct_mem_req),
     .direct_iss_req(x87_iss_req),           // P2i Lab (xrd1)
     .direct_iss_take(x87_iss_taken),
+    .direct_iss_fill(x87_iss_fill),         // P2i Lab (x87fill)
     .direct_chk(x87_direct_chk),
     .chk_en(mem_op_eligible),               // P2i Lab (xrd1 (chk))
     .direct_stall(stall_x87_direct),
@@ -4932,9 +4977,10 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .m64x_split(x87_m64x_split),
     .mem_accepted(mem_accepted),
     .mem_addr_low(ind_linear[1:0]),
-    .mem_read_complete(mem_read_complete || (ucrd_hit && ucrd_x87_r)),
+    .mem_read_complete(mem_read_complete || (ucrd_hit && ucrd_x87_r) || ucrd_x87_fill),
     .mem_servicing(mem_servicing),
-    .mem_rdata((ucrd_hit && ucrd_x87_r) ? dcache_vipt_resolve_data : dcache_rdata),
+    .mem_rdata(x87_fill_sel ? dcache_vipt_fill_resp_data :    // P2i Lab (x87fill)
+               (ucrd_hit && ucrd_x87_r) ? dcache_vipt_resolve_data : dcache_rdata),
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
     .abort(gp_fault_trigger || page_fault || interrupt_entry),

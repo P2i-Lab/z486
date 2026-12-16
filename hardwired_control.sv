@@ -55,6 +55,10 @@ module hardwired_control
     output logic        issue_hardwired,
     output logic        x87_direct_candidate,
     input  logic        disabled,           // fast paths off (Dev menu)
+    input  logic        x87sl_reg,          // P2i Lab (x87sl): a one-word x87 register overlay (B30) issues, Fast setting
+    input  logic        x87sl_mem,          //   a direct m32 load or arithmetic form (9C5) issues, Fast setting
+    input  logic        x87_reg_go,         //   the register form in execution is over in this cycle (x87_unit)
+    input  logic        x87_mem_go,         //   the m32 form in execution is over in this cycle (x87_unit)
     output logic        pb_issue,         // Issue the skeleton into a dead RNI slot (B1)
     output logic        pb_slot,          // ROM port B supplies the next executing word
     output logic        recipe_rni,       // Current recipe uStep contains RNI
@@ -551,6 +555,40 @@ wire pb_b1a_from_load = load_pipe_issue && !tf_issue && !b1a_off_sim &&
 wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && load_pipe_issue && !tf_issue &&
     pb_load && !load_pipe_ret &&
     !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
+// P2i Lab (x87sl, the Fast core, the Fast setting only): the successor of a one-word x87 register overlay (B30) or of a
+// direct m32 load or arithmetic form (9C5, 9C6) takes the last word's cycle instead of the RNI delay slot behind it, a
+// word that writes nothing. Neither overlay writes a GPR, a flag or ESP, so a hardwired successor follows the B1 rules
+// (pbn_safe) and a microcode one, a direct x87 one included, the B1m rules (no deferred load or shift commit; behind an
+// older flag writer, alu_tok_ex, only a first word that leaves EFLAGS alone). The eligibility is taken at the issue, with
+// the successor entering D2, and held with the instruction; the slot is taken only in the cycle in which the x87 one is
+// over: it went direct and its command is in the bridge or goes there (x87_reg_go), or its operand goes to x87_control
+// (x87_mem_go: read, checked, every exception masked). So nothing older can fault any more, a form that falls back to the
+// 80386 routine keeps its delay slot, and the pointers are written in that cycle from registers.
+// Not a register form behind a register form: the bridge takes one command in two cycles, and BUSY# does not show the
+// first one's command yet (under an unmasked exception the second would go before its #MF). WAIT is no such successor.
+// +p2i_x87sl_off (simulation): off; +p2i_x87sl_break=N (broken versions for the checks): 1, a register form behind a
+// register form too; 2, the slot without the test that the instruction is over; 3 (x87_control),
+// an m32 form's slot under unmasked exceptions too.
+logic       x87sl_off_sim = 1'b0;
+logic [3:0] x87sl_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87sl_off")) x87sl_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_x87sl_break=%d", x87sl_break_sim)) x87sl_break_sim = 4'd0;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire x87sl_on = !x87sl_off_sim;
+`else
+wire x87sl_on = 1'b0;
+`endif
+wire pbn_x87r = !pb_next_instr.has_0f && (pb_next_instr.opcode[7:3] == 5'b11011) &&
+                (pb_next_instr.modrm[7:6] == 2'b11) && (x87sl_break_sim != 4'd1);
+wire x87sl_elig = x87sl_on && (x87sl_mem || (x87sl_reg && !pbn_x87r)) && !tf_issue && pb_load &&
+    ((pbn_type && pbn_safe) ||
+     (pbn_type_m && !mem_hazard && !shift_hazard &&
+      (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
+wire pb_b1_from_x87 = i_issue && x87sl_elig;
+logic x87sl_ok_r;       // the x87 instruction in execution may give its last cycle to the skeleton
+wire  x87sl_slot = x87sl_ok_r && (x87_reg_go || x87_mem_go || (x87sl_break_sim == 4'd2)) && i_rni;
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
 logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
@@ -559,15 +597,47 @@ always_ff @(posedge clk) begin
         pb_b1_ok_r <= 1'b0;
         pb_load_slot_r <= 1'b0;
         b1m_ld_r <= 1'b0;
+        x87sl_ok_r <= 1'b0;
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
-        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load || x87ds_brk_ld ||
+        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 ||
                       ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !pb_issue);
         pb_load_slot_r <= load_pipe_issue;
         b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
+        x87sl_ok_r <= pb_b1_from_x87;
     end
 end
+
+// P2i Lab (ldhold, the Fast core only, 2026-12-15): the eligibility for a direct load's retire word
+// used to last one clock, the retire word of a hit. A load that misses (or waits in the replay slot)
+// retires later: its successor then waited for the RNI delay slot, a clock more. ldh_ok_r keeps it
+// until the load's retire word, the only cycle in which it counts: the hazards tested at the load's
+// issue are between these two instructions (D2 keeps the successor), and a pending deferred commit
+// can only end meanwhile. Every condition of that word (interrupt, trap, throttle, EA interlock,
+// payload) is tested there, as for a hit. Any issue clears it.
+// +p2i_ldhold_off (simulation only): as before. +p2i_ldhold_break=1 (simulation only, a broken
+// version for the check): any instruction in D2 may take the retire word of a load that missed.
+`ifdef P2I_CORE_FAST
+localparam bit LDHOLD = 1'b1;
+`else
+localparam bit LDHOLD = 1'b0;
+`endif
+logic       ldhold_off_sim = 1'b0;
+logic [3:0] ldhold_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ldhold_off")) ldhold_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_ldhold_break=%d", ldhold_break_sim)) ldhold_break_sim = 4'd0;
+// synthesis translate_on
+logic ldh_ok_r;
+always_ff @(posedge clk) begin
+    if (!reset_n || q_flush || any_fault || i_issue || load_wb_retire)
+        ldh_ok_r <= 1'b0;
+    else if (!stall && pb_load_slot_r &&
+             (pb_b1_ok_r || b1m_ld_r || (ldhold_break_sim != 4'd0)))
+        ldh_ok_r <= LDHOLD && !ldhold_off_sim;
+end
+wire pb_b1_ok = pb_b1_ok_r || (ldh_ok_r && load_wb_retire);
 
 // A dead slot: the instruction's work is done, so its successor may take the
 // slot from port B (B1). A hardwired recipe's RNI word qualifies (a store or
@@ -580,12 +650,12 @@ wire pb_dead_slot = (recipe_rni && !recipe_state.jcc && !branch_ustep_rni &&
                      !jcc_fold_r) ||
                     (recipe_state.jcc && jcc_issue_valid_r && i_first &&
                      (jcc_fold_r || branch_ustep_rni)) ||
-                    pb_load_slot_r;
+                    pb_load_slot_r || x87sl_slot;        // P2i Lab (x87sl)
 // The dead slot takes port B's word only when the issue is already known: the
 // registered eligibility, a complete payload, and no pending interrupt, trap
 // or throttle. A stall freezes the ROM output; a fault suppresses the slot.
 // So a word that is loaded but not issued never runs its bus operation.
-wire pb_b1_ready = pb_b1_ok_r && d2_push && pb_load_ready && !throttle_hold &&
+wire pb_b1_ready = pb_b1_ok && d2_push && pb_load_ready && !throttle_hold &&
                    !interrupt_pending && !trap_active && !single_step && !disabled;
 assign pb_slot = pb_valid &&
                  ((pb_dead_slot && pb_b1_ready) || i_rni_delay || !uc_active);
@@ -700,6 +770,16 @@ always @(posedge clk)
                pb_next_instr.entry_point, pb_next_instr.opcode, pbn_read_mask,
                recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)));
 
+// P2i Lab (ldhold) coverage: retire words taken with the kept eligibility alone.
+int unsigned ldh_set_n = 0, ldh_issue_n = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (ldh_ok_r && load_wb_retire && !pb_b1_ok_r) ldh_set_n <= ldh_set_n + 1;
+        if (ldh_ok_r && load_wb_retire && !pb_b1_ok_r && pb_issue) ldh_issue_n <= ldh_issue_n + 1;
+    end
+final $display("[hardwired] ldhold coverage: retire words with the kept eligibility alone %0d, successors issued there %0d",
+               ldh_set_n, ldh_issue_n);
+
 // A dead slot that took port B's word without an issue must not execute it:
 // the word belongs to an instruction still in D2.
 logic pb_unissued_r;
@@ -765,6 +845,19 @@ always @(posedge clk)
                    issue_instr.opcode, exec_instr.opcode);
     end
 final $display("X87DS dead-slot x87 issues %0d", x87ds_n);
+// P2i Lab (x87sl): a successor in the last word of an x87 register form or m32 form ("P2I X87SL"): that one is over. The
+// counts show the rule is used, and how often an m32 form or a register form ended with no eligible successor.
+longint x87sl_rn = 0, x87sl_mn = 0, x87sl_mo = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (pb_issue && x87sl_ok_r && x87_reg_go) x87sl_rn <= x87sl_rn + 1;
+        if (pb_issue && x87sl_ok_r && x87_mem_go) x87sl_mn <= x87sl_mn + 1;
+        if (x87_mem_go && uc_exec && !pb_issue) x87sl_mo <= x87sl_mo + 1;
+        if (pb_issue && x87sl_ok_r && !x87_reg_go && !x87_mem_go && (x87sl_break_sim == 4'd0))
+            $fatal(1, "P2I X87SL: a successor took the slot of an x87 instruction that is not over: opcode %02x", issue_instr.opcode);
+    end
+final $display("[z486] x87sl coverage: %0d successors in a register form's word, %0d in an m32 form's, %0d m32 forms ended without",
+               x87sl_rn, x87sl_mn, x87sl_mo);
 `endif
 // synthesis translate_on
 

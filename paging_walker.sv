@@ -4,8 +4,23 @@
 //
 `timescale 1ns/1ns
 
+// P2i Lab (walkq, 2026-12-16): WALKQ = 1 (the Fast core) is a shorter walk with the same result.
+// - A page entry is written back only to set its Accessed or Dirty bit. The i486 does the same (its
+//   manual: a TLB miss takes 13, 21 or 28 clocks, depending on whether the accessed and/or dirty bit
+//   in neither, one or both of the page entries needs to be set in memory). The walk used to write
+//   both entries every time: four clocks, and two writes on the memory bus.
+// - It ends in its permission check when nothing has to be written.
+// - The directory entry is asked for in the clock the request comes (PW_IDLE), or before it (the
+//   paging unit, with the miss); the table entry in the clock the directory entry comes (chain_wait,
+//   chain_index: the paging unit forms that address): no clock in PW_READ_PDE / PW_READ_PTE.
+// +p2i_walkq_off (simulation): the walk as before. +p2i_walkq_break=N (simulation only, broken
+// versions for the tests): 1, a write leaves a clear Dirty bit in memory; 2, a clear Accessed bit of
+// the directory entry is left; 3, the table entry's index is the former walk's.
 module paging_walker
     import z486_pkg::*;
+#(
+    parameter bit WALKQ = 1'b0
+)
 (
     input               clk,
     input               reset_n,
@@ -33,7 +48,11 @@ module paging_walker
     output reg   [31:0] mem_addr,
     output reg   [31:0] mem_wdata,
     input        [31:0] mem_data,
-    input               mem_ready
+    input               mem_ready,
+    input               mem_pending,    // P2i Lab (walkq): a request of the walker is on its way
+    output              chain_wait,     // P2i Lab (walkq): the directory entry is on its way; the table
+                                        // entry is asked for with it
+    output        [9:0] chain_index     // P2i Lab (walkq): the table entry's index
 );
 
 // Page walk state machine
@@ -53,6 +72,16 @@ typedef enum logic [3:0] {
 } pw_state_t;
 
 pw_state_t state, next_state;
+
+logic       walkq_off_sim = 1'b0;
+logic [3:0] walkq_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_walkq_off")) walkq_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_walkq_break=%d", walkq_break_sim)) walkq_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire walkq = WALKQ && !walkq_off_sim;
 
 // Latched request parameters
 reg [31:0] saved_linear;
@@ -99,6 +128,15 @@ wire write_access_ok = !saved_is_write ||
                        combined_writable ||
                        (!is_user_mode && !saved_wp);
 
+// P2i Lab (walkq): the entries with a bit to set in memory, and a walk with none
+wire set_pde = !walkq || (!pde[PTE_A] && (walkq_break_sim != 4'd2));
+wire set_pte = !walkq || !pte[PTE_A] ||
+               (saved_is_write && !pte[PTE_D] && (walkq_break_sim != 4'd1));
+wire done_in_check = !set_pde && !set_pte && user_access_ok && write_access_ok;
+logic [9:0] prev_index_sim = 10'd0;
+assign chain_index = (walkq_break_sim == 4'd3) ? prev_index_sim : table_index;
+assign chain_wait  = walkq && (state == PW_WAIT_PDE) && mem_pending;
+
 // State machine
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
@@ -141,7 +179,7 @@ always_comb begin
     case (state)
         PW_IDLE: begin
             if (walk_request)
-                next_state = PW_READ_PDE;
+                next_state = walkq ? PW_WAIT_PDE : PW_READ_PDE;
         end
 
         PW_READ_PDE: begin
@@ -152,6 +190,8 @@ always_comb begin
             if (mem_ready) begin
                 if (!mem_data[PTE_P])
                     next_state = PW_FAULT;      // PDE not present
+                else if (walkq)
+                    next_state = PW_WAIT_PTE;   // PDE OK, the PTE is asked for (chain_wait)
                 else
                     next_state = PW_READ_PTE;   // PDE OK, read PTE
             end
@@ -174,6 +214,10 @@ always_comb begin
             // Permission check: only write back A/D bits if access is permitted
             if (!user_access_ok || !write_access_ok)
                 next_state = PW_FAULT;          // Protection fault, no write-back
+            else if (done_in_check)
+                next_state = PW_IDLE;           // P2i Lab (walkq): both entries are right, the walk is over
+            else if (!set_pde)
+                next_state = PW_WRITE_PTE;
             else
                 next_state = PW_WRITE_PDE;      // Permissions OK, write back A/D bits
         end
@@ -184,7 +228,7 @@ always_comb begin
 
         PW_WAIT_WR_PDE: begin
             if (mem_ready)
-                next_state = PW_WRITE_PTE;
+                next_state = set_pte ? PW_WRITE_PTE : PW_DONE;
         end
 
         PW_WRITE_PTE: begin
@@ -224,6 +268,12 @@ always_comb begin
     result_dirty = 1'b0;
 
     case (state)
+        PW_IDLE: begin
+            // P2i Lab (walkq): the directory entry of the request (saved_* take it on this edge)
+            mem_rd = walkq && walk_request;
+            mem_addr = {cr3[31:12], linear_addr[31:22], 2'b00};
+        end
+
         PW_READ_PDE: begin
             mem_rd = 1'b1;
             mem_addr = pde_addr;
@@ -250,6 +300,12 @@ always_comb begin
 
         PW_CHECK_PERM: begin
             // Pure transition state — walk_done/walk_fault signaled in PW_FAULT or PW_DONE
+            // P2i Lab (walkq): or here, when no entry has to be written back
+            walk_done = done_in_check;
+            result_pfn = pte[31:12];
+            result_writable = combined_writable;
+            result_user = combined_user;
+            result_dirty = pte_dirty || saved_is_write;
         end
 
         PW_WRITE_PDE: begin
@@ -306,5 +362,9 @@ always_comb begin
         default: ;
     endcase
 end
+
+// synthesis translate_off
+always @(posedge clk) if (state == PW_WAIT_PTE) prev_index_sim <= table_index;   // (walkq, broken version 3)
+// synthesis translate_on
 
 endmodule

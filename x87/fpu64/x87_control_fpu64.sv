@@ -81,6 +81,7 @@ module x87_control (
     input  logic [10:0] direct_m32_fop,         // Memory-form FOP for direct_m32_data.
     input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
+    output logic        direct_m32_free,        // P2i Lab (x87sl): ...seen from registers alone, every exception masked.
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
     output logic [15:0] cw_now,                 // The control word (valid when quiet).
@@ -422,6 +423,19 @@ assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_r
 logic p3q_r;
 assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
                           (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r);
+// P2i Lab (x87sl): queue_safe with the masks of the cycle before. f_cw leaves an all-masked value only by an FLDCW,
+// FLDENV or FRSTOR, and cw_busy stays set one cycle beyond that write (it ends with f_cmd_idle), so cw_masked_r is the
+// masks' value whenever cw_busy is clear (FNINIT and FNSAVE only mask more: a cycle late). Checked in x87_unit.
+logic cw_masked_r;
+always_ff @(posedge clk)
+    cw_masked_r <= !reset && (&f_cw[5:0]);
+reg   x87sl_brk3_sim = 1'b0;   // +p2i_x87sl_break=3 (a broken version for the checks): under unmasked exceptions too
+// synthesis translate_off
+int   x87sl_brk_sim = 0;
+initial if ($value$plusargs("p2i_x87sl_break=%d", x87sl_brk_sim)) x87sl_brk3_sim = (x87sl_brk_sim == 3);
+// synthesis translate_on
+assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
+                         !direct_m32_pending && !cmd_valid && cw_masked_r && error_n && !cw_busy;
 
 //----------------------------------------------------------------------------- operands in
 

@@ -1321,12 +1321,68 @@ always @(*) begin
         endcase
     end
 end
-assign top_c   = acc_pre ? top_n : top;
-assign empty_c = acc_pre ? empty_n : empty;
+// P2i Lab (xabs, the Fast core, 2026-12-16): an FXCH ST(i) given while an arithmetic instruction waits for fpu_arith
+// (S_OPW: its operands are read, only its result is to come) is done beside it, in its command cycle: it needs neither
+// the last state of that instruction nor a state of its own. Before, the FXCH waited in x87_control for that last state,
+// took S_FIN, and the next command came a cycle later (the bridge takes a command every two cycles): FADD ; FXCH took 6
+// cycles for the 4 of the FADD alone, and Quake has an FXCH behind most of its FADD / FMUL. The stack it sees is the one
+// the arithmetic instruction leaves (top_n, empty_n, which depend on its class and its pops only: it ends with its
+// result written, every exception masked, or found safe: p3_safe_as, p3_safe_a here). Both registers must be valid
+// then (c_xren; else the FXCH waits as before). It exchanges the map at once, so the next command reads the registers
+// through the new map with nothing more on its read path; the result to come belongs to the register it had before
+// the exchange: its register number is changed with it (xabs_dst: the number of the same slot in the new map), and C1
+// is cleared after it (xabs_r). Several FXCH can be done so beside one instruction. Never at the 486 settings (t_rate
+// 0 only).
+// XABS-CHECK (simulation): the slot written by an instruction with an FXCH done beside it is not the slot of its
+// destination when it started. +p2i_xabs_off (simulation): as before; +p2i_xabs_break=N (broken versions for the
+// checks): 1 the destination keeps its number, 2 C1 left as the arithmetic instruction sets it, 3 the stack before the
+// pops of the arithmetic instruction.
+reg       xabs_r;                    // an FXCH was done beside the instruction that runs
+reg [2:0] xabs_dst;                  // ...whose destination now has this register number
+reg       xabs_off_sim = 1'b0;
+reg [1:0] xabs_break_sim = 2'd0;
+// synthesis translate_off
+integer   xabs_bv;
+initial begin
+    if ($test$plusargs("p2i_xabs_off")) xabs_off_sim = 1'b1;
+    if ($value$plusargs("p2i_xabs_break=%d", xabs_bv)) xabs_break_sim = xabs_bv[1:0];
+end
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire       xabs_st  = !xabs_off_sim && !r19_off_sim && (t_rate == 17'd0) && !t_on && !i_spec &&
+                      (state == S_OPW) && (d_cls == CLS_ARITH) && (acc_masked || p3_safe_as);
+`else
+wire       xabs_st  = 1'b0;
+`endif
+wire       xabs_ok  = xabs_st && !a_done && c_xren;        // (at fpu_arith's done: R19, as before)
+wire [2:0] wb_dst   = xabs_r ? xabs_dst : d_dest_sti ? p_sti : top;       // the register of the result to come
+wire [2:0] xabs_nd  = (xabs_break_sim == 2'd1) ? wb_dst :
+                      (wb_dst == c_top) ? c_px : (wb_dst == c_px) ? c_top : wb_dst;
+assign top_c   = (acc_pre || (xabs_st && (xabs_break_sim != 2'd3))) ? top_n : top;
+assign empty_c = (acc_pre || (xabs_st && (xabs_break_sim != 2'd3))) ? empty_n : empty;
+// synthesis translate_off
+integer   xabs_n = 0, xabs_bad = 0, xabs_dn = 0;
+reg [7:0] xabs_sref;
+wire [7:0] xabs_snow = slot({ 5'd0, wb_dst }, rmap);
+always @(posedge clk) begin
+    if (!xabs_r) xabs_sref <= xabs_snow;
+    if (rst_n && cmd_valid && xabs_ok) begin
+        xabs_n = xabs_n + 1;
+        if (xabs_nd != wb_dst) xabs_dn = xabs_dn + 1;
+    end
+    if (rst_n && xabs_r && (state == S_OPW) && a_done && (xabs_snow != xabs_sref)) begin
+        xabs_bad = xabs_bad + 1;
+        if (xabs_bad <= 5)
+            $display("XABS-CHECK %0d t=%0t fop %03x: the result goes to slot %0d, its register was slot %0d",
+                     xabs_bad, $time, i_fop, xabs_snow, xabs_sref);
+    end
+end
+final $display("[z486] xabs coverage: %0d FXCH done beside an arithmetic instruction (%0d of them moved its result's register)", xabs_n, xabs_dn);
+// synthesis translate_on
 
 //------------------------------------------------------------------------------ memory interface
 
-assign cmd_ready = (state == S_IDLE) || acc_ok;
+assign cmd_ready = (state == S_IDLE) || acc_ok || xabs_ok;       // (P2i Lab, xabs)
 assign cmd_idle  = (state == S_IDLE);
 assign busy      = (state != S_IDLE);
 assign es        = (state == S_IDLE) ? es_live : es_hold;
@@ -1458,8 +1514,9 @@ initial begin
     if ($test$plusargs("p2i_umx11_break")) umx11_break_sim = 1'b1;
 end
 // synthesis translate_on
+// (xabs: an FXCH done beside an arithmetic instruction found safe, which goes on: p3_safe_a holds from the next cycle)
 assign p3s_take  = !umx11_off_sim && !umx3_off_sim && (t_rate == 17'd0) && cmd_valid && cmd_ready &&
-                   (p3s_n || umx11_break_sim);
+                   (p3s_n || umx11_break_sim) && (!xabs_ok || p3_safe_a);
 `else
 wire   p3_safe_a = 1'b0;
 assign p3_safe   = 1'b0;
@@ -1615,7 +1672,7 @@ wire    p3e_new = 1'b0;
 always @(posedge clk) begin
     p3s_take_d <= rst_n && p3s_take;
     p3e_d      <= rst_n && p3e_now;
-    if (rst_n && p3s_take_d && !p3s_r) begin
+    if (rst_n && p3s_take_d && !(p3s_r || (xabs_r && p3_safe))) begin
         umx11_bad = umx11_bad + 1;
         if (umx11_bad <= 5)
             $display("UMX11-CHECK %0d t=%0t fop %03x: a command given as safe when taken is not found safe", umx11_bad, $time, i_fop);
@@ -1880,6 +1937,7 @@ always @(posedge clk) begin : fsm_main
         st_pe   <= 1'b0;
         i_spec  <= 1'b0;
         p3s_r   <= 1'b0;
+        xabs_r  <= 1'b0;                     // P2i Lab (xabs)
         t_on    <= 1'b0;
         t_acc   <= 16'd0;
         t_half  <= 10'd0;
@@ -2531,7 +2589,7 @@ always @(posedge clk) begin : fsm_main
             CLS_ARITH: begin : wb_arith
                 reg [2:0] dst;
                 reg       stop;
-                dst = d_dest_sti ? p_sti : top;
+                dst = wb_dst;                                // (P2i Lab, xabs: through an FXCH done meanwhile)
                 if (fault) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
@@ -2548,7 +2606,7 @@ always @(posedge clk) begin : fsm_main
                     if (stop) cc[1] <= 1'b0;
                     else begin
                         ram_we <= 1'b1; ram_wa <= dst; wd_pick = WD_AZ; empty[dst] <= 1'b0;
-                        cc[1]  <= a_c1;
+                        cc[1]  <= a_c1 && (!xabs_r || (xabs_break_sim == 2'd2));       // (xabs: C1 = 0 after an FXCH)
                         if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                     end
                 end
@@ -3068,6 +3126,7 @@ always @(posedge clk) begin : fsm_main
             t_need2    <= $signed({ 2'd0, c_dur[9:0] }) + $signed({ 8'd0, cmd_extra, 1'b0 }) -
                           $signed({ 4'd0, c_dur[17:10] }) - 12'sd2;
             es_hold    <= es_live;
+            xabs_r     <= 1'b0;                              // P2i Lab (xabs)
             aborted_r  <= 1'b0;
             // R14-lite: FXTRACT's and the microcode's conversion inputs off (S_CVT starts
             // fpu_arith on cvt_in in its own cycle)
@@ -3096,6 +3155,16 @@ always @(posedge clk) begin : fsm_main
             end else
                 state <= c_opnd ? c_go_ld : c_go;
             ld_first <= (c_go == S_LDIN);
+        end else if (cmd_valid && xabs_ok) begin
+            // P2i Lab (xabs): an FXCH beside the arithmetic instruction that runs (above): the exchange of the map, the
+            // new number of the result's register, the pointers of the last instruction; nothing else changes
+            rmap[{ c_top, 1'b0 } + { 2'd0, c_top } +: 3] <= rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3];
+            rmap[{ c_px, 1'b0 } + { 2'd0, c_px } +: 3]   <= rmap[{ c_top, 1'b0 } + { 2'd0, c_top } +: 3];
+            xabs_r   <= 1'b1;
+            xabs_dst <= xabs_nd;
+            fip <= cmd_ip;
+            fcs <= cmd_cs;
+            fop <= cmd_fop;
         end
         // M6: this cycle's opb and obuf (see OP_NONE)
         case (op_pick)

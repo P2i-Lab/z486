@@ -1,8 +1,10 @@
 #!/bin/bash
 # memrand.sh DIR SEEDS MODES [NOPS]: random memory programs (memrand.py) on the x87 bench (run it
 # from tests/, obj_dir_x87 built). Each one runs with the caches off, then with them on at four
-# memory latencies; the words sent to port E4 must be the same. Environment: PLUS, more plusargs
-# for every run but the first; IRQ=N, random interrupts (+fuzz_irq_period=N); DMA=N, DMA writes
+# memory latencies; the words sent to port E4 must be the same. Environment: GEN, the generator
+# (memrand.py; pgrand.py, paging; xsrand.py, x87 instructions and their successors; jcrand.py,
+# branches; pfrand.py, page faults); PLUS, more plusargs for every run but the first; IRQ=N,
+# random interrupts (+fuzz_irq_period=N); DMA=N, DMA writes
 # beside the program, one about every N clocks (not with IRQ), first ones that keep the bytes, then
 # (runs "d") ones that change them, with every cached line compared with memory at the end.
 # Prints the programs that differ; DIR keeps their files.
@@ -22,7 +24,7 @@ for s in $SEEDS; do
     for m in $MODES; do
         b=$D/mr_${s}_$m; x=; r=; n=$((n + 1))
         [ "$IRQ" != 0 ] && x="+fuzz_irq_period=$IRQ"
-        { [ "$IRQ" != 0 ] && echo "%define IRQ 1"; python3 "$here/memrand.py" $s $NOPS $m 3; } > $b.asm
+        { [ "$IRQ" != 0 ] && echo "%define IRQ 1"; python3 "$here/${GEN:-memrand.py}" $s $NOPS $m 3; } > $b.asm
         nasm -f bin -o $b.bin $b.asm 2> $b.err || { echo "seed $s mode $m: $(grep -m1 error $b.err)"; continue; }
         python3 - $b.bin $b.hex <<'PY'
 import sys

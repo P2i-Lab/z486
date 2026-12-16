@@ -25,6 +25,7 @@ module l1_icache #(
     output  [3:0] mem_be,
     output  [7:0] mem_burstcount,
     input         mem_busy,
+    input         mem_hold,            // P2i Lab (icearly): a store to the fill's line is not in memory yet
     output        mem_valid,
     input         mem_ready,
     input         mem_resp_valid,
@@ -249,6 +250,31 @@ wire lookup_snoop_conflict = req_snoop_conflict_r ||
 wire lookup_hit_usable = lookup_hit && !lookup_snoop_conflict;
 wire can_accept_cpu = (state == S_IDLE) && !reset;
 wire accept_cpu = cpu_valid && ready_r && can_accept_cpu;
+// P2i Lab (icearly, the Fast core only, 2026-12-15): a miss asks memory in its S_LOOKUP cycle when
+// its port register is free and no store to the line is on its way to memory (mem_hold: fline in
+// cache_unit; fill_idx is the request's line in S_LOOKUP too); it used to ask in S_FILL, a cycle
+// later, and only once the memory bus was free. The request waits for the bus in the port register:
+// bus_unit lets the data cache and the pending answers go first. A store that comes after the
+// request reaches the fill as a patch, as before. +p2i_icearly_off (simulation): as before.
+// +p2i_icearly_break=1 (simulation only, a broken version for the tests): the request does not wait
+// for the store to its line.
+`ifdef P2I_CORE_FAST
+localparam bit ICEARLY = 1'b1;
+`else
+localparam bit ICEARLY = 1'b0;
+`endif
+logic       icearly_off_sim = 1'b0;
+logic [3:0] icearly_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_icearly_off")) icearly_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_icearly_break=%d", icearly_break_sim)) icearly_break_sim = 4'd0;
+end
+longint p2i_ice_n = 0, p2i_ice_late = 0;
+final $display("[l1_icache] icearly coverage: lines asked for in the lookup %0d, later %0d", p2i_ice_n, p2i_ice_late);
+// synthesis translate_on
+wire icearly = ICEARLY && !icearly_off_sim;
+wire icearly_go = icearly && !mem_valid_r && (!mem_hold || (icearly_break_sim == 4'd1));
 // P2i Lab (icap, 2026-12-06): the request registers (address, uncacheable, tag, set, snoop race) load
 // in every S_IDLE clock, not only with an accepted request. Their enable is then the state alone, out
 // of the code-fetch translation's cone: the TLB hit, the user check, fast_pf_candidate, accept_cpu,
@@ -582,6 +608,10 @@ always_ff @(posedge clk) begin
 
             S_LOOKUP: begin
                 req_valid_r <= 1'b0;
+                if (icearly_go) begin                       // P2i Lab (icearly): the line a miss asks for
+                    mem_addr_r <= {req_addr_r[31:4], 4'b0000};
+                    mem_burstcount_r <= 8'd4;
+                end
 
                 if (lookup_hit_usable && !req_uncacheable_r) begin
                     plru_set[req_set_r] <= plru_update(rd_plru_r, lookup_way);
@@ -595,14 +625,19 @@ always_ff @(posedge clk) begin
                     fill_count <= {WORD_OFFSET_BITS{1'b0}};
                     fill_line <= 128'h0;
                     fill_own <= 16'h0;                      // P2i Lab (icmerge)
-                    fill_requested <= 1'b0;
+                    fill_requested <= icearly_go;           // P2i Lab (icearly)
+                    if (icearly_go)
+                        mem_valid_r <= 1'b1;
+                    // synthesis translate_off
+                    if (icearly_go) p2i_ice_n <= p2i_ice_n + 1; else p2i_ice_late <= p2i_ice_late + 1;
+                    // synthesis translate_on
                     fill_uncached_r <= req_uncacheable_r;
                     state <= S_FILL;
                 end
             end
 
             S_FILL: begin
-                if (!fill_requested && !mem_valid_r && !mem_busy) begin
+                if (!fill_requested && !mem_valid_r && !(icearly ? mem_hold : mem_busy)) begin
                     mem_valid_r <= 1'b1;
                     mem_addr_r <= {req_addr_r[31:4], 4'b0000};
                     mem_burstcount_r <= 8'd4;

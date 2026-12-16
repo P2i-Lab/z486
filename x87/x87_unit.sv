@@ -44,10 +44,13 @@ module x87_unit #(
     output logic [31:0] store_opr_data,
     output logic        direct_taken,       // The issued x87 overlay went direct.
     output logic        direct_reg_taken,   // ...as a register form (no operand).
+    output logic        direct_reg_go,      // P2i Lab (x87sl): ...and its command is in the bridge or goes there now.
+    output logic        direct_mem_go,      // P2i Lab (x87sl): a direct m32 operand goes to x87_control now.
     output logic        direct_active,      // One direct transport owns instruction issue.
     output logic        direct_mem_req,     // Launch fault-checked demand read through paging.
     output logic        direct_iss_req,     // P2i Lab (xrd1): ...an m32 load may read its operand at its issue,
     input  logic        direct_iss_take,    // ...and the data unit's probe of it went (data_access x87_iss_taken).
+    input  logic        direct_iss_fill,    // P2i Lab (x87fill): that read missed and waits for its line fill.
     output logic        direct_chk,         // P2i Lab (xrd1): that operand's segment check, until it ran,
     input  logic        chk_en,             // ...which it did in a cycle with the check enabled (z486 mem_op_eligible).
     output logic        direct_stall,       // Hold retirement until control accepts the operand.
@@ -396,6 +399,14 @@ wire         direct_valid_x = direct_valid && (!direct_m64_r ||
                                               (direct_lo_valid_r && direct_last_word) ||
                                               direct_wide_r);      // P2i Lab (m64x)
 wire         direct_release = direct_valid_x && direct_ready && (!direct_umx_r || umx_go_r);
+// P2i Lab (x87sl, hardwired_control.sv): the instruction in execution is over in this cycle, from registers alone. A
+// register form: the bridge takes its command now (reg_hold low: it is idle) or took it before. An m32 load: its operand
+// is read and checked, and x87_control's queue is free with every exception masked (direct_m32_free): direct_release
+// then holds too. Not for an operand across two dwords: its capture lasts as long as direct_issued_r and would
+// overwrite the state of an instruction issued in this cycle.
+logic        direct_free;
+assign direct_reg_go = direct_reg_r && !reg_hold;
+assign direct_mem_go = direct_valid && !direct_m64_r && !direct_umx_r && !direct_crossing_r && direct_free;
 // P2i Lab (umx): the wait ends. umx_go: the FPU is free with no error pending, the command goes
 // (umx_go_r, one cycle later).
 // umx_stop: the instruction falls back to the 80386 routine (an error pending once the FPU is
@@ -628,6 +639,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m64(direct_m64_r && !cw_valid),
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
+        .direct_m32_free(direct_free),                          // P2i Lab (x87sl)
         .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
         .spec_res(spec_res), .spec_stop(spec_stop),
@@ -648,6 +660,7 @@ if (ENABLE_X87) begin : gen_x87
         .queue_safe(queue_safe), .debug_state(debug_state)
     );
 `ifndef X87_FPU64
+    assign direct_free = 1'b0;
     assign queue_safe_iss = queue_safe;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
@@ -672,6 +685,7 @@ if (ENABLE_X87) begin : gen_x87
     assign t_late = 1'b0;
 `endif
 end else begin : gen_no_x87
+    assign direct_free = 1'b0;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
@@ -904,7 +918,8 @@ always_ff @(posedge clk) begin
 
         // P2i Lab (xrd1): the read at the issue gave nothing (data_access dropped it): the overlay
         // reads the operand from the next cycle, as a load that did not read at its issue
-        if (direct_iss_r && !mem_read_complete && !direct_launch)
+        // (P2i Lab, x87fill: unless it missed and its line fill started: the dword comes to this read)
+        if (direct_iss_r && !mem_read_complete && !direct_iss_fill && !direct_launch)
             direct_issued_r <= 1'b0;
 
         if (direct_mem_req && mem_accepted) begin
@@ -996,8 +1011,14 @@ end
 // once the bridge has its command), and a hold waits only behind a posted write (no port cycle
 // of the 80386 route can be in the bridge then).
 always @(posedge clk) begin
-    if (reset_n && direct_launch && dcmd_pending_r)
+    // (P2i Lab, x87sl: an issue may come in the cycle in which the bridge takes the command, and in the one in which a
+    // load hands over its operand)
+    if (reset_n && direct_launch && dcmd_pending_r && !br_accepted)
         $fatal(1, "x87_unit: an issue while a register command still waits for the bridge");
+    if (reset_n && direct_mem_go && !direct_release)
+        $fatal(1, "P2I X87SL: an m32 load counted as over without its release");
+    if (reset_n && direct_launch && direct_active && !direct_release)
+        $fatal(1, "P2I X87SL: an issue while a direct load still waits");
     if (reset_n && reg_hold && !posted_pending)
         $fatal(1, "x87_unit: a register command held behind a bridge request that is not a posted write");
     // P2i Lab (umx): no issue while a register form waits for the FPU (its first word is held)

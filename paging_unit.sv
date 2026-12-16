@@ -322,7 +322,33 @@ wire walker_issue_ready = (walker_mem_rd || walker_mem_wr) &&
 reg        req_is_write;     // declared fully at line ~217
 reg [1:0]  req_cpl;          // declared fully at line ~220
 
-paging_walker walker_inst (
+// P2i Lab (walkq, the Fast core only, 2026-12-16): a shorter page walk (paging_walker's header). Here:
+// a demand access that misses the TLB (PG_MEM_TLB) puts the directory entry's read into the request
+// registers on that edge, two clocks sooner, and the table entry's read follows the directory entry's
+// data (walker_chain). The address register takes the cache's data in every clock of the wait
+// (walker_ahead, registered terms only: the request before it has been accepted), so the late
+// completion and the entry's Present bit only set the two valid bits.
+`ifdef P2I_CORE_FAST
+localparam bit WALKQ = 1'b1;
+`else
+localparam bit WALKQ = 1'b0;
+`endif
+logic       walkq_off_sim = 1'b0;
+logic [3:0] walkq_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_walkq_off")) walkq_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_walkq_break=%d", walkq_break_sim)) walkq_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire        walkq = WALKQ && !walkq_off_sim;
+wire        walker_chain_wait;
+wire [9:0]  walker_chain_index;
+wire        walker_ahead = walker_chain_wait && !dcache_req_valid_r;
+wire        walker_chain = walker_chain_wait && dcache_req_complete && dcache_rdata_normal[PTE_P];
+wire [31:0] walkq_pde_addr = {(walkq_break_sim == 4'd4) ? 20'd0 : cr3[31:12], tlb_lookup_addr_r[31:22], 2'b00};
+
+paging_walker #(.WALKQ(WALKQ)) walker_inst (
     .clk            (clk),
     .reset_n        (reset_n),
     .walk_request   (walk_request),
@@ -343,7 +369,10 @@ paging_walker walker_inst (
     .mem_addr       (walker_mem_addr),
     .mem_wdata      (walker_mem_wdata),
     .mem_data       (dcache_rdata),
-    .mem_ready      (walker_feed_ready)
+    .mem_ready      (walker_feed_ready),
+    .mem_pending    (walk_biu_pending),
+    .chain_wait     (walker_chain_wait),
+    .chain_index    (walker_chain_index)
 );
 
 // Permission Checking
@@ -977,6 +1006,15 @@ always_ff @(posedge clk or negedge reset_n) begin
         if (dcache_req_complete && walk_biu_pending)
             walk_biu_pending <= 1'b0;
 
+        // P2i Lab (walkq): the table entry's read, behind the directory entry's data. The other
+        // request registers still hold the walker's read (a dword, no I/O, opr_is_walk_r).
+        if (walker_ahead)
+            dcache_req_phys_addr_r <= {dcache_rdata_normal[31:12], walker_chain_index, 2'b00};
+        if (walker_chain) begin
+            dcache_req_valid_r <= 1'b1;
+            walk_biu_pending <= 1'b1;
+        end
+
         //=====================================================================
         // BIU completion: write OPR_R / pf_rdata / walker data
         //=====================================================================
@@ -1163,6 +1201,19 @@ always_ff @(posedge clk or negedge reset_n) begin
                 end else begin
                     walk_request <= 1'b1;
                     state <= PG_WALKING;
+                    if (walkq) begin            // the directory entry's read (the address: below)
+                        dcache_req_valid_r <= 1'b1;
+                        walk_biu_pending <= 1'b1;
+                        latch_biu_meta(2'd0, 2'd0, 2'b00, 1'b0, 1'b1);
+                        opr_is_write_r <= 1'b0;
+                    end
+                end
+                // P2i Lab (walkq): no request register is in use in this state (check WALKQ REG), so
+                // the directory entry's read is made ready whether the TLB hits or not.
+                if (walkq) begin
+                    dcache_req_phys_addr_r <= walkq_pde_addr;
+                    dcache_req_write_r <= 1'b0;
+                    dcache_req_be_r <= 4'b1111;
                 end
             end
 
@@ -1502,6 +1553,70 @@ always @(posedge clk) begin
         p2i_ro_pre_n <= p2i_ro_pre_n + 1;
 end
 final $display("[paging_unit] reqoff coverage: edges presenting a pretranslated read %0d", p2i_ro_pre_n);
+// synthesis translate_on
+
+// synthesis translate_off
+// P2i Lab (walkq): checks, both walks. "P2I WALKQ REG": the request registers are free in PG_MEM_TLB, and
+// the table entry's read is a walker's read. "P2I WALKQ MISMATCH", at the end of each walk: the entries
+// were read at the addresses the request and the directory entry give, and the entries written are
+// those with a bit to set (both for the former walk), each with its bits set. Coverage: walks by the
+// number of entries they wrote.
+logic [31:0] p2i_wq_r0, p2i_wq_r1, p2i_wq_a0, p2i_wq_a1, p2i_wq_d0, p2i_wq_d1;
+integer      p2i_wq_rn = 0, p2i_wq_wn = 0;
+integer      p2i_wq_n = 0, p2i_wq_n0 = 0, p2i_wq_n1 = 0, p2i_wq_n2 = 0, p2i_wq_nf = 0, p2i_wq_np = 0;
+wire         p2i_wq_acc = dcache_req_valid_r && dcache_req_accepted && walk_biu_pending;
+wire         p2i_wq_s0 = !walker_inst.walkq || !walker_inst.pde[PTE_A];
+wire         p2i_wq_s1 = !walker_inst.walkq || !walker_inst.pte[PTE_A] ||
+                         (walker_inst.saved_is_write && !walker_inst.pte[PTE_D]);
+wire [31:0]  p2i_wq_e0 = walker_inst.pde | (32'h1 << PTE_A);
+wire [31:0]  p2i_wq_e1 = walker_inst.pte | (32'h1 << PTE_A) | (walker_inst.saved_is_write ? (32'h1 << PTE_D) : 32'h0);
+always @(posedge clk) if (reset_n) begin
+    if (walkq && (state == PG_MEM_TLB) &&
+        (dcache_req_valid_r || walk_biu_pending || dcache_req_is_io_r || dcache_req_is_inta_r || dcache_req_is_x87_r ||
+         dcache_io_wdata_valid_r))
+        $fatal(1, "P2I WALKQ REG: a request register is in use in PG_MEM_TLB (valid %b walk %b io %b)",
+               dcache_req_valid_r, walk_biu_pending, dcache_req_is_io_r);
+    if (walker_chain && (dcache_req_valid_r || dcache_req_write_r || (dcache_req_be_r != 4'b1111) || !opr_is_walk_r ||
+                         opr_is_write_r || dcache_req_is_io_r || dcache_req_is_inta_r || dcache_io_wdata_valid_r))
+        $fatal(1, "P2I WALKQ REG: the table entry's read is not a walker's read, or meets another request");
+    if (walk_request) begin
+        p2i_wq_rn <= p2i_wq_acc ? 1 : 0;
+        p2i_wq_wn <= 0;
+        if (p2i_wq_acc) p2i_wq_r0 <= dcache_req_phys_addr_r;
+    end else if (p2i_wq_acc) begin
+        if (dcache_req_write_r) begin
+            p2i_wq_wn <= p2i_wq_wn + 1;
+            if (p2i_wq_wn == 0) begin p2i_wq_a0 <= dcache_req_phys_addr_r; p2i_wq_d0 <= dcache_req_wdata_r; end
+            else begin p2i_wq_a1 <= dcache_req_phys_addr_r; p2i_wq_d1 <= dcache_req_wdata_r; end
+        end else begin
+            p2i_wq_rn <= p2i_wq_rn + 1;
+            if (p2i_wq_rn == 0) p2i_wq_r0 <= dcache_req_phys_addr_r;
+            else p2i_wq_r1 <= dcache_req_phys_addr_r;
+        end
+    end
+    if (walk_done) begin
+        p2i_wq_n <= p2i_wq_n + 1;
+        if (state == PG_PF_WALKING) p2i_wq_np <= p2i_wq_np + 1;
+        if (walk_fault) p2i_wq_nf <= p2i_wq_nf + 1;
+        else if (p2i_wq_wn == 0) p2i_wq_n0 <= p2i_wq_n0 + 1;
+        else if (p2i_wq_wn == 1) p2i_wq_n1 <= p2i_wq_n1 + 1;
+        else p2i_wq_n2 <= p2i_wq_n2 + 1;
+        if ((p2i_wq_rn != (walker_inst.pde[PTE_P] ? 2 : 1)) || (p2i_wq_r0 !== walker_inst.pde_addr) ||
+            (walker_inst.pde[PTE_P] && (p2i_wq_r1 !== walker_inst.pte_addr)))
+            $fatal(1, "P2I WALKQ MISMATCH: %0d entries read at %08x %08x, asked %08x %08x", p2i_wq_rn, p2i_wq_r0, p2i_wq_r1,
+                   walker_inst.pde_addr, walker_inst.pte_addr);
+        if (walk_fault ? (p2i_wq_wn != 0) :
+            ((p2i_wq_wn != ((p2i_wq_s0 ? 1 : 0) + (p2i_wq_s1 ? 1 : 0))) ||
+             (p2i_wq_s0 && ((p2i_wq_a0 !== walker_inst.pde_addr) || (p2i_wq_d0 !== p2i_wq_e0))) ||
+             (p2i_wq_s1 && (((p2i_wq_s0 ? p2i_wq_a1 : p2i_wq_a0) !== walker_inst.pte_addr) ||
+                            ((p2i_wq_s0 ? p2i_wq_d1 : p2i_wq_d0) !== p2i_wq_e1)))))
+            $fatal(1, "P2I WALKQ MISMATCH: entries %08x %08x (write %0d fault %0d), written %0d: %08x = %08x, %08x = %08x",
+                   walker_inst.pde, walker_inst.pte, walker_inst.saved_is_write, walk_fault, p2i_wq_wn,
+                   p2i_wq_a0, p2i_wq_d0, p2i_wq_a1, p2i_wq_d1);
+    end
+end
+final $display("[paging_unit] walkq coverage: walks %0d (for the fetch %0d), entries written: none %0d, one %0d, both %0d; faults %0d",
+               p2i_wq_n, p2i_wq_np, p2i_wq_n0, p2i_wq_n1, p2i_wq_n2, p2i_wq_nf);
 // synthesis translate_on
 
 endmodule

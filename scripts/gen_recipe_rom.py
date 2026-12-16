@@ -228,6 +228,19 @@ def build(lines: list[str]):
         sys.exit(f"{len(conflicts)} decode-ROM addresses need more than one "
                  "entry or recipe; split their group rows (gen_pla_group.py)")
 
+    # P2i Lab (njcc): D1 takes "0F 8x" as one opcode (decoder.sv): the slot of a 0F byte
+    # without the 0F flag is the near Jccs', one entry and recipe for the sixteen.
+    for rep in (0, 1):
+        for d in (0, 1):
+            for pe in (0, 1):
+                near = [("f", (op << 2) | (rep << 1) | 1, d, pe) for op in range(0x80, 0x90)]
+                if any(slots[key] != slots[near[0]] or base_hi[key] != base_hi[near[0]]
+                       for key in near):
+                    sys.exit("the near Jccs do not share one entry")
+                pair = ("f", (0x0F << 2) | (rep << 1), d, pe)
+                slots[pair] = set(slots[near[0]])
+                base_hi[pair] = base_hi[near[0]]
+
     recipes = sorted({value[1] for values in slots.values() for value in values}
                      - {zero})
     ids = {zero: 0}

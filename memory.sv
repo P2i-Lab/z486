@@ -70,6 +70,7 @@ module memory #(
     output     [31:0]  dcache_vipt_resolve_data,
     input              dcache_vipt_resolve_fill,
     output             dcache_vipt_fill_start,
+    output             dcache_vipt_miss_retry,     // P2i Lab (fillrp): the miss may be tried again
     output             dcache_vipt_fill_resp_valid,
     output     [31:0]  dcache_vipt_fill_resp_data,
 
@@ -192,6 +193,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
+    .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
     // Paging unit: instruction line request (prefetch)

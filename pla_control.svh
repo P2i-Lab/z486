@@ -52,7 +52,10 @@ function automatic logic [11:0] pla_control_opcode_lookup(
         9'b0_11000111: pla_control_opcode_lookup = 12'b011100000110;
         9'b0_00???100: pla_control_opcode_lookup = 12'b100111010111;
         9'b0_00???101: pla_control_opcode_lookup = 12'b110111010111;
-        9'b0_00001111: pla_control_opcode_lookup = 12'b000000000100;
+        // P2i Lab (njcc): the 0F byte itself: D1 takes 0F 8x as one opcode (decoder.sv), so its row is
+        // the near Jccs' (1_1000???? below); the dump has 000000000100 there. Any other 0F opcode is
+        // looked up by its second byte, with has_0f.
+        9'b0_00001111: pla_control_opcode_lookup = 12'b011111010101;
         9'b0_001??110: pla_control_opcode_lookup = 12'b000000000100;
         9'b0_011001??: pla_control_opcode_lookup = 12'b000000000100;
         9'b0_11110000: pla_control_opcode_lookup = 12'b000000000100;

@@ -119,5 +119,62 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   with memory (bench options `+dma_period`, `+dma_mode`, `+dma_hold`, `+dma_rude`,
   `+cache_audit`). z486 before icmerge, dmafill and snoopq: wrong words in 5 of 24 programs of
   modes 3 and 5 without DMA; with `DMA=30`, 6 of 12 programs differ.
+- `p2i_walk.asm`, `.json`: page walks and the Accessed and Dirty bits they set in memory. 8 kinds of
+  access (a load, a store, a read-modify-write, loads and stores across two pages, REP STOSD, REP
+  MOVSD, PUSH) for every state of the bits before; a store behind a load of the same page; INVLPG;
+  faults (absent, read-only with CR0.WP) with their error code and CR2; the walk of a code fetch.
+  219 checks of the entries in memory. Port E4: the number of checks; after a failure the case, the
+  entry found, the entry expected. Each `+p2i_walkq_break=N` (paging_walker.sv, the Fast core's
+  shorter walk) fails it or the random programs of `pgrand.py`. Passes on both cores.
+- `p2i_walkt.asm`, `.json` (clocks): the time of a page walk, 320 pages on 32 frames. Port 80h, per
+  measure: its number, then the clocks of the second pass. Loads with and without a walk, stores
+  with and without, loads whose entries' Accessed bit is clear, loads across two pages.
+- `p2i_fxabs.asm`, `.json` (Fast core, xabs): FXCH right behind an arithmetic instruction. 260
+  cases, each run twice from the same FPU state, back to back and with an FWAIT between the two: the
+  FNSAVE images must be the same. Each `+p2i_xabs_break=N` (fpu_core.v) fails it.
+- `p2i_fstpf.asm`, `.json`: x87 stores to a page that is clean, read-only or absent, or that cross
+  into one: 16 forms x 8 pages x 2 control words, against the same store on an ordinary page (the
+  memory around, the FNSAVE image, the faults, the error code, CR2, the page entries, the memory
+  unchanged at the fault). 11,970 checks. `+p2i_cwfast_break` (data_access.sv, the check words
+  answered by the sidecar TLB) fails it. Passes on both cores.
+- `p2i_x87sl.asm`, `.json` (Fast core, x87sl): the instruction right behind an x87 one, which issues
+  in that one's last word. Parts A to D: behind a register form (19 kinds of successor, the FPU busy
+  or idle, 0 to 2 NOPs before), #NM and #MF at each side of the pair, the x87 pointers. Part E:
+  behind an m32 load or arithmetic form (20 kinds, flags and register dependences, an operand across
+  two dwords, the pointers). Part F: FDIV m32 by zero with the exception unmasked, then the next one.
+  Every value is known in advance. Status E0: 01 pass, FF fail (port E4 then: the index of the first
+  wrong dword, its value, the expected value). Each `+p2i_x87sl_break=N` fails it.
+- `pgrand.py`, `xsrand.py`: two more random generators for `memrand.sh` (`GEN=pgrand.py`). `pgrand.py`:
+  paging on, pages chosen to miss the TLBs, entries whose Accessed and Dirty bits are cleared, pages
+  moved with INVLPG or a CR3 reload; the words include every page entry used; its mode 5 is string
+  copies, up and down, overlapping, across the end of a page. `xsrand.py`: x87
+  instructions of every kind, each with an integer or x87 instruction right behind it, pages made
+  absent or read-only just before, CR0.TS set, exceptions unmasked; the handlers log each fault
+  (#PF, #NM, #MF: the saved EIP, the address, the error code, the status word), mend and return, so
+  that an instruction run twice or skipped shows.
+- `p2i_njcc.asm`, `.json`: near conditional jumps (0F 80-8F), which the Fast core decodes in one
+  clock (njcc, decoder.sv). The 16 conditions on the 32 settings of the flags they read, and right
+  behind a CMP against SETcc; not taken, taken forward and backward at 32 alignments, rel32 and
+  rel16; behind one to nine prefixes; LOCK before any relative branch (#UD, the saved EIP, the
+  handler's own code); an absent page from the second to the sixth byte on; the second opcode byte
+  rewritten between two runs; 16-bit code. 966 checks. Each `+p2i_njcc_break=N` fails it, and so
+  does `+p2i_lockbr_off`: z486 before lockbr ran the bytes at the branch's target as the #UD
+  handler's first instructions. Passes on both cores.
+- `jcrand.py` (for `memrand.sh`, `GEN=jcrand.py`): random programs of branches: blocks of a few
+  instructions of any length, each ended by a Jcc (near, short, with prefixes), a JMP, a CALL, an
+  indirect jump or a counted loop. Modes: 0 a mix, 1 branches only, 2 LOCK before some of them, 3
+  the body in a 16-bit segment, 4 the body's own pages made absent now and then.
+- `p2i_wsc.asm`, `.json`: REP MOVS with paging on, where the Fast core posts each store without
+  asking the paging unit (wsc, data_access.sv). 14 parts: copies across pages up and down, byte, word
+  and dword, ECX 0 to 2, frames that do not follow each other, page faults in the middle (absent,
+  read-only) with the registers of the faulting element, the limit of ES, two pages on one frame,
+  16-bit addresses that wrap, a copy over the code just run, RAM into VGA memory, interrupts inside
+  the copy, paging off. Port E4: one word per part, then the mask of the wrong parts. Port 80h: the
+  clocks of parts 1, 2 and 12. `+p2i_wsc_break` is stopped by a check. Passes on both cores.
+- `pfrand.py` (for `memrand.sh`, `GEN=pfrand.py`): random programs under demand paging, as Windows and
+  the DOS extenders run theirs: pages absent, read-only or for the supervisor, a ring-0 page fault
+  handler that sends CR2, the error code, the saved EIP and the page entry to port E4, mends the entry
+  and returns; the faulting instruction runs again. Modes: 0 CPL 3, any mix, 1 CPL 3, string and stack
+  instructions, 2 and 3 the same two in virtual 8086 mode, 4 CPL 0 with CR0.WP set.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

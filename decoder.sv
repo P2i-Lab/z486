@@ -182,8 +182,35 @@ logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
 wire consume_prefix = !prefix_0f && is_prefix(opcode) &&
                       (k1q_avail >= 6'd1);
+`ifdef P2I_CORE_FAST
+// P2i Lab (njcc, the Fast core, 2026-12-16): a near Jcc (0F 80-8F) takes one D1 clock, not two: its two
+// opcode bytes are decoded as one opcode. The decode tables' row of a 0F byte without prefix_0f
+// (pla_control.svh, length_table.svh, pla_entry_rom.hex: a row nothing read) is the near Jccs', one
+// entry for the sixteen; the condition and the kept opcode come from the second byte, in view or not:
+// D1 hands the pair off only with both bytes (s_len 2), and a wrong guess from a byte not fetched yet
+// only waits for it, or takes the 0F on its own clock as before. The other 0F opcodes keep their two
+// clocks. The fast-off switch and +p2i_njcc_off (simulation) keep them for the Jccs too;
+// +p2i_njcc_break=N (broken on purpose): 1 the condition's bit 0 from the 0F byte, 2 the literal's
+// sign (bjcc) from its first byte.
+logic njcc_off_sim = 1'b0;
+logic njcc_brk1_sim = 1'b0;
+logic njcc_brk2_sim = 1'b0;
+// synthesis translate_off
+int   njcc_brk_sim = 0;
+initial if ($test$plusargs("p2i_njcc_off")) njcc_off_sim = 1'b1;
+initial if ($value$plusargs("p2i_njcc_break=%d", njcc_brk_sim)) begin
+    njcc_brk1_sim = (njcc_brk_sim == 1);
+    njcc_brk2_sim = (njcc_brk_sim == 2);
+end
+// synthesis translate_on
+wire njcc_row  = !prefix_0f && (opcode == 8'h0f);       // the pair's table row
+wire njcc_pair = (modrm[7:4] == 4'h8) && !fast_off && !njcc_off_sim;
+`else
+wire njcc_row  = 1'b0;
+wire njcc_pair = 1'b0;
+`endif
 wire consume_0f     = !prefix_0f && (opcode == 8'h0f) &&
-                      (k1q_avail >= 6'd1);
+                      (k1q_avail >= 6'd1) && !njcc_pair;
 
 decoder_work_t struct_work;
 logic [2:0]    struct_len;
@@ -191,7 +218,7 @@ logic [2:0]    struct_len;
 // always_comb sensitivity set. Pass the task's live decode inputs explicitly
 // so structural decode is reevaluated when the D1 window advances.
 wire [53+16+2*RECIPE_ID_BITS:0] struct_work_inputs = {
-    opcode, modrm, sib_b, prefix_0f, prefix_rep, prefix_count, data32, addr32,
+    opcode, modrm, sib_b, prefix_0f, prefix_rep, prefix_count, data32, addr32,    // (njcc_row: from them)
     prefix_rep_lock, prefix_seg, entry_rom_sel, group_rom_sel, pe_enable
 };
 always_comb build_struct_work(struct_work_inputs, struct_work, struct_len);
@@ -883,7 +910,10 @@ initial if ($test$plusargs("p2i_bjh_off")) bjh_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_bjh_flip")) bjh_flip_sim = 1'b1;
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
-wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) : (bjcc_break_sim ? k1q[14] : k1q[15]);
+// P2i Lab (njcc): a pair 0F 8x has its displacement one byte further: rel16 bit 31, rel32 bit 47
+wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) :
+                   njcc_row ? (njcc_brk2_sim ? k1q[23] : (data32 ? k1q[47] : k1q[31])) :
+                   (bjcc_break_sim ? k1q[14] : k1q[15]);
 logic [1:0] bjh_ctr [0:63];
 initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd2;      // weakly taken at power-up
 always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= bjh_wctr;
@@ -1029,8 +1059,9 @@ task automatic build_struct_work(
         s_len = 3'd1;
         ctl_bits = pla_control_opcode_lookup(prefix_0f, opcode);
 
-        w.entry.opcode = opcode;
-        w.entry.has_0f = prefix_0f;
+        // P2i Lab (njcc): the pair 0F 8x is kept as its second byte with has_0f
+        w.entry.opcode = njcc_row ? modrm : opcode;
+        w.entry.has_0f = prefix_0f || njcc_row;
         w.entry.has_rep = prefix_rep;
         w.entry.prefix_count = prefix_count;
         w.entry.data32 = data32;
@@ -1182,7 +1213,7 @@ task automatic build_struct_work(
         // P2i Lab: decq_has_jmp_call's D1 test relies on JMP/CALL rel being E8, E9 and EB
         // without 0F, which pla_control_opcode_lookup gives no ModR/M and one literal. A change
         // here or in those PLA rows must keep that (checked in simulation, "P2I JMPCALL").
-        if ((!prefix_0f && (opcode[7:4] == 4'h7)) ||
+        if ((!prefix_0f && (opcode[7:4] == 4'h7)) || njcc_row ||
             ( prefix_0f && (opcode[7:4] == 4'h8)))
             w.entry.rel_branch_kind = REL_BRANCH_JCC;
         else if (!prefix_0f && ((opcode == 8'hEB) || (opcode == 8'hE9)))
@@ -1199,7 +1230,13 @@ task automatic build_struct_work(
         w.entry.branch_rel8 = !prefix_0f &&
                               ((opcode[7:4] == 4'h7) || (opcode == 8'hEB));
         // CMPXCHG's JNcond takes its mismatch path when ZF is clear.
+`ifdef P2I_CORE_FAST
+        w.entry.branch_condition = instr_cmpxchg ? 4'h4 :
+                                   njcc_row ? {modrm[3:1], modrm[0] || njcc_brk1_sim} :
+                                   opcode[3:0];
+`else
         w.entry.branch_condition = instr_cmpxchg ? 4'h4 : opcode[3:0];
+`endif
         if (!prefix_0f && (opcode[7:1] == 7'b1110000))
             w.entry.repeat_kind = opcode[0] ? REPEAT_KIND_LOOPE
                                              : REPEAT_KIND_LOOPNE;
@@ -1231,7 +1268,7 @@ task automatic build_struct_work(
             ((prefix_rep_lock == PREFIX_NOREPLOCK) && rom_recipe.reads_carry &&
              ((w.entry.decoded_alu_op == ALU_ADC) ||
               (w.entry.decoded_alu_op == ALU_SBB)));
-        w.entry.recipe.op_byte = recipe_op_byte(prefix_0f, opcode);
+        w.entry.recipe.op_byte = njcc_row ? !modrm[0] : recipe_op_byte(prefix_0f, opcode);
 `ifdef P2I_CORE_FAST
         // P2i Lab (sh1c): a one-word shift keeps the recipe of 0F9 / 105 (entry_final's ROM slot)
         // as one uStep: its only word, 0FA / 106, is the recipe's RNI word.
@@ -1322,6 +1359,7 @@ task automatic build_struct_work(
         end else begin
             has_sib = 1'b0;
             disp_size = 3'd0;
+            if (njcc_row) s_len = 3'd2;             // P2i Lab (njcc): both opcode bytes
             select_register_fields(prefix_0f, opcode, 1'b0, 8'h00,
                                    w.entry.src_reg_sel, w.entry.dst_reg_sel);
 
@@ -1406,8 +1444,23 @@ endtask
 // synthesis translate_off
 // Check the generated contents and speculative-cursor alignment anywhere D1
 // is live. The X guard excludes only the startup preread.
+// P2i Lab (njcc): the row of a 0F byte without prefix_0f is the near Jccs' (0F 80).
+wire        njcc_row_now = !prefix_0f && (opcode == 8'h0f);
 wire [15:0] pla_entry_now =
-    pla_entry_lookup({data32, opcode, prefix_rep, pe_enable, 1'b1, prefix_0f});
+    pla_entry_lookup({data32, njcc_row_now ? 8'h80 : opcode, prefix_rep, pe_enable, 1'b1,
+                      prefix_0f || njcc_row_now});
+`ifdef P2I_CORE_FAST
+longint njcc_n = 0, njcc_two = 0;
+always @(posedge clk)
+    if (reset_n && !q_flush && d1_handoff && (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC)) begin
+        if (njcc_row) njcc_n <= njcc_n + 1;
+        if (prefix_0f) njcc_two <= njcc_two + 1;
+        if (njcc_row && ((modrm[7:4] != 4'h8) || (k1q_avail < 6'd2) || fast_off || njcc_off_sim))
+            $fatal(1, "P2I NJCC: a pair handed off with second byte %02x, %0d bytes in view", modrm, k1q_avail);
+    end
+final if (njcc_n + njcc_two != 0)
+    $display("[z486] njcc coverage: %0d near Jccs decoded in one clock, %0d with their 0F on its own", njcc_n, njcc_two);
+`endif
 // The preread group entry is the direct lookup of the D1 window.
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_ref [0:1023];
 initial $readmemh("pla_group_entry.hex", group_rom_ref);

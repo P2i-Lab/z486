@@ -58,6 +58,7 @@ module cache_unit
     output logic [31:0] dcache_vipt_resolve_data,
     input  logic dcache_vipt_resolve_fill,      // a miss may fill at once
     output logic dcache_vipt_fill_start,        // the miss's fill started
+    output logic dcache_vipt_miss_retry,        // P2i Lab (fillrp): the miss may be tried again
     output logic dcache_vipt_fill_resp_valid,   // its missing dword
     output logic [31:0] dcache_vipt_fill_resp_data,
 
@@ -293,6 +294,13 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (ovlap, simulation only so far: +p2i_ovlap_on): a cache asks for a line while the other's
+// line is still coming in; the request waits on the bus (bus_unit.sv).
+logic ovlap_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ovlap_on")) ovlap_sim = 1'b1;
+// synthesis translate_on
+
 l1_cache #(
     .PROTECT_UMA_ROM(PROTECT_UMA_ROM),
     .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
@@ -343,6 +351,7 @@ l1_cache #(
     // Device windows are not cacheable: their misses take the CPU port.
     .vipt_resolve_fill(dcache_vipt_resolve_fill && !dcache_vipt_is_device_mmio),
     .vipt_fill_start(dcache_vipt_fill_start),
+    .vipt_miss_retry(dcache_vipt_miss_retry),
     .vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .vipt_fill_resp_data(dcache_vipt_fill_resp_data),
     .mem_addr(dcache_mem_addr),
@@ -351,7 +360,7 @@ l1_cache #(
     .mem_line_dout(line_din),
     .mem_be(dcache_mem_be),
     .mem_burstcount(dcache_mem_burstcount),
-    .mem_busy(ext_valid_r || direct_rd_pending || icache_read_pending),
+    .mem_busy(ext_valid_r || direct_rd_pending || (icache_read_pending && !ovlap_sim)),
     .mem_valid(dcache_mem_valid),
     .mem_write(dcache_mem_write),
     .mem_ready(dcache_mem_ready),
@@ -398,8 +407,9 @@ l1_icache #(
     .mem_line_dout(line_din),
     .mem_be(icache_mem_be),
     .mem_burstcount(icache_mem_burstcount),
-    .mem_busy(ext_valid_r || direct_rd_pending || dcache_read_pending ||
+    .mem_busy(ext_valid_r || direct_rd_pending || (dcache_read_pending && !ovlap_sim) ||
               dcache_mem_valid || (dcache_ifill_store_hit && !fline_off_sim)),
+    .mem_hold(dcache_ifill_store_hit && !fline_off_sim),        // P2i Lab (icearly)
     .mem_valid(icache_mem_valid),
     .mem_ready(icache_mem_ready),
     .mem_resp_valid(icache_mem_resp_valid),

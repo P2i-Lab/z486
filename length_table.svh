@@ -64,7 +64,7 @@ localparam logic [4*4096-1:0] D1_LENGTH_TABLE = {
     256'h11111111bbbbbbbb5555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     256'h11111111111111115555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     256'h11111111111111115555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
-    256'hbbbbbbbb111111115555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+    256'h66664444111111115555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     256'h11111111111111115555333322222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 };
 

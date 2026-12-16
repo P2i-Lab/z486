@@ -77,6 +77,7 @@ module l1_cache #(
     // returns the missing dword on vipt_fill_resp_* instead of the CPU port.
     input         vipt_resolve_fill,
     output        vipt_fill_start,
+    output        vipt_miss_retry,       // P2i Lab (fillrp): a miss of this cycle may be tried again
     output        vipt_fill_resp_valid,
     output [31:0] vipt_fill_resp_data,
 
@@ -321,6 +322,29 @@ reg [SET_BITS-1:0] snoop_set_r;
 reg snoop_valid_r;
 reg [WORD_OFFSET_BITS-1:0] fill_count;
 reg [WORD_OFFSET_BITS-1:0] fill_target_word;
+// P2i Lab (fillhit, the Fast core only, 2026-12-15): a load of the line being filled hits on its
+// dwords that have come. The line's tag used to be written with its last dword, and a probe made
+// during the fill never saw the way being filled: a load of the same line, often the next one, went
+// through paging and waited for the whole line. The tag is now written with the first dword (a DMA
+// snoop during the rest of the fill clears it as any other), and such a probe hides the way only
+// while its dword has not come (fill_word_here); one made in the cycle a dword is written takes it
+// from the register that serves a store's patch (patch_fwd_*). +p2i_fillhit_off (simulation): as
+// before. +p2i_fillhit_break=N (simulation only, broken versions for the tests): 1, the way is
+// never hidden; 2, the dword written in the probe's own cycle is not forwarded.
+`ifdef P2I_CORE_FAST
+localparam bit FILLHIT = 1'b1;
+`else
+localparam bit FILLHIT = 1'b0;
+`endif
+logic       fillhit_off_sim = 1'b0;
+logic [3:0] fillhit_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_fillhit_off")) fillhit_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_fillhit_break=%d", fillhit_break_sim)) fillhit_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire fillhit = FILLHIT && !fillhit_off_sim;
 reg [SET_BITS-1:0] fill_set;
 reg [TAG_BITS-1:0] fill_tag;
 reg [1:0] fill_way;
@@ -571,14 +595,93 @@ always @(posedge clk)
 // during a fill may miss a line that fill has just installed, so it takes
 // the CPU port, whose lookup sees the installed tag.
 // P2i Lab (tlbsel): the terms of each address, selected last.
+// P2i Lab (fillnext, the Fast core only, 2026-12-15): such a miss found in the very clock a fill
+// takes its last dword starts its own fill on that edge, and its request goes out in the next clock.
+// It used to find the cache busy and try again two clocks later. A probe of the set being filled
+// waits as before (probe_in_fill_r: the tags and the PLRU it read are older than the new line).
+// +p2i_fillnext_off (simulation): as before. +p2i_fillnext_break=N (simulation only, broken versions
+// for the tests): 1, the new line keeps the former one's set; 2, a probe of the set being filled too.
+`ifdef P2I_CORE_FAST
+localparam bit FILLNEXT = 1'b1;
+`else
+localparam bit FILLNEXT = 1'b0;
+`endif
+logic       fillnext_off_sim = 1'b0;
+logic [3:0] fillnext_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_fillnext_off")) fillnext_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_fillnext_break=%d", fillnext_break_sim)) fillnext_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire fill_last_word;                     // the fill's last dword (below)
+wire fill_ends_now = FILLNEXT && !fillnext_off_sim && (state == S_FILL) && mem_resp_valid &&
+                     fill_last_word && !wide_fill_install && !mem_line_resp_valid;
+wire fill_open_now = !cpu_valid && (((state == S_IDLE) && ready_r && !probe_in_fill_r) ||
+                                    (fill_ends_now && (!probe_in_fill_r || (fillnext_break_sim == 4'd2))));
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
                            (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(|vipt_hit_vec_a))
                                        : (!shared_resolve_b && !vipt_vga_b && !(|vipt_hit_vec_b))) &&
-                           !probe_in_fill_r &&
-                           (state == S_IDLE) && ready_r && !cpu_valid;
+                           fill_open_now;
 assign vipt_fill_start = vipt_fill_start_now;
-assign vipt_fill_resp_valid = fill_resp_valid_r;
-assign vipt_fill_resp_data = dout_r;
+// P2i Lab (fillrp, the Fast core only, 2026-12-15): a probe that misses while a line is being filled
+// may look for a dword of that line which has not come yet, or for another line, whose fill cannot
+// start yet: data_access tries a direct load's probe again from its replay slot (every other cycle)
+// until it hits or starts its own fill. It used to go through paging, wait for the whole line and
+// be looked up again. +p2i_fillrp_off (simulation): as before.
+`ifdef P2I_CORE_FAST
+localparam bit FILLRP = 1'b1;
+`else
+localparam bit FILLRP = 1'b0;
+`endif
+logic fillrp_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fillrp_off")) fillrp_off_sim = 1'b1;
+// synthesis translate_on
+assign vipt_miss_retry = FILLRP && !fillrp_off_sim && ((state == S_FILL) || probe_in_fill_r);
+// P2i Lab (l1early, fillnow; the Fast core only, 2026-12-15): two cycles less per data cache miss.
+// l1early: a miss asks memory in the cycle that finds it (a probe's resolve in S_IDLE, a read's
+// S_LOOKUP) when no store is waiting in the port registers; it used to ask in S_FILL, a cycle later
+// (and still does behind a store), and only once the memory bus was free: the request now waits in
+// the port registers, and bus_unit lets the answers on their way come in first. The address is
+// loaded in every cycle in which the port is free, so that only mem_valid_r and fill_requested wait
+// for the tag compare.
+// fillnow: the missing dword of a fill started by a probe goes to the data unit in the cycle it
+// arrives, patched from the store queue as before; it used to pass through dout_r. A wide backend's
+// line (mem_line_resp_valid) and the CPU port's reads keep their registers.
+// +p2i_l1early_off, +p2i_fillnow_off (simulation): as before. Broken versions for the tests
+// (simulation only): +p2i_l1early_break=1, a miss found in S_LOOKUP asks for the probe's address;
+// 2, the request takes the port registers from a store; +p2i_fillnow_break=1, without the store queue's
+// bytes; 2, the dword is given again a cycle later.
+`ifdef P2I_CORE_FAST
+localparam bit FASTMISS = 1'b1;
+`else
+localparam bit FASTMISS = 1'b0;
+`endif
+logic       l1early_off_sim = 1'b0, fillnow_off_sim = 1'b0;
+logic [3:0] l1early_break_sim = 4'd0, fillnow_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_l1early_off")) l1early_off_sim = 1'b1;
+    if ($test$plusargs("p2i_fillnow_off")) fillnow_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_l1early_break=%d", l1early_break_sim)) l1early_break_sim = 4'd0;
+    if (!$value$plusargs("p2i_fillnow_break=%d", fillnow_break_sim)) fillnow_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire l1early = FASTMISS && !l1early_off_sim;
+wire fillnow = FASTMISS && !fillnow_off_sim;
+// the memory port is free in this cycle: a miss found now may ask (no store drain is launched in
+// such a cycle: drain_block_state; checked in simulation)
+wire early_port = l1early && (!mem_valid_r || (l1early_break_sim == 4'd2));
+wire [31:0] early_addr = ((state != S_LOOKUP) || (l1early_break_sim == 4'd1)) ? vipt_resolve_phys_addr
+                                                                              : req_addr_r;
+wire fill_target_now = fillnow && (state == S_FILL) && fill_direct_r && mem_resp_valid &&
+                       !wide_fill_install && !mem_line_resp_valid &&
+                       (fill_count == fill_target_word) && !fill_target_returned;
+logic [31:0] fill_word_data;             // the fill's current dword, with the store queue's bytes (below)
+assign vipt_fill_resp_valid = fill_resp_valid_r || fill_target_now;
+assign vipt_fill_resp_data = (fillnow && !fill_resp_valid_r)
+                           ? ((fillnow_break_sim == 4'd1) ? mem_dout : fill_word_data) : dout_r;
 wire [BRAM_ADDR_BITS-1:0] req_bram_addr = {req_set_r, req_word_r};
 // P2i Lab: no store-queue factor. ready_r is only set together with S_IDLE and a store queue
 // that is not full (ready_when_idle in a cycle with no enqueue, or the S_LOOKUP store's
@@ -605,10 +708,9 @@ wire accept_cpu = (cpu_valid && ready_r && can_accept_cpu) || lookup_wr_accept;
 wire [29:0] req_addr_dw = req_addr_r[31:2];
 wire [29:0] fill_addr_dw = {req_addr_r[31:4], fill_count};
 // The fill's last dword: the one before its first (word 0 unless wrapping).
-wire fill_last_word = LINE_WRAP ? ((fill_count + 1'b1) == fill_target_word)
-                                : (fill_count == {WORD_OFFSET_BITS{1'b1}});
+assign fill_last_word = LINE_WRAP ? ((fill_count + 1'b1) == fill_target_word)
+                                  : (fill_count == {WORD_OFFSET_BITS{1'b1}});
 logic [31:0] lookup_forward_data;
-logic [31:0] fill_word_data;
 logic [31:0] bypass_forward_data;
 logic [127:0] wide_line_data;
 wire lookup_read_hit_now = (state == S_LOOKUP) && req_valid_r &&
@@ -778,6 +880,14 @@ wire store_lookup_preread = (state == S_LOOKUP) && req_valid_r &&
 // streams in on the write port. A probe miss retries through the CPU
 // interface, which waits for the fill; demand requests and stores still do.
 wire fill_probe_open = (state == S_FILL) && fill_target_returned;
+// P2i Lab (fillhit): the probed dword of the line being filled is in the RAM, or is written in this
+// cycle: the dwords come in order from the line's first one (fill_target_word when they wrap)
+wire [WORD_OFFSET_BITS-1:0] fill_first_word = LINE_WRAP ? fill_target_word : {WORD_OFFSET_BITS{1'b0}};
+wire [WORD_OFFSET_BITS-1:0] probe_word_order = vipt_probe_word - fill_first_word;
+wire [WORD_OFFSET_BITS-1:0] fill_words_in = fill_count - fill_first_word;
+wire fill_word_here = fillhit && ((probe_word_order < fill_words_in) ||
+                                  ((vipt_probe_word == fill_count) && (mem_resp_valid || wide_fill_install)) ||
+                                  (fillhit_break_sim == 4'd1));
 // P2i Lab (spre2): the first S_SPRE cycle takes one more probe (data_access sends only the next
 // direct load's D2 probe there, spre_c1_r): the store's own preread moves to a second S_SPRE cycle
 // (spre_def_r), in which nothing else reads the RAM. A probe that resolves in either cycle on the
@@ -860,23 +970,36 @@ always_ff @(posedge clk) begin
         fill_probe_mask_r <= 4'h0;
         probe_in_fill_r <= 1'b0;
     end else if (vipt_probe_fire) begin
-        fill_probe_mask_r <= (fill_probe_open && (vipt_probe_set == fill_set))
+        fill_probe_mask_r <= (fill_probe_open && (vipt_probe_set == fill_set) && !fill_word_here)
                            ? (4'h1 << fill_way) : 4'h0;
-        probe_in_fill_r <= fill_probe_open;
+        // (fillhit: a probe of another set read nothing that this fill changes: its miss may start its
+        // own fill if this one ends in the next cycle; in the fill's set its PLRU would be stale)
+        probe_in_fill_r <= fill_probe_open && (!fillhit || (vipt_probe_set == fill_set));
     end
 end
 
 always_ff @(posedge clk)
     probe_resolving_r <= !reset && vipt_probe_fire;
 
+wire [BRAM_ADDR_BITS-1:0] data_write_addr = data_store_write ?
+                                            req_bram_addr :
+                                            {fill_set, fill_count};
+wire [31:0] data_write_value = data_store_write ?
+                               merge32(lookup_way_data, req_din_r, req_be_r) :
+                               wide_fill_install ?
+                               wide_fill_line[{fill_count, 5'b0} +: 32] :
+                               fill_word_data;
+
 always_ff @(posedge clk) begin
     if (reset)
         patch_fwd_valid_r <= 1'b0;
     else
-        patch_fwd_valid_r <= data_store_write;
-    patch_fwd_way_r <= lookup_way;
-    patch_fwd_addr_r <= {req_set_r, req_word_r};
-    patch_fwd_data_r <= merge32(lookup_way_data, req_din_r, req_be_r);
+        patch_fwd_valid_r <= data_store_write ||
+                             (fillhit && data_fill_write && (fillhit_break_sim != 4'd2));
+    patch_fwd_way_r <= fillhit ? data_write_way : lookup_way;       // P2i Lab (fillhit)
+    patch_fwd_addr_r <= fillhit ? data_write_addr : {req_set_r, req_word_r};
+    patch_fwd_data_r <= fillhit ? data_write_value
+                                : merge32(lookup_way_data, req_din_r, req_be_r);
 end
 
 // synthesis translate_off
@@ -894,21 +1017,13 @@ always @(posedge clk)
         $fatal(1, "P2I SPRE: S_SPRE with accept %0d probe %0d (open %0d) share %0d ready %0d",
                accept_cpu, vipt_probe_fire, spre_open, vipt_probe_share, ready_r);
 // synthesis translate_on
-wire [BRAM_ADDR_BITS-1:0] data_write_addr = data_store_write ?
-                                            req_bram_addr :
-                                            {fill_set, fill_count};
-wire [31:0] data_write_value = data_store_write ?
-                               merge32(lookup_way_data, req_din_r, req_be_r) :
-                               wide_fill_install ?
-                               wide_fill_line[{fill_count, 5'b0} +: 32] :
-                               fill_word_data;
 
 // Keep each tag array in one conventional synchronous-read/synchronous-write
 // process. Quartus 17 will not infer a block RAM when the packed valid bit is
 // written from the snoop, reset-init, and fill branches of the cache FSM.
 wire tag_fill_write = (state == S_FILL) &&
                       (mem_resp_valid || wide_fill_install) &&
-                      fill_last_word;
+                      (fillhit ? (fill_count == fill_first_word) : fill_last_word);
 wire tag_clear_all = (state == S_RESET_INIT) || snoop_valid_r;
 wire [SET_BITS-1:0] tag_clear_set = (state == S_RESET_INIT) ?
                                     init_set : snoop_set_r;
@@ -958,6 +1073,33 @@ always_ff @(posedge clk) begin
             tag_fill_way3 ? tag_fill_entry : '0;
 end
 
+// A probe's miss starts its line fill (vipt_fill_start_now).
+task automatic start_probe_fill;
+begin
+    ready_r <= 1'b0;
+    req_addr_r <= vipt_resolve_phys_addr;
+    if (patchcopy_break_sim != 4'd1)
+        req_addr_patch_r <= vipt_resolve_phys_addr[31:2];   // P2i Lab (patchcopy)
+    if (sqfcopy_break_sim != 4'd1)
+        req_addr_sqf_r <= vipt_resolve_phys_addr[31:4];     // P2i Lab (sqfcopy)
+    if (!((state == S_FILL) && (fillnext_break_sim == 4'd1)))
+        fill_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB];
+    fill_tag <= vipt_resolve_tag;
+    fill_way <= plru_victim(rd_plru_r);
+    fill_plru_r <= rd_plru_r;
+    fill_count <= LINE_WRAP ? vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS]
+                            : {WORD_OFFSET_BITS{1'b0}};
+    fill_target_word <= vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
+    fill_requested <= early_port;                           // P2i Lab (l1early)
+    if (early_port)
+        mem_valid_r <= 1'b1;
+    fill_target_returned <= 1'b0;
+    wide_fill_install <= 1'b0;
+    fill_direct_r <= 1'b1;
+    state <= S_FILL;
+end
+endtask
+
 always_ff @(posedge clk) begin
     if (reset) begin
         state <= S_RESET_INIT;
@@ -1000,6 +1142,7 @@ always_ff @(posedge clk) begin
             snoop_set_r <= snoop_set;
         // P2i Lab (dmafill)
         fill_snooped_r <= (state == S_FILL) && !dmafill_off_sim &&
+                          !fill_ends_now &&             // P2i Lab (fillnext): the next line's starts at 0
                           (fill_snooped_r || (snoop_valid && (snoop_set == fill_set)));
 
         if (mem_valid_r && mem_ready)
@@ -1010,6 +1153,15 @@ always_ff @(posedge clk) begin
             storeq_tail <= storeq_next_idx(storeq_tail);
             storeq_count <= storeq_count - 1'b1;
             storeq_draining <= 1'b0;
+        end
+
+        // P2i Lab (l1early): the line a miss of this cycle would ask for; a store drain launched
+        // below, an uncacheable read and S_FILL's own request load the registers after it
+        if (early_port && ((state == S_IDLE) || (state == S_LOOKUP) || fill_ends_now)) begin
+            mem_write_r <= 1'b0;
+            mem_addr_r <= LINE_WRAP ? {early_addr[31:2], 2'b00} : {early_addr[31:4], 4'b0000};
+            mem_be_r <= 4'hF;
+            mem_burstcount_r <= 8'd4;
         end
 
         // FSM-independent store-queue drain launch (see drain_issue_now).
@@ -1069,26 +1221,7 @@ always_ff @(posedge clk) begin
                         state <= spre_go ? S_SPRE : S_LOOKUP;   // P2i Lab (spre)
                     end
                 end else if (vipt_fill_start_now) begin
-                    ready_r <= 1'b0;
-                    req_addr_r <= vipt_resolve_phys_addr;
-                    if (patchcopy_break_sim != 4'd1)
-                        req_addr_patch_r <= vipt_resolve_phys_addr[31:2];   // P2i Lab (patchcopy)
-                    if (sqfcopy_break_sim != 4'd1)
-                        req_addr_sqf_r <= vipt_resolve_phys_addr[31:4];     // P2i Lab (sqfcopy)
-                    fill_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB];
-                    fill_tag <= vipt_resolve_tag;
-                    fill_way <= plru_victim(rd_plru_r);
-                    fill_plru_r <= rd_plru_r;
-                    fill_count <= LINE_WRAP
-                        ? vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS]
-                        : {WORD_OFFSET_BITS{1'b0}};
-                    fill_target_word <=
-                        vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
-                    fill_requested <= 1'b0;
-                    fill_target_returned <= 1'b0;
-                    wide_fill_install <= 1'b0;
-                    fill_direct_r <= 1'b1;
-                    state <= S_FILL;
+                    start_probe_fill();
                 end
                 lookup_wr_room_r <= (storeq_count <= STOREQ_CNT_BITS'(STOREQ_DEPTH - 2));
             end
@@ -1174,7 +1307,9 @@ always_ff @(posedge clk) begin
                     fill_plru_r <= rd_plru_r;
                     fill_count <= LINE_WRAP ? req_word_r : {WORD_OFFSET_BITS{1'b0}};
                     fill_target_word <= req_word_r;
-                    fill_requested <= 1'b0;
+                    fill_requested <= early_port;           // P2i Lab (l1early)
+                    if (early_port)
+                        mem_valid_r <= 1'b1;
                     fill_target_returned <= 1'b0;
                     wide_fill_install <= 1'b0;
                     fill_direct_r <= 1'b0;
@@ -1183,7 +1318,7 @@ always_ff @(posedge clk) begin
             end
 
             S_FILL: begin
-                if (!fill_requested && !mem_valid_r && !mem_busy) begin
+                if (!fill_requested && !mem_valid_r && (!mem_busy || l1early)) begin
                     mem_valid_r <= 1'b1;
                     mem_write_r <= 1'b0;
                     mem_addr_r <= LINE_WRAP ? {req_addr_r[31:4], fill_target_word, 2'b00}
@@ -1215,7 +1350,8 @@ always_ff @(posedge clk) begin
                     if (fill_count == fill_target_word && !fill_target_returned) begin
                         dout_r <= fill_word_data;
                         if (fill_direct_r)
-                            fill_resp_valid_r <= 1'b1;
+                            // P2i Lab (fillnow): given in this cycle (fill_target_now)
+                            fill_resp_valid_r <= !fillnow || (fillnow_break_sim == 4'd2);
                         else
                             resp_valid_r <= 1'b1;
                         fill_target_returned <= 1'b1;
@@ -1231,6 +1367,8 @@ always_ff @(posedge clk) begin
                     end
                     fill_count <= fill_count + 1'b1;
                 end
+                if (FILLNEXT && vipt_fill_start_now)        // P2i Lab (fillnext): with the last dword
+                    start_probe_fill();
             end
 
             S_BYPASS_WAIT: begin
@@ -1325,13 +1463,59 @@ end
 // synthesis translate_on
 
 // synthesis translate_off
+// P2i Lab (l1early, fillnow): "P2I L1EARLY MISMATCH". No store drain is launched in the cycle of a
+// fill's early request; a line request is for the line being filled, its missing dword first; a
+// fill's missing dword is given once.
+longint p2i_l1e_probe = 0, p2i_l1e_lookup = 0, p2i_l1e_late = 0, p2i_l1e_now = 0, p2i_fnx_n = 0;
+logic   p2i_l1e_given = 1'b0;
+wire    p2i_l1e_lkmiss = (state == S_LOOKUP) && !req_protect_write_r && !req_write_r &&
+                         !req_uncacheable_r && !lookup_hit;
+always @(posedge clk) begin
+    if (!reset) begin
+        if (drain_issue_now && early_port &&
+            (vipt_fill_start_now || p2i_l1e_lkmiss))
+            $fatal(1, "P2I L1EARLY MISMATCH: a store drain in the cycle of a fill's request");
+        if ((state == S_FILL) && mem_valid_r && !mem_write_r &&
+            (mem_addr_r !== (LINE_WRAP ? {req_addr_r[31:4], fill_target_word, 2'b00} : {req_addr_r[31:4], 4'b0000}) ||
+             mem_be_r !== 4'hF || mem_burstcount_r !== 8'd4))
+            $fatal(1, "P2I L1EARLY MISMATCH: line request %08x be %x burst %0d, the fill is %08x word %0d",
+                   mem_addr_r, mem_be_r, mem_burstcount_r, req_addr_r, fill_target_word);
+        if (vipt_fill_resp_valid) begin
+            if (p2i_l1e_given)
+                $fatal(1, "P2I L1EARLY MISMATCH: a fill's missing dword given twice (%08x)", req_addr_r);
+            p2i_l1e_given <= 1'b1;
+        end
+        if (vipt_fill_start_now) p2i_l1e_given <= 1'b0;
+        if (vipt_fill_start_now) begin
+            if (early_port) p2i_l1e_probe <= p2i_l1e_probe + 1; else p2i_l1e_late <= p2i_l1e_late + 1;
+        end
+        // P2i Lab (fillnext): a fill started in another one's last clock: no read of the CPU port waits
+        // for a dword of the former (a probe is taken only after its missing dword), its request has gone
+        if (vipt_fill_start_now && (state != S_IDLE)) begin
+            p2i_fnx_n <= p2i_fnx_n + 1;
+            if (!fill_target_returned || !fill_requested || mem_valid_r || cpu_valid)
+                $fatal(1, "P2I FILLNEXT MISMATCH: a fill started over another: missing dword given %0d, requested %0d, port %0d, CPU port %0d",
+                       fill_target_returned, fill_requested, mem_valid_r, cpu_valid);
+        end
+        if (p2i_l1e_lkmiss) begin
+            if (early_port) p2i_l1e_lookup <= p2i_l1e_lookup + 1; else p2i_l1e_late <= p2i_l1e_late + 1;
+        end
+        if (fill_target_now) p2i_l1e_now <= p2i_l1e_now + 1;
+    end
+end
+final $display("[l1_cache] l1early coverage: requests in a probe's resolve %0d, in a read's lookup %0d, later %0d; missing dwords given at once %0d",
+               p2i_l1e_probe, p2i_l1e_lookup, p2i_l1e_late, p2i_l1e_now);
+final $display("[l1_cache] fillnext coverage: fills started in the last clock of another %0d", p2i_fnx_n);
+// synthesis translate_on
+
+// synthesis translate_off
 // P2i Lab (patchcopy): the copy equals req_addr_r[31:2] every clock once req_addr_r was loaded
 // (its first load is an idle ready clock's capture)
 reg     p2i_pc_loaded = 1'b0;
 integer p2i_pc_fill_n = 0;
 always @(posedge clk) begin
     if (!reset && state == S_IDLE && ready_r) p2i_pc_loaded <= 1'b1;
-    if (!reset && state == S_IDLE && !cpu_valid && vipt_fill_start_now) p2i_pc_fill_n <= p2i_pc_fill_n + 1;
+    if (!reset && vipt_fill_start_now) p2i_pc_fill_n <= p2i_pc_fill_n + 1;
     if (p2i_pc_loaded && (req_addr_patch_r != req_addr_r[31:2]))
         $fatal(1, "P2I PATCHCOPY: copy %08x, req_addr_r %08x", {req_addr_patch_r, 2'b00}, req_addr_r);
 end
@@ -1369,8 +1553,7 @@ wire p2i_ts_hit_core = cache_enable && !p2i_ts_shared &&
                        (vipt_resolve_phys_addr[31:22] != 10'h03E) && (|p2i_ts_hit_vec);
 wire p2i_ts_fill_start = vipt_resolve_valid && vipt_resolve_fill && cache_enable && !p2i_ts_shared &&
                          (vipt_resolve_phys_addr[31:17] != 15'h5) &&
-                         !(|p2i_ts_hit_vec) && !probe_in_fill_r &&
-                         (state == S_IDLE) && ready_r && !cpu_valid;
+                         !(|p2i_ts_hit_vec) && fill_open_now;
 wire p2i_ts_store_eq = (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
 wire p2i_ts_patch_eq = (patch_fwd_addr_r == vipt_resolve_phys_addr[SET_MSB:BYTE_OFFSET_BITS]);
 wire [31:0] p2i_ts_sel_addr = vipt_resolve_sel_a ? vipt_resolve_phys_a : vipt_resolve_phys_b;

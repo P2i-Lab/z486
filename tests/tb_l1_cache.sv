@@ -1,6 +1,6 @@
 `timescale 1ns/1ns
 
-module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
+module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 0);
     reg clk = 0;
     always #5 clk = ~clk;
 
@@ -39,6 +39,8 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
     reg         mem_resp_valid = 1'b0;
     reg         mem_line_resp_valid = 1'b0;
     reg         mem_stall = 1'b0;
+    reg         resp_hold = 1'b0;                  // P2i Lab (fillhit): no dword for now
+    reg         rd_line = 1'b0;                    //   a line read: its address wraps in the line
     reg         wide_mode = 1'b0;
     reg         wide_pending = 1'b0;
     reg  [31:0] wide_addr = 32'h0;
@@ -57,7 +59,8 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
     l1_cache #(
         .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
         .PROTECT_UMA_ROM(ENABLE_SHARED_MAILBOX),
-        .SET_BITS(3)
+        .SET_BITS(3),
+        .LINE_WRAP(LINE_WRAP)
     ) dut (
         .clk(clk),
         .reset(reset),
@@ -156,6 +159,65 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
     end
     endtask
 
+    // P2i Lab (fillhit): one dword of the line read held by resp_hold; it is written into the cache at
+    // the next clock edge. A probe of one dword: now (beside that write) or when the cache takes one.
+    task automatic fill_step;
+    begin
+        @(negedge clk);
+        resp_hold = 1'b0;
+        @(negedge clk);
+        resp_hold = 1'b1;
+    end
+    endtask
+
+    task automatic vipt_peek(input [31:0] addr, input now, output hit, output [31:0] data);
+    begin
+        if (!now)
+            do @(negedge clk); while (!vipt_probe_ready);
+        vipt_probe_offset = addr[11:0];
+        vipt_probe_valid = 1'b1;
+        @(negedge clk);
+        vipt_probe_valid = 1'b0;
+        vipt_resolve_phys_addr = addr;
+        vipt_resolve_valid = 1'b1;
+        #1;
+        hit = vipt_resolve_hit;
+        data = vipt_resolve_data;
+        @(negedge clk);
+        vipt_resolve_valid = 1'b0;
+    end
+    endtask
+
+    // the dwords of a line, the dwords that must hit, and (others) the hits among the set's four old lines
+    task automatic fill_look(input integer w, input integer k, input [31:0] line, input [3:0] in,
+                             input integer others);
+        reg        h;
+        reg [31:0] d;
+        integer    n;
+    begin
+        for (integer m = 0; m < 4; m = m + 1) begin
+            vipt_peek(line + 4 * m, 1'b0, h, d);
+            if (h !== in[m] || (h && d !== mem_get32(line + 4 * m))) begin
+                $display("L1 FILLHIT FAIL missing %0d after %0d dwords: dword %0d hit %0b data %08x", w, k, m, h, d);
+                $fatal(1);
+            end
+        end
+        n = 0;
+        for (integer m = 0; m < 4; m = m + 1) begin
+            vipt_peek(32'h350 + 32'h80 * m + 4 * ((m + k) & 3), 1'b0, h, d);
+            if (h) n = n + 1;
+            if (h && d !== mem_get32(32'h350 + 32'h80 * m + 4 * ((m + k) & 3))) begin
+                $display("L1 FILLHIT FAIL missing %0d after %0d dwords: old line %0d data %08x", w, k, m, d);
+                $fatal(1);
+            end
+        end
+        if (n != others) begin
+            $display("L1 FILLHIT FAIL missing %0d after %0d dwords: %0d old lines hit, not %0d", w, k, n, others);
+            $fatal(1);
+        end
+    end
+    endtask
+
     function automatic [31:0] mem_get32(input [31:0] addr);
         if (addr[31:25] == 7'b0000001) begin
             case (addr[3:2])
@@ -186,10 +248,10 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
             line_response_count <= line_response_count + 1;
         end
 
-        if (rd_left != 8'd0) begin
+        if (rd_left != 8'd0 && !resp_hold) begin
             mem_resp_valid <= 1'b1;
             mem_dout <= mem_get32(rd_addr);
-            rd_addr <= rd_addr + 32'd4;
+            rd_addr <= rd_line ? {rd_addr[31:4], rd_addr[3:2] + 2'd1, 2'b00} : rd_addr + 32'd4;
             rd_left <= rd_left - 8'd1;
             narrow_response_count <= narrow_response_count + 1;
         end
@@ -206,7 +268,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
                 if (mem_be[2]) mem[mem_addr[11:0] + 2] <= mem_din[23:16];
                 if (mem_be[3]) mem[mem_addr[11:0] + 3] <= mem_din[31:24];
             end else if (wide_mode && mem_burstcount == 8'd4) begin
-                wide_addr <= mem_addr;
+                wide_addr <= {mem_addr[31:4], 4'h0};
                 wide_pending <= 1'b1;
             end else begin
                 if (check_uncached_order && mem_addr == 32'h000A_0108 && !saw_uncached_write_104) begin
@@ -214,6 +276,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
                     $fatal(1);
                 end
                 rd_addr <= mem_addr;
+                rd_line <= mem_burstcount == 8'd4;
                 rd_left <= mem_burstcount == 8'd0 ? 8'd1 : mem_burstcount;
             end
         end
@@ -283,7 +346,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
     initial begin
         fork
             begin
-                repeat (5000) @(posedge clk);
+                repeat (20000) @(posedge clk);
                 $display("L1 TIMEOUT state=%0d ready=%0b valid=%0b resp=%0b mem_valid=%0b mem_ready=%0b storeq_count=%0d",
                          dut.state, cpu_ready, cpu_valid, cpu_resp_valid,
                          mem_valid, mem_ready, dut.storeq_count);
@@ -382,6 +445,189 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
             cache_read(32'h1C0 + 32'h40 * w, 4'hF, 32'hD1AD_1AD0 + w);
             cache_read(32'h1C4 + 32'h40 * w, 4'hF, 32'h1C00_1000 + w);
         end
+
+`ifdef P2I_CORE_FAST
+        // P2i Lab (fillhit): the dwords of a line being filled hit as soon as they have come, beside their
+        // own write too; the others do not, nor does the line that left; the set's other lines do.
+        // Then a DMA write after the missing dword, or before the line's first one: nothing of the set may
+        // hit, during the fill and after.
+        for (integer w = 0; w < 4; w = w + 1) begin : fillhit_cases
+            reg        h;
+            reg [31:0] d, a;
+            reg [3:0]  in;
+            integer    j;
+            for (integer dma = 0; dma < 3; dma = dma + 1) begin
+                a = 32'h550 + 32'h80 * w + 32'h200 * dma;
+                for (integer k = 0; k < 4; k = k + 1) begin
+                    mem_put32(a + 4 * k, 32'hF111_0000 + a + 4 * k);
+                    for (integer m = 0; m < 4; m = m + 1)
+                        mem_put32(32'h350 + 32'h80 * m + 4 * k, 32'hF000_0000 + 32'h100 * m + 4 * k);
+                end
+                repeat (4) @(negedge clk);
+                snoop_addr = 32'h350;                              // an empty set, then its four lines
+                snoop_valid = 1'b1;
+                repeat (2) @(negedge clk);
+                snoop_valid = 1'b0;
+                for (integer m = 0; m < 4; m = m + 1)
+                    cache_read(32'h350 + 32'h80 * m, 4'hF, 32'hF000_0000 + 32'h100 * m);
+                repeat (8) @(negedge clk);
+                resp_hold = 1'b1;
+                vipt_resolve_fill = 1'b1;
+                vipt_read(a + 4 * w, a + 4 * w, 1'b0, 32'd0);      // a miss: the fill starts
+                vipt_resolve_fill = 1'b0;
+                in = 4'h0;
+                if (dma == 2) begin
+                    repeat (2) @(negedge clk);
+                    mem_put32(a + 4 * w, 32'hD1AD_0000 + w);
+                    snoop_addr = a;
+                    snoop_valid = 1'b1;
+                    repeat (2) @(negedge clk);
+                    snoop_valid = 1'b0;
+                end
+                for (integer k = 0; k < 4; k = k + 1) begin
+                    j = LINE_WRAP ? ((w + k) & 3) : k;
+                    fill_step();
+                    if (in[w]) begin                               // a probe beside the dword's write
+                        vipt_peek(a + 4 * j, 1'b1, h, d);
+                        if (h !== (dma == 0) || (h && d !== 32'hF111_0000 + a + 4 * j)) begin
+                            $display("L1 FILLHIT FAIL missing %0d: dword %0d in its write cycle: hit %0b data %08x", w, j, h, d);
+                            $fatal(1);
+                        end
+                    end
+                    in[j] = 1'b1;
+                    if (in[w] && dma == 0)
+                        fill_look(w, k + 1, a, in, 3);
+                    if (in[w] && dma != 0) begin
+                        if (j == w && dma == 1) begin
+                            mem_put32(a + 4 * w, 32'hD1AD_0000 + w);
+                            snoop_addr = a;
+                            snoop_valid = 1'b1;
+                            repeat (2) @(negedge clk);
+                            snoop_valid = 1'b0;
+                        end
+                        fill_look(w, k + 1, a, 4'h0, 0);
+                    end
+                end
+                resp_hold = 1'b0;
+                repeat (4) @(negedge clk);
+                fill_look(w, 4, a, (dma != 0) ? 4'h0 : 4'hF, (dma != 0) ? 0 : 3);
+                cache_read(a + 4 * w, 4'hF, (dma != 0) ? 32'hD1AD_0000 + w : 32'hF111_0000 + a + 4 * w);
+                cache_read(a + 4 * ((w + 1) & 3), 4'hF, 32'hF111_0000 + a + 4 * ((w + 1) & 3));
+            end
+        end
+        $display("L1 hits under a fill PASS (first dword: %s)", LINE_WRAP ? "the missing one" : "0");
+
+        // P2i Lab (fillnext): a probe of another set that misses in the clock a line's last dword comes
+        // starts its own fill there, and its request is out in the next clock (kind 0; kind 3: beside a
+        // DMA write to its line). A probe of the set being filled (kind 1) or beside a CPU request
+        // (kind 2) does not. Both lines are right afterwards.
+        // (With the line's dword 0 first, the last one is not the missing one: until that one has come
+        // the cache takes no probe.)
+        for (integer w = 0; w < (LINE_WRAP ? 4 : 3); w = w + 1)
+            for (integer v = 0; v < 4; v = v + 1)
+                for (integer kind = 0; kind < 4; kind = kind + 1) begin : fillnext_cases
+                    reg        h;
+                    reg [31:0] d, a, b;
+                    a = 32'hC00;
+                    b = (kind == 1) ? 32'hC80 : 32'hC90;
+                    for (integer k = 0; k < 4; k = k + 1) begin
+                        mem_put32(a + 4 * k, 32'hA000_0000 + 32'h1_0000 * w + 32'h1000 * v + 32'h100 * kind + k);
+                        mem_put32(b + 4 * k, 32'hB000_0000 + 32'h1_0000 * w + 32'h1000 * v + 32'h100 * kind + k);
+                    end
+                    repeat (6) @(negedge clk);
+                    snoop_addr = a;                                    // both sets empty
+                    snoop_valid = 1'b1;
+                    repeat (2) @(negedge clk);
+                    snoop_addr = b;
+                    repeat (2) @(negedge clk);
+                    snoop_valid = 1'b0;
+                    repeat (4) @(negedge clk);
+                    resp_hold = 1'b1;
+                    vipt_resolve_fill = 1'b1;
+                    vipt_read(a + 4 * w, a + 4 * w, 1'b0, 32'd0);      // a miss: the first fill
+                    vipt_resolve_fill = 1'b0;
+                    repeat (3) fill_step();
+                    @(negedge clk);
+                    vipt_probe_offset = b[11:0] + 4 * v;
+                    vipt_probe_valid = 1'b1;
+                    resp_hold = 1'b0;                                  // the last dword comes beside the resolve
+                    @(negedge clk);
+                    vipt_probe_valid = 1'b0;
+                    resp_hold = 1'b1;
+                    vipt_resolve_phys_addr = b + 4 * v;
+                    vipt_resolve_valid = 1'b1;
+                    vipt_resolve_fill = 1'b1;
+                    if (kind == 2) begin
+                        cpu_addr = 32'hD20;
+                        cpu_be = 4'hF;
+                        cpu_din = 32'h5707_0000 + 4 * w + v;
+                        cpu_write = 1'b1;
+                        cpu_valid = 1'b1;
+                    end
+                    if (kind == 3) begin
+                        mem_put32(b + 4 * v, 32'hD1AD_0000 + 4 * w + v);
+                        snoop_addr = b;
+                        snoop_valid = 1'b1;
+                    end
+                    #1;
+                    if (!mem_resp_valid || vipt_resolve_hit ||
+                        vipt_fill_start !== (kind == 0 || kind == 3)) begin
+                        $display("L1 FILLNEXT FAIL missing %0d then %0d, kind %0d: last dword %0b hit %0b start %0b",
+                                 w, v, kind, mem_resp_valid, vipt_resolve_hit, vipt_fill_start);
+                        $fatal(1);
+                    end
+                    @(negedge clk);
+                    vipt_resolve_valid = 1'b0;
+                    vipt_resolve_fill = 1'b0;
+                    if (kind == 0 || kind == 3) begin
+                        if (!mem_valid || mem_write || mem_addr !== (LINE_WRAP ? b + 4 * v : b)) begin
+                            $display("L1 FILLNEXT FAIL missing %0d then %0d, kind %0d: request %0b write %0b at %08x",
+                                     w, v, kind, mem_valid, mem_write, mem_addr);
+                            $fatal(1);
+                        end
+                        @(negedge clk);
+                        snoop_valid = 1'b0;
+                        resp_hold = 1'b0;
+                        while (!dut.vipt_fill_resp_valid) @(negedge clk);
+                        if (dut.vipt_fill_resp_data !== mem_get32(b + 4 * v)) begin
+                            $display("L1 FILLNEXT FAIL missing %0d then %0d, kind %0d: data %08x", w, v, kind,
+                                     dut.vipt_fill_resp_data);
+                            $fatal(1);
+                        end
+                    end else begin
+                        resp_hold = 1'b0;
+                        if (kind == 2) begin
+                            while (!cpu_ready) @(negedge clk);
+                            @(negedge clk);
+                            cpu_valid = 1'b0;
+                            cpu_write = 1'b0;
+                        end
+                        vipt_resolve_fill = 1'b1;
+                        vipt_read(b + 4 * v, b + 4 * v, 1'b0, 32'd0);  // its fill, from S_IDLE
+                        vipt_resolve_fill = 1'b0;
+                    end
+                    repeat (14) @(negedge clk);
+                    for (integer m = 0; m < 4; m = m + 1) begin
+                        vipt_peek(a + 4 * m, 1'b0, h, d);
+                        if (!h || d !== mem_get32(a + 4 * m)) begin
+                            $display("L1 FILLNEXT FAIL missing %0d then %0d, kind %0d: first line's dword %0d hit %0b data %08x",
+                                     w, v, kind, m, h, d);
+                            $fatal(1);
+                        end
+                        vipt_peek(b + 4 * m, 1'b0, h, d);
+                        if ((!h && kind != 3) || (h && d !== mem_get32(b + 4 * m))) begin
+                            $display("L1 FILLNEXT FAIL missing %0d then %0d, kind %0d: second line's dword %0d hit %0b data %08x",
+                                     w, v, kind, m, h, d);
+                            $fatal(1);
+                        end
+                    end
+                    if (kind == 2 && mem_get32(32'hD20) !== 32'h5707_0000 + 4 * w + v) begin
+                        $display("L1 FILLNEXT FAIL the store beside the probe: %08x", mem_get32(32'hD20));
+                        $fatal(1);
+                    end
+                end
+        $display("L1 fills back to back PASS (first dword: %s)", LINE_WRAP ? "the missing one" : "0");
+`endif
 
         // The KV260 DDR backend returns a complete 16-byte cache line in one
         // response. No four-DWORD response sequence is required at this port.

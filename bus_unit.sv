@@ -161,10 +161,40 @@ wire ext_direct_req = dcache_direct_req && direct_req_ordered &&
 // request (no read response outstanding)
 wire ext_posted_req = vwq_any && !direct_rd_pending &&
                       !dcache_read_pending && !icache_read_pending;
-wire ext_dcache_req = dcache_mem_valid && !ext_direct_req && !ext_posted_req &&
-                      !direct_rd_pending && !icache_read_pending;
-wire ext_icache_req = icache_mem_valid && !ext_direct_req && !ext_posted_req && !ext_dcache_req &&
-                      !direct_rd_pending && !dcache_read_pending;
+// P2i Lab (busbyp, the Fast core only, 2026-12-15): a cache's memory request is on the bus in the
+// cycle the cache shows it; it used to wait a cycle for the ext_* registers, after the cache's own
+// request registers. The ext_* registers still take it on that edge and hold it, so that the
+// request stays on the bus unchanged until it is accepted; a bus that accepts it in its first cycle
+// ends it there. The paging unit's own request (ext_direct_req: its translation is late in the
+// cycle) keeps its register and comes after both caches: the data cache leaves the bus free between
+// two requests, and a direct request that waited goes before the next instruction line
+// (direct_wait_r). +p2i_busbyp_off (simulation): the former path and order.
+// +p2i_busbyp_break=N (simulation only, broken versions for the tests): 1, a request accepted in
+// its first cycle is shown again; 2, the store's data comes from the register, a cycle late; 3, the
+// instruction cache's address for a data line read.
+`ifdef P2I_CORE_FAST
+localparam bit BUSBYP = 1'b1;
+`else
+localparam bit BUSBYP = 1'b0;
+`endif
+logic       busbyp_off_sim = 1'b0;
+logic       ovlap_sim = 1'b0;
+logic [3:0] busbyp_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_busbyp_off")) busbyp_off_sim = 1'b1;
+    if ($test$plusargs("p2i_ovlap_on")) ovlap_sim = 1'b1;
+    if (!$value$plusargs("p2i_busbyp_break=%d", busbyp_break_sim)) busbyp_break_sim = 4'd0;
+end
+// synthesis translate_on
+wire busbyp = BUSBYP && !busbyp_off_sim;
+logic direct_wait_r;                 // (busbyp) a direct request that could go did not, last cycle
+wire ext_dcache_req = dcache_mem_valid && (busbyp || !ext_direct_req) && !ext_posted_req &&
+                      !direct_rd_pending && (!icache_read_pending || ovlap_sim);
+wire ext_icache_req = icache_mem_valid && (busbyp ? !direct_wait_r : !ext_direct_req) &&
+                      !ext_posted_req && !ext_dcache_req &&
+                      !direct_rd_pending && (!dcache_read_pending || ovlap_sim);
+wire ext_direct_go = ext_direct_req && !(busbyp && (ext_dcache_req || ext_icache_req));
 
 localparam [1:0] EXT_SRC_NONE   = 2'd0;
 localparam [1:0] EXT_SRC_DIRECT = 2'd1;
@@ -182,6 +212,10 @@ logic        ext_write_r;
 logic        ext_io_r;
 logic        ext_inta_r;
 
+// (busbyp) the request a cache shows goes straight to the bus, which the ext_* registers leave free
+wire byp_open = busbyp && !ext_valid_r;
+wire byp_d = byp_open && ext_dcache_req;
+wire byp_i = byp_open && ext_icache_req;
 wire ext_direct_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DIRECT);
 // P2i Lab (vgapost): the bus takes the paging unit's own direct request (not a posted write)
 wire ext_cpu_direct_accept = ext_direct_accept && !ext_posted_r;
@@ -192,8 +226,8 @@ always_ff @(posedge clk) begin
     bm_unc_wr <= ext_write_r;
     bm_unc_io <= ext_io_r;
 end
-wire ext_dcache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DCACHE);
-wire ext_icache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE);
+wire ext_dcache_accept = ready && ((ext_valid_r && (ext_src_r == EXT_SRC_DCACHE)) || byp_d);
+wire ext_icache_accept = ready && ((ext_valid_r && (ext_src_r == EXT_SRC_ICACHE)) || byp_i);
 wire direct_rd_resp_now = resp_valid &&
                           (direct_rd_pending || (ext_cpu_direct_accept && !ext_write_r));
 
@@ -223,18 +257,27 @@ assign dcache_rdata = x87_sink ? 32'hFFFF_FFFF :
 assign dcache_rd_sink = x87_sink;
 assign dcache_rdata_normal = normal_rdata;
 
-assign addr       = ext_addr_r;
-assign be         = ext_be_r;
-assign burstcount = ext_burstcount_r;
-assign line_read  = ext_valid_r && !ext_write_r &&
-                    (ext_burstcount_r == 8'd4) &&
-                    ((ext_src_r == EXT_SRC_DCACHE) ||
-                     (ext_src_r == EXT_SRC_ICACHE));
-assign dout       = (ext_src_r == EXT_SRC_DIRECT) ? (ext_posted_r ? ext_posted_dout_r
+// (busbyp) with the registers free, the data cache's request if it has one, else the instruction
+// cache's (selected by the request itself: an instruction line is never let through beside it)
+wire byp_sel_d = dcache_mem_valid && !((busbyp_break_sim == 4'd3) && !dcache_mem_write);
+assign addr       = !byp_open ? ext_addr_r :
+                    byp_sel_d ? dcache_mem_addr[31:2] : icache_mem_addr[31:2];
+assign be         = !byp_open ? ext_be_r :
+                    dcache_mem_valid ? dcache_mem_be : icache_mem_be;
+assign burstcount = !byp_open ? ext_burstcount_r :
+                    dcache_mem_valid ? dcache_mem_burstcount : icache_mem_burstcount;
+assign line_read  = (ext_valid_r && !ext_write_r &&
+                     (ext_burstcount_r == 8'd4) &&
+                     ((ext_src_r == EXT_SRC_DCACHE) ||
+                      (ext_src_r == EXT_SRC_ICACHE))) ||
+                    (byp_d && !dcache_mem_write && (dcache_mem_burstcount == 8'd4)) ||
+                    (byp_i && (icache_mem_burstcount == 8'd4));
+assign dout       = (byp_open && (busbyp_break_sim != 4'd2)) ? dcache_mem_din :
+                    (ext_src_r == EXT_SRC_DIRECT) ? (ext_posted_r ? ext_posted_dout_r
                                                                   : ext_direct_dout_r) :
-                    (ext_src_r == EXT_SRC_DCACHE) ? ext_dcache_dout_r : 32'd0;
-assign valid      = ext_valid_r;
-assign write      = ext_valid_r && ext_write_r;
+                    ((ext_src_r == EXT_SRC_DCACHE) || byp_open) ? ext_dcache_dout_r : 32'd0;
+assign valid      = ext_valid_r || byp_d || byp_i;
+assign write      = (ext_valid_r && ext_write_r) || (byp_d && dcache_mem_write);
 assign io         = ext_valid_r && ext_io_r;
 assign inta       = ext_valid_r && ext_inta_r;
 
@@ -259,6 +302,7 @@ always_ff @(posedge clk) begin
         ext_inta_r <= 1'b0;
         ext_posted_r <= 1'b0;                   // P2i Lab (vgapost)
         ext_posted_dout_r <= 32'h0;
+        direct_wait_r <= 1'b0;                  // P2i Lab (busbyp)
         dcache_rd_pending <= 8'd0;
         icache_rd_pending <= 8'd0;
         direct_rd_pending <= 1'b0;
@@ -268,6 +312,7 @@ always_ff @(posedge clk) begin
         // and live translation from becoming clock-enable muxes on dout.
         ext_direct_dout_r <= dcache_direct_wdata;
         ext_dcache_dout_r <= dcache_mem_din;
+        direct_wait_r <= ext_direct_req && (ext_valid_r || !ext_direct_go);   // P2i Lab (busbyp)
 
         if (ext_valid_r) begin
             if (ready) begin
@@ -287,7 +332,7 @@ always_ff @(posedge clk) begin
             ext_write_r <= 1'b1;
             ext_io_r <= 1'b0;
             ext_inta_r <= 1'b0;
-        end else if (ext_direct_req) begin
+        end else if (ext_direct_go) begin
             ext_valid_r <= 1'b1;
             ext_src_r <= EXT_SRC_DIRECT;
             ext_addr_r <= dcache_req_phys_addr[31:2];
@@ -297,7 +342,8 @@ always_ff @(posedge clk) begin
             ext_io_r <= dcache_req_is_io;
             ext_inta_r <= dcache_req_is_inta;
         end else if (ext_dcache_req) begin
-            ext_valid_r <= 1'b1;
+            // P2i Lab (busbyp): accepted in its first cycle, it ends there
+            ext_valid_r <= !(busbyp && ready) || (busbyp_break_sim == 4'd1);
             ext_src_r <= EXT_SRC_DCACHE;
             ext_addr_r <= dcache_mem_addr[31:2];
             ext_be_r <= dcache_mem_be;
@@ -306,7 +352,7 @@ always_ff @(posedge clk) begin
             ext_io_r <= 1'b0;
             ext_inta_r <= 1'b0;
         end else if (ext_icache_req) begin
-            ext_valid_r <= 1'b1;
+            ext_valid_r <= !(busbyp && ready) || (busbyp_break_sim == 4'd1);
             ext_src_r <= EXT_SRC_ICACHE;
             ext_addr_r <= icache_mem_addr[31:2];
             ext_be_r <= icache_mem_be;
@@ -358,6 +404,36 @@ always_ff @(posedge clk) begin
         vwq_cnt <= vwq_cnt + {2'd0, vwq_push} - {2'd0, vwq_pop};
     end
 end
+// synthesis translate_off
+// P2i Lab (busbyp): "P2I BUSBYP MISMATCH". A request on the bus stays there unchanged until it is
+// accepted; a bus acceptance reaches the cache that asked, and no cache without a request; an
+// instruction line is never shown beside a data cache request.
+logic        p2i_bb_hold = 1'b0;
+logic [77:0] p2i_bb_req;
+longint      p2i_bb_d = 0, p2i_bb_i = 0, p2i_bb_now = 0, p2i_bb_dwait = 0;
+wire  [77:0] p2i_bb_cur = {addr, be, burstcount, line_read, write, io, inta, write ? dout : 32'd0};
+always @(posedge clk) begin
+    p2i_bb_hold <= reset_n && valid && !ready;
+    p2i_bb_req <= p2i_bb_cur;
+    if (reset_n) begin
+        if (p2i_bb_hold && (!valid || (p2i_bb_cur !== p2i_bb_req)))
+            $fatal(1, "P2I BUSBYP MISMATCH: a request changed before it was accepted: valid %b %h, was %h",
+                   valid, p2i_bb_cur, p2i_bb_req);
+        if ((dcache_mem_ready && !dcache_mem_valid) || (icache_mem_ready && !icache_mem_valid))
+            $fatal(1, "P2I BUSBYP MISMATCH: ready to a cache without a request (D %b/%b I %b/%b)",
+                   dcache_mem_ready, dcache_mem_valid, icache_mem_ready, icache_mem_valid);
+        if (byp_i && dcache_mem_valid)
+            $fatal(1, "P2I BUSBYP MISMATCH: an instruction line shown beside a data cache request");
+        if (byp_d) p2i_bb_d <= p2i_bb_d + 1;
+        if (byp_i) p2i_bb_i <= p2i_bb_i + 1;
+        if ((byp_d || byp_i) && ready) p2i_bb_now <= p2i_bb_now + 1;
+        if (direct_wait_r) p2i_bb_dwait <= p2i_bb_dwait + 1;
+    end
+end
+final $display("[bus_unit] busbyp coverage: data cache requests shown at once %0d, instruction lines %0d, accepted in that cycle %0d, clocks a direct request waited %0d",
+               p2i_bb_d, p2i_bb_i, p2i_bb_now, p2i_bb_dwait);
+// synthesis translate_on
+
 // synthesis translate_off
 // The paging unit's own direct request is on the bus only behind an empty queue, and it keeps
 // the paging unit from presenting another request (no entry can join the queue meanwhile).

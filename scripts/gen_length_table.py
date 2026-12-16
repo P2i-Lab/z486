@@ -65,6 +65,8 @@ def opcode_side(rows, has_0f, opcode, data32, addr32, f67_hi) -> tuple[int, int]
             imm = 0
     else:
         s_len = 1
+        if not has_0f and opcode == 0x0F:               # P2i Lab (njcc): 0F 8x as one opcode of two bytes
+            s_len = 2
         if not has_0f and (opcode >> 2) == 0b101000:    # MOV moffs
             imm = 4 if addr32 else 2
         else:
