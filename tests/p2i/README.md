@@ -155,6 +155,11 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   found, 96 bits expected). Passes on both cores; each `+p2i_sp24_break=N`, `+p2i_fistx_break=N`,
   `+p2i_regmv_break=2`, `+p2i_fildx_break` and `+p2i_fcomx_break` fails it (`+p2i_regmv_break=1`
   needs a command in the clock right behind another, which the core never sends).
+- `p2i_x87tf.asm`, `.json`: single stepping (TF) through 50 instructions, most of them x87 forms that
+  run from overlays, each with its operand in the L1 and not in it: #DB once behind each, with the EIP
+  of the next. Port E4: the number of steps; after a failure the form * 16 + the variant, the steps
+  found, the expected, the sum of the EIPs found, the expected. `+p2i_rnislot_off` (microsequencer.sv,
+  the sequencer as it was) stops for ever on the first form. Passes on both cores.
 - `pgrand.py`, `xsrand.py`: two more random generators for `memrand.sh` (`GEN=pgrand.py`). `pgrand.py`:
   paging on, pages chosen to miss the TLBs, entries whose Accessed and Dirty bits are cleared, pages
   moved with INVLPG or a CR3 reload; the words include every page entry used; its mode 5 is string

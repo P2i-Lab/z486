@@ -364,6 +364,19 @@ always @(posedge clk)
         $fatal(1, "an issue without port B's first word");
 // synthesis translate_on
 
+// P2i Lab (rnislot, both cores, 2026-12-16): the RNI of the word in the delay slot does not act: the
+// instruction has ended. The last word of a direct x87 load is its own delay slot when the load waited
+// for its operand (the ROM moves during that wait, so port A holds the same word behind it): its second
+// RNI made a second delay slot. With nothing to issue that was an idle cycle like another. Behind a
+// trap taken in the first one it ended the trap's delivery: the sequencer stopped for ever on any x87
+// load from the L1 run with TF set (the check p2i_x87tf). An external interrupt, still pending, was
+// taken a second time in the second slot, a cycle later. +p2i_rnislot_off (simulation): as before.
+logic rnislot_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rnislot_off")) rnislot_off_sim = 1'b1;
+// synthesis translate_on
+wire  rni_in_slot = i_rni_delay && !rnislot_off_sim;
+
 // Sequencer state updates retain the original in-block priority. RNI delay
 // cancellation is last so a page fault cannot expose a stale delay slot.
 always_ff @(posedge clk) begin
@@ -400,7 +413,7 @@ always_ff @(posedge clk) begin
             i_rni_delay <= 1'b0;
         if (i_rni_delay_ea_r && !stall && !page_fault)
             i_rni_delay_ea_r <= 1'b0;
-        if ((uc_exec || load_wb_retire) && i_rni && macro_active &&
+        if (((uc_exec && !rni_in_slot) || load_wb_retire) && i_rni && macro_active &&
             (!instr_eip_written || (uc_addr == UADDR_RPTI_RNI)) &&
             !any_fault && !i_issue) begin
             i_rni_delay <= 1'b1;
