@@ -756,13 +756,14 @@ wire [63:0] cvt_in = a_jx ? { {48{mj[15]}}, mj } :
                      (d_mfmt == MF_I32) ? { {32{obuf[79]}}, obuf[79:48] } : obuf[79:16];
 wire [79:0] a_in = x_rev ? x1 : x0;   // (M3)
 wire [79:0] b_in = x_rev ? x0 : x1;
+wire [1:0]  kz_a, kz_b;               // P2i Lab (ksel, set below): zero chunks of a_in's and b_in's significands
 
 fpu_arith u_arith (
     .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .op(e_start ? e_op : a_op), .a(a_in),
     .b(b_in), .rc(a_rc), .pc(e_start ? e_pc : a_pc), .om(a_om), .um(a_um),
     .keep_snan(e_start ? e_keep : a_keep), .de_in(e_start ? e_dein : a_dein),
     // R22-R24 (P2i Lab): fpu_arith's shortcuts at Fast only (the 486 core's rate is never 0)
-    .fast(t_rate == 17'd0),
+    .fast(t_rate == 17'd0), .kz_a(kz_a), .kz_b(kz_b),
     .busy(a_busy), .done(a_done_r), .z(a_z_r),
     .f_ie(a_ie_r), .f_ze(a_ze_r), .f_oe(a_oe_r), .f_ue(a_ue_r), .f_pe(a_pe_r), .f_de(a_de_r), .f_c1(a_c1_r),
     .f_q(a_q), .zexp(a_zexp), .early(a_early), .z_n(a_zn), .fl_n(a_fln), .p3ok(a_p3ok),
@@ -1803,6 +1804,37 @@ assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
 `endif
 // exchanged for a reversed operation (never a conversion: a_in is then its input, b_in 0)
 assign x_rev = e_start ? e_rev : (a_rev && !a_cvt);
+`ifdef P2I_CORE_FAST
+// P2i Lab (ksel, the Fast core, 2026-12-16, timing): fpu_arith's start of a multiplication needs the number of
+// zero 16-bit chunks at the low end of both significands (ms_kx, ms_ky). Found on x0 and x1, two 48-bit zero
+// tests stood behind the forwards and the selects above and in front of the chunk's multiplexer. Here each
+// source is counted by itself and the counts go through the same selects. A conversion is never a
+// multiplication: its input is left out. (kz_fd: the count of fwd_d, registered with it.)
+// +p2i_ksel_break (simulation, a broken version for fpu_arith's check): port 2's count is port 1's.
+reg ksel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ksel_break")) ksel_break_sim = 1'b1;
+// synthesis translate_on
+function [1:0] kz;
+    input [47:0] m;
+    kz = (m == 48'd0) ? 2'd3 : (m[31:0] == 32'd0) ? 2'd2 : (m[15:0] == 16'd0) ? 2'd1 : 2'd0;
+endfunction
+wire [1:0] kz_wd  = kz(ram_wd[47:0]);
+reg  [1:0] kz_fd;
+always @(posedge clk) kz_fd <= kz_wd;
+wire [1:0] kz_q   = fwd2 ? kz_wd : fwd_hit ? kz_fd : kz(ram_rd[47:0]);
+wire [1:0] kz_q2  = ksel_break_sim ? kz_q : fwd2b ? kz_wd : fwd_hit2 ? kz_fd : kz(ram_rd2[47:0]);
+wire [1:0] kz_opb = kz(opb[47:0]);
+wire [1:0] kz_x0  = (e_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? kz_q : kz(st0[47:0]);
+wire [1:0] kz_x1  = !e_start ? kz_opb :
+                    (state == S_FCVT) ? kz(f_cv[47:0]) : ((state == S_RDIW) && !m3_break_sim) ? kz_q :
+                    e_rd0w_rr ? kz_q2 : kz_opb;
+assign     kz_a   = x_rev ? kz_x1 : kz_x0;
+assign     kz_b   = x_rev ? kz_x0 : kz_x1;
+`else
+assign     kz_a   = 2'd0;             // (read at Fast only)
+assign     kz_b   = 2'd0;
+`endif
 `ifdef P2I_CORE_FAST
 // P2i Lab (p3e, the Fast core, 2026-12-15): p3_safe_e's operand test p3e_ok, equal to fpu_arith's p3ok_now in
 // every e_start cycle, without its operand path. p3ok_now looks at the operands after the selects above (x0,

@@ -181,12 +181,27 @@ wire src_is_opr = !sh1c_fast && pre_terms[1];
 `else
 wire src_is_opr = pre_terms[1];
 `endif
+// P2i Lab (shsel, timing, 2026-12-16): the class for the case below. The source of a one-word shift
+// is DSTREG, which src_is_gpr picks after the case, or 0: the case gives 0 for both (class 2 falls to
+// its default), so the operation is not looked at here. It was at the start of the longest path of
+// the Fast core (kit trial z486m-fast62-s1: operation, this case, the barrel, recipe_shift_data:
+// 11 levels, -6.02 ns). src_class keeps the former decode for the checks (SHOP, SHCLASS below).
+// +p2i_shsel_break (simulation only, a broken version for SHOP): all ones instead of 0.
+`ifdef P2I_CORE_FAST
+logic shsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_shsel_break")) shsel_break_sim = 1'b1;
+// synthesis translate_on
+wire [3:0] src_class_o = sh1c_fast ? (shsel_break_sim ? 4'd11 : 4'd0) : source_class;
+`else
+wire [3:0] src_class_o = source_class;
+`endif
 logic [31:0] src_other;
 always_comb begin
     if (use_captured_source) begin
         src_other = shift2_operand_r;
     end else begin
-        case (src_class)
+        case (src_class_o)
             4'd1:    src_other = sigma;
             // The only DSTREG source sites are BITTST, whose operand width is
             // the same width already selected for the shifter ALU operand.

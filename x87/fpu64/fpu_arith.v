@@ -78,6 +78,8 @@ module fpu_arith (
                                    // DE as for a denormal register operand
     input             fast,        // P2i Lab (R22-R24): the Fast setting (fpu_core: t_rate 0), read on
                                    // the start cycle; 0 (the 486 settings) keeps every cycle as before
+    input      [1:0]  kz_a,        // P2i Lab (ksel, the Fast core): the start of a multiplication: the zero
+    input      [1:0]  kz_b,        // 16-bit chunks at the low end of a's and b's significands, at most 3
 
     output reg        busy,
     output reg        done,        // one-cycle pulse: z and the flags are valid
@@ -752,10 +754,39 @@ end
 int p2i_mul1_n = 0;             // coverage: products started by R28
 final $display("[z486] mul1 coverage: %0d products with their first chunk in S_SETUP", p2i_mul1_n);
 // synthesis translate_on
+// ksel (P2i Lab, timing, 2026-12-16): the counts come from fpu_core, which finds them on each source of
+// an operand, beside the selects that make a and b, not behind them: those selects, two 48-bit zero
+// tests, their compare and the chunk's multiplexer, in one cycle, were the longest paths of the Fast
+// core (kit trial z486m-fast62-s1: 149 of the 200 worst ones, -6.02 ns). P2I KSEL MISMATCH
+// (simulation): a count differs from the one found on ma / mb in the start cycle of a multiplication.
+`ifdef P2I_CORE_FAST
+wire [1:0]  ms_kx    = kz_a;
+wire [1:0]  ms_ky    = kz_b;
+// synthesis translate_off
+wire [1:0]  ms_kxc   = (ma[47:0] == 48'd0) ? 2'd3 : (ma[31:0] == 32'd0) ? 2'd2 :
+                       (ma[15:0] == 16'd0) ? 2'd1 : 2'd0;
+wire [1:0]  ms_kyc   = (mb[47:0] == 48'd0) ? 2'd3 : (mb[31:0] == 32'd0) ? 2'd2 :
+                       (mb[15:0] == 16'd0) ? 2'd1 : 2'd0;
+int ksel_n = 0, ksel_nz = 0, ksel_bad = 0;
+always @(posedge clk)
+    if (rst_n && start && fast && (op == OP_MUL)) begin
+        ksel_n <= ksel_n + 1;
+        if (kz_a != kz_b) ksel_nz <= ksel_nz + 1;
+        if ((kz_a != ms_kxc) || (kz_b != ms_kyc)) begin
+            ksel_bad <= ksel_bad + 1;
+            if (ksel_bad < 5)
+                $display("P2I KSEL MISMATCH t=%0t: counts %0d %0d, the operands give %0d %0d (%h x %h)",
+                         $time, kz_a, kz_b, ms_kxc, ms_kyc, ma, mb);
+        end
+    end
+final $display("[z486] ksel coverage: %0d multiplications started, %0d with different counts, %0d wrong counts", ksel_n, ksel_nz, ksel_bad);
+// synthesis translate_on
+`else
 wire [1:0]  ms_kx    = (ma[47:0] == 48'd0) ? 2'd3 : (ma[31:0] == 32'd0) ? 2'd2 :
                        (ma[15:0] == 16'd0) ? 2'd1 : 2'd0;
 wire [1:0]  ms_ky    = (mb[47:0] == 48'd0) ? 2'd3 : (mb[31:0] == 32'd0) ? 2'd2 :
                        (mb[15:0] == 16'd0) ? 2'd1 : 2'd0;
+`endif
 wire        ms_swap  = fast && !mswap_off_sim && !mul1_nosw_sim && (ms_kx > ms_ky);
 wire [15:0] ms_cx    = (ms_kx == 2'd0) ? ma[15:0] : (ms_kx == 2'd1) ? ma[31:16] :
                        (ms_kx == 2'd2) ? ma[47:32] : ma[63:48];
