@@ -190,6 +190,12 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   3 control words, the values in turn, compared as in `p2i_x87st4.asm`; then FNSTENV's pointers behind each
   kind of form and an operand on the segment's last bytes. Port E4: the number of checks and a checksum of the
   records. `+p2i_fint_break=1` and `2` (x87_unit.sv) fail it. Passes on both cores.
+- `p2i_m64y.asm`, `.json`: the x87's m64 operands, which the Fast core reads in two overlapped probes of the
+  L1 (m64y, data_access.sv): 32 places with either line, both or none in the L1, operands just written, page
+  ends with a page fault in either half, segment limits, sums of products under three control words, the
+  instructions around them, the trap flag. Port E4: the number of checks and the parts done.
+  `+p2i_m64y_break=1` fails it, `2` and `3` are stopped by a check. Passes on both cores, and with
+  `+p2i_m64y_off` and `+p2i_m64y_late` (the second probe in a cycle of its own).
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

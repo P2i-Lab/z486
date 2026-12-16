@@ -538,6 +538,9 @@ wire        ucrd_x87w_hit;             // P2i Lab (m64x): both dwords read (the 
 wire [31:0] ucrd_x87w_lo;              // P2i Lab (m64x): ...the low one
 wire        ucrd_x87_fill;             // P2i Lab (x87fill): an x87 read's missing dword comes from its fill
 wire        x87_iss_fill;              // P2i Lab (x87fill): the read at the issue waits for its fill
+wire        x87_iss_wide;              // P2i Lab (m64y): an m64 load reads its low dword at its issue,
+wire        x87_iss_xgo;               // ...it hit and the high one is being read,
+wire        x87_wide_fast;             // ...and the two probes of such a read overlap (full speed)
 wire        x87_m16_commit;            // P2i Lab (fint): an m16 integer form's command word (it records the pointers)
 wire        x87_m64x_split;            // P2i Lab (m64x): the low dword came alone: B38 goes to 9F8
 
@@ -3388,6 +3391,9 @@ data_access data_access_inst (
     .ucrd_x87w_lo(ucrd_x87w_lo),
     .ucrd_x87_fill(ucrd_x87_fill),             // P2i Lab (x87fill)
     .x87_iss_fill(x87_iss_fill),
+    .x87_iss_wide(x87_iss_wide),               // P2i Lab (m64y)
+    .x87_iss_xgo(x87_iss_xgo),
+    .x87_wide_fast(x87_wide_fast),
     .pop_direct_r(pop_direct_r),
     .rd_fast_finish(rd_fast_finish),
     .rd_fast_valid_r(rd_fast_valid_r),
@@ -5363,6 +5369,14 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_iss_req(x87_iss_req),           // P2i Lab (xrd1)
     .direct_iss_take(x87_iss_taken),
     .direct_iss_fill(x87_iss_fill),         // P2i Lab (x87fill)
+`ifdef P2I_CORE_FAST
+    .m64x_iss(issue_entry == UADDR_X87_M64X),       // P2i Lab (m64y)
+`else
+    .m64x_iss(1'b0),
+`endif
+    .direct_iss_wide(x87_iss_wide),
+    .direct_iss_xgo(x87_iss_xgo),
+    .direct_wide_fast(x87_wide_fast),
     .direct_chk(x87_direct_chk),
     .chk_en(mem_op_eligible),               // P2i Lab (xrd1 (chk))
     .direct_stall(stall_x87_direct),

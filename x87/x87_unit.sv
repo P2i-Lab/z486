@@ -65,6 +65,10 @@ module x87_unit #(
     output logic        direct_iss_req,     // P2i Lab (xrd1): ...an m32 load may read its operand at its issue,
     input  logic        direct_iss_take,    // ...and the data unit's probe of it went (data_access x87_iss_taken).
     input  logic        direct_iss_fill,    // P2i Lab (x87fill): that read missed and waits for its line fill.
+    input  logic        m64x_iss,           // P2i Lab (m64y, the Fast core): the issuing instruction enters at B38:
+    output logic        direct_iss_wide,    // ...an m64 load reads its low double word at its issue,
+    input  logic        direct_iss_xgo,     // ...which hit, and the high one is being read (data_access),
+    output logic        direct_wide_fast,   // ...and the two probes of any such read overlap.
     output logic        direct_chk,         // P2i Lab (xrd1): that operand's segment check, until it ran,
     input  logic        chk_en,             // ...which it did in a cycle with the check enabled (z486 mem_op_eligible).
     output logic        direct_stall,       // Hold retirement until control accepts the operand.
@@ -492,7 +496,8 @@ assign       direct_wide    = 1'b0;
 `endif
 // (umx: an m64 or m80 load taken under an unmasked exception keeps its first read, and so its
 // first word, until the FPU is free with no error: its fallback point is there)
-wire         direct_lo_take = direct_m64_lo && direct_data_valid_r && !direct_wide_r &&
+// (m64y: nor before the segment check of a read made at the issue)
+wire         direct_lo_take = direct_m64_lo && direct_data_valid_r && !direct_wide_r && !direct_chkp_r &&
                               (!direct_umx_r || umx_go_r);
 `ifdef P2I_CORE_FAST
 assign       m64x_split     = m64x_entry && !direct_m80_r && (direct_lo_take || direct_m64_hi);
@@ -530,7 +535,7 @@ assign direct_mem_go = direct_valid && !direct_m64_r && !direct_umx_r && !direct
 // free, an interrupt, or CR0 no longer allows the x87); a load only once its read is over.
 wire         umx_stop    = !umx_go && ((umx_free && !error_n) || int_pending || !direct_allowed);
 wire         umx_abandon = direct_umx_r && umx_stop && !umx_break_sim &&
-                           (direct_m64_r ? (direct_m64_lo && direct_data_valid_r) : direct_valid);
+                           (direct_m64_r ? (direct_m64_lo && direct_data_valid_r && !direct_chkp_r) : direct_valid);
 // P2i Lab (umx8, the Fast core, 2026-12-12): a load (or an arithmetic form with a memory operand) that waits for the FPU
 // (direct_umx_r: umx_go did not hold at its issue) goes on as umx4's from the cycle umx_go holds during its wait: it can no
 // longer fall back (no x87 instruction can come before it, none in the FPU can raise an exception, and a free FPU stays free,
@@ -619,11 +624,22 @@ reg          xrd1_nochk_sim = 1'b0;
 initial if ($test$plusargs("p2i_xrd1_off")) xrd1_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_xrd1_nochk")) xrd1_nochk_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (m64y, 2026-12-16): an m64 load entered at B38 reads its low double word at its issue in the same way, and
+// data_access.sv goes on with the high one by itself when the low one hit (direct_iss_xgo: the read stays issued); the two
+// come together (wide_hit) as those of the overlay's own read do, two cycles sooner. +p2i_m64y_off (simulation): as before.
+reg          m64y_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_m64y_off")) m64y_off_sim = 1'b1;
+// synthesis translate_on
 `ifdef P2I_CORE_FAST
+assign direct_iss_wide = direct_m64 && m64x_iss && !direct_m80 && !m64y_off_sim;
+assign direct_wide_fast = (t_rate == 17'd0) && !m64y_off_sim;
 assign direct_iss_req = (t_rate == 17'd0) && !xrd1_off_sim && direct_launch && ENABLE_X87 && direct_candidate &&
-                        !direct_reg && !direct_store && !direct_status && !direct_ldcw && !direct_m64 &&
+                        !direct_reg && !direct_store && !direct_status && !direct_ldcw && (!direct_m64 || direct_iss_wide) &&
                         direct_allowed && (queue_safe_iss || (umx_en && error_n));
 `else
+assign direct_iss_wide = 1'b0;
+assign direct_wide_fast = 1'b0;
 assign direct_iss_req = 1'b0;
 `endif
 // (chk) The check needs a cycle in which it is enabled (mem_op_eligible: no stall_ucrd, no load token, paging idle...):
@@ -1155,7 +1171,8 @@ always_ff @(posedge clk) begin
         // P2i Lab (xrd1): the read at the issue gave nothing (data_access dropped it): the overlay
         // reads the operand from the next cycle, as a load that did not read at its issue
         // (P2i Lab, x87fill: unless it missed and its line fill started: the dword comes to this read)
-        if (direct_iss_r && !mem_read_complete && !direct_iss_fill && !direct_launch)
+        // (P2i Lab, m64y: or the low double word of an m64 operand hit and the high one is being read)
+        if (direct_iss_r && !mem_read_complete && !direct_iss_fill && !direct_iss_xgo && !direct_launch)
             direct_issued_r <= 1'b0;
 
         if (direct_mem_req && mem_accepted) begin

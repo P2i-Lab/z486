@@ -177,6 +177,9 @@ module data_access
     input  logic                    x87_direct_wide,      // P2i Lab (m64x): ...an m64 load's, for both dwords
     input  logic                    x87_iss_req,          // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue
     output logic                    x87_iss_taken,        // ...the L1 took that probe
+    input  logic                    x87_iss_wide,         // P2i Lab (m64y): ...an m64 load its low dword,
+    output logic                    x87_iss_xgo,          // ...which hit: the high one is being read,
+    input  logic                    x87_wide_fast,        // ...and both probes of a two-dword read overlap
     output logic                    ucrd_x87w_hit,        // P2i Lab (m64x): both dwords read (high: resolve data)
     output logic [31:0]             ucrd_x87w_lo,         // P2i Lab (m64x): ...the low one
     output logic                    ucrd_x87_fill,        // P2i Lab (x87fill): an x87 read's missing dword is here
@@ -355,7 +358,27 @@ reg        ucrd_x_r;                   // the token's operand crosses a dword (p
 reg        ucrd_xb_r;                  // phase B: the first dword hit; the next one probes / resolves
 reg [31:0] ucrd_xa_r;                  // the first dword
 reg [31:0] ucrd_xb_lin_r;              // the next dword's linear address
-wire       ucrd_xstall = (ucrd_valid_r && ucrd_x_r && !ucrd_xb_r) ||
+// P2i Lab (m64y, the Fast core at its full speed, 2026-12-16): the two probes of an x87 m64 read overlap. Phase B's probe
+// goes in phase A's resolve cycle (ucrd_xw_r: the token is in its phase A and its next dword, ucrd_xc_linear, is in the
+// page), so that the high dword resolves in the cycle after the low one. A miss of the low one drops it (ucrd_valid_r
+// cleared: no fill can come from such a token, ucrd_x_r). A port that is taken in that cycle leaves phase B to the ones
+// after, as before. And the low dword may be read at the load's issue (x87_iss_wide, as an m32 operand: xrd1): the token
+// goes on to its phase B (x87_iss_xgo) only when the low dword hit and the operand, presented in that cycle, has its eight
+// bytes in the page and in the segment (ucrd_iss_xok); else it is dropped and x87_unit's overlay reads the operand from
+// the next cycle. 6 -> 4 cycles for FLD m64 or FMUL m64 in the L1.
+// +p2i_m64y_off (simulation, x87_unit): as before. +p2i_m64y_break=N (simulation, broken versions for the checks): 1, a
+// miss of the low dword at the issue goes on; 2, the eight bytes are not looked at; 3, phase B probes the low dword again.
+// +p2i_m64y_late (simulation): the port is always taken in phase A's resolve cycle (the results must not change).
+logic [3:0] m64y_break_sim = 4'd0;
+logic       m64y_late_sim = 1'b0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_m64y_break=%d", m64y_break_sim)) m64y_break_sim = 4'd0;
+initial if ($test$plusargs("p2i_m64y_late")) m64y_late_sim = 1'b1;
+// synthesis translate_on
+reg        ucrd_xw_r;                  // phase A of an x87 read of two dwords whose phase B probes in the same cycle
+wire [31:0] ucrd_xc_linear = {ucrd_linear_r[31:12],
+                              (m64y_break_sim == 4'd3) ? ucrd_linear_r[11:2] : ucrd_linear_r[11:2] + 10'd1, 2'b00};
+wire       ucrd_xstall = (ucrd_valid_r && ucrd_x_r && !ucrd_xb_r && !ucrd_iss_r) ||      // (m64y: a read at the issue holds no word)
                          (ucrd_xb_r && !ucrd_valid_r && (xucrd_break_sim != 4'd2));
 // (P2i Lab, xrd1 (chk): a read at the issue does not hold its resolve-cycle word for its translation: that word is
 // x87_unit's, held by direct_stall until the load's release, and presents the operand's segment check, which needs
@@ -824,11 +847,12 @@ wire rmw_replay_try = stall_rmw_probe && !rd_fast_probed_r && !vipt_replay_try &
                       !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r;
 // P2i Lab (xucrd): phase B's probe of a crossing microcode read, when no other token needs the
 // port (the uops wait, so no instruction issues; an older direct load's token goes first)
-wire ucrd_xprobe = ucrd_xb_r && !ucrd_valid_r && !vipt_replay_try && !stall_rmw_probe &&
+// (P2i Lab, m64y: or in phase A's resolve cycle, ucrd_xw_r)
+wire ucrd_xprobe = ((ucrd_xb_r && !ucrd_valid_r) || (ucrd_xw_r && !m64y_late_sim)) && !vipt_replay_try && !stall_rmw_probe &&
                    !vipt_load_ex_r.valid && !vipt_load_slow_busy &&
                    !mem_servicing && dcache_vipt_probe_ready && !spre_c1_r && !ucrd_xwait_sim;
 // it takes the microcode read's place in the address select (no take while ucrd_xb_r)
-wire [31:0] ucrd_probe_linear = ucrd_xb_r ? ucrd_xb_lin_r : ind_linear;
+wire [31:0] ucrd_probe_linear = ucrd_xw_r ? ucrd_xc_linear : ucrd_xb_r ? ucrd_xb_lin_r : ind_linear;   // (m64y)
 // P2i Lab (xload): in phase B the token probes its next dword, from EX or from the replay slot
 // P2i Lab (probemux, timing only, 2026-12-06): the D2 issue address (issue_load_linear =
 // issue_mem_linear, the EA adder's sum: the latest input) enters the probe address and the
@@ -1966,8 +1990,21 @@ assign x87_iss_take = x87_iss_req && (issue_load_low == 2'b00) && !hardwired_off
                       !rmw_fast_active_r && !rd_fast_valid_r && !ex_reprobe && !vipt_replay_try &&
                       !rmw_replay_try && !stall_rmw_probe && !ucrd_xprobe && !spre_c1_r && !d2_vipt_older_store;
 assign x87_iss_taken = x87_iss_take && dcache_vipt_probe_direct_accepted;
+// P2i Lab (m64y): an m64 load's read at its issue goes on to its high dword (see ucrd_xw_r)
+wire   ucrd_iss_xok = (seg_room8 && ind_linear_valid && (ucrd_linear_r[11:2] != 10'h3FF)) || (m64y_break_sim == 4'd2);
+assign x87_iss_xgo = ucrd_xa_res && ucrd_iss_r && (ucrd_hit_raw || (m64y_break_sim == 4'd1)) && ucrd_iss_xok;
 // synthesis translate_off
 longint    p2i_xrd1_fill_n = 0, p2i_x87fill_n = 0;       // (x87fill)
+longint    p2i_m64y_iss_n = 0, p2i_m64y_both_n = 0, p2i_m64y_late_n = 0;       // (m64y)
+always @(posedge clk)
+    if (reset_n && ucrd_xw_r) begin
+        if (!ucrd_valid_r || !ucrd_x_r || ucrd_xb_r || !ucrd_x87_r)
+            $display("P2I M64Y MISMATCH at %0t: the overlapped probe with no x87 read in its phase A", $time);
+        if (ucrd_xprobe && dcache_vipt_probe_direct_accepted) p2i_m64y_both_n <= p2i_m64y_both_n + 1;
+        else p2i_m64y_late_n <= p2i_m64y_late_n + 1;
+    end
+final $display("[data_access] m64y coverage: m64 operands begun at their issue and gone on %0d, overlapped probes %0d, port taken %0d",
+               p2i_m64y_iss_n, p2i_m64y_both_n, p2i_m64y_late_n);
 longint    p2i_xrd1_take_n = 0, p2i_xrd1_na_n = 0, p2i_xrd1_hit_n = 0, p2i_xrd1_drop_n = 0, p2i_xrd1_noaddr_n = 0;
 always @(posedge clk) begin
     if (reset_n && x87_iss_take) p2i_xrd1_take_n <= p2i_xrd1_take_n + 1;
@@ -1977,12 +2014,16 @@ always @(posedge clk) begin
     if (reset_n && ucrd_valid_r && ucrd_iss_r) begin
         if (ucrd_hit) p2i_xrd1_hit_n <= p2i_xrd1_hit_n + 1;
         else if (x87_iss_fill) p2i_xrd1_fill_n <= p2i_xrd1_fill_n + 1;
+        else if (x87_iss_xgo) p2i_m64y_iss_n <= p2i_m64y_iss_n + 1;                 // (m64y)
         else p2i_xrd1_drop_n <= p2i_xrd1_drop_n + 1;
         if (ucrd_hit && !(ucrd_hit_raw && (ucrd_linear_r[1:0] == 2'b00)))
             $display("XRD1-CHECK %0t: an x87 operand read at the issue used without a hit at %08x", $time, ucrd_linear_r);
         if (ucrd_hit && !ind_linear_valid) p2i_xrd1_noaddr_n <= p2i_xrd1_noaddr_n + 1;
         if (ucrd_hit && ind_linear_valid && (ucrd_linear_r != ind_linear))
             $display("XRD1-CHECK %0t: an x87 operand read at the issue at %08x, the overlay's operand is at %08x",
+                     $time, ucrd_linear_r, ind_linear);
+        if (x87_iss_xgo && ((ucrd_linear_r != ind_linear) || (ucrd_linear_r[1:0] != 2'b00)))      // (m64y)
+            $display("P2I M64Y MISMATCH at %0t: an m64 operand read at the issue at %08x, the overlay's operand is at %08x",
                      $time, ucrd_linear_r, ind_linear);
     end
 end
@@ -2211,7 +2252,7 @@ always @(posedge clk)
         if ((ucrd_xb_r || ucrd_x_r) &&
             ((ucrd_x87_r ? ((ucrd_linear_r[1:0] != 2'b00) || (ucrd_size_r != 2'd2))
                          : !access_crosses_dword(ucrd_size_r, ucrd_linear_r[1:0])) ||
-             (ucrd_linear_r[11:2] == 10'h3FF)))
+             ((ucrd_linear_r[11:2] == 10'h3FF) && !ucrd_iss_r)))      // (m64y: a read at the issue is dropped there)
             $fatal(1, "P2I XUCRD: a crossing token for the read at %08x size %0d x87 %0d",
                    ucrd_linear_r, ucrd_size_r, ucrd_x87_r);
         if ((ucrd_hit && ucrd_xb_r && !ucrd_x87_r) + vipt_xm_r + (rd_fast_finish && rd_fast_x_r && rd_fast_hit) > 1)
@@ -2283,7 +2324,9 @@ always_ff @(posedge clk) begin
         ucrd_xb_r <= 1'b0;
         ucrd_xa_r <= 32'd0;
         ucrd_xb_lin_r <= 32'd0;
+        ucrd_xw_r <= 1'b0;                     // P2i Lab (m64y)
     end else begin
+        ucrd_xw_r <= (ucrd_take && ucrd_x87w_now && x87_wide_fast) || (x87_iss_taken && x87_iss_wide);     // P2i Lab (m64y)
         // P2i Lab (xucrd): phase B's probe resolves in the next cycle, as a take's
         ucrd_valid_r <= ucrd_take || (ucrd_xprobe && dcache_vipt_probe_direct_accepted) || x87_iss_taken;
         ucrd_iss_r <= x87_iss_taken;           // P2i Lab (xrd1)
@@ -2323,13 +2366,20 @@ always_ff @(posedge clk) begin
             ucrd_cpl_r <= pg_cpl;
             ucrd_x87_r <= 1'b1;
             ucrd_strict_r <= 1'b1;
-            ucrd_x_r <= 1'b0;
+            ucrd_x_r <= x87_iss_wide;          // P2i Lab (m64y)
             ucrd_xb_r <= 1'b0;
         end
         // P2i Lab (xucrd): phase A's hit keeps the first dword; phase B then probes the next one
-        if (ucrd_xa_res && ucrd_hit_raw) begin
+        if (ucrd_xa_res && (ucrd_iss_r ? x87_iss_xgo : ucrd_hit_raw)) begin        // (m64y)
             ucrd_xa_r <= dcache_vipt_resolve_data;
             ucrd_xb_r <= 1'b1;
+        end
+        // P2i Lab (m64y): phase B's address, also for a token begun at the issue; that one is dropped when it cannot go on
+        if (ucrd_xw_r)
+            ucrd_xb_lin_r <= ucrd_xc_linear;
+        if (ucrd_xa_res && ucrd_iss_r && !x87_iss_xgo) begin
+            ucrd_valid_r <= 1'b0;
+            ucrd_x_r <= 1'b0;
         end
         if ((xucrd_break_sim == 4'd4) && ucrd_xb_r && !ucrd_valid_r && !ucrd_xprobe)
             ucrd_xa_r <= 32'd0;
@@ -2354,6 +2404,8 @@ always_ff @(posedge clk) begin
             ucrd_phys_r <= vipt_resolve_phys;
             ucrd_x_r <= 1'b0;
             ucrd_xb_r <= 1'b0;
+            if (ucrd_xw_r)                     // P2i Lab (m64y): phase B's probe of this very cycle is dropped
+                ucrd_valid_r <= 1'b0;
         end
         if (ucrd_slow_submit && mem_accepted) begin
             ucrd_slow_req_r <= 1'b0;
@@ -2370,6 +2422,7 @@ always_ff @(posedge clk) begin
             ucrd_fill_wait_r <= 1'b0;
             ucrd_x_r <= 1'b0;                  // P2i Lab (xucrd)
             ucrd_xb_r <= 1'b0;
+            ucrd_xw_r <= 1'b0;                 // P2i Lab (m64y)
         end
     end
 end
