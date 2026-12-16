@@ -92,6 +92,15 @@ module prefetch
     input             tl_puser,      //   the level that the paging unit checks fetches with, now
     input             tl_kill_all,   // INVLPG, A20M#, the caches off, a page table entry written
     output     [5:0]  bjh_ridx,      // P2i Lab (bjh): linear bits 7:2 of the D1 cursor's dword
+    // P2i Lab (dtc): the instructions kept decoded at branch targets (decoder.sv, DECODED TARGETS)
+    output     [7:0]  dtc_ra,        // the read's address: linear bits 11:4 of the target (with tl_rd)
+    output            dtc_rel,       //   for a relative branch
+    output     [11:0] dtc_t,         // the last read's target
+    output            dtc_hit,       // its line is kept, and the branch that executes owns the answer
+    output            dtc_clr,       // another line is kept from now on
+    output     [7:0]  dtc_clr_i,     //   at this index
+    input             dtc_sel,       // the answer is the decoded instruction at the target
+    input      [4:0]  dtc_end,       //   bits 3:0 of the target + its length
 `endif
     input             spec_global_kill
 );
@@ -516,8 +525,23 @@ end
 wire [2:0] flush_slot = tl_own ? tl_t_r[4:2] : pf_flush_addr[4:2];
 wire [1:0] k1pj_boff  = tl_own ? tl_t_r[1:0] : pf_flush_addr[1:0];
 wire [3:0] fl_pos     = {1'b0, flush_slot};
-wire [3:0] fl_hpos    = {1'b0, tl_t_r[4:2]};      // the same on a flush that seeds the queue
-wire [1:0] fl_hboff   = tl_t_r[1:0];
+// P2i Lab (dtc): D2 takes the target's instruction decoded (a flush that seeds the queue from the target lines, dtc_sel):
+// D1 goes on behind it, at T + its length, in T's line or on the first byte of the next one. The pop cursor stays at T.
+// +p2i_dtc_break=4 (simulation, a broken version for the checks): D1 at T too.
+logic [3:0] dtc_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_dtc_break=%d", dtc_break_sim)) dtc_break_sim = 4'd0;
+// synthesis translate_on
+wire       fl_dtc     = tl_hit_t && dtc_sel && (dtc_break_sim != 4'd4);
+wire [3:0] fl_hpos    = fl_dtc ? {tl_t_r[4] && dtc_end[4], tl_t_r[4] ^ dtc_end[4], dtc_end[3:2]}
+                               : {1'b0, tl_t_r[4:2]};      // D1's place on a flush that seeds the queue
+wire [1:0] fl_hboff   = fl_dtc ? dtc_end[1:0] : tl_t_r[1:0];
+wire [3:0] fl_dpos    = tl_own ? fl_hpos : {1'b0, pf_flush_addr[4:2]};      // D1's place on any flush
+wire [1:0] fl_dboff   = tl_own ? fl_hboff : pf_flush_addr[1:0];
+assign     dtc_ra     = tl_s[11:4];
+assign     dtc_rel    = !spec_cmp_ret;
+assign     dtc_t      = tl_t_r[11:0];
+assign     dtc_hit    = tl_own && tl_hit_t;
 wire [3:0] fl_wptr    = fl_two ? {1'b1, tl_t_r[4], 2'b00} : {tl_t_r[4], !tl_t_r[4], 2'b00};
 wire [27:0] tl_next_line = tl_t_r[31:4] + 28'd1 + {27'd0, fl_two};   // the first line not seeded
 `else
@@ -677,6 +701,8 @@ wire [1:0] flush_word = spec_flush_hit ? spec_off[3:2] : pf_flush_addr[3:2];
 wire [3:0] fl_pos   = {2'b00, flush_word};
 wire [3:0] fl_hpos  = {2'b00, spec_off[3:2]};
 wire [1:0] fl_hboff = spec_off[1:0];
+wire [3:0] fl_dpos  = fl_pos;            // P2i Lab (dtc): D1's place (the Fast core: not always the pop cursor's)
+wire [1:0] fl_dboff = k1pj_boff;
 wire [3:0] fl_wptr  = 4'd4;
 `endif
 // An unaligned seed starts from an empty queue; this delta moves every cursor
@@ -909,11 +935,11 @@ initial if (!$value$plusargs("p2i_k1cur_break=%d", k1cur_break_sim)) k1cur_break
 // synthesis translate_on
 wire k1cur_hold = k1p_hold_req && (k1cur_break_sim != 4'd1);
 wire k1cur_fl   = q_flush && (k1cur_break_sim != 4'd2);
-`Z486_KEEP_NODE wire [3:0] k1p_word_n_iss = q_flush ? fl_pos : k1p_preread_word;
-`Z486_KEEP_NODE wire [1:0] k1p_boff_n_iss = q_flush ? k1pj_boff : k1p_preread_boff;
-`Z486_KEEP_NODE wire [3:0] k1p_word_n_hld = k1cur_fl ? fl_pos :
+`Z486_KEEP_NODE wire [3:0] k1p_word_n_iss = q_flush ? fl_dpos : k1p_preread_word;
+`Z486_KEEP_NODE wire [1:0] k1p_boff_n_iss = q_flush ? fl_dboff : k1p_preread_boff;
+`Z486_KEEP_NODE wire [3:0] k1p_word_n_hld = k1cur_fl ? fl_dpos :
                                             k1cur_hold ? k1p_word : k1p_preread_word;
-`Z486_KEEP_NODE wire [1:0] k1p_boff_n_hld = k1cur_fl ? k1pj_boff :
+`Z486_KEEP_NODE wire [1:0] k1p_boff_n_hld = k1cur_fl ? fl_dboff :
                                             k1cur_hold ? k1p_boff : k1p_preread_boff;
 assign k1p_word_next = i_issue ? k1p_word_n_iss : k1p_word_n_hld;
 assign k1p_boff_next = i_issue ? k1p_boff_n_iss : k1p_boff_n_hld;
@@ -924,8 +950,8 @@ always_comb begin
     p2i_k1cur_word_old = k1p_word + {2'b00, k1p_sum[3:2]};
     p2i_k1cur_boff_old = k1p_sum[1:0];
     if (q_flush) begin
-        p2i_k1cur_word_old = fl_pos;
-        p2i_k1cur_boff_old = k1pj_boff;
+        p2i_k1cur_word_old = fl_dpos;
+        p2i_k1cur_boff_old = fl_dboff;
     end
     if (seed_now) begin
         p2i_k1cur_word_old = p2i_k1cur_word_old + seed_delta;
@@ -1124,8 +1150,8 @@ always_comb begin
     ref_preread_word = k1p_word + {2'b00, k1p_preread_sum[3:2]};
     ref_preread_boff = k1p_preread_sum[1:0];
     if (q_flush) begin
-        ref_preread_word = fl_pos;
-        ref_preread_boff = k1pj_boff;
+        ref_preread_word = fl_dpos;
+        ref_preread_boff = fl_dboff;
     end else if (seed_now) begin
         ref_preread_word = ref_preread_word + seed_delta;
         ref_preread_boff = pf_fetch_addr[1:0];
@@ -1371,6 +1397,44 @@ always_ff @(posedge clk) begin
     if (tl_rd)
         tl_q1 <= tl_ram1[tl_ra1];
 end
+// P2i Lab (dtc): a line that comes in ends the decoded instruction of its index (decoder.sv, DECODED TARGETS), unless it is
+// the line kept there already: the prefetch reads the lines of a loop again at each turn, and ending their entries cost a
+// third of the gain. The target lines' RAMs have no read port for that: a copy of their valid and address bits, written with
+// them, is read at the address of the line on its way. Its answer counts from the second clock behind the request (tl_fq1_r;
+// no line comes sooner) and not behind the clearing of all (tl_onq_r). A line that a store ended since that read is not kept
+// when it comes in (tl_fp_r, tl_end0/1). Check "P2I DTC (c)": a line taken for the kept one is the same, all its bytes.
+`Z486_BLOCK_RAM reg [20:0] tl_tag0 [0:127];
+`Z486_BLOCK_RAM reg [20:0] tl_tag1 [0:127];
+reg  [20:0] tl_tq0, tl_tq1;
+reg         tl_onq_r;
+always_ff @(posedge clk) begin
+    if (tl_we0 && !(tl_on && tl_end0 && (dtc_break_sim == 4'd5)))
+        tl_tag0[tl_wa0] <= {tl_on && !tl_end0, pf_linear_addr[31:12]};
+    tl_tq0 <= tl_tag0[pf_linear_addr[11:5]];
+end
+always_ff @(posedge clk) begin
+    if (tl_we1 && !(tl_on && tl_end1 && (dtc_break_sim == 4'd5)))
+        tl_tag1[tl_wa1] <= {tl_on && !tl_end1, pf_linear_addr[31:12]};
+    tl_tq1 <= tl_tag1[pf_linear_addr[11:5]];
+end
+always_ff @(posedge clk)
+    tl_onq_r <= tl_on;
+wire [20:0] tl_tq     = pf_linear_addr[4] ? tl_tq1 : tl_tq0;
+wire        tl_same   = tl_tq[20] && (tl_tq[19:0] == pf_linear_addr[31:12]) && !tl_fq1_r && tl_onq_r;
+assign      dtc_clr   = tl_fill && !tl_same;
+assign      dtc_clr_i = pf_linear_addr[11:4];
+// synthesis translate_off
+longint p2i_dtc_same_n = 0;
+wire [TL_W-1:0] p2i_dtc_kept = pf_linear_addr[4] ? tl_ram1[pf_linear_addr[11:5]] : tl_ram0[pf_linear_addr[11:5]];
+always @(posedge clk) if (reset_n && tl_fill && !(pf_linear_addr[4] ? tl_end1 : tl_end0)) begin
+    if (tl_same) p2i_dtc_same_n <= p2i_dtc_same_n + 1;
+    if (tl_same && (dtc_break_sim == 4'd0) &&
+        ({p2i_dtc_kept[TL_W-1], p2i_dtc_kept[147:0]} !== {1'b1, pf_linear_addr[31:12], pf_rdata}))
+        $fatal(1, "P2I DTC (c): the line %07x0 that comes in is taken for the one kept, which is %05x..., valid %b: %h against %h",
+               pf_linear_addr[31:4], p2i_dtc_kept[147:128], p2i_dtc_kept[TL_W-1], pf_rdata, p2i_dtc_kept[127:0]);
+end
+final $display("[prefetch] dtc coverage: lines that came in again as they were kept %0d", p2i_dtc_same_n);
+// synthesis translate_on
 // a request leaves, or is queued behind the one on its way: what comes back is its line
 wire        tl_fnew   = spec_launch || pf_can_fetch || (q_flush && !spec_adopt);
 always_ff @(posedge clk or negedge reset_n) begin

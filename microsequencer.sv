@@ -29,6 +29,8 @@ module microsequencer
     // ROM port B (D2): the skeleton's first word, read when it loads (latches 35)
     input  logic        pb_load,              // the skeleton loads: read its entry word
     input  logic [11:0] pb_load_entry,        //   at this entry point
+    input  logic        pb_ce,                // P2i Lab (dtc): pb_load, or (the Fast core) a flush: the address above counts
+    input  logic        pb_dtc,               // P2i Lab (dtc): this flush puts a decoded instruction into D2 (decoder.sv)
     input  logic        pb_kill,              // a boundary event drops the resident word
     output logic        pb_valid,             // port B holds the skeleton's first word
 
@@ -274,13 +276,15 @@ wire [2:0]  rom_kind_b;
 // no port-A launch; port A continues at the following word. Every issue
 // takes port B's word (pb_slot).
 always_ff @(posedge clk) begin
-    if (!reset_n || q_flush || pb_kill)
+    if (!reset_n || pb_kill)
         pb_valid_r <= 1'b0;
+    else if (q_flush)
+        pb_valid_r <= pb_dtc;                 // (P2i Lab, dtc: 0 in the other cores)
     else if (pb_load)
         pb_valid_r <= 1'b1;
     else if (i_issue)
         pb_valid_r <= 1'b0;
-    if (pb_load)
+    if (pb_ce)
         pb_entry_r <= pb_load_entry;
 end
 assign pb_valid = pb_valid_r;
@@ -294,7 +298,7 @@ ucode_rom microcode_rom_inst (
     .addr(rom_addr),
     .q_kind_early(rom_kind_early),
     // Port B (D2): the D2 skeleton's first word, read when the skeleton loads
-    .addr_b_ce(pb_load),
+    .addr_b_ce(pb_ce),
     .addr_b(pb_load_entry),
     .q_kind_b(rom_kind_b),
     // Output register: loads port A's word, or port B's at issue (q_sel_b), with predecode

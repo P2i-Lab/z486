@@ -620,6 +620,19 @@ reg        throttle_parked_r;       // predecessor retired; successor D2 waits f
 wire [11:0] issue_entry;            // Entry of the instruction issuing now
 wire        pb_load;                // Skeleton loads: ROM port B reads its entry
 wire [11:0] pb_load_entry;
+wire        pb_ce;                  // P2i Lab (dtc): D2's registers load, from D1 (pb_load) or (the Fast core) at a flush
+wire        dtc_take;               // P2i Lab (dtc): this flush puts a decoded instruction into D2 (decoder.sv)
+`ifdef P2I_CORE_FAST
+wire [7:0]  dtc_ra;                 // P2i Lab (dtc): between the prefetch's target lines and the decoder's decoded targets
+wire        dtc_rel;
+wire [11:0] dtc_t;
+wire        dtc_hit;
+wire        dtc_clr;
+wire [7:0]  dtc_clr_i;
+wire        dtc_sel;
+wire [4:0]  dtc_end;
+dec_entry_t dtc_entry;
+`endif
 wire        pb_valid;               // Port B holds the skeleton's first word
 wire        pb_issue;               // Skeleton may issue into a dead RNI slot
 wire        pb_slot;                // Port B supplies the next executing word
@@ -1319,6 +1332,8 @@ prefetch prefetch_inst (
     .tl_puser((ucrd_slow_submit ? ucrd_cpl_r : pg_cpl) == 2'd3),
     .tl_kill_all(pf_tl_kill_all),
     .bjh_ridx(pf_bjh_ridx),
+    .dtc_ra(dtc_ra), .dtc_rel(dtc_rel), .dtc_t(dtc_t), .dtc_hit(dtc_hit),       // P2i Lab (dtc)
+    .dtc_clr(dtc_clr), .dtc_clr_i(dtc_clr_i), .dtc_sel(dtc_sel), .dtc_end(dtc_end),
 `endif
     .spec_global_kill(pf_spec_global_kill)
 );
@@ -1887,6 +1902,11 @@ decoder decoder_inst (
 `ifdef P2I_CORE_FAST
     .bjh_ridx(pf_bjh_ridx), .bjh_we(bjh_we_r), .bjh_widx(bjh_widx_r), .bjh_wctr(bjh_wctr_r),
     .skel_bjh(dec_skel_bjh), .skel_bjh_nt(d2_bjh_nt),
+    // P2i Lab (dtc): the mode and the switches as the decoder will see them in the clock behind this one
+    .dtc_ra(dtc_ra), .dtc_rd(pf_tl_rd), .dtc_rel(dtc_rel), .dtc_t(dtc_t), .dtc_hit(dtc_hit),
+    .dtc_clr(dtc_clr), .dtc_clr_i(dtc_clr_i),
+    .dtc_ok(!(fast_off_req || fast_off_sim || dbg_armed_now)), .pe_next(pe && !vm),
+    .dtc_sel(dtc_sel), .dtc_end(dtc_end), .dtc_entry(dtc_entry), .dtc_take(dtc_take),
 `endif
     .fetch_blocked(decoder_fetch_blocked)
 );
@@ -2371,6 +2391,17 @@ end
 // The instruction entering the skeleton, for the port-B dead-slot decision.
 assign pb_next_instr = d1_issue_entry;
 assign skel_load_ea_dec = ea_decode_of(d1_issue_entry);
+// P2i Lab (dtc, the Fast core): at a flush the registers of D2 take the decoded instruction at the target (it counts when
+// dtc_take), else the instruction that D1 hands off.
+ea_dec_t d2_load_ea;
+`ifdef P2I_CORE_FAST
+assign pb_ce = pb_load || q_flush;
+assign d2_load_ea = q_flush ? ea_decode_of(dtc_entry) : skel_load_ea_dec;
+`else
+assign pb_ce = pb_load;
+assign dtc_take = 1'b0;
+assign d2_load_ea = skel_load_ea_dec;
+`endif
 gpr_ref_t ea_base_ref;
 gpr_ref_t ea_index_ref;
 wire [31:0] ea_base_value;
@@ -2673,8 +2704,8 @@ segmentation_unit seg_unit (
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     .au_instr_issue(i_issue),
     .au_instr(i_bus),
-    .au_d2_start(pb_load),
-    .au_d2_ea(skel_load_ea_dec),
+    .au_d2_start(pb_ce),
+    .au_d2_ea(d2_load_ea),
     .au_split_ea_prepare(d2_ea_three_term && !i_issue),
     .au_split_ea_use(d2_ea_three_term && d2_ea_split_done_r),
     .au_split_ea_adjust(d2_entry.ea_uses_post_pop_esp ? (d2_entry.data32 ? 3'd4 : 3'd2) : 3'd0),
@@ -4255,6 +4286,54 @@ always @(posedge clk)
                pf_spec_store_linear, pf_flush_addr, i.opcode, EIP);
 // synthesis translate_on
 `endif
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+// P2I DTC (b): the clock behind each flush that put a decoded instruction into D2 (dtc_take). The bytes that the queue holds
+// from the pop cursor on are the ones the queue held when the entry was written, as many as the instruction has; D1 would
+// decode them in the mode of the entry and with the fast paths on (the decode depends on nothing else), and port B holds
+// the entry's first word. At its issue, the next one, it starts at the target (a Jcc that runs its microcode writes EIP two
+// clocks behind the flush).
+logic [127:0] p2i_dtc_b [0:255];
+wire  [255:0] p2i_dtc_qf = {prefetch_inst.prefetch_queue[7], prefetch_inst.prefetch_queue[6], prefetch_inst.prefetch_queue[5],
+                            prefetch_inst.prefetch_queue[4], prefetch_inst.prefetch_queue[3], prefetch_inst.prefetch_queue[2],
+                            prefetch_inst.prefetch_queue[1], prefetch_inst.prefetch_queue[0]};
+wire  [511:0] p2i_dtc_q2 = {p2i_dtc_qf, p2i_dtc_qf} >> {prefetch_inst.pf_rptr[2:0], prefetch_inst.pf_byte_offset, 3'b000};
+wire  [127:0] p2i_dtc_win = p2i_dtc_q2[127:0];
+wire  [127:0] p2i_dtc_msk = ~(128'd0) >> (8 * (16 - int'(decoder_inst.skel.entry.length)));
+reg           p2i_dtc_u_r = 1'b0;
+reg   [11:0]  p2i_dtc_t_r;
+reg           p2i_dtc_d_r, p2i_dtc_pe_r, p2i_dtc_pbv_r;
+reg   [11:0]  p2i_dtc_ep_r;
+reg           p2i_dtc_w_r = 1'b0;                   // it waits in D2, its target
+reg   [11:0]  p2i_dtc_tk_r;
+wire  [31:0]  p2i_dtc_lin = CS_base + EIP;
+wire  [31:0]  p2i_dtc_is  = CS_base + issue_start;
+always @(posedge clk) begin
+    if (decoder_inst.dtc_try && !decoder_inst.dtc_end_now)
+        p2i_dtc_b[decoder_inst.dtc_wt_r[11:4]] <= p2i_dtc_win;
+    p2i_dtc_u_r <= reset_n && dtc_take;
+    p2i_dtc_t_r <= dtc_t;
+    p2i_dtc_d_r <= decoder_inst.dtc_e.d;
+    p2i_dtc_pe_r <= decoder_inst.dtc_e.pe;
+    p2i_dtc_ep_r <= decoder_inst.dtc_e.entry_point;
+    p2i_dtc_pbv_r <= !(boundary_take || interrupt_entry);
+    if (dtc_take) p2i_dtc_tk_r <= dtc_t;
+    p2i_dtc_w_r <= reset_n && (p2i_dtc_u_r || p2i_dtc_w_r) && !i_issue && !q_flush;
+    if (reset_n && (p2i_dtc_u_r || p2i_dtc_w_r) && i_issue && (p2i_dtc_is[11:0] !== p2i_dtc_tk_r))
+        $fatal(1, "P2I DTC (b): issued at %08x, the target was at %03x in its page", p2i_dtc_is, p2i_dtc_tk_r);
+    if (reset_n && p2i_dtc_u_r) begin
+        if ((p2i_dtc_win ^ p2i_dtc_b[p2i_dtc_t_r[11:4]]) & p2i_dtc_msk)
+            $fatal(1, "P2I DTC (b): at %08x the queue holds %032x, the kept instruction (%0d bytes) was decoded from %032x",
+                   p2i_dtc_lin, p2i_dtc_win, decoder_inst.skel.entry.length, p2i_dtc_b[p2i_dtc_t_r[11:4]]);
+        if ((decoder_inst.code32_r !== p2i_dtc_d_r) || (decoder_native_pe_r !== p2i_dtc_pe_r) || hardwired_off)
+            $fatal(1, "P2I DTC (b): at %08x the mode is D %b pe %b off %b, the entry's D %b pe %b", p2i_dtc_lin,
+                   decoder_inst.code32_r, decoder_native_pe_r, hardwired_off, p2i_dtc_d_r, p2i_dtc_pe_r);
+        if (!decoder_inst.skel_v || (pb_valid !== p2i_dtc_pbv_r) || (pb_valid && (issue_entry !== p2i_dtc_ep_r)))
+            $fatal(1, "P2I DTC (b): D2 holds %b, port B %b %03x, the entry is %03x", decoder_inst.skel_v, pb_valid, issue_entry, p2i_dtc_ep_r);
+    end
+end
+// synthesis translate_on
+`endif
 // synthesis translate_off
 integer p2i_fl16_n = 0;
 integer p2i_fl16_hit = 0;
@@ -4509,6 +4588,8 @@ microsequencer microsequencer_inst (
     // ROM port B (D2): the D2 skeleton's first word, read when the skeleton loads (US5293592 latches 35)
     .pb_load(pb_load),
     .pb_load_entry(pb_load_entry),
+    .pb_ce(pb_ce),                       // P2i Lab (dtc)
+    .pb_dtc(dtc_take),
     .pb_kill(boundary_take || interrupt_entry),
     .pb_valid(pb_valid),
     // D2 -> EX issue: the issuing instruction's first word comes from port B (pb_slot)

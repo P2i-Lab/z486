@@ -224,6 +224,14 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   the return; the same on a 16-bit stack, with the operand's page absent, under the trap flag; the code at the
   return changed just before the RET; returns to an absent page and beyond the limit. Port E4 as above, 8 at the
   end. `+p2i_ret1_break=1` must fail. Passes on both cores.
+- `p2i_dtc.asm`, `.json`: the first instruction at the target of a relative branch, which the Fast core keeps
+  decoded (dtc, decoder.sv, DECODED TARGETS). 10 parts: 244 instructions at 20 places, reached by six kinds of
+  branches behind 17 kinds of instructions, three times each, against the same reached by an indirect jump (every
+  register, the flags, 64 bytes of memory, the x87); with the operand's page absent; under the trap flag; random
+  targets over lines that change; the instruction changed just before the branch; the same bytes as 16- and 32-bit
+  code, behind a shorter limit, with a breakpoint on the target, in virtual 8086 mode; behind a Jcc whose flags the
+  instruction in front makes. Port E4: each part's number, then the number of checks, 11, the number of #PF and of
+  traps. `+p2i_dtc_break=1` to `5` must fail. Passes on both cores (about 14 M clocks).
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,
