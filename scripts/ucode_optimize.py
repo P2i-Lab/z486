@@ -650,28 +650,43 @@ PATCHES = [
           copy_from=0x20E, fields=dict(aluop=0x27)),
     Patch(0xA01, "x87 m64 store overlay: fallback delay slot",
           copy_from=0x20E),
-    Patch(0xA02, "x87 m64 store overlay: check the low double word for writing",
-          copy_from=0x030, fields=dict(bus=0x0A)),
-    Patch(0xA03, "x87 m64 store overlay: IND += 4",
-          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
-    Patch(0xA04, "x87 m64 store overlay: check the high double word for writing",
-          copy_from=0x030, fields=dict(bus=0x0A)),
-    Patch(0xA05, "x87 m64 store overlay: IND -= 4",
-          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F)),
-    Patch(0xA06, "x87 m64 store overlay: command and low double word into OPR_R",
+    # (P2i Lab, st8, 2026-12-16: nine words instead of thirteen: the two checks and the low write move IND themselves)
+    Patch(0xA02, "x87 m64 store overlay: check the low double word for writing, IND += 4",
+          copy_from=0x030, fields=dict(bus=0x0B, alusrc=0x33)),
+    Patch(0xA03, "x87 m64 store overlay: check the high double word for writing, IND -= 4",
+          copy_from=0x030, fields=dict(bus=0x0B, alusrc=0x37)),
+    Patch(0xA04, "x87 m64 store overlay: command and low double word into OPR_R",
           copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE, sub=0)),
-    Patch(0xA07, "x87 m64 store overlay: write the low double word",
-          copy_from=0x0AE),
-    Patch(0xA08, "x87 m64 store overlay: wait for the write",
-          copy_from=0x047),
-    Patch(0xA09, "x87 m64 store overlay: IND += 4",
-          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F)),
-    Patch(0xA0A, "x87 m64 store overlay: high double word into OPR_R",
+    Patch(0xA05, "x87 m64 store overlay: write the low double word, IND += 4",
+          copy_from=0x0AE, fields=dict(bus=0x1B, alusrc=0x33)),
+    Patch(0xA06, "x87 m64 store overlay: wait for the write, high double word into OPR_R",
           copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STORE2, sub=0)),
-    Patch(0xA0B, "x87 m64 store overlay: write the high double word and retire",
+    Patch(0xA07, "x87 m64 store overlay: write the high double word and retire",
           copy_from=0x0AE, fields=dict(op=0)),
-    Patch(0xA0C, "x87 m64 store overlay: RNI delay slot waits for the write",
+    Patch(0xA08, "x87 m64 store overlay: RNI delay slot waits for the write",
           copy_from=0x047),
+    # P2i Lab (st8, the Fast core, 2026-12-16): the m64 store overlay in four words, for the 32-bit operand size, entered by
+    # decoder.sv instr_x87st8 in the Fast core only (OVERLAY_ALIASES: B40 is A00 for the recipe functions, under
+    # P2I_CORE_FAST). B40 checks the destination for writing and is the fallback point; B41 is the store word (the command's
+    # go-ahead and its first double word), writes that double word and moves IND; B42 writes the second one and retires; B43 is
+    # the RNI delay slot, which waits for that write. When the eight bytes are not in one page or not all inside the segment's
+    # limit (z486.sv st8_fit, known at the end of B40), B41 writes nothing and redirects to A03 (IND already at the high double
+    # word), B42 being that jump's delay slot, void too. A fallback redirects from B40 to B44, B41 being its delay slot
+    # (void, but it moves IND): B44 moves IND back, and goes to the routine 540. 11 -> 5 cycles.
+    Patch(0xB40, "x87 m64 store overlay, four words (Fast): fallback point, check the destination for writing",
+          copy_from=0x030, fields=dict(bus=0x0A), fresh=True),
+    Patch(0xB41, "x87 m64 store overlay, four words (Fast): command and low double word, write it, IND += 4",
+          copy_from=0x0AE, fields=dict(bus=0x1B, alusrc=0x33, dst=DEST_USTEP_X87_STORE), fresh=True),
+    Patch(0xB42, "x87 m64 store overlay, four words (Fast): write the high double word and retire",
+          copy_from=0x0AE, fields=dict(op=0, dst=DEST_USTEP_X87_STORE2), fresh=True),
+    Patch(0xB43, "x87 m64 store overlay, four words (Fast): RNI delay slot waits for the write",
+          copy_from=0x047, fresh=True),
+    Patch(0xB44, "x87 m64 store overlay, four words (Fast), fallback: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xB45, "x87 m64 store overlay, four words (Fast), fallback: LJUMP 540",
+          copy_from=0x808, fields=dict(src=0x15, alusrc=0x00), fresh=True),
+    Patch(0xB46, "x87 m64 store overlay, four words (Fast), fallback: delay slot",
+          copy_from=0x20E, fresh=True),
 
     # P2i Lab: FNSTSW AX (3DA). Hardware waits for the x87 to be idle and puts its status
     # word into OPR_R; the routine's own last words (3E6, 3E7) retire and move it to AX.
@@ -1357,8 +1372,7 @@ OVERLAY_RECIPES = [
                   RecipeAction.X87_OVERLAY, "x87-direct-store",
                   ("ea", "paging", "x87-order"), True),
     OverlayRecipe("x87-st-m64", 0x540, 0xA00, EarlyKind.SEQ,
-                  (0xA00, 0xA01, 0xA02, 0xA03, 0xA04, 0xA05, 0xA06, 0xA07, 0xA08, 0xA09,
-                   0xA0A, 0xA0B, 0xA0C), OverlayQualifier.X87_ST_M64,
+                  (0xA00, 0xA01, 0xA02, 0xA03, 0xA04, 0xA05, 0xA06, 0xA07, 0xA08), OverlayQualifier.X87_ST_M64,
                   RecipeAction.X87_OVERLAY, "x87-direct-store64",
                   ("ea", "paging", "x87-order"), True),
     OverlayRecipe("x87-fnstsw-ax", 0x3DA, 0xA10, EarlyKind.NONE,
@@ -1400,7 +1414,9 @@ OVERLAY_RECIPES = [
 # kind and metadata under `ifdef P2I_CORE_FAST; their word carries that early kind
 # (annotate_recipes), is an RNI word (a one-word overlay) and the next word is not.
 # P2i Lab (m64x, st4): or the first of three words (B38, B34, B3C): not RNI, RNI, not RNI.
-OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10}      # (B34: st4, B3C: sw3)
+# (st8: or the first of four words, B40.) A fallback goes to the overlay's own routine, or to the words of OVERLAY_ALIAS_FALLBACK.
+OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10, 0xB40: 0xA00}      # (B34: st4, B3C: sw3, B40: st8)
+OVERLAY_ALIAS_FALLBACK = {0xB40: 0xB44}
 
 
 def overlay_alias_base(alias: int) -> "OverlayRecipe":
@@ -1745,7 +1761,9 @@ def validate_recipes(words: list[int]) -> None:
         one_word = get_field(words[alias], "op") == 0 and get_field(words[alias + 1], "op") != 0
         three_words = (get_field(words[alias], "op") != 0 and get_field(words[alias + 1], "op") == 0 and
                        get_field(words[alias + 2], "op") != 0)     # P2i Lab (m64x)
-        if not (one_word or three_words):
+        four_words = (get_field(words[alias], "op") != 0 and get_field(words[alias + 1], "op") != 0 and
+                      get_field(words[alias + 2], "op") == 0 and get_field(words[alias + 3], "op") != 0)     # P2i Lab (st8)
+        if not (one_word or three_words or four_words):
             raise ValueError(f"overlay alias 0x{alias:03X}: neither an RNI word followed by a non-RNI word"
                              f" nor a non-RNI, RNI, non-RNI triple")
 
@@ -1908,7 +1926,7 @@ def render_recipe_svh(words: list[int]) -> str:
     for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
         lines += ["`ifdef P2I_CORE_FAST",
                   f"        12'h{alias:03X}: recipe_fallback_entry = "
-                  f"12'h{overlay_alias_base(alias).source_entry:03X};",
+                  f"12'h{OVERLAY_ALIAS_FALLBACK.get(alias, overlay_alias_base(alias).source_entry):03X};",
                   "`endif"]
     lines += [
         "        default: recipe_fallback_entry = entry;",

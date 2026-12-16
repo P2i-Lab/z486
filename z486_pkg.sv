@@ -1142,7 +1142,9 @@ localparam BUSOP_36 = 6'h36;          // SIDT/SGDT helper
 localparam BUSOP_HLTS = 6'h3C;        // HLTS - Enter halt state
 localparam BUSOP_IACK = 6'h28;        // IACK - Interrupt acknowledge bus cycle
 // P2i Lab: a memory access and the IND step of the next word in one (PUSHA486, POPA486)
-localparam BUSOP_WR_PLUS = 6'h1B;     // WR, then IND = IND + alu_src (as IN+=)
+// (P2i Lab, st8, 2026-12-16: WR_PLUS writes OPR_R, as WR_OPR, and has a user: the x87 m64 stores)
+localparam BUSOP_WR_PLUS = 6'h1B;     // wr (OPR_R), then IND = IND + alu_src (as IN+=)
+localparam BUSOP_CW_PLUS = 6'h0B;     // CW, then IND = IND + alu_src
 localparam BUSOP_WR_STEP = 6'h1E;     // WR, then IND += IND_DELTA (as IN+D)
 localparam BUSOP_RD_STEP = 6'h20;     // RD, then IND += IND_DELTA (as IN+D)
 
@@ -1193,6 +1195,8 @@ localparam [11:0] UADDR_X87_ST4        = 12'hB34;  // P2i Lab (st4, the Fast cor
 localparam [11:0] UADDR_X87_SW3        = 12'hB3C;  // P2i Lab (sw3, the Fast core): FNSTSW AX in three words
 localparam [11:0] UADDR_WAIT1          = 12'hB32;  // P2i Lab (wait1, the Fast core): WAIT / FWAIT, one word
 localparam [11:0] UADDR_WAIT           = 12'h3BD;  // P2i Lab (wait1): the 80386's WAIT routine, its fallback
+localparam [11:0] UADDR_X87_ST8        = 12'hB40;  // P2i Lab (st8, the Fast core): x87 m64 store, one check for its eight bytes
+localparam [11:0] UADDR_X87_ST8_SPLIT  = 12'hA03;  // P2i Lab (st8): its continuation when they are in two pages or near a limit
 localparam [11:0] UADDR_X87_M64_SPLIT  = 12'h9F8;  // P2i Lab (m64x): its continuation when only the low dword came
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path

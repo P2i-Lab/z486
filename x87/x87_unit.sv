@@ -44,6 +44,10 @@ module x87_unit #(
     output logic [31:0] store_opr_data,
     // P2i Lab (st4, the Fast core): an m32 store in its three-word overlay B34 (below)
     input  logic        direct_st4,         // The issuing store entered it.
+    // P2i Lab (st8, the Fast core): an m64 store in its four-word overlay B40 (below)
+    input  logic        direct_st8,         // The issuing store entered it.
+    input  logic        st8_fit,            // B40: its eight bytes are in one page and inside the limit.
+    output logic        st8_split,          // B41: they are not: it redirects to the long overlay's second check.
     input  logic [10:0] iss_fop,            // The issuing instruction's FOP.
     input  logic        st4_exec,           // The word in execution is over (uc_exec).
     output logic        st4_void,           // The bus operation of its word is void in this cycle.
@@ -251,6 +255,29 @@ logic        direct_st_r;          // The issued instruction took the store path
 logic        st4_w1_r;             // B34 is the word in execution,
 logic        st4_w2_r;             // ...B35 is
 logic        st4_void_r;           // ...and its bus operation is void in this cycle
+// P2i Lab (st8, the Fast core, 2026-12-16): an m64 store (FST, FSTP m64, FISTP m64: every double a compiled program
+// stores) in 32-bit operand size enters the four-word overlay B40 instead of A00's nine words: B40 checks the destination for
+// writing and is the fallback point; B41 is the store word, writes the low double word and moves IND; B42 writes the high
+// one and retires; B43 is the RNI delay slot. B40 and B41 are B34 and B35 of a short m32 store (st4_w1_r, st4_w2_r, and
+// everything said above of their void bus operation), with a second double word: x87_control has it in the cycle after the first
+// one was taken, so B42 (st8_w3_r) never waits for it: its write takes it there in B42's first cycle, and from OPR_R when
+// that write was not taken at once (st8_two_r).
+// B40's one check stands for the eight bytes when they are in one page and inside the segment's limit (st8_fit, registered
+// as st8_fit_r at the end of B40). Else B41 gives no go-ahead, writes nothing, and goes on at A03 (st8_split: IND is at the
+// high double word then), which checks the high double word; the store goes on as the overlay A00. B42 is that jump's delay
+// slot and does nothing (void, its RNI not acting; x87_control has no double word for it, without the go-ahead). A store that falls back (B40 to B44) has B41 as
+// its delay slot: B44 takes back the 4 it adds to IND. +p2i_st8_off (simulation, decoder.sv): A00.
+// +p2i_st8_break=N (broken versions for the checks): 1, the eight bytes are always taken to fit; 2, B42 writes in the delay slot
+// of B41's redirect; 3, B42 writes what OPR_R holds.
+logic        st8_r;                // The short store in execution is an m64 one
+logic        st8_w3_r;             // ...and B42 is the word in execution,
+logic        st8_two_r;            // ...with its double word taken into OPR_R.
+logic        st8_fit_r;            // B40's check stands for the whole operand (always for an m32 one).
+logic        st8_take;             // B42 takes its double word now.
+logic [2:0]  st8_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_st8_break=%d", st8_break_sim)) st8_break_sim = 3'd0;
+// synthesis translate_on
 logic        st_pre;               // x87_control: the double word comes in the next cycle if spec_go holds
 logic [3:0]  st4_break_sim = 4'd0;
 // synthesis translate_off
@@ -262,7 +289,7 @@ initial if ($test$plusargs("p2i_st4q_off")) st4q_off_sim = 1'b1;
 // synthesis translate_on
 wire         st_iss;               // the issuing short store writes its command into the queue now
 wire         st4_chk_over = st4_w2_r && !mem_servicing;
-wire         st_cmd = direct_st_r && (st4_w2_r ? st4_chk_over : store_go) && !cancel &&
+wire         st_cmd = direct_st_r && (st4_w2_r ? (st4_chk_over && st8_fit_r) : store_go) && !cancel &&      // (st8: st8_fit_r)
                       (st_state == ST_IDLE || st_state == ST_CMD);
 // P2i Lab, fpu64: the store command goes to x87_control through its direct queue at the issue
 // of the instruction, ahead of the destination check (the conversion runs meanwhile; nothing
@@ -296,14 +323,14 @@ logic        ldcw_go_r;
 wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel && !posted_pending;
 logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
 // P2i Lab: the second double word of an m64 store: a result read with no command.
-wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE);
+wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE) && !st8_w3_r;      // (st8: B42 has its own, st8_take)
 wire         st_read_req = (st_state == ST_READ);
 logic        st_read_issued_r;     // The bridge accepted the result read.
 wire         dcmd_sel = dcmd_pending_r || st_cmd || st_read_req;
 wire         own_cmd = (dcmd_pending_r && !reg_dq) || (st_cmd && !ST_SPEC);     // a command write (F8)  (xq2: reg_dq)
 wire         own_read = st_read_req && !st_read_issued_r && !ST_SPEC;
 // The double word is taken in the read state, or at once in the second read word.
-wire         st_take = ST_SPEC && st_unit_valid && (st_read_req || st_read2);
+wire         st_take = ST_SPEC && st_unit_valid && (st_read_req || st_read2 || st8_take);      // (st8)
 wire         st_got  = ST_SPEC ? st_take : (st_read_req && br_read_complete);
 // P2i Lab: FNSTSW AX takes the status word straight from the fpu64 x87, once it is idle
 // (nothing posted, queued, in transfer or in execution: the word of the instruction before).
@@ -618,7 +645,7 @@ assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_
 // (st4: B35 waits for its double word: st4_void_r; B34 of a store that waits under an unmasked exception runs the cycle
 // after its release)
 assign store_hold = (direct_st_r && (store_word || store2_word) &&
-                     (st4_w2_r ? st4_void_r : ((st_state != ST_DONE) && !u15_rel))) ||
+                     ((st4_w2_r || st8_w3_r) ? (st4_w2_r && st4_void_r && st8_fit_r) : ((st_state != ST_DONE) && !u15_rel))) ||      // (st8)
                     (direct_m64_hi && direct_last_word && !direct_release) ||
                     (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||
@@ -843,7 +870,7 @@ wire         st_launch = ENABLE_X87 && direct_candidate && direct_store && (!dir
 `ifdef P2I_CORE_FAST
 // (direct_free: registers alone; an m32 load or an FLDCW in execution uses the queue itself: the command then goes in the cycle
 // after, as a register form's command that the bridge takes or holds goes first)
-assign       st_iss = direct_launch && st_launch && direct_st4 && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
+assign       st_iss = direct_launch && st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
                       ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !cancel && !st4q_off_sim;
 wire         st4_look = st_pre && (st_gone_r || st4_chk_over);      // the double word is at x87_control in the next cycle
 always_ff @(posedge clk) begin
@@ -851,10 +878,18 @@ always_ff @(posedge clk) begin
         st4_w1_r   <= 1'b0;
         st4_w2_r   <= 1'b0;
         st4_void_r <= 1'b0;
+        st8_r      <= 1'b0;
+        st8_w3_r   <= 1'b0;
+        st8_two_r  <= 1'b0;
+        st8_fit_r  <= 1'b1;
     end else if (direct_launch) begin
-        st4_w1_r   <= direct_st4;
+        st4_w1_r   <= direct_st4 || direct_st8;
         st4_w2_r   <= 1'b0;
-        st4_void_r <= direct_st4 && !(st_launch && direct_st_ok) && (st4_break_sim != 4'd1);
+        st4_void_r <= (direct_st4 || direct_st8) && !(st_launch && direct_st_ok) && (st4_break_sim != 4'd1);
+        st8_r      <= direct_st8;
+        st8_w3_r   <= 1'b0;
+        st8_two_r  <= 1'b0;
+        st8_fit_r  <= 1'b1;
     end else if (st4_w1_r) begin
         // B34: its check may go once the store is released (umx2); it was made (or the store fell back): B35 waits
         st4_w1_r   <= !st4_exec;
@@ -862,19 +897,31 @@ always_ff @(posedge clk) begin
         st4_void_r <= (st4_exec ? ((st4_break_sim != 4'd4) || direct_st_r)
                                 : !(direct_st_r && !st_abandon && (!st_umx_r || st_rel_r || st_release))) &&
                       ((st4_break_sim != 4'd1) || st4_exec);
+        if (st4_exec) st8_fit_r <= !st8_r || st8_fit || (st8_break_sim == 3'd1);       // (st8: B40 was presented in this cycle)
     end else if (st4_w2_r) begin
         // B35: its write goes in the next cycle if the double word is there then
+        // (st8: B42's write goes from its first cycle on: B41 took the first double word. A store that fell back goes on at B44)
         st4_w2_r   <= !st4_exec;
-        st4_void_r <= !st4_exec && !(direct_st_r && (st4_look || st_got || !st4_void_r ||
-                                                     ((st4_break_sim == 4'd2) && (st_cmd || st_gone_r))));
+        st8_w3_r   <= st4_exec && st8_r && direct_st_r;
+        st4_void_r <= st4_exec ? (st8_r && direct_st_r && !st8_fit_r && (st8_break_sim != 3'd2))
+                               : !(direct_st_r && (st4_look || st_got || !st4_void_r ||
+                                                   ((st4_break_sim == 4'd2) && (st_cmd || st_gone_r))));
+    end else if (st8_w3_r) begin
+        st8_w3_r   <= !st4_exec;
+        st8_two_r  <= !st4_exec && (st8_two_r || st8_take);
+        if (st4_exec) st4_void_r <= 1'b0;
     end
 end
+assign st8_split = st4_w2_r && st8_r && direct_st_r && !st8_fit_r;
+assign st8_take  = st8_w3_r && !st8_two_r;
 assign st4_void = st4_void_r;
-assign st4_fwd  = st4_w2_r && (st_state == ST_READ) && (st4_break_sim != 4'd3);
+assign st4_fwd  = (st4_w2_r && (st_state == ST_READ) && (st4_break_sim != 4'd3)) ||
+                  (st8_w3_r && !st8_two_r && (st8_break_sim != 3'd3));      // (st8)
 assign st4_data = st_unit_data;
 // synthesis translate_off
 int p2i_st4_q = 0, p2i_st4_n = 0, p2i_st4_late = 0, p2i_st4_umx = 0, p2i_st4_fb = 0, p2i_st4_wait = 0, p2i_st4_busy = 0;
 reg p2i_st4_late_r = 1'b0;
+int p2i_st8_n = 0, p2i_st8_late = 0, p2i_st8_split = 0, p2i_st8_fb = 0;
 always_ff @(posedge clk) begin
     if (reset_n && st4_w2_r && direct_st_r && !st4_void_r && (st4_break_sim == 4'd0) &&
         !((st_state == ST_DONE) || ((st_state == ST_READ) && st_unit_valid)))
@@ -887,19 +934,33 @@ always_ff @(posedge clk) begin
                direct_ready, spec_valid, cw_valid, direct_valid_x);
     if (reset_n && direct_launch && cancel)
         $fatal(1, "P2I ST4: an issue in the cycle of a cancel");
-    if (reset_n && direct_launch && (st4_w1_r || (st4_w2_r && !st4_exec)))
-        $fatal(1, "P2I ST4: an issue while a short store runs (%0d %0d)", st4_w1_r, st4_w2_r);
+    if (reset_n && direct_launch && (st4_w1_r || (st4_w2_r && (!st4_exec || st8_r)) || (st8_w3_r && !st4_exec)))
+        $fatal(1, "P2I ST4: an issue while a short store runs (%0d %0d %0d)", st4_w1_r, st4_w2_r, st8_w3_r);
+    if (reset_n && st8_take && (st_unit_valid == st4_void_r) && (st8_break_sim == 3'd0))
+        $fatal(1, "P2I ST8: the high double word is not at x87_control in B42");
+    if (reset_n && st8_take && !st4_void_r && (st_state != ST_DONE) && (st8_break_sim == 3'd0))
+        $fatal(1, "P2I ST8: B42 runs while the first double word is not taken (state %0d)", st_state);
     if (reset_n && !cancel) begin
-        if (st4_w2_r && st4_exec && direct_st_r) begin
+        if (st8_w3_r && st4_exec && direct_st_r && st8_fit_r) begin
+            p2i_st8_n <= p2i_st8_n + 1;
+            if (st8_two_r) p2i_st8_late <= p2i_st8_late + 1;
+        end
+        if (st8_split && st4_exec) p2i_st8_split <= p2i_st8_split + 1;
+        if (st4_w2_r && st8_r && st4_exec && !direct_st_r) p2i_st8_fb <= p2i_st8_fb + 1;
+    end
+    if (reset_n && !cancel) begin
+        if (st4_w2_r && st4_exec && direct_st_r && !st8_r) begin
             p2i_st4_n <= p2i_st4_n + 1;
             if (st_state == ST_DONE) p2i_st4_late <= p2i_st4_late + 1;
             if (st_umx_r) p2i_st4_umx <= p2i_st4_umx + 1;
         end
-        if (st4_w2_r && st4_exec && !direct_st_r) p2i_st4_fb <= p2i_st4_fb + 1;
+        if (st4_w2_r && st4_exec && !direct_st_r && !st8_r) p2i_st4_fb <= p2i_st4_fb + 1;
         if (st4_w2_r && !st4_exec && st4_void_r) p2i_st4_wait <= p2i_st4_wait + 1;
         if (st4_w2_r && !st4_exec && !st4_void_r) p2i_st4_busy <= p2i_st4_busy + 1;
     end
 end
+final $display("[z486] st8 coverage: %0d short m64 stores (%0d with their high double word from OPR_R), %0d split, %0d fell back",
+               p2i_st8_n, p2i_st8_late, p2i_st8_split, p2i_st8_fb);
 final $display("[z486] st4 coverage: %0d short stores (%0d with their command queued at the issue, %0d with their double word from OPR_R, %0d under an unmasked exception), %0d fell back; B35 waited %0d cycles for a double word, %0d for its write",
                p2i_st4_n, p2i_st4_q, p2i_st4_late, p2i_st4_umx, p2i_st4_fb, p2i_st4_wait, p2i_st4_busy);
 // synthesis translate_on
@@ -908,6 +969,12 @@ assign st_iss     = 1'b0;
 assign st4_w1_r   = 1'b0;
 assign st4_w2_r   = 1'b0;
 assign st4_void_r = 1'b0;
+assign st8_r      = 1'b0;
+assign st8_w3_r   = 1'b0;
+assign st8_two_r  = 1'b0;
+assign st8_fit_r  = 1'b1;
+assign st8_take   = 1'b0;
+assign st8_split  = 1'b0;
 assign st4_void   = 1'b0;
 assign st4_fwd    = 1'b0;
 assign st4_data   = 32'h0;

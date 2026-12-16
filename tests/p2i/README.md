@@ -168,6 +168,12 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   `+p2i_st4_break=1` to `5` (x87_unit.sv) fails it. Passes on both cores. (`+p2i_sw3_break`, FNSTSW AX
   taken too early, fails `p2i_x87sp.asm`. So do the broken versions of the x87 queue's second place,
   `+p2i_xq2_break=1`, `=3` and `+p2i_xq2r_break`; `+p2i_xq2_break=2` fails `p2i_x87_queue.asm`.)
+- `p2i_x87st8.asm`, `.json`: FST, FSTP and FISTP m64 in 32-bit code, which the Fast core runs from the
+  short overlay B40, against the same stores behind 66h (A00): 26 sequences, 3 stores, 4 control words,
+  compared as in `p2i_x87st4.asm`. Among them operands across two pages, at the end of a page, of a
+  segment and of 64 KB, and in pages that the TLB has just lost. Port E4: the number of comparisons and
+  a checksum of the stores behind 66h. Each `+p2i_st8_break=1` to `3` (x87_unit.sv) fails it on the Fast
+  core. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

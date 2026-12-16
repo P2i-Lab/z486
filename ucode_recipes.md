@@ -54,7 +54,7 @@ The generated 40-bit ROM image stores the D2 early kind in bits 39:37.
 | `x87-m64-load` | `4DB` | `9F6` | `X87_OVERLAY` | `9F6 9F7 9F8 9F9 9FA` | ea, paging, x87-order |
 | `x87-reg` | `4C1` | `9D1` | `X87_OVERLAY` | `9D1 9D2` | x87-order |
 | `x87-st-m32` | `53C` | `9D3` | `X87_OVERLAY` | `9D3 9D4 9D5 9D6 9D7 9D8` | ea, paging, x87-order |
-| `x87-st-m64` | `540` | `A00` | `X87_OVERLAY` | `A00 A01 A02 A03 A04 A05 A06 A07 A08 A09 A0A A0B A0C` | ea, paging, x87-order |
+| `x87-st-m64` | `540` | `A00` | `X87_OVERLAY` | `A00 A01 A02 A03 A04 A05 A06 A07 A08` | ea, paging, x87-order |
 | `x87-fnstsw-ax` | `3DA` | `A10` | `X87_OVERLAY` | `A10 A11 A12 A13 A14` | x87-order |
 | `x87-fnst-m16` | `3D9` | `A18` | `X87_OVERLAY` | `A18 A19 A1A A1B A1C` | ea, paging, x87-order |
 | `x87-st-m80` | `538` | `A30` | `X87_OVERLAY` | `A30 A31 A32 A33 A34 A35 A36 A37 A38 A39 A3A A3B A3C A3D A3E A3F A40` | ea, paging, x87-order |

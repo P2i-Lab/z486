@@ -177,6 +177,11 @@ logic      st4_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_st4_off")) st4_off_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (st8, the Fast core): +p2i_st8_off (simulation) keeps the x87 m64 stores on their overlay A00 (instr_x87st8 below).
+logic      st8_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_st8_off")) st8_off_sim = 1'b1;
+// synthesis translate_on
 // P2i Lab (sw3, the Fast core): +p2i_sw3_off (simulation) keeps FNSTSW AX on its five-word overlay A10
 // (instr_x87sw3 below).
 logic      sw3_off_sim = 1'b0;
@@ -1060,6 +1065,7 @@ task automatic build_struct_work(
     logic        instr_x87m64x;              // P2i Lab (m64x): an x87 m64 load at B38
     logic        instr_x87st4;               // P2i Lab (st4): an x87 m32 store at B34
     logic        instr_x87sw3;               // P2i Lab (sw3): FNSTSW AX at B3C
+    logic        instr_x87st8;               // P2i Lab (st8): an x87 m64 store at B40
     logic        instr_wait1;                // P2i Lab (wait1): WAIT at B32
     logic        is_setcc;
     logic        is_movzx_movsx;
@@ -1192,6 +1198,10 @@ task automatic build_struct_work(
         // P2i Lab (sw3, the Fast core): FNSTSW AX (the overlay A10) enters its three-word copy B3C. The recipe stays
         // A10's. The fast-off switch and +p2i_sw3_off keep A10.
         instr_x87sw3 = (entry_final[11:0] == 12'hA10) && !fast_off && !sw3_off_sim;
+        // P2i Lab (st8, the Fast core): the x87 m64 stores of the overlay A00 (540: FST, FSTP, FISTP m64) in 32-bit operand
+        // size enter its four-word copy B40 (x87_unit.sv st8). The recipe stays A00's. 16-bit operand size, the fast-off switch
+        // and +p2i_st8_off keep A00.
+        instr_x87st8 = (entry_final[11:0] == 12'hA00) && data32 && !fast_off && !st8_off_sim;
         // P2i Lab (wait1, the Fast core, 2026-12-14): WAIT / FWAIT (9B, the routine 3BD) enters its
         // one-word overlay B32 (z486.sv wait1: it retires there when the x87 is quiet, or falls back to
         // 3BD). The fast-off switch and +p2i_wait1_off keep 3BD.
@@ -1202,6 +1212,7 @@ task automatic build_struct_work(
         instr_x87m64x = 1'b0;
         instr_x87st4 = 1'b0;
         instr_x87sw3 = 1'b0;
+        instr_x87st8 = 1'b0;
         instr_wait1 = 1'b0;
 `endif
         w.entry.boundary_action = invalid_lock ? BOUNDARY_ACTION_NONE :
@@ -1276,6 +1287,7 @@ task automatic build_struct_work(
                               instr_x87m64x ? UADDR_X87_M64X :   // P2i Lab (m64x): Fast core only
                               instr_x87st4 ? UADDR_X87_ST4 :     // P2i Lab (st4): Fast core only
                               instr_x87sw3 ? UADDR_X87_SW3 :     // P2i Lab (sw3): Fast core only
+                              instr_x87st8 ? UADDR_X87_ST8 :     // P2i Lab (st8): Fast core only
                               instr_wait1 ? UADDR_WAIT1 :        // P2i Lab (wait1): Fast core only
                               entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||

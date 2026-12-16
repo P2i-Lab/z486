@@ -527,6 +527,7 @@ wire [31:0] x87_store_opr_data;
 wire        x87_store_hold;            // the store word waits for the x87 result
 wire        x87_st4_void;              // P2i Lab (st4): the bus operation of a short store's word is void in this cycle
 wire        x87_st4_fwd;               // ...its write takes the x87's double word (x87_st4_data) ahead of OPR_R
+wire        x87_st8_split;             // P2i Lab (st8): B41 of an m64 store whose check does not stand for its eight bytes
 wire [31:0] x87_st4_data;
 wire        x87_direct_mem_req;
 wire        x87_iss_req;               // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue,
@@ -2690,7 +2691,7 @@ wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           ? ((ind_delta_dword && !uc_force_word) ? 2'd2 : 2'd1) :
                           uc_is_dword_op ? 2'd2 : srcreg_size;
 
-wire [31:0] mem_wdata = (uc_buscode == BUSOP_WR_OPR ||
+wire [31:0] mem_wdata = (uc_buscode == BUSOP_WR_OPR || uc_buscode == BUSOP_WR_PLUS ||     // (P2i Lab, st8: WR_PLUS)
                          uc_buscode == BUSOP_WR_OPR_WORD) ? (x87_st4_fwd ? x87_st4_data : OPR_R) :     // P2i Lab (st4)
     uc_is_word_op ? memory_write_source_value :
     (uc_dest == DEST_OPR_W) ? (stack_init_pending ? source_value_live : dest_value) :
@@ -2858,6 +2859,8 @@ assign cr3_write = uc_exec && uc_buscode == BUSOP_SPCR && uc_dest == DEST_PDBR;
 
 // IO request detection
 wire mem_is_io = mem_seg_is_io;     // registered in segmentation_unit alongside seg_sel
+// P2i Lab (st8): the eight bytes at IND are in one page, and inside the limit of the segment
+wire st8_fit = seg_room8 && !((&ind_linear[11:3]) && (|ind_linear[2:0]));
 wire io_busop_rd = uc_p_io_rd && mem_is_io;
 wire io_busop_wr = uc_p_io_wr && mem_is_io;
 
@@ -3943,6 +3946,12 @@ always @(posedge clk) begin
         $fatal(1, "m64x: the low double word came alone but no word redirected (uc_addr %03x)", uc_addr);
 end
 // synthesis translate_on
+// P2i Lab (st8, the Fast core, 2026-12-16): an x87 m64 store issued at its four-word overlay B40 (decoder.sv instr_x87st8,
+// x87_unit.sv st8). B40's check for writing asks about the page of the low double word and its four bytes. It stands for the
+// eight bytes when they are in one page and the segment has room for them (st8_fit, below, registered at the end of B40: the
+// operand's linear address and the limit of the word presented then, B40's). Else B41 does nothing but move IND and redirect
+// to A03, which checks the high double word and goes on as the overlay A00.
+wire st8_split_taken = uc_exec && x87_st8_split;
 // P2i Lab (wait1, the Fast core, 2026-12-14): WAIT / FWAIT issued at its one-word overlay B32 (decoder.sv
 // instr_wait1). B32 retires (6 -> 2 cycles: the 80386's routine 3BD tests CR0 with PTGEN, then BUSY# and
 // ERROR# after it, and leaves through a NOP and an RNI word) when, in the cycle before, the x87 was quiet
@@ -4009,6 +4018,7 @@ final $display("[z486] wait1 coverage: %0d retired at B32, %0d fell back to 3BD,
 assign x87sl_reg = 1'b0;
 assign x87sl_mem = 1'b0;
 wire x87rf1_kill = 1'b0;
+wire st8_split_taken = 1'b0;
 wire wait1_r = 1'b0;
 wire wait1_kill = 1'b0;
 wire wait1_fb = 1'b0;
@@ -4023,9 +4033,9 @@ wire m64x_kill = 1'b0;
 // P2i Lab (st4): the words of a short x87 store as x87_unit follows them, and a write that ran without being made
 always @(posedge clk)
     if (reset_n) begin
-        if (x87.st4_w1_r && uc_active && (uc_addr != UADDR_X87_ST4))
+        if (x87.st4_w1_r && !x87.st8_r && uc_active && (uc_addr != UADDR_X87_ST4))
             $fatal(1, "P2I ST4: the first word is %03x", uc_addr);
-        if (x87.st4_w2_r && uc_active && (uc_addr != UADDR_X87_ST4 + 12'd1))
+        if (x87.st4_w2_r && !x87.st8_r && uc_active && (uc_addr != UADDR_X87_ST4 + 12'd1))
             $fatal(1, "P2I ST4: the second word is %03x", uc_addr);
         if (uc_exec && (uc_addr == UADDR_X87_ST4) && !x87.st4_w1_r)
             $fatal(1, "P2I ST4: B34 runs unseen by the x87 unit");
@@ -4033,6 +4043,19 @@ always @(posedge clk)
             $fatal(1, "P2I ST4: a store retired without its write");
         if (uc_exec && (uc_addr == UADDR_X87_ST4) && x87_direct_taken && (x87_st4_void || !uc_data_busreq))
             $fatal(1, "P2I ST4: a store went on without its check");
+        // (st8) the same for an m64 store: B40, B41, B42
+        if ((x87.st4_w1_r && x87.st8_r) ? (uc_active && (uc_addr != UADDR_X87_ST8)) : (uc_exec && (uc_addr == UADDR_X87_ST8)))
+            $fatal(1, "P2I ST8: the first word is %03x, the x87 unit's word %0d%0d%0d", uc_addr, x87.st4_w1_r, x87.st4_w2_r, x87.st8_w3_r);
+        if ((x87.st4_w2_r && x87.st8_r) ? (uc_active && (uc_addr != UADDR_X87_ST8 + 12'd1)) : (uc_exec && (uc_addr == UADDR_X87_ST8 + 12'd1)))
+            $fatal(1, "P2I ST8: the second word is %03x, the x87 unit's word %0d%0d%0d", uc_addr, x87.st4_w1_r, x87.st4_w2_r, x87.st8_w3_r);
+        if (x87.st8_w3_r ? (uc_active && (uc_addr != UADDR_X87_ST8 + 12'd2)) : (uc_exec && (uc_addr == UADDR_X87_ST8 + 12'd2)))
+            $fatal(1, "P2I ST8: the third word is %03x, the x87 unit's word %0d%0d%0d", uc_addr, x87.st4_w1_r, x87.st4_w2_r, x87.st8_w3_r);
+        if (uc_exec && ((uc_addr == UADDR_X87_ST8) || (((uc_addr == UADDR_X87_ST8 + 12'd1) || (uc_addr == UADDR_X87_ST8 + 12'd2)) &&
+                                                      x87.st8_fit_r)) && x87_direct_taken && (x87_st4_void || !uc_data_busreq))
+            $fatal(1, "P2I ST8: the word %03x ran without its bus operation", uc_addr);
+        if (uc_exec && ((uc_addr == UADDR_X87_ST8 + 12'd1) || (uc_addr == UADDR_X87_ST8 + 12'd2)) &&
+            !(x87_direct_taken && x87.st8_fit_r) && !x87_st4_void)
+            $fatal(1, "P2I ST8: the word %03x of a store that fell back or was split writes", uc_addr);
     end
 `endif
 // synthesis translate_on
@@ -4081,8 +4104,8 @@ microsequencer microsequencer_inst (
     .prot_redirect_target(prot_jump_addr),
     .ldf_ret(ldf_ret),
     .ldf_w_ret(ldf_w_ret),
-    .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken || wait1_fb),     // P2i Lab (m64x, wait1)
-    .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : wait1_r ? UADDR_WAIT :
+    .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken || st8_split_taken || wait1_fb),     // P2i Lab (m64x, st8, wait1)
+    .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : x87_st8_split ? UADDR_X87_ST8_SPLIT : wait1_r ? UADDR_WAIT :
                             recipe_fallback_entry(i.entry_point)),
     .set_rpl_redirect(prot_transition.set_rpl_redirect),
     .div_redirect_valid(div_overflow),
@@ -4963,7 +4986,8 @@ data_unit data_unit_inst (
     // P2i Lab (fptr, 2026-12-10): when the store word executes. The result's arrival
     // (x87_store_opr_commit) comes while store_hold stalls that word, and the data unit takes
     // these commits only in an executing cycle: a direct store recorded nothing.
-    .x87_store_commit(uc_exec && (uc_dest == DEST_USTEP_X87_STORE) && x87_direct_taken),
+    // (P2i Lab, st8: not by a store word that does nothing but redirect)
+    .x87_store_commit(uc_exec && (uc_dest == DEST_USTEP_X87_STORE) && x87_direct_taken && !x87_st4_void),
     .x87_load_commit(uc_exec && i_first && (x87_direct_active || x87_dload_r) &&
                      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
     .ind(IND),
@@ -5116,9 +5140,13 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .store_hold(x87_store_hold),
 `ifdef P2I_CORE_FAST
     .direct_st4(issue_entry == UADDR_X87_ST4),      // P2i Lab (st4): a short m32 store issues,
+    .direct_st8(issue_entry == UADDR_X87_ST8),      // P2i Lab (st8): ...or a short m64 store
 `else
     .direct_st4(1'b0),
+    .direct_st8(1'b0),
 `endif
+    .st8_fit(st8_fit),                      // P2i Lab (st8): its eight bytes, checked by B40, are in one page and one segment
+    .st8_split(x87_st8_split),              // P2i Lab (st8): else B41 goes on at A03
     .iss_fop(i_bus.fop),                    // ...its command,
     .st4_exec(uc_exec),                     // ...the word in execution is over,
     .st4_void(x87_st4_void),
