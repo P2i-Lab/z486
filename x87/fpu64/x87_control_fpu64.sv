@@ -82,6 +82,7 @@ module x87_control (
     input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
     output logic        direct_m32_free,        // P2i Lab (x87sl): ...seen from registers alone, every exception masked.
+    input  logic        direct_one,             // P2i Lab (xq2): the direct command needs the first place (m64, m80, FLDCW).
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
     output logic [15:0] cw_now,                 // The control word (valid when quiet).
@@ -264,6 +265,35 @@ wire  [79:0] direct_opnd = {
     direct_m80 ? dq_lo[31:16] : dq_lo[15:0],
     dq_lo[15:0] };
 assign       core_cmd_direct = direct_m32_pending;
+// P2i Lab (xq2, the Fast core, 2026-12-16): a second place behind that one (q1_*), for a command with at most an m32
+// operand: a load or an arithmetic form (m32, m32int), a register form (x87_unit's reg_dq: it no longer goes through the bridge,
+// which takes a command every two cycles), or a store ahead of its check. Before, the CPU waited with its next x87
+// instruction until the FPU had taken the one before it: 4.6 % of Quake's cycles, as an add or a multiply lasts two cycles and
+// the CPU has them ready one after the other. The order is the programs': the first place, the second one, then the
+// bridge's command (a command enters the queue only while the bridge holds none). The second place is used only at the Fast
+// setting (t_rate 0) with every exception masked, no error pending and no control-word change queued or in flight: nothing
+// that waits there can then be stopped by what runs before it. A store ahead of its check is always the last one given, so
+// x87_unit takes back the second place if it is there (spec_drop). An FLDCW, an m64 or an m80 operand takes the first
+// place only. +p2i_xq2_off (simulation): one place, as before; +p2i_xq2_break=N (broken versions for the checks): 1, a
+// store given up stays in the second place; 2, the second place gives its command with the operand of the first one; 3, the
+// second place is used behind an FLDCW.
+`ifdef P2I_CORE_FAST
+logic        q1_v;                      // The second place holds a command:
+logic [10:0] q1_fop;
+logic [31:0] q1_data;                   // ...its m32 operand (a load or an arithmetic form),
+logic        q1_spec;                   // ...a store ahead of its check.
+logic        xq2_off_sim = 1'b0;
+logic [1:0]  xq2_break_sim = 2'd0;
+// synthesis translate_off
+int          xq2_brk = 0;
+initial begin
+    if ($test$plusargs("p2i_xq2_off")) xq2_off_sim = 1'b1;
+    if ($value$plusargs("p2i_xq2_break=%d", xq2_brk)) xq2_break_sim = xq2_brk[1:0];
+end
+// synthesis translate_on
+`else
+wire         q1_v = 1'b0;
+`endif
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 // (a store ahead of its check, the other direct command, has no operand)
 assign       f_cmd_ld  = core_cmd_direct && !direct_spec_r;
@@ -426,8 +456,6 @@ assign cmd_ready   = !core_cmd_direct && !cmd_drop && ((protocol_idle && f_cmd_r
 // waits in the queue until that instruction is over (fpu_core takes it in its last state, R19, or
 // in S_IDLE), as under a masked control word.
 logic p3q_r;
-assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
-                          (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r);
 // P2i Lab (x87sl): queue_safe with the masks of the cycle before. f_cw leaves an all-masked value only by an FLDCW,
 // FLDENV or FRSTOR, and cw_busy stays set one cycle beyond that write (it ends with f_cmd_idle), so cw_masked_r is the
 // masks' value whenever cw_busy is clear (FNINIT and FNSAVE only mask more: a cycle late). Checked in x87_unit.
@@ -439,8 +467,27 @@ reg   x87sl_brk3_sim = 1'b0;   // +p2i_x87sl_break=3 (a broken version for the c
 int   x87sl_brk_sim = 0;
 initial if ($value$plusargs("p2i_x87sl_break=%d", x87sl_brk_sim)) x87sl_brk3_sim = (x87sl_brk_sim == 3);
 // synthesis translate_on
+`ifdef P2I_CORE_FAST
+reg    xq2_on_r;                         // (xq2: the Fast setting, from a register: direct_m32_ready goes into the CPU's stall)
+always_ff @(posedge clk)
+    xq2_on_r <= !reset && (t_rate == 17'd0) && !xq2_off_sim;
+wire   q1_free = !q1_v && xq2_on_r;                                                                      // (xq2)
+wire   q1_safe = cw_masked_r && error_n && !cw_busy && (!direct_cw_r || (xq2_break_sim == 2'd3));       // (xq2)
+assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
+                         !cmd_valid && cw_masked_r && error_n && !cw_busy &&
+                         (!direct_m32_pending || (q1_free && (!direct_cw_r || (xq2_break_sim == 2'd3))));
+`else
 assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
                          !direct_m32_pending && !cmd_valid && cw_masked_r && error_n && !cw_busy;
+`endif
+`ifdef P2I_CORE_FAST
+// (xq2: the second place, behind a command that waits in the first one)
+assign direct_m32_ready = !cmd_valid && (direct_m32_pending ? (q1_free && !direct_one && q1_safe) :
+                          (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r));
+`else
+assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
+                          (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r);
+`endif
 
 //----------------------------------------------------------------------------- operands in
 
@@ -541,7 +588,7 @@ wire  u6_ok  = !umx6_off_sim && dq_fld &&
 // instruction, found safe (p3_safe), as p3q_r then says. The next x87 instruction no longer holds its first word a
 // cycle for it.
 wire  p3s_tk   = f_p3s_take && (!core_cmd_direct || !cmd_valid);
-assign p3_quiet = ((f_p3_safe && !cmd_valid && (!direct_m32_pending || u6_ok)) || p3s_tk) &&
+assign p3_quiet = ((f_p3_safe && !cmd_valid && (!direct_m32_pending || u6_ok)) || p3s_tk) && !q1_v &&     // (xq2: q1_v)
                   error_n && !cw_busy && protocol_idle && !status_read_pending;
 always_ff @(posedge clk)
     p3q_r <= !reset && p3_quiet;
@@ -549,7 +596,7 @@ always_ff @(posedge clk)
 // fpu_core reads cmd_u6 only in simulation)
 logic u6_seen_r;
 always_ff @(posedge clk)
-    if (reset || (direct_m32_valid && direct_m32_ready)) u6_seen_r <= 1'b0;
+    if (reset || (direct_m32_valid && direct_m32_ready) || q1_v) u6_seen_r <= 1'b0;         // (xq2: q1_v)
     else if (direct_m32_pending && u6_ok)              u6_seen_r <= 1'b1;
 assign f_cmd_u6 = core_cmd_direct && (u6_seen_r || u6_ok);
 // P2i Lab (umx10, the Fast core, 2026-12-14): the direct command is an FLD m32 / m64 whose operand is a
@@ -574,7 +621,7 @@ assign f_cmd_u10 = 1'b0;
 // and UM masked (fpu_core's p3_res0), and nothing else queued, in transfer or to read but a store
 // taken ahead of its check (x87_unit holds such a store at its first word: nothing comes after it):
 // that store, if it is the next instruction, can raise no unmasked exception (x87_unit's st_release).
-assign p3_st = f_p3_res0 && error_n && !cw_busy && !cmd_valid && (!direct_m32_pending || direct_spec_r) &&
+assign p3_st = f_p3_res0 && error_n && !cw_busy && !cmd_valid && (!direct_m32_pending || direct_spec_r) && !q1_v &&
                protocol_idle && !status_read_pending;
 // BUSY#: the FPU works. Not while it waits for an operand word or holds a result word: the
 // 80386 waits for BUSY# to end before it transfers. A direct command is busy from the moment
@@ -602,6 +649,12 @@ always_ff @(posedge clk) begin
         direct_opnd_r <= 80'h0;
         direct_spec_r <= 1'b0;
         direct_cw_r <= 1'b0;
+`ifdef P2I_CORE_FAST
+        q1_v <= 1'b0;                        // P2i Lab (xq2)
+        q1_fop <= 11'h000;
+        q1_data <= 32'h0;
+        q1_spec <= 1'b0;
+`endif
         core_spec_r <= 1'b0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
@@ -652,6 +705,26 @@ always_ff @(posedge clk) begin
                 tx_active <= 1'b0;
         end
 
+`ifdef P2I_CORE_FAST
+        // P2i Lab (xq2): the first place is free, or its command goes to the FPU in this cycle: it takes the second place's
+        // command, or the new one (none comes while the second place is taken).
+        if (!direct_m32_pending || core_take) begin
+            direct_m32_pending <= q1_v || (direct_m32_valid && direct_m32_ready);
+            direct_m32_fop_r <= q1_v ? q1_fop : direct_m32_fop;
+            direct_opnd_r <= q1_v ? {(xq2_break_sim == 2'd2) ? direct_opnd_r[79:48] : q1_data, 48'h0} : direct_opnd;
+            direct_spec_r <= q1_v ? q1_spec : direct_spec;
+            direct_cw_r <= !q1_v && direct_cw;
+            q1_v <= 1'b0;
+        end else if (direct_m32_valid && direct_m32_ready)
+            q1_v <= 1'b1;
+        if (!q1_v) begin
+            q1_fop <= direct_m32_fop;
+            q1_data <= direct_m32_data;
+            q1_spec <= direct_spec;
+        end
+        if (direct_m32_valid && direct_m32_ready)
+            cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
+`else
         if (direct_m32_valid && direct_m32_ready) begin
             direct_m32_pending <= 1'b1;
             direct_m32_fop_r <= direct_m32_fop;
@@ -660,6 +733,7 @@ always_ff @(posedge clk) begin
             direct_cw_r <= direct_cw;
             cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
         end
+`endif
 
         // A command goes to the FPU: what the CPU will transfer for it.
         if (core_take) begin
@@ -682,7 +756,9 @@ always_ff @(posedge clk) begin
             core_spec_r <= core_cmd_direct && direct_spec_r;
             if (core_cmd_direct) begin
                 // the operand goes with the command (f_cmd_ld); a store ahead of its check has none
-                direct_m32_pending <= 1'b0;
+`ifndef P2I_CORE_FAST
+                direct_m32_pending <= 1'b0;                  // (the Fast core: above, xq2)
+`endif
                 if (d_st_data) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b0;
@@ -730,6 +806,14 @@ always_ff @(posedge clk) begin
         // A store ahead of its check that x87_unit drops while it is still queued: out of the
         // queue; if the FPU takes it in this very cycle, it is dropped there (taken earlier,
         // tx_cancel above does it).
+`ifdef P2I_CORE_FAST
+        // (xq2: from the second place, or on its way from there to the first one)
+        if (spec_drop && q1_v && q1_spec && (xq2_break_sim != 2'd1)) begin
+            q1_v <= 1'b0;
+            if (core_take)
+                direct_m32_pending <= 1'b0;
+        end else
+`endif
         if (spec_drop && direct_m32_pending && direct_spec_r) begin
             direct_m32_pending <= 1'b0;
             if (core_take) begin
@@ -790,6 +874,30 @@ always_ff @(posedge clk) begin
 end
 
 // synthesis translate_off
+`ifdef P2I_CORE_FAST
+// P2i Lab (xq2): the second place never without the first; no change of the masks, no error and no bridge command taken while
+// a command waits there; a wide operand or an FLDCW never there.
+int p2i_xq2_n = 0, p2i_xq2_reg = 0, p2i_xq2_st = 0, p2i_xq2_full = 0;
+always_ff @(posedge clk) begin
+    if (!reset && q1_v && !direct_m32_pending)
+        $fatal(1, "P2I XQ2: a command in the second place, none in the first");
+    if (!reset && q1_v && (!(&f_cw[5:0]) || !error_n || cw_busy || (direct_cw_r && (xq2_break_sim != 2'd3))) && (xq2_break_sim != 2'd3))
+        $fatal(1, "P2I XQ2: a command waits in the second place behind a control-word change or an error (cw %04x error %0d)", f_cw, !error_n);
+    if (!reset && q1_v && cmd_valid && cmd_ready)
+        $fatal(1, "P2I XQ2: the bridge's command passes the second place");
+    if (!reset && direct_m32_valid && direct_m32_ready && direct_m32_pending && (direct_m64 || direct_m80 || direct_cw))
+        $fatal(1, "P2I XQ2: a wide operand or an FLDCW for the second place");
+    if (!reset && direct_m32_valid && direct_m32_ready && rx_active && !rx_img)
+        $fatal(1, "P2I XQ2: a command queued while an operand word is still expected");
+    if (!reset && direct_m32_valid && direct_m32_ready && direct_m32_pending && !core_take) begin
+        p2i_xq2_n <= p2i_xq2_n + 1;
+        if (direct_spec) p2i_xq2_st <= p2i_xq2_st + 1;
+        else if (direct_m32_fop[7:6] == 2'b11) p2i_xq2_reg <= p2i_xq2_reg + 1;
+    end
+    if (!reset && direct_m32_valid && q1_v) p2i_xq2_full <= p2i_xq2_full + 1;
+end
+final $display("[z486] xq2 coverage: %0d commands in the second place (%0d register forms, %0d stores), %0d cycles full", p2i_xq2_n, p2i_xq2_reg, p2i_xq2_st, p2i_xq2_full);
+`endif
 always_ff @(posedge clk) begin
     if (!reset && word_in_fire && !rx_img &&
         !((word_in_be == 4'hf) || (word_in_be == 4'h3)))

@@ -59,6 +59,7 @@ module hardwired_control
     input  logic        x87sl_mem,          //   a direct m32 load or arithmetic form (9C5) issues, Fast setting
     input  logic        x87_reg_go,         //   the register form in execution is over in this cycle (x87_unit)
     input  logic        x87_mem_go,         //   the m32 form in execution is over in this cycle (x87_unit)
+    input  logic        x87_reg_dq,         // P2i Lab (xrr): ...the register form's command goes into x87_control's queue now
     output logic        pb_issue,         // Issue the skeleton into a dead RNI slot (B1)
     output logic        pb_slot,          // ROM port B supplies the next executing word
     output logic        recipe_rni,       // Current recipe uStep contains RNI
@@ -564,8 +565,12 @@ wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && load_pipe_issue && 
 // over: it went direct and its command is in the bridge or goes there (x87_reg_go), or its operand goes to x87_control
 // (x87_mem_go: read, checked, every exception masked). So nothing older can fault any more, a form that falls back to the
 // 80386 routine keeps its delay slot, and the pointers are written in that cycle from registers.
-// Not a register form behind a register form: the bridge takes one command in two cycles, and BUSY# does not show the
-// first one's command yet (under an unmasked exception the second would go before its #MF). WAIT is no such successor.
+// Not a register form behind a register form whose command goes through the bridge: the bridge takes one command in two
+// cycles, and BUSY# does not show the first one's command yet (under an unmasked exception the second would go before its
+// #MF). WAIT is no such successor.
+// P2i Lab (xrr, 2026-12-16): but behind one whose command goes into x87_control's queue in this very cycle (x87_reg_dq: xq2;
+// every exception is masked then, and the queue takes a command in every cycle): 55 % of the cycles that Quake still
+// waited behind x87 register forms, FXCH beside FADDP above all. x87sl_rr_r: that pair. +p2i_xrr_off (simulation): not.
 // +p2i_x87sl_off (simulation): off; +p2i_x87sl_break=N (broken versions for the checks): 1, a register form behind a
 // register form too; 2, the slot without the test that the instruction is over; 3 (x87_control),
 // an m32 form's slot under unmasked exceptions too.
@@ -582,13 +587,19 @@ wire x87sl_on = 1'b0;
 `endif
 wire pbn_x87r = !pb_next_instr.has_0f && (pb_next_instr.opcode[7:3] == 5'b11011) &&
                 (pb_next_instr.modrm[7:6] == 2'b11) && (x87sl_break_sim != 4'd1);
-wire x87sl_elig = x87sl_on && (x87sl_mem || (x87sl_reg && !pbn_x87r)) && !tf_issue && pb_load &&
+logic       xrr_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xrr_off")) xrr_off_sim = 1'b1;
+// synthesis translate_on
+wire x87sl_elig = x87sl_on && (x87sl_mem || (x87sl_reg && (!pbn_x87r || !xrr_off_sim))) && !tf_issue && pb_load &&
     ((pbn_type && pbn_safe) ||
      (pbn_type_m && !mem_hazard && !shift_hazard &&
       (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
 wire pb_b1_from_x87 = i_issue && x87sl_elig;
 logic x87sl_ok_r;       // the x87 instruction in execution may give its last cycle to the skeleton
-wire  x87sl_slot = x87sl_ok_r && (x87_reg_go || x87_mem_go || (x87sl_break_sim == 4'd2)) && i_rni;
+logic x87sl_rr_r;       // ...and both are register forms (xrr)
+wire  x87sl_slot = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) || x87_mem_go ||
+                                  (x87sl_break_sim == 4'd2)) && i_rni;
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
 logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
@@ -598,6 +609,7 @@ always_ff @(posedge clk) begin
         pb_load_slot_r <= 1'b0;
         b1m_ld_r <= 1'b0;
         x87sl_ok_r <= 1'b0;
+        x87sl_rr_r <= 1'b0;
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
@@ -606,6 +618,7 @@ always_ff @(posedge clk) begin
         pb_load_slot_r <= load_pipe_issue;
         b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
         x87sl_ok_r <= pb_b1_from_x87;
+        x87sl_rr_r <= x87sl_reg && pbn_x87r;
     end
 end
 
@@ -847,17 +860,20 @@ always @(posedge clk)
 final $display("X87DS dead-slot x87 issues %0d", x87ds_n);
 // P2i Lab (x87sl): a successor in the last word of an x87 register form or m32 form ("P2I X87SL"): that one is over. The
 // counts show the rule is used, and how often an m32 form or a register form ended with no eligible successor.
-longint x87sl_rn = 0, x87sl_mn = 0, x87sl_mo = 0;
+longint x87sl_rn = 0, x87sl_mn = 0, x87sl_mo = 0, x87sl_rr = 0;
 always @(posedge clk)
     if (reset_n) begin
         if (pb_issue && x87sl_ok_r && x87_reg_go) x87sl_rn <= x87sl_rn + 1;
         if (pb_issue && x87sl_ok_r && x87_mem_go) x87sl_mn <= x87sl_mn + 1;
+        if (pb_issue && x87sl_ok_r && x87sl_rr_r && x87_reg_go) x87sl_rr <= x87sl_rr + 1;
+        if (pb_issue && x87sl_ok_r && x87sl_rr_r && !x87_reg_dq && (x87sl_break_sim == 4'd0))
+            $fatal(1, "P2I XRR: a register form behind one whose command did not go into the queue: opcode %02x", issue_instr.opcode);
         if (x87_mem_go && uc_exec && !pb_issue) x87sl_mo <= x87sl_mo + 1;
         if (pb_issue && x87sl_ok_r && !x87_reg_go && !x87_mem_go && (x87sl_break_sim == 4'd0))
             $fatal(1, "P2I X87SL: a successor took the slot of an x87 instruction that is not over: opcode %02x", issue_instr.opcode);
     end
-final $display("[z486] x87sl coverage: %0d successors in a register form's word, %0d in an m32 form's, %0d m32 forms ended without",
-               x87sl_rn, x87sl_mn, x87sl_mo);
+final $display("[z486] x87sl coverage: %0d successors in a register form's word (%0d register forms), %0d in an m32 form's, %0d m32 forms ended without",
+               x87sl_rn, x87sl_rr, x87sl_mn, x87sl_mo);
 `endif
 // synthesis translate_on
 

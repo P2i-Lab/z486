@@ -519,6 +519,7 @@ wire        x87_direct_taken;          // the issued x87 overlay went direct
 wire        x87_direct_reg_taken;      // ...as a register form
 wire        x87_reg_go;                // P2i Lab (x87sl): ...and it is over in this cycle
 wire        x87_mem_go;                // P2i Lab (x87sl): the direct m32 form in execution is over in this cycle
+wire        x87_reg_dq;                // P2i Lab (xrr): the register form's command goes into x87_control's queue now
 wire        x87sl_reg;                 // P2i Lab (x87sl): a one-word x87 register overlay issues (Fast setting)
 wire        x87sl_mem;                 // P2i Lab (x87sl): a direct m32 load or arithmetic form issues (Fast setting)
 wire        x87_store_opr_commit;      // the x87 m32 store result arrived for OPR_R
@@ -1940,6 +1941,7 @@ hardwired_control hardwired_control_inst (
     .x87sl_mem(x87sl_mem),
     .x87_reg_go(x87_reg_go),
     .x87_mem_go(x87_mem_go),
+    .x87_reg_dq(x87_reg_dq),                // P2i Lab (xrr)
     .pb_issue(pb_issue),
     .pb_slot(pb_slot),
     .recipe_rni(recipe_rni),
@@ -5126,6 +5128,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_reg_taken(x87_direct_reg_taken),
     .direct_reg_go(x87_reg_go),             // P2i Lab (x87sl)
     .direct_mem_go(x87_mem_go),
+    .direct_reg_dq(x87_reg_dq),             // P2i Lab (xrr)
     .direct_active(x87_direct_active),
     .direct_mem_req(x87_direct_mem_req),
     .direct_iss_req(x87_iss_req),           // P2i Lab (xrd1)

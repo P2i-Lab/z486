@@ -53,6 +53,7 @@ module x87_unit #(
     output logic        direct_reg_taken,   // ...as a register form (no operand).
     output logic        direct_reg_go,      // P2i Lab (x87sl): ...and its command is in the bridge or goes there now.
     output logic        direct_mem_go,      // P2i Lab (x87sl): a direct m32 operand goes to x87_control now.
+    output logic        direct_reg_dq,      // P2i Lab (xrr): ...the register form's command goes into the queue in this cycle.
     output logic        direct_active,      // One direct transport owns instruction issue.
     output logic        direct_mem_req,     // Launch fault-checked demand read through paging.
     output logic        direct_iss_req,     // P2i Lab (xrd1): ...an m32 load may read its operand at its issue,
@@ -134,7 +135,29 @@ logic        direct_reg_r;         // The issued instruction took the register p
 logic        dcmd_pending_r;       // ...and its command awaits bridge acceptance.
 logic        posted_pending;       // The bridge holds a posted write.
 logic        br_idle;              // The bridge holds no request: it takes the next one at once.
-wire         reg_hold = dcmd_pending_r && !br_idle;
+// P2i Lab (xq2, the Fast core, 2026-12-16): its command goes into x87_control's queue (reg_dq) instead of the bridge when that queue
+// has a place, every exception is masked and the bridge holds nothing (posted_pending: an older command, which goes first, or
+// the last operand word of an instruction on the 80386 route: a queued command would drop that operand): the bridge takes
+// a command every two cycles only, the queue one per cycle. Else the bridge takes it, or it is held, as before. From
+// registers alone (direct_free).
+logic        direct_free;
+`ifdef P2I_CORE_FAST
+logic        xq2r_off_sim = 1'b0;
+logic        xq2r_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_xq2_off") || $test$plusargs("p2i_xq2r_off")) xq2r_off_sim = 1'b1;
+    if ($test$plusargs("p2i_xq2r_break")) xq2r_break_sim = 1'b1;      // a broken version: behind a posted operand word too
+end
+// synthesis translate_on
+logic        xq2r_on_r;            // the Fast setting, from a register
+always_ff @(posedge clk)
+    xq2r_on_r <= reset_n && (t_rate == 17'd0) && !xq2r_off_sim;
+wire         reg_dq   = dcmd_pending_r && direct_free && xq2r_on_r && (!posted_pending || xq2r_break_sim);
+`else
+wire         reg_dq   = 1'b0;
+`endif
+wire         reg_hold = dcmd_pending_r && !br_idle && !reg_dq;
 // P2i Lab (umx, 2026-12-10): the direct paths under a control word that leaves an exception
 // unmasked. A 486 starts an x87 instruction once the one before it is over, and raises the
 // exception that one left pending before it starts (#MF, or the wait for FERR#'s interrupt),
@@ -277,7 +300,7 @@ wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_I
 wire         st_read_req = (st_state == ST_READ);
 logic        st_read_issued_r;     // The bridge accepted the result read.
 wire         dcmd_sel = dcmd_pending_r || st_cmd || st_read_req;
-wire         own_cmd = dcmd_pending_r || (st_cmd && !ST_SPEC);     // a command write (F8)
+wire         own_cmd = (dcmd_pending_r && !reg_dq) || (st_cmd && !ST_SPEC);     // a command write (F8)  (xq2: reg_dq)
 wire         own_read = st_read_req && !st_read_issued_r && !ST_SPEC;
 // The double word is taken in the read state, or at once in the second read word.
 wire         st_take = ST_SPEC && st_unit_valid && (st_read_req || st_read2);
@@ -458,8 +481,8 @@ wire         direct_release = direct_valid_x && direct_ready && (!direct_umx_r |
 // is read and checked, and x87_control's queue is free with every exception masked (direct_m32_free): direct_release
 // then holds too. Not for an operand across two dwords: its capture lasts as long as direct_issued_r and would
 // overwrite the state of an instruction issued in this cycle.
-logic        direct_free;
 assign direct_reg_go = direct_reg_r && !reg_hold;
+assign direct_reg_dq = direct_reg_r && reg_dq;                  // (xrr)
 assign direct_mem_go = direct_valid && !direct_m64_r && !direct_umx_r && !direct_crossing_r && direct_free;
 // P2i Lab (umx): the wait ends. umx_go: the FPU is free with no error pending, the command goes
 // (umx_go_r, one cycle later).
@@ -689,7 +712,7 @@ if (ENABLE_X87) begin : gen_x87
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
         // (umx: a waiting load hands its operand over with its release only)
-        .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss),
+        .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq),
         .direct_m32_fop(st_iss ? iss_fop : direct_fop),        // P2i Lab (st4: st_iss)
         .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
@@ -697,6 +720,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_m32_free(direct_free),                          // P2i Lab (x87sl)
+        .direct_one(direct_m64_r || direct_cw_r),               // P2i Lab (xq2)
         .direct_cw(cw_valid), .cw_now(cw_now),
         .direct_spec(spec_valid || st_iss), .spec_go(spec_go), .spec_drop(spec_drop),
         .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
@@ -955,7 +979,7 @@ always_ff @(posedge clk) begin
             direct_mid_valid_r  <= 1'b0;
         end
 
-        if (dcmd_pending_r && br_accepted)
+        if (dcmd_pending_r && (br_accepted || reg_dq))         // (xq2: reg_dq)
             dcmd_pending_r <= 1'b0;
         // P2i Lab (R13): an interrupt during the hold: the command, not taken by the bridge,
         // is withdrawn and the held first word falls back to the 80386 routine. The same when
@@ -1142,8 +1166,11 @@ end
 always @(posedge clk) begin
     // (P2i Lab, x87sl: an issue may come in the cycle in which the bridge takes the command, and in the one in which a
     // load hands over its operand)
-    if (reset_n && direct_launch && dcmd_pending_r && !br_accepted)
+    if (reset_n && direct_launch && dcmd_pending_r && !br_accepted && !reg_dq)
         $fatal(1, "x87_unit: an issue while a register command still waits for the bridge");
+    if (reset_n && reg_dq && (direct_valid_x || spec_valid || cw_valid || st_iss || !direct_ready))
+        $fatal(1, "P2I XQ2: a register form's command meets another one (load %0d store %0d FLDCW %0d issue %0d ready %0d)",
+               direct_valid_x, spec_valid, cw_valid, st_iss, direct_ready);
     if (reset_n && direct_mem_go && !direct_release)
         $fatal(1, "P2I X87SL: an m32 load counted as over without its release");
     if (reset_n && direct_launch && direct_active && !direct_release)

@@ -166,7 +166,8 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   #NM, #GP and #MF counted must be the same. Port E4: the number of comparisons; after a failure the
   control word * 65536 + the store * 256 + the sequence, the item, the value found, the expected. Each
   `+p2i_st4_break=1` to `5` (x87_unit.sv) fails it. Passes on both cores. (`+p2i_sw3_break`, FNSTSW AX
-  taken too early, fails `p2i_x87sp.asm`.)
+  taken too early, fails `p2i_x87sp.asm`. So do the broken versions of the x87 queue's second place,
+  `+p2i_xq2_break=1`, `=3` and `+p2i_xq2r_break`; `+p2i_xq2_break=2` fails `p2i_x87_queue.asm`.)
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,
