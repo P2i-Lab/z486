@@ -113,6 +113,10 @@ logic        prefix_rep;
 logic [3:0]  prefix_count;
 logic [1:0]  prefix_rep_lock;
 logic        prefix_lock;        // P2i Lab: F0 seen, whatever REP / REPNE came after it
+logic        lockbr_off_sim = 1'b0;   // P2i Lab (lockbr): see build_struct_work
+// synthesis translate_off
+initial if ($test$plusargs("p2i_lockbr_off")) lockbr_off_sim = 1'b1;
+// synthesis translate_on
 logic [2:0]  prefix_seg;
 reg         code32_r;     // Local CS.D copy; frontend flush hides its one-cycle update latency.
 reg         skel_v;       // D2 holds an instruction
@@ -1185,6 +1189,13 @@ task automatic build_struct_work(
             w.entry.rel_branch_kind = REL_BRANCH_JMP;
         else if (!prefix_0f && (opcode == 8'hE8))
             w.entry.rel_branch_kind = REL_BRANCH_CALL;
+        // P2i Lab (lockbr, 2026-12-16): LOCK before a relative branch is #UD, and its entry (the #UD
+        // routine, above) is no branch: with the kind kept, D2 asked for the branch's target line,
+        // and the flush to the #UD handler, taken for the branch's own, ran the bytes of that line;
+        // a LOCK CALL rel also went to its target first. +p2i_lockbr_off (simulation, broken on
+        // purpose): the kind kept.
+        if (prefix_lock && !lockbr_off_sim)
+            w.entry.rel_branch_kind = REL_BRANCH_NONE;
         w.entry.branch_rel8 = !prefix_0f &&
                               ((opcode[7:4] == 4'h7) || (opcode == 8'hEB));
         // CMPXCHG's JNcond takes its mismatch path when ZF is clear.
