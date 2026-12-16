@@ -62,6 +62,9 @@ module microsequencer
     input  logic        fmv_enter,            // P2i Lab (fmv): 203's jump goes to REP MOVS's short loop
     input  logic        fmv_loop,             // P2i Lab (fmv): that loop goes round again (B4B)
     input  logic        fmv_exit,             // P2i Lab (fmv): its last write goes back to the routine (B4E)
+    input  logic        scd_enter,            // P2i Lab (scd): 23E's jump goes to REP SCAS's short loop
+    input  logic        scd_word,             // P2i Lab (scd): that loop's deciding word (B59) is in EX
+    input  logic        scd_go,               // P2i Lab (scd): ...and goes round again
     input  seq_redirect_t fault_redirect,     // highest-priority fault target
     input  seq_redirect_t boundary_redirect,  // interrupt/reset boundary target
 
@@ -151,6 +154,7 @@ always_comb begin
         if (reljump_taken) begin
             exec_redirect.valid = 1'b1;
             exec_redirect.target = fmv_enter ? UADDR_FMV :      // P2i Lab (fmv)
+                                   scd_enter ? UADDR_SCD :      // P2i Lab (scd)
                                    uc_addr + 12'd1 +
                                    {{6{uc_alu_src[5]}}, uc_alu_src};
         end
@@ -158,6 +162,11 @@ always_comb begin
         if (fmv_loop) begin
             exec_redirect.valid = 1'b1;
             exec_redirect.target = UADDR_FMV_LOOP;
+        end
+        // P2i Lab (scd): REP SCAS's short loop goes round again or back to the routine
+        if (scd_word) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = scd_go ? UADDR_SCD_LOOP : UADDR_SCD_END;
         end
         if (fmv_exit) begin
             exec_redirect.valid = 1'b1;

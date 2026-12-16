@@ -196,6 +196,14 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   instructions around them, the trap flag. Port E4: the number of checks and the parts done.
   `+p2i_m64y_break=1` fails it, `2` and `3` are stopped by a check. Passes on both cores, and with
   `+p2i_m64y_off` and `+p2i_m64y_late` (the second probe in a cycle of its own).
+- `p2i_scd.asm`, `.json`: REP SCAS, which the Fast core searches by double words (scd, z486.sv, microcode words
+  B58 to B5A), against the same scan made element by element with CMP: ECX, EDI, the six arithmetic flags and,
+  for a fault, what was done before it. 11 parts: bytes, words and double words at each place in a double word,
+  the end at each element, page ends (the next page in another frame, or absent), the limit of ES, 16-bit
+  addresses that wrap, downwards, an ES base that is not aligned, VGA memory, interrupts inside the scan, the
+  trap flag, scans across a page. Port E4: one word per part, then the mask of the wrong parts. Port 80h: the
+  clocks of three scans of 1 KB. `+p2i_scd_break=1` to `6` and `8` fail it or are stopped by a check; `7` only
+  delays an interrupt. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

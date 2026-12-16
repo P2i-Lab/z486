@@ -227,7 +227,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                 (buscode == BUSOP_CWB) || (buscode == BUSOP_CRB) ||
                 (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP) ||
                 (buscode == BUSOP_RD_STEP) || (buscode == BUSOP_CW_PLUS) ||
-                (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV);
+                (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV) ||
+                (buscode == BUSOP_RD_SCD);
     // bit37: ALU group op (arithmetic flags path)
     ucode_predecode[0] = (aluop == ALUJMP_ALU) || (aluop == ALUJMP_INCDEC) ||
                          (aluop == ALUJMP_CMPTST) || (aluop == ALUJMP_ADC) ||
@@ -256,7 +257,8 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
     // operand size); includes the SGDT/SIDT base store
     ucode_predecode[6] = (buscode == BUSOP_RD_D) || (buscode == BUSOP_RD_IND) ||
                          (buscode == BUSOP_WR_D) ||
-                         (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV);
+                         (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV) ||
+                         (buscode == BUSOP_RD_SCD);
     // bit44: JPEREQ with jump offset (coprocessor jump, always taken)
     ucode_predecode[7] = (aluop == ALUJMP_JPEREQ) && (alusrc != 6'h3F);
     // bit45: IO-capable read buscode (issues an IO read when seg_sel == SEG_IO)
@@ -311,6 +313,7 @@ function automatic [8:0] ind_ctrl_predecode(input [36:0] w);
             BUSOP_IND_FMV:      op = 4'd3;
             BUSOP_IND_PLUS,
             BUSOP_CW_PLUS,
+            BUSOP_RD_SCD,
             BUSOP_WR_PLUS:      op = 4'd4;
             BUSOP_IN_PLUS_D,
             BUSOP_WR_STEP,

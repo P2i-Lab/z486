@@ -1147,6 +1147,10 @@ localparam BUSOP_WR_PLUS = 6'h1B;     // wr (OPR_R), then IND = IND + alu_src (a
 localparam BUSOP_CW_PLUS = 6'h0B;     // CW, then IND = IND + alu_src
 localparam BUSOP_WR_STEP = 6'h1E;     // WR, then IND += IND_DELTA (as IN+D)
 localparam BUSOP_RD_STEP = 6'h20;     // RD, then IND += IND_DELTA (as IN+D)
+// P2i Lab (scd, the Fast core, 2026-12-16): the words of REP SCAS's short loop. RD_SCD reads a double word at IND, then
+// IND = IND + alu_src (as IN+=); SCD_T makes no access: the word decides on the double word read before the last one.
+localparam BUSOP_RD_SCD = 6'h29;
+localparam BUSOP_SCD_T = 6'h2A;
 // P2i Lab (fmv, the Fast core, 2026-12-16): the words of REP MOVS's short loop. Each moves IND as IND_SRC does, after the
 // access of a double word at the old IND: RD_FMV reads it and puts SIGMA into TMPB, WR_FMV writes OPR_R and puts SIGMA
 // into TMPC; IND_FMV makes no access. IND_FMV, and an RD_FMV with the subcode 1, take a double word's elements off COUNTR.
@@ -1202,6 +1206,9 @@ localparam [11:0] UADDR_X87_SW3        = 12'hB3C;  // P2i Lab (sw3, the Fast cor
 localparam [11:0] UADDR_WAIT1          = 12'hB32;  // P2i Lab (wait1, the Fast core): WAIT / FWAIT, one word
 localparam [11:0] UADDR_WAIT           = 12'h3BD;  // P2i Lab (wait1): the 80386's WAIT routine, its fallback
 localparam [11:0] UADDR_FMV            = 12'hB48;  // P2i Lab (fmv, the Fast core): REP MOVS in two clocks a double word
+localparam [11:0] UADDR_SCD            = 12'hB58;  // P2i Lab (scd, the Fast core): REP SCAS by double words
+localparam [11:0] UADDR_SCD_LOOP       = 12'hB59;  // P2i Lab (scd): its loop
+localparam [11:0] UADDR_SCD_END        = 12'h23D;  // P2i Lab (scd): where it goes back into the routine
 localparam [11:0] UADDR_FMV_LOOP       = 12'hB4B;  // P2i Lab (fmv): its loop
 localparam [11:0] UADDR_REP_MOVS_LOOP  = 12'h201;  // P2i Lab (fmv): REP MOVS's own loop
 localparam [11:0] UADDR_REP_MOVS_END   = 12'h205;  // P2i Lab (fmv): and what follows it

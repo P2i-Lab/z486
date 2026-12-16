@@ -114,6 +114,12 @@ module data_unit
     input  logic        fmv_tmpb,                 // P2i Lab (fmv): the word also puts SIGMA into TMPB
     input  logic        fmv_tmpc,                 // P2i Lab (fmv): ... into TMPC
     input  logic        fmv_count,                // P2i Lab (fmv): ... and takes a double word's elements off COUNTR
+    input  logic        scd_word,                 // P2i Lab (scd): REP SCAS's short loop decides:
+    input  logic        scd_ok,                   // ...this double word is done: TMPC <- SIGMA,
+    input  logic        scd_hit,                  // ...or the scan ends at its byte
+    input  logic [1:0]  scd_idx,                  //    scd_idx,
+    input  logic [2:0]  scd_sub,                  // ...and COUNTR less the elements passed
+    input  logic        scd_nodec,                // P2i Lab (scd): the DECNTR of 23D does nothing, behind that loop
     input  logic        x87_reg_commit,           // a direct register-form x87 op records FIP/FCS/FOP
     input  logic        x87_store_commit,         // a direct m32 store records FIP/FCS:FOP/operand
     input  logic        x87_load_commit,          // P2i Lab: a direct m32 load does the same
@@ -1044,7 +1050,8 @@ always_ff @(posedge clk) begin
     end else if (exec) begin
         // P2i Lab (fmv): REP MOVS's short loop: the next source or destination, which the word before computed
         if (fmv_tmpb) tmpb <= sigma;
-        if (fmv_tmpc) tmpc <= sigma;
+        if (fmv_tmpc || scd_ok) tmpc <= sigma;             // (scd: scd_ok)
+        if (scd_hit) tmpc[1:0] <= scd_idx;                 // P2i Lab (scd): TMPC was at the start of the double word
         case (dest)
             DEST_TMPB:   tmpb   <= dest_value;
             DEST_TMPC:   tmpc   <= dest_value;
@@ -1609,10 +1616,12 @@ always_ff @(posedge clk) begin
         if (aluop == ALUJMP_LDCNTR)
             countr <= alu_source[5] ? {26'd0, alu_source_value_live[5:0]}
                                     : alu_source_value_live;
-        else if ((aluop == ALUJMP_DECNTR) || fmv_count)
-            // P2i Lab (fmv): one element, or the elements of a double word (4 bytes, 2 words, 1 double word)
-            countr <= countr - {29'd0, fmv_count && (op_size == 2'd0), fmv_count && (op_size == 2'd1),
-                                !fmv_count || op_size[1]};
+        else if ((aluop == ALUJMP_DECNTR) || fmv_count || scd_word)
+            // P2i Lab (fmv): one element, or the elements of a double word (4 bytes, 2 words, 1 double word);
+            // (scd) or what REP SCAS's short loop passed (scd_sub), nothing in the 23D behind it
+            countr <= countr - {29'd0, scd_word ? scd_sub :
+                                       {fmv_count && (op_size == 2'd0), fmv_count && (op_size == 2'd1),
+                                        fmv_count ? op_size[1] : !scd_nodec}};
         else if (dest == DEST_COUNT5)
             countr <= {27'd0, dest_value[4:0]};
         else if (dest == DEST_COUNTR)

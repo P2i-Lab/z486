@@ -689,6 +689,20 @@ PATCHES = [
     Patch(0xB46, "x87 m64 store overlay, four words (Fast), fallback: delay slot",
           copy_from=0x20E, fresh=True),
 
+    # P2i Lab (scd, the Fast core, 2026-12-16): REP SCAS's short loop, two clocks a double word of elements. The routine's
+    # own loop (23A-23F, above) compares one element in six words. Its jump (23E) goes to B58 instead of 23A when
+    # z486.sv finds that the next elements begin a double word, with room in their page and segment (scd_enter). B58 and
+    # B5A read a double word each (RD_SCD) and compute TMPC + 4; the word after a read compares the one before it, whose
+    # data is then in OPR_R; B59 waits for the read and decides on that compare: TMPC and COUNTR go on by a double word and
+    # the loop with them, or both go to the element that ends the scan and the routine takes over at 23D, which writes
+    # EDI (its DECNTR does nothing then) before ECX and the next element, compared by the routine itself.
+    Patch(0xB58, "REP SCAS short loop (Fast): read the first double word, SIGMA = TMPC + 4",
+          copy_from=0x202, fields=dict(bus=0x29, sub=3, dst=0x7F, alusrc=0x33), fresh=True),
+    Patch(0xB59, "REP SCAS short loop (Fast), loop: the double word's data; go on (TMPC <- SIGMA, COUNTR less its elements) "
+                 "or back to 23D", copy_from=0x23E, fields=dict(bus=0x2A), fresh=True),
+    Patch(0xB5A, "REP SCAS short loop (Fast), loop: read the next double word, SIGMA = TMPC + 4, compare the one before it",
+          copy_from=0x202, fields=dict(bus=0x29, sub=3, dst=0x7F, alusrc=0x33), fresh=True),
+
     # P2i Lab (fmv, the Fast core, 2026-12-16): REP MOVS's short loop, two clocks a double word. The routine's own loop
     # (201-204) moves one element in four words. Its write (203) goes on at B48 instead of 201 when z486.sv finds that the
     # next double words of both sides are aligned, in their pages and inside their segments (fmv_enter); the elements may

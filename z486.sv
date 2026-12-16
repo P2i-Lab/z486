@@ -2492,6 +2492,8 @@ wire        uc_fmv_rd  = FMV && uc_active && (uc_buscode == BUSOP_RD_FMV);
 wire        uc_fmv_wr  = FMV && uc_active && (uc_buscode == BUSOP_WR_FMV);
 wire        uc_fmv_ind = FMV && (uc_buscode == BUSOP_IND_FMV);
 wire        uc_fmv_sub1 = (uc[7:6] == 2'b01);
+wire        uc_scd_rd  = FMV && uc_active && (uc_buscode == BUSOP_RD_SCD);       // P2i Lab (scd): REP SCAS's (B58-B5A)
+wire        uc_scd_t   = FMV && uc_active && (uc_buscode == BUSOP_SCD_T);
 prot_transition_t prot_transition;
 
 segmentation_unit seg_unit (
@@ -3214,6 +3216,160 @@ always @(posedge clk)
     end
 final $display("[z486] fmv coverage (compiled in: %0d): entries with bytes %0d, words %0d, double words %0d; ends: nothing left %0d, interrupt %0d, a page or a limit %0d, under three double words %0d",
                FMV, p2i_fmv_ent_n[0], p2i_fmv_ent_n[1], p2i_fmv_ent_n[2], p2i_fmv_end_n[0], p2i_fmv_end_n[1], p2i_fmv_end_n[2], p2i_fmv_end_n[3]);
+// synthesis translate_on
+
+//=============================================================================
+// P2i Lab (scd, the Fast core only, 2026-12-16): REP SCAS by double words
+//=============================================================================
+// The routine's loop (23A RD, 23B DLY, 23C CMP, 23D EDI, 23E ECX and the jump, 23F IND) compares an element in six clocks. The words
+// B58-B5A (scripts/ucode_optimize.py) read a double word of elements every two clocks and compare all of them at once with the
+// accumulator. 23E enters them instead of going back to 23A (scd_enter) when:
+//   the core runs at full speed (no 486 pace, no fast path switched off, no trap flag) and upwards (DF = 0);
+//   more than two double words of elements are left;
+//   the next elements begin a double word, as an address (linear) and as an offset (EDI);
+//   the last element has 16 bytes in its page and in its segment from its address on (fmv_room);
+//   it was read through a D-cache probe with a good translation, hence not from the VGA aperture (as fmv_ram_r);
+//   no interrupt waits.
+// The compare of a double word is made in the word after its read's DLY (B5A, the next read), from OPR_R, into registers; B59,
+// the DLY of that next read, decides. The loop goes on while no element of the double word ends the scan, more elements are left
+// behind it, the read ahead has room (it never leaves the page or the segment: a double word without room is the last one read
+// and the one after it still lies inside both) and no interrupt waits. It ends with TMPC at the element that ends the scan, or at
+// the first element that it did not take, COUNTR the elements from there on, never zero: the routine goes on at 23D (EDI <- TMPC,
+// its DECNTR does nothing then: scd_nodec_r), 23E (ECX <- COUNTR, and the interrupt) and compares that element itself, which
+// sets the flags. So no fault comes from these words, and every register is the routine's own.
+// +p2i_scd_off (simulation only): the routine's loop only. +p2i_scd_break=N (simulation only, broken versions for the tests): 1, the
+// elements left are not looked at; 2, nor the room; 3, the element that ends the scan is always the first one of its double word;
+// 4, a byte's compare ignores the last lane; 5, 23D counts behind the loop; 6, the alignment is not tested; 7, nor the
+// interrupt; 8, nor the VGA aperture.
+logic       scd_off_sim = 1'b0;
+logic [3:0] scd_break_sim = 4'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_scd_off")) scd_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_scd_break=%d", scd_break_sim)) scd_break_sim = 4'd0;
+end
+// synthesis translate_on
+localparam [11:0] UADDR_SCAS_RD = 12'h23A;         // REP SCAS: an element's read,
+localparam [11:0] UADDR_SCAS_DI = 12'h23D;         // EDI and the count,
+localparam [11:0] UADDR_SCAS_J  = 12'h23E;         // ECX and the jump
+reg         scd_on_r;                  // the core's settings allow the short loop
+reg         scd_src_ok_r;              // the last element read has room, the next one begins a double word
+reg         scd_rdn_r;                 // the routine's read ran in the last clock
+reg         scd_ram_r;                 // it was a probe with a good translation, not of the VGA aperture
+reg         scd_enter_r;
+reg         scd_first_r;               // the loop's first decision: no double word compared yet
+reg         scd_pass_r;                // the double word compared: no element ends the scan
+reg  [1:0]  scd_idx_r;                 // ...or the first byte of the first one that does
+reg         scd_more_r;                // elements are left behind it
+reg         scd_room_r;                // the double word just read has room
+reg         scd_int_r;
+reg         scd_nodec_r;               // 23D runs behind the short loop
+wire [31:0] scd_left = i.addr32 ? COUNTR : {16'd0, COUNTR[15:0]};
+// at 23D, where COUNTR still has the element just compared: 10 bytes, 6 words or 4 double words
+wire        scd_left2 = (op_size == 2'd0) ? ((|scd_left[31:4]) || (scd_left[3] && (|scd_left[2:1])))
+                      : (op_size == 2'd1) ? ((|scd_left[31:3]) || (&scd_left[2:1]))
+                                          : (|scd_left[31:2]);
+wire        scd_more = (op_size == 2'd0) ? ((|scd_left[31:3]) || (scd_left[2] && (|scd_left[1:0])))
+                     : (op_size == 2'd1) ? ((|scd_left[31:2]) || (&scd_left[1:0]))
+                                         : (|scd_left[31:1]);
+wire [31:0] scd_ref = (op_size == 2'd0) ? {4{EAX[7:0]}} : (op_size == 2'd1) ? {2{EAX[15:0]}} : EAX;
+wire [3:0]  scd_eq = {OPR_R[31:24] == scd_ref[31:24], OPR_R[23:16] == scd_ref[23:16],
+                      OPR_R[15:8] == scd_ref[15:8], OPR_R[7:0] == scd_ref[7:0]};
+// an element ends the scan when its compare is not what the prefix wants (REPE: equal, REPNE: not equal)
+wire [3:0]  scd_stop = (op_size == 2'd0) ? ((scd_eq ^ {4{i.rep_lock[0]}}) & {scd_break_sim != 4'd4, 3'b111})
+                     : (op_size == 2'd1) ? {1'b0, (&scd_eq[3:2]) ^ i.rep_lock[0], 1'b0, (&scd_eq[1:0]) ^ i.rep_lock[0]}
+                                         : {3'b000, (&scd_eq) ^ i.rep_lock[0]};
+wire        scd_more_q = scd_more_r || (scd_break_sim == 4'd1);
+wire        scd_ok  = uc_scd_t && !scd_first_r && scd_pass_r && scd_more_q;
+wire        scd_hit = uc_scd_t && !scd_first_r && !scd_pass_r && scd_more_q;
+wire        scd_go  = scd_first_r || (scd_pass_r && scd_more_q && (scd_room_r || (scd_break_sim == 4'd2)) &&
+                                      (!scd_int_r || (scd_break_sim == 4'd7)));
+wire [2:0]  scd_sub = scd_ok  ? {op_size == 2'd0, op_size == 2'd1, op_size[1]}
+                    : scd_hit ? ((op_size == 2'd0) ? {1'b0, scd_idx_r} : {2'b00, scd_idx_r[1]}) : 3'd0;
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        scd_on_r <= 1'b0;
+        scd_src_ok_r <= 1'b0;
+        scd_rdn_r <= 1'b0;
+        scd_ram_r <= 1'b0;
+        scd_enter_r <= 1'b0;
+        scd_first_r <= 1'b0;
+        scd_pass_r <= 1'b0;
+        scd_idx_r <= 2'd0;
+        scd_more_r <= 1'b0;
+        scd_room_r <= 1'b0;
+        scd_int_r <= 1'b0;
+        scd_nodec_r <= 1'b0;
+    end else begin
+        scd_on_r <= FMV && !scd_off_sim && !hardwired_off && (pace_rate == 17'd0) && !EFLAGS[10] && !EFLAGS[8];
+        if (uc_exec && (uc_addr == UADDR_SCAS_RD))
+            scd_src_ok_r <= fmv_room && ((fmv_low1 == 2'b00) || (scd_break_sim == 4'd6));
+        else if (uc_scd_rd)
+            scd_src_ok_r <= 1'b0;          // behind the short loop: from the routine's own next read
+        scd_rdn_r <= uc_exec && (uc_addr == UADDR_SCAS_RD);
+        if (scd_rdn_r)
+            scd_ram_r <= dcache_vipt_resolve_valid || (scd_break_sim == 4'd8);
+        if (uc_addr == UADDR_SCAS_DI)
+            scd_enter_r <= scd_on_r && scd_src_ok_r && scd_ram_r && scd_left2 &&
+                           ((TMPC[1:0] == 2'b00) || (scd_break_sim == 4'd6)) && !interrupt_pending;
+        else if (uc_addr != UADDR_SCAS_J)
+            scd_enter_r <= 1'b0;
+        if (uc_exec && uc_scd_rd) begin
+            scd_first_r <= (uc_addr == UADDR_SCD);
+            scd_pass_r <= (scd_stop == 4'b0000);
+            scd_idx_r <= (scd_break_sim == 4'd3) ? 2'd0 : scd_stop[0] ? 2'd0 : scd_stop[1] ? 2'd1 : scd_stop[2] ? 2'd2 : 2'd3;
+            scd_more_r <= scd_more;
+            scd_room_r <= fmv_room;
+            scd_int_r <= interrupt_pending;
+        end
+        if (uc_exec && uc_scd_t)
+            scd_nodec_r <= !scd_go && (scd_break_sim != 4'd5);
+        else if (uc_exec && (uc_addr == UADDR_SCAS_DI))
+            scd_nodec_r <= 1'b0;
+    end
+end
+// synthesis translate_off
+// "P2I SCD MISMATCH": each double word passed holds no element that ends the scan, the one that ends it is the first that does; the
+// words run with no fault and read no VGA memory; COUNTR is never used up. The registers are the business of the checks "P2I SCAS" (REP SCAS in six
+// words per element), which follow this loop. Coverage: the entries by size, the double words passed, the ends by their cause.
+longint     p2i_scd_ent_n [0:2], p2i_scd_end_n [0:3], p2i_scd_dw_n = 0;
+reg  [31:0] p2i_scd_d_r;                   // the double word compared
+reg         p2i_scd_rdq = 1'b0;            // a read of the short loop ran in the last clock
+initial begin for (int k = 0; k < 3; k++) p2i_scd_ent_n[k] = 0; for (int k = 0; k < 4; k++) p2i_scd_end_n[k] = 0; end
+function automatic int p2i_scd_first(input [31:0] d);      // the byte of the first element that ends the scan, 4: none
+    p2i_scd_first = 4;
+    for (int b = 3; b >= 0; b--)
+        if ((op_size == 2'd0) ? ((d[8*b +: 8] == EAX[7:0]) != i.rep_lock[0]) :
+            (op_size == 2'd1) ? ((b[0] == 1'b0) && ((d[8*(b & 2) +: 16] == EAX[15:0]) != i.rep_lock[0])) :
+                                ((b == 0) && ((d == EAX) != i.rep_lock[0]))) p2i_scd_first = b;
+endfunction
+always @(posedge clk)
+    if (reset_n) begin
+        if (uc_exec && uc_scd_rd) p2i_scd_d_r <= OPR_R;
+        if (uc_exec && uc_scd_rd && (uc_addr == UADDR_SCD)) p2i_scd_ent_n[op_size] <= p2i_scd_ent_n[op_size] + 1;
+        if (uc_exec && scd_ok) begin
+            p2i_scd_dw_n <= p2i_scd_dw_n + 1;
+            if ((p2i_scd_first(p2i_scd_d_r) != 4) || (scd_left <= {29'd0, scd_sub}))
+                $fatal(1, "P2I SCD MISMATCH: %08x passed for EAX %08x, size %0d, REPE %0d, COUNTR %08x", p2i_scd_d_r, EAX, op_size,
+                       i.rep_lock[0], COUNTR);
+        end
+        if (uc_exec && scd_hit && ((p2i_scd_first(p2i_scd_d_r) != int'(scd_idx_r)) || (scd_left <= {29'd0, scd_sub})))
+            $fatal(1, "P2I SCD MISMATCH: %08x ends the scan for EAX %08x at byte %0d, size %0d, REPE %0d, COUNTR %08x", p2i_scd_d_r, EAX,
+                   scd_idx_r, op_size, i.rep_lock[0], COUNTR);
+        if ((uc_scd_rd || uc_scd_t) && (any_fault || hardwired_off || EFLAGS[10]))
+            $fatal(1, "P2I SCD MISMATCH: word %03x with a fault %0d (hardwired off %0d), linear address %08x", uc_addr, any_fault,
+                   hardwired_off, ind_linear);
+        p2i_scd_rdq <= uc_exec && uc_scd_rd;
+        if (p2i_scd_rdq && data_access_inst.ucrd_valid_r && data_access_inst.ucrd_translation_ok && vipt_tlb_is_vga_mem)
+            $fatal(1, "P2I SCD MISMATCH: a read of the VGA aperture at %08x", data_access_inst.ucrd_linear_r);
+        if (uc_exec && uc_scd_rd && (ind_linear[1:0] != 2'b00))
+            $fatal(1, "P2I SCD MISMATCH: a read at %08x", ind_linear);
+        if (uc_exec && uc_scd_t && !scd_go)
+            p2i_scd_end_n[!scd_more_r ? 1 : !scd_pass_r ? 0 : !scd_room_r ? 2 : 3]
+                <= p2i_scd_end_n[!scd_more_r ? 1 : !scd_pass_r ? 0 : !scd_room_r ? 2 : 3] + 1;
+    end
+final $display("[z486] scd coverage (compiled in: %0d): entries with bytes %0d, words %0d, double words %0d; double words passed %0d; ends: found %0d, the count %0d, a page or a limit %0d, an interrupt %0d",
+               FMV, p2i_scd_ent_n[0], p2i_scd_ent_n[1], p2i_scd_ent_n[2], p2i_scd_dw_n, p2i_scd_end_n[0], p2i_scd_end_n[1], p2i_scd_end_n[2], p2i_scd_end_n[3]);
 // synthesis translate_on
 
 data_access data_access_inst (
@@ -4285,6 +4441,9 @@ microsequencer microsequencer_inst (
     .fmv_enter(fmv_enter),                                   // P2i Lab (fmv)
     .fmv_loop(fmv_loop),
     .fmv_exit(fmv_exit),
+    .scd_enter(scd_enter_r),                                 // P2i Lab (scd)
+    .scd_word(uc_scd_t),
+    .scd_go(scd_go),
     .fault_redirect(seq_fault_redirect),
     .boundary_redirect(seq_boundary_redirect),
     // End of instruction: RNI, synthetic RNIs and the delay slot
@@ -5155,6 +5314,12 @@ data_unit data_unit_inst (
     .fmv_tmpb(uc_fmv_rd),                                    // P2i Lab (fmv)
     .fmv_tmpc(uc_fmv_wr),
     .fmv_count(uc_fmv_ind || (uc_fmv_rd && uc_fmv_sub1)),
+    .scd_word(uc_scd_t),                                     // P2i Lab (scd)
+    .scd_ok(scd_ok),
+    .scd_hit(scd_hit),
+    .scd_idx(scd_idx_r),
+    .scd_sub(scd_sub),
+    .scd_nodec(scd_nodec_r),
     .ldf_sigma(ldf_commit || (ldf_w_commit && !ldf_w_gate_r)),
     .x87_reg_commit(uc_exec && i_first && x87_direct_reg_taken &&
                     (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
@@ -6009,6 +6174,7 @@ assign throttle_full          = pace_on ? pace_observe : thr_full;
 // 23F's slot must be 23A exactly when the count is not exhausted, ZF is what the prefix wants
 // and no interrupt or data breakpoint is pending, else 240, where ECX / EDI agree. At a #PF or
 // #GP of an element read, ECX and EDI have not moved for that element and CR2 lies inside it.
+// (P2i Lab, scd: the short loop B58-B5A may follow 23F's slot instead of 23A; it goes back to 23D.)
 // JREPNI executes only at 23E, 23A-243 only inside a REP SCAS, 244-246 never. Nothing is
 // compared before a 235 executes after reset (the bench writes registers just after the reset
 // edge); the reference is dropped at the next issue.
@@ -6017,6 +6183,7 @@ logic        p2i_scas_cap  = 1'b0;     // 235 executed: the reference is taken a
 logic        p2i_scas_rd   = 1'b0;     // an element read is out: 23A executed, 23C not yet
 logic        p2i_scas_slot = 1'b0;     // 23F executed: the next word is 23A or 240
 logic        p2i_scas_cont = 1'b0;     // 23E's expected decision: the next element
+logic        p2i_scas_ent  = 1'b0;     // P2i Lab (scd): ...by the short loop
 logic        p2i_scas_zf   = 1'b0;     // ZF of the element just compared
 logic [31:0] p2i_scas_ecx0 = 32'd0;    // ECX / EDI at 236
 logic [31:0] p2i_scas_edi0 = 32'd0;
@@ -6062,9 +6229,9 @@ always @(posedge clk) begin
         end
         // The word after 23F's slot.
         if (uc_exec && p2i_scas_slot) begin
-            if (uc_addr !== (p2i_scas_cont ? 12'h23A : 12'h240))
+            if (uc_addr !== (p2i_scas_cont ? (p2i_scas_ent ? UADDR_SCD : 12'h23A) : 12'h240))      // (scd)
                 $fatal(1, "P2I SCAS: next word %03x after 23F, expected %03x (ECX %08x ZF %b prefix %b no_interrupt then)",
-                       uc_addr, p2i_scas_cont ? 12'h23A : 12'h240, p2i_scas_ecx_e,
+                       uc_addr, p2i_scas_cont ? (p2i_scas_ent ? UADDR_SCD : 12'h23A) : 12'h240, p2i_scas_ecx_e,
                        p2i_scas_zf, i.rep_lock[0]);
             p2i_scas_slot <= 1'b0;
         end
@@ -6095,11 +6262,23 @@ always @(posedge clk) begin
                                EFLAGS[6], EAX & p2i_scas_dm, OPR_R & p2i_scas_dm, p2i_scas_zf);
                     if (!p2i_scas_edi_ok)
                         $fatal(1, "P2I SCAS: EDI %08x at 23E, expected %08x", EDI, p2i_scas_edi_e);
+                    p2i_scas_ent  <= scd_enter_r;                                                   // (scd)
                     p2i_scas_cont <= ((p2i_scas_ecx_e & p2i_scas_am) != 32'd0) &&
                                      (p2i_scas_zf == i.rep_lock[0]) &&
                                      seq_conditions.no_interrupt;
                 end
                 12'h23F: p2i_scas_slot <= 1'b1;
+                // P2i Lab (scd): the short loop begins at ES:EDI, with the registers of the routine's next element...
+                UADDR_SCD:
+                    if (!p2i_scas_ecx_ok || !p2i_scas_edi_ok || (ind_linear !== p2i_scas_lin) ||
+                        ((COUNTR & p2i_scas_am) != (ECX & p2i_scas_am)))
+                        $fatal(1, "P2I SCAS: the short loop begins at %08x with ECX %08x EDI %08x COUNTR %08x, expected %08x %08x",
+                               ind_linear, ECX, EDI, COUNTR, p2i_scas_ecx_e, p2i_scas_edi_e);
+                // ...and passes the elements of a double word, or those before the one that ends the scan
+                UADDR_SCD_LOOP: begin
+                    p2i_scas_ecx_e <= p2i_scas_ecx_e - ((scd_ok ? 32'd4 : scd_hit ? {30'd0, scd_idx_r} : 32'd0) / p2i_scas_size);
+                    p2i_scas_edi_e <= p2i_scas_edi_e + (scd_ok ? 32'd4 : scd_hit ? {30'd0, scd_idx_r} : 32'd0);
+                end
                 12'h240: begin
                     if (!p2i_scas_ecx_ok || !p2i_scas_edi_ok)
                         $fatal(1, "P2I SCAS: exit with ECX %08x EDI %08x, expected %08x %08x",
