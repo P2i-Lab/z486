@@ -97,6 +97,10 @@ module memory #(
     output      [3:0]  be,
     output      [7:0]  burstcount,
     output             line_read,             // Request is one complete cache line
+    output      [2:0]  req_src_v,             // P2i Lab (ramsel): the request's sources (bus_unit.sv)
+    output     [31:13] req_src_x,
+    output     [31:13] req_src_d,
+    output     [31:13] req_src_i,
     input      [31:0]  din,
     input      [127:0] line_din,
     output     [31:0]  dout,
@@ -313,6 +317,10 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .be(be),
     .burstcount(burstcount),
     .line_read(line_read),
+    .req_src_v(req_src_v),                     // P2i Lab (ramsel)
+    .req_src_x(req_src_x),
+    .req_src_d(req_src_d),
+    .req_src_i(req_src_i),
     .write(write),
     .io(io),
     .inta(inta),

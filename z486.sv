@@ -30,6 +30,13 @@ module z486
     output      [3:0]  be,          // Byte enables
     output      [7:0]  burstcount,  // Burst length in DWORDs
     output             line_read,   // Request is one complete cache line
+    // P2i Lab (ramsel, timing): the sources addr and valid are selected from (the request registers,
+    // the data cache, the instruction cache), for a memory that decodes its regions before the select.
+    // req_src_v: at most one set, a memory request (not I/O, not INTA) from that source.
+    output      [2:0]  req_src_v,   // {instruction cache, data cache, registers}
+    output     [31:13] req_src_x,   // the registers' address
+    output     [31:13] req_src_d,   // the data cache's
+    output     [31:13] req_src_i,   // the instruction cache's
     input      [31:0]  din,         // Data input
     input      [127:0] line_din,    // Complete aligned cache-line response
     output     [31:0]  dout,        // Data output
@@ -1166,6 +1173,10 @@ memory #(
     .be(be),
     .burstcount(burstcount),
     .line_read(line_read),
+    .req_src_v(req_src_v),              // P2i Lab (ramsel)
+    .req_src_x(req_src_x),
+    .req_src_d(req_src_d),
+    .req_src_i(req_src_i),
     .din(din),
     .line_din(line_din),
     .dout(dout),
@@ -4335,6 +4346,38 @@ final $display("[z486] callm: microcode PREF flushes %0d (%0d queued behind a fe
 
 // op_size (Operand Size) and srcreg_size
 // srcreg_size differs from op_size for MOVZX/MOVSX (source smaller than dest)
+// P2i Lab (opsz, timing, 2026-12-16): the width copies of the data unit, the shifter, the source
+// muxes and is_dword stand by their readers, far from the logic they shared, and the issue (i_issue,
+// the latest signal here: it waits for the segment check) came two LUTs and that route before them.
+// The value without an issue is worked out apart (opsz_exec, ssz_exec) and each copy has its own last
+// LUT, which the issue enters directly (opsz_*_d). Same values in the same cycles: the former block is
+// kept below as the reference ("P2I OPSZ MISMATCH").
+// +p2i_opsz_break=N (simulation only, broken versions for that check): 1, is_dword's copy misses the
+// issue; 2, the shifter's copy misses a BITS operation.
+logic [1:0] opsz_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_opsz_break=%d", opsz_break_sim)) opsz_break_sim = 2'd0;
+// synthesis translate_on
+// what a width register takes from the microcode word: BITS8 / BITS16 / BITS32, BITSDE (back to the
+// decoded width), or the skipped tail of a descriptor load, which contains BITSDE (5D7) or, for a
+// gate's target, BITS32 (5DE) or BITS16 (5DF) as JMISC2 chooses at 5DC
+wire       opsz_gate   = ldf_w_commit && ldf_w_gate_r;
+wire       opsz_const  = opsz_gate || (!ldf_tail && ((uc_aluop == ALUJMP_BITS8) ||
+                         (uc_aluop == ALUJMP_BITS16) || (uc_aluop == ALUJMP_BITS32)));
+wire [1:0] opsz_constv = opsz_gate ? (misc2_flag ? 2'd1 : 2'd2) :
+                         (uc_aluop == ALUJMP_BITS8) ? 2'd0 : (uc_aluop == ALUJMP_BITS16) ? 2'd1 : 2'd2;
+wire       opsz_decode = !opsz_gate && (ldf_tail || (uc_aluop == ALUJMP_BITSDE));
+`Z486_KEEP_NODE wire [1:0] opsz_exec = !uc_exec ? op_size : opsz_const ? opsz_constv :
+                                       opsz_decode ? op_size_src_decode : op_size;
+`Z486_KEEP_NODE wire [1:0] ssz_exec  = !uc_exec ? srcreg_size : opsz_const ? opsz_constv :
+                                       opsz_decode ? srcreg_size_src_decode : srcreg_size;
+`Z486_KEEP_NODE wire [1:0] opsz_src_d = (i_issue && !halted) ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_du_d  = (i_issue && !halted) ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_sh_d  = (i_issue && !halted) ? i_bus.operand_size :
+                                        (opsz_break_sim == 2'd2) ? op_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_rd_d  = (i_issue && !halted) ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_dw_d  = (i_issue && !halted && (opsz_break_sim != 2'd1)) ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] ssz_src_d  = (i_issue && !halted) ? i_bus.source_size  : ssz_exec;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         op_size <= 2'd1;  // Default to word size (16-bit real mode)
@@ -4345,64 +4388,69 @@ always_ff @(posedge clk) begin
         op_size_rd <= 2'd1;
         op_size_dw <= 2'd1;
         srcreg_size_src <= 2'd1;
-    end else if (i_issue && !halted) begin
-        // Instruction start: widths have already been resolved in D1.
-        op_size <= i_bus.operand_size;
-        op_size_decode <= i_bus.operand_size;
-        op_size_src <= i_bus.operand_size;
-        op_size_du <= i_bus.operand_size;
-        op_size_sh <= i_bus.operand_size;   // P2i Lab: op_size_du's copies
-        op_size_rd <= i_bus.operand_size;
-        op_size_dw <= i_bus.operand_size;
-        op_size_src_decode <= i_bus.operand_size;
-        srcreg_size <= i_bus.source_size;
-        srcreg_size_decode <= i_bus.source_size;
-        srcreg_size_src <= i_bus.source_size;
-        srcreg_size_src_decode <= i_bus.source_size;
-    end else if (uc_exec) begin
-        // Microcode BITS operations
-        case (uc_aluop)
-            ALUJMP_BITS8:  begin op_size <= 2'd0; srcreg_size <= 2'd0; op_size_src <= 2'd0; op_size_du <= 2'd0; op_size_dw <= 2'd0; srcreg_size_src <= 2'd0;
-                                 op_size_sh <= 2'd0; op_size_rd <= 2'd0; end  // P2i Lab: op_size_du's copies
-            ALUJMP_BITS16: begin op_size <= 2'd1; srcreg_size <= 2'd1; op_size_src <= 2'd1; op_size_du <= 2'd1; op_size_dw <= 2'd1; srcreg_size_src <= 2'd1;
-                                 op_size_sh <= 2'd1; op_size_rd <= 2'd1; end  // P2i Lab: op_size_du's copies
-            ALUJMP_BITS32: begin op_size <= 2'd2; srcreg_size <= 2'd2; op_size_src <= 2'd2; op_size_du <= 2'd2; op_size_dw <= 2'd2; srcreg_size_src <= 2'd2;
-                                 op_size_sh <= 2'd2; op_size_rd <= 2'd2; end  // P2i Lab: op_size_du's copies
-            ALUJMP_BITSDE: begin
-                op_size <= op_size_decode;
-                srcreg_size <= srcreg_size_decode;
-                op_size_src <= op_size_src_decode;
-                op_size_du <= op_size_src_decode;
-                op_size_sh <= op_size_src_decode;   // P2i Lab: op_size_du's copies
-                op_size_rd <= op_size_src_decode;
-                op_size_dw <= op_size_src_decode;
-                srcreg_size_src <= srcreg_size_src_decode;
-            end
-            default: ;
-        endcase
-        // P2i Lab: the skipped tail of a descriptor load contains BITSDE (5D7), or for a
-        // gate's target BITS32 (5DE) or BITS16 (5DF) as JMISC2 chooses at 5DC.
-        if (ldf_w_commit && ldf_w_gate_r) begin
-            op_size <= misc2_flag ? 2'd1 : 2'd2;
-            srcreg_size <= misc2_flag ? 2'd1 : 2'd2;
-            op_size_src <= misc2_flag ? 2'd1 : 2'd2;
-            op_size_du <= misc2_flag ? 2'd1 : 2'd2;
-            op_size_sh <= misc2_flag ? 2'd1 : 2'd2;   // P2i Lab: op_size_du's copies
-            op_size_rd <= misc2_flag ? 2'd1 : 2'd2;
-            op_size_dw <= misc2_flag ? 2'd1 : 2'd2;
-            srcreg_size_src <= misc2_flag ? 2'd1 : 2'd2;
-        end else if (ldf_tail) begin
-            op_size <= op_size_decode;
-            srcreg_size <= srcreg_size_decode;
-            op_size_src <= op_size_src_decode;
-            op_size_du <= op_size_src_decode;
-            op_size_sh <= op_size_src_decode;         // P2i Lab: op_size_du's copies
-            op_size_rd <= op_size_src_decode;
-            op_size_dw <= op_size_src_decode;
-            srcreg_size_src <= srcreg_size_src_decode;
+    end else begin
+        op_size <= opsz_src_d;
+        srcreg_size <= ssz_src_d;
+        op_size_src <= opsz_src_d;
+        op_size_du <= opsz_du_d;
+        op_size_sh <= opsz_sh_d;            // P2i Lab: op_size_du's copies
+        op_size_rd <= opsz_rd_d;
+        op_size_dw <= opsz_dw_d;
+        srcreg_size_src <= ssz_src_d;
+        if (i_issue && !halted) begin
+            // Instruction start: widths have already been resolved in D1.
+            op_size_decode <= i_bus.operand_size;
+            op_size_src_decode <= i_bus.operand_size;
+            srcreg_size_decode <= i_bus.source_size;
+            srcreg_size_src_decode <= i_bus.source_size;
         end
     end
 end
+
+// synthesis translate_off
+// P2i Lab: OPSZ check: the former block, one register for the five copies of op_size and one for the
+// two of srcreg_size, followed and compared on every cycle from the first issue after a reset on (or
+// after a restored simulation state, which does not hold these two).
+logic [1:0] p2i_opsz_ref, p2i_ssz_ref, p2i_opsz_dref, p2i_ssz_dref;
+logic       p2i_opsz_on = 1'b0;
+longint     p2i_opsz_n = 0;             // BITS operations and descriptor tails that changed a width
+always @(posedge clk) begin
+    if (!reset_n) begin
+        p2i_opsz_on <= 1'b0;
+    end else if (i_issue && !halted) begin
+        p2i_opsz_on <= 1'b1;
+        p2i_opsz_ref <= i_bus.operand_size;
+        p2i_ssz_ref <= i_bus.source_size;
+        p2i_opsz_dref <= i_bus.operand_size;
+        p2i_ssz_dref <= i_bus.source_size;
+    end else if (uc_exec) begin
+        case (uc_aluop)
+            ALUJMP_BITS8:  begin p2i_opsz_ref <= 2'd0; p2i_ssz_ref <= 2'd0; end
+            ALUJMP_BITS16: begin p2i_opsz_ref <= 2'd1; p2i_ssz_ref <= 2'd1; end
+            ALUJMP_BITS32: begin p2i_opsz_ref <= 2'd2; p2i_ssz_ref <= 2'd2; end
+            ALUJMP_BITSDE: begin p2i_opsz_ref <= p2i_opsz_dref; p2i_ssz_ref <= p2i_ssz_dref; end
+            default: ;
+        endcase
+        if (ldf_w_commit && ldf_w_gate_r) begin
+            p2i_opsz_ref <= misc2_flag ? 2'd1 : 2'd2;
+            p2i_ssz_ref <= misc2_flag ? 2'd1 : 2'd2;
+        end else if (ldf_tail) begin
+            p2i_opsz_ref <= p2i_opsz_dref;
+            p2i_ssz_ref <= p2i_ssz_dref;
+        end
+        if (opsz_exec != op_size)
+            p2i_opsz_n <= p2i_opsz_n + 1;
+    end
+    if (p2i_opsz_on && reset_n &&
+        ((op_size !== p2i_opsz_ref) || (op_size_src !== p2i_opsz_ref) || (op_size_du !== p2i_opsz_ref) ||
+         (op_size_sh !== p2i_opsz_ref) || (op_size_rd !== p2i_opsz_ref) || (op_size_dw !== p2i_opsz_ref) ||
+         (srcreg_size !== p2i_ssz_ref) || (srcreg_size_src !== p2i_ssz_ref)))
+        $fatal(1, "P2I OPSZ MISMATCH: op_size %0d src %0d du %0d sh %0d rd %0d dw %0d, former %0d; srcreg_size %0d src %0d, former %0d",
+               op_size, op_size_src, op_size_du, op_size_sh, op_size_rd, op_size_dw, p2i_opsz_ref,
+               srcreg_size, srcreg_size_src, p2i_ssz_ref);
+end
+final $display("[z486] opsz coverage: widths changed by a microcode word %0d", p2i_opsz_n);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab: op_size_sh and op_size_rd are written above in the same branches and with the same

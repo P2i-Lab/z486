@@ -78,6 +78,11 @@ module bus_unit
     output logic [3:0] be,
     output logic [7:0] burstcount,
     output logic line_read,
+    // P2i Lab (ramsel): the sources of addr and valid, before their select
+    output logic [2:0] req_src_v,
+    output logic [31:13] req_src_x,
+    output logic [31:13] req_src_d,
+    output logic [31:13] req_src_i,
     output logic write,
     output logic io,
     output logic inta,
@@ -280,6 +285,23 @@ assign valid      = ext_valid_r || byp_d || byp_i;
 assign write      = (ext_valid_r && ext_write_r) || (byp_d && dcache_mem_write);
 assign io         = ext_valid_r && ext_io_r;
 assign inta       = ext_valid_r && ext_inta_r;
+
+// P2i Lab (ramsel, timing, 2026-12-16): the same request before the select of its source, for
+// main_memory, which decodes the three addresses side by side and selects the result: the decode of
+// the selected address stood between ext_valid_r and the SDRAM's first READ command.
+assign req_src_v  = {byp_i, byp_d, ext_valid_r && !ext_io_r && !ext_inta_r};
+assign req_src_x  = ext_addr_r[31:13];
+assign req_src_d  = dcache_mem_addr[31:13];
+assign req_src_i  = icache_mem_addr[31:13];
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && ((req_src_v & (req_src_v - 3'd1)) != 3'd0 ||
+                    ((|req_src_v) !== (valid && !io && !inta)) ||
+                    ((|req_src_v) && (addr[31:13] !== (req_src_v[0] ? req_src_x :
+                                                       req_src_v[1] ? req_src_d : req_src_i)))))
+        $fatal(1, "P2I RAMSEL MISMATCH: sources %b (%05x %05x %05x), bus valid %b io %b inta %b address %08x",
+               req_src_v, req_src_x, req_src_d, req_src_i, valid, io, inta, {addr, 2'b00});
+// synthesis translate_on
 
 assign dcache_mem_ready = ext_dcache_accept;
 assign icache_mem_ready = ext_icache_accept;
