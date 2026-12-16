@@ -703,6 +703,15 @@ PATCHES = [
     Patch(0xB5A, "REP SCAS short loop (Fast), loop: read the next double word, SIGMA = TMPC + 4, compare the one before it",
           copy_from=0x202, fields=dict(bus=0x29, sub=3, dst=0x7F, alusrc=0x33), fresh=True),
 
+    # P2i Lab (loop1, the Fast core, 2026-12-16): LOOP (057) and JCXZ / JECXZ (051) on one word, a hardwired branch uStep
+    # like a Jcc's, entered by decoder.sv instr_loop1 in the Fast core only (the same sizes of operand and address, no REP).
+    # B5B writes the count register less one through the ALU (no flag: ADD), B5D only names it as its source (the check
+    # P2I LOOP1 reads it); the blank words behind them (B5C, B5E) are the RNI delay slots.
+    Patch(0xB5B, "LOOP on one word (Fast): (E)CX <- (E)CX - 1, RNI; the branch is the hardwired uStep's",
+          copy_from=0x021, fields=dict(aluop=0x0C, alusrc=0x34, dst=DEST_USTEP_ALU, bus=0x3F, sub=3, op=0), fresh=True),
+    Patch(0xB5D, "JCXZ / JECXZ on one word (Fast): RNI", copy_from=0x021,
+          fields=dict(aluop=0x7F, alusrc=0x3F, dst=0x7F, bus=0x3F, sub=3, op=0), fresh=True),
+
     # P2i Lab (fmv, the Fast core, 2026-12-16): REP MOVS's short loop, two clocks a double word. The routine's own loop
     # (201-204) moves one element in four words. Its write (203) goes on at B48 instead of 201 when z486.sv finds that the
     # next double words of both sides are aligned, in their pages and inside their segments (fmv_enter); the elements may
@@ -1478,6 +1487,8 @@ OVERLAY_RECIPES = [
 # (st8: or the first of four words, B40.) A fallback goes to the overlay's own routine, or to the words of OVERLAY_ALIAS_FALLBACK.
 OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10, 0xB40: 0xA00}      # (B34: st4, B3C: sw3, B40: st8)
 OVERLAY_ALIAS_FALLBACK = {0xB40: 0xB44}
+# P2i Lab (loop1): one-word entries that the decoder describes itself (no recipe here): the early kind of their word.
+DECODER_ENTRIES = {0xB5B: EarlyKind.BRANCH, 0xB5D: EarlyKind.BRANCH}
 
 
 def overlay_alias_base(alias: int) -> "OverlayRecipe":
@@ -1740,6 +1751,10 @@ def annotate_recipes(words: list[int]) -> list[int]:
         annotated[recipe.entry] |= int(recipe.early) << UCODE_BITS
     for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
         annotated[alias] |= int(overlay_alias_base(alias).early) << UCODE_BITS
+    for entry, early in DECODER_ENTRIES.items():      # P2i Lab (loop1)
+        if get_field(words[entry], "op") != 0 or get_field(words[entry + 1], "op") == 0:
+            raise ValueError(f"decoder entry 0x{entry:03X}: not an RNI word followed by a non-RNI word")
+        annotated[entry] |= int(early) << UCODE_BITS
     if any(word >= (1 << ROM_BITS) for word in annotated):
         raise ValueError(f"annotated word exceeds {ROM_BITS}-bit ROM width")
     return annotated

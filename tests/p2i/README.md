@@ -212,6 +212,18 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   part's number, then the number of checks, 6, the number of #PF and of traps. `+p2i_sbbs_break=1` to `3` fail
   it or are stopped by a check; `+p2i_nline=4` (prefetch.sv, the old rule for the next line) must give the same
   words, `+p2i_nline_break=1` loses the program. Passes on both cores.
+- `p2i_loop.asm`, `.json`: LOOP, JCXZ and JECXZ, which the Fast core runs on one word (loop1, decoder.sv,
+  hardwired_control.sv, z486.sv). 6 parts: each opcode with each prefix in 32- and 16-bit code on counts around 0,
+  1, 10000h, 80000000h and on random ones; behind every kind of instruction that writes the count and before what
+  reads it, against the same with NOPs between; with the operand's page absent; loops at 48 places around a page's
+  end; under the trap flag; targets beyond the segment's limit or in an absent page, LOCK. Port E4: each part's
+  number, then the number of checks, 7, the number of #PF, traps, #GP and #UD. `+p2i_loop1_break=1`, `2` and `4`
+  must fail. Passes on both cores.
+- `p2i_ret.asm`, `.json`: near RET, sent to its predicted target while the return address is being read (ret1,
+  z486.sv, the Fast core). 7 parts: calls of seven kinds with 19 kinds of instructions before the RET and 25 behind
+  the return; the same on a 16-bit stack, with the operand's page absent, under the trap flag; the code at the
+  return changed just before the RET; returns to an absent page and beyond the limit. Port E4 as above, 8 at the
+  end. `+p2i_ret1_break=1` must fail. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

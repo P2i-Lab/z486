@@ -266,6 +266,7 @@ wire         pop_direct_r;
 wire         rd_fast_finish;
 wire         rd_fast_valid_r;
 wire         ret_redirect;
+wire         ret_wb;                   // P2i Lab (ret1): a direct RET's target is there (EIP takes it)
 wire         rmw_fallback_delay_r;
 wire         rmw_fast_active_r;
 wire         stall_fast_store;
@@ -383,6 +384,8 @@ wire        dec_pop_now;            // one instruction completed D2: pop its byt
 wire [4:0]  dec_pop_len;            //   (registered length from the skeleton)
 wire       pf_full;
 wire       q_flush;                 // Flush queue (branch/jump) - combinational for i.immediate gating
+wire       q_flush_be;              // P2i Lab (ret1): the same without ret_early, for the units behind D2
+wire       ret_early;               // P2i Lab (ret1): a direct RET goes on to its predicted target (below)
 wire       pe_mode_toggle_now;      // CR0.PE changed this cycle: re-decode next bytes in new mode
 wire       uc_ctl_pref;             // Previous-cycle predecode: current uop is BUSOP_PREF
 wire       uc_ctl_pref_opr;         // P2i Lab: the current uop is BUSOP_PREF_OPR (restart at CS:OPR_R)
@@ -405,8 +408,9 @@ wire       dbg_armed_now = |DR7[7:0];
 wire       dbg_mode_flush = dbg_dr7_written_r && (dbg_armed_now != dbg_armed_mode);
 always_ff @(posedge clk)
     dbg_dr7_written_r <= reset_n && uc_exec && (uc_dest == DEST_DR7);
-assign q_flush = (uc_exec && uc_ctl_pref && !uc_pref_suppress_prev && !early_redirected)
-               || early_redirect || pe_mode_toggle_now || dbg_mode_flush;
+assign q_flush_be = (uc_exec && uc_ctl_pref && !uc_pref_suppress_prev && !early_redirected)
+                  || early_redirect || pe_mode_toggle_now || dbg_mode_flush;
+assign q_flush = q_flush_be || ret_early;
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && uc_exec && (uc_dest == DEST_CR0) && (dest_value[0] !== cr0_wr_bit0))
@@ -660,7 +664,7 @@ always_ff @(posedge clk)
         x87_off <= x87_off_req || x87_off_sim || !ENABLE_X87;
 reg        hardwired_off;
 always_ff @(posedge clk)
-    if (!reset_n || q_flush) begin
+    if (!reset_n || q_flush_be) begin
         hardwired_off <= fast_off_req || fast_off_sim || dbg_armed_now;
         dbg_armed_mode <= reset_n && dbg_armed_now;
     end
@@ -704,6 +708,7 @@ wire       recipe_rni;                       // Current uStep contains RNI
 wire       branch_ustep_redirect;     // bounded branch uStep redirects frontend
 wire       branch_ustep_rni;          // synthetic RNI, independent of execution stall
 wire       branch_ustep_exec;         // execute bounded branch uStep this cycle
+wire       loop_go;                   // P2i Lab (loop1): the LOOP / JCXZ in D2 jumps
 recipe_meta_t d2_recipe;             // D2 instruction's generated recipe class
 wire       x87_direct_candidate;              // D2 entry is the direct x87 overlay
 wire       flags_backup_active;     // Set at i_issue/FLGSBA, cleared on interrupt_entry - guards FLAGSB writes
@@ -1581,6 +1586,9 @@ reg  [31:0] rsb [0:RSB_DEPTH-1];
 reg  [RSB_DEPTH-1:0] rsb_valid;
 reg  [1:0]  rsb_top_r;
 reg  [31:0] ret_pred_r;                // the issued RET's predicted target
+`ifdef P2I_CORE_FAST
+reg         ret_open_r;                // P2i Lab (ret1): a direct RET has issued and EIP is not its target yet
+`endif
 wire        d2_is_call = !i_bus.has_0f &&
                          ((i_bus.rel_branch_kind == REL_BRANCH_CALL) ||
                           ((i_bus.opcode == 8'hFF) && (i_bus.modrm[5:3] == 3'd2)));
@@ -1677,7 +1685,7 @@ assign spec_cmp_rsb  = rsb[rsb_top_r];
 assign spec_cmp_d32  = i_bus.data32;
 assign spec_cmp_ret  = d2_ret_pred;
 // A relative branch in D2 requests its target line; an EIP write cancels the request.
-wire        eip_write_now = branch_ustep_redirect || ret_redirect ||
+wire        eip_write_now = branch_ustep_redirect || ret_wb ||
                             (uc_exec && ((uc_dest == DEST_EIP) || (uc_dest == DEST_eIP) ||
                                          (uc_dest == DEST_IP) ||
                                          (uc_dest == DEST_USTEP_RPTI_EIP)));
@@ -1688,9 +1696,10 @@ assign      spec_owner_release = branch_ustep_exec && !branch_ustep_redirect;
 // P2i Lab (tline): the target lines (prefetch.sv) are read without waiting for the outcome of the
 // branch in EX nor for an EIP write (the late terms): a read that the request does not follow is
 // made again with it. A Jcc predicted not taken (bjh) asks too, but fetches nothing.
+// (ret1: nor for a branch at the predicted target of a RET that is not over: EIP is not there yet)
 wire        d2_tl_ask = d2_resident && d2_push &&
                         ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
-                        !hardwired_off && !d2_spec_sent_r;
+                        !hardwired_off && !d2_spec_sent_r && !ret_open_r;
 assign pf_tl_rd    = d2_tl_ask && !(pf_spec_owner_r && !branch_ustep_exec);
 assign pf_spec_req = d2_tl_ask && !eip_write_now && !(pf_spec_owner_r && !spec_owner_release);
 `else
@@ -1707,6 +1716,55 @@ wire [31:0] ret_ex_target = (vipt_load_ex_r.mem_size == 2'd2) ? ret_ex_shifted
 wire        ret_pred_wrong = vipt_load_ex_r.valid && vipt_load_ex_probed_r &&
                              vipt_load_ex_r.is_ret &&
                              (ret_ex_target != ret_pred_r);
+`ifdef P2I_CORE_FAST
+// P2i Lab (ret1, the Fast core, 2026-12-16): A RETURN REDIRECTS ONE CLOCK EARLIER. A direct near RET issued at t, its
+// stack word resolved at t+1, and the fetch was redirected at t+2 from the word's register, though the target line
+// predicted by the return stack was there at t+1: four clocks to the next issue, where a taken Jcc takes three. Now the
+// fetch goes to the predicted target at t+1 (ret_early: registers only), once for each RET; at t+2, when the word has
+// its register, EIP takes it as before (ret_wb), and the fetch is redirected again only if the prediction was not proved
+// right at t+1 (ret_done_r: a wrong one, a miss, no entry in the return stack). Nothing issues between: behind a RET the
+// next issue waits for its retire word. q_flush_be is the flush without this one, for the units that hold the RET
+// itself or older instructions (the load pipe, the x87 transport, the mode registers). +p2i_ret1_off (simulation): as
+// before. +p2i_ret1_break=1 (simulation, a broken version for the checks): a wrong prediction is kept.
+logic       ret1_off_sim = 1'b0;
+logic [3:0] ret1_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ret1_off")) ret1_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_ret1_break=%d", ret1_break_sim)) ret1_break_sim = 4'd0;
+// synthesis translate_on
+reg         ret_pred_v_r;              // the issued RET has a prediction
+reg         ret_early_did_r;           // ...and went to it
+reg         ret_done_r;                // ...which was right: its word retires in this clock
+always_ff @(posedge clk) begin
+    if (ret_issue) ret_pred_v_r <= rsb_valid[rsb_top_r] && !ret1_off_sim;
+    if (!reset_n || ret_issue) ret_early_did_r <= 1'b0;
+    else if (ret_early)        ret_early_did_r <= 1'b1;
+    ret_done_r <= ret_early && (!ret_pred_wrong || (ret1_break_sim == 4'd1));
+    if (!reset_n || ret_wb || q_flush_be || any_fault || interrupt_entry) ret_open_r <= 1'b0;
+    else if (vipt_issue_load && d2_vipt_ret) ret_open_r <= 1'b1;
+end
+assign      ret_early = vipt_load_ex_r.valid && vipt_load_ex_probed_r && vipt_load_ex_r.is_ret &&
+                        ret_pred_v_r && !ret_early_did_r;
+assign      ret_redirect = ret_wb && !ret_done_r;
+// synthesis translate_off
+longint p2i_ret1_n = 0, p2i_ret1_e = 0, p2i_ret1_ok = 0;
+always @(posedge clk) if (reset_n) begin
+    if (ret_wb) p2i_ret1_n <= p2i_ret1_n + 1;
+    if (ret_early) p2i_ret1_e <= p2i_ret1_e + 1;
+    if (ret_wb && ret_done_r) p2i_ret1_ok <= p2i_ret1_ok + 1;
+    if (ret_wb && ret_done_r && (vipt_load_wb_target_r !== ret_pred_r) && (ret1_break_sim == 4'd0))
+        $fatal(1, "P2I RET1 (a): a return to %08x left at its predicted target %08x", vipt_load_wb_target_r, ret_pred_r);
+    if (ret_open_r && i_issue)
+        $fatal(1, "P2I RET1 (b): op %02x issues before the return in front of it is over", i_bus.opcode);
+    if (ret_early && (q_flush_be || i_issue))
+        $fatal(1, "P2I RET1 (c): another flush (%b) or an issue (%b) in the clock of an early return", q_flush_be, i_issue);
+end
+final $display("[z486] ret1 coverage: direct returns %0d, %0d to their prediction at once, %0d of them right", p2i_ret1_n, p2i_ret1_e, p2i_ret1_ok);
+// synthesis translate_on
+`else
+assign      ret_early = 1'b0;
+assign      ret_redirect = ret_wb;
+`endif
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || i_issue || interrupt_entry || any_fault || eip_write_now)
         d2_spec_sent_r <= 1'b0;
@@ -1959,6 +2017,7 @@ hardwired_control hardwired_control_inst (
     .x87_reg_go(x87_reg_go),
     .x87_mem_go(x87_mem_go),
     .x87_reg_dq(x87_reg_dq),                // P2i Lab (xrr)
+    .loop_go(loop_go),                      // P2i Lab (loop1)
     .pb_issue(pb_issue),
     .pb_slot(pb_slot),
     .recipe_rni(recipe_rni),
@@ -2317,6 +2376,43 @@ gpr_ref_t ea_index_ref;
 wire [31:0] ea_base_value;
 wire [31:0] ea_index_value;
 wire [31:0] ea_early;
+
+`ifdef P2I_CORE_FAST
+// P2i Lab (loop1, the Fast core, 2026-12-16): a LOOP or JCXZ / JECXZ on one word (decoder.sv instr_loop1) finds in D2
+// whether it jumps: LOOP when its count register less one is not zero, JCXZ when it is zero; CX in 16-bit code, ECX in
+// 32-bit code. The value is the one an address with that base register takes (ea_base_value: the register with the
+// writes of this cycle, behind the same interlocks). hardwired_control keeps the answer at the issue for the branch
+// uStep. Check "P2I LOOP1": in that uStep the register read in EX (its word's source, DSTREG) says the same.
+logic [3:0] loop1_break_sim = 4'd0;
+logic       loop_old_sim = 1'b0;
+wire   loop_hi0 = !(|ea_base_value[15:1]) && !((i_bus.data32 || (loop1_break_sim == 4'd4)) && (|ea_base_value[31:16]));    // all but bit 0 are zero
+wire   loop_d2  = i_bus.opcode[0] ? (loop_hi0 && !ea_base_value[0]) : !(loop_hi0 && ea_base_value[0]);
+assign loop_go  = (loop1_break_sim == 4'd1) ? loop_old_sim : loop_d2;
+// synthesis translate_off
+// broken versions for the checks: +p2i_loop1_break=1, the count register as it was a clock earlier; =4, a 16-bit count tests 32 bits
+initial if (!$value$plusargs("p2i_loop1_break=%d", loop1_break_sim)) loop1_break_sim = 4'd0;
+always @(posedge clk) loop_old_sim <= loop_d2;
+longint p2i_loop1_n = 0, p2i_loop1_t = 0, p2i_jcxz1_n = 0, p2i_jcxz1_t = 0;
+wire [31:0] p2i_loop1_v  = i.data32 ? dest_value : {16'h0, dest_value[15:0]};
+wire        p2i_loop1_go = i.opcode[0] ? (p2i_loop1_v == 32'd0) : (p2i_loop1_v != 32'd1);
+logic       p2i_loop1_brk = 1'b0;
+initial if ($test$plusargs("p2i_loop1_nochk")) p2i_loop1_brk = 1'b1;       // (the broken versions, seen by a program)
+always @(posedge clk)
+    if (reset_n && branch_ustep_exec && i.loop1) begin
+        if ((branch_ustep_redirect !== p2i_loop1_go) && !p2i_loop1_brk)
+            $fatal(1, "P2I LOOP1 MISMATCH: op %02x before %08x: jumps %b, count register %08x (data32 %b)",
+                   i.opcode, EIP, branch_ustep_redirect, dest_value, i.data32);
+        if (i.opcode[0]) begin
+            p2i_jcxz1_n <= p2i_jcxz1_n + 1; if (branch_ustep_redirect) p2i_jcxz1_t <= p2i_jcxz1_t + 1;
+        end else begin
+            p2i_loop1_n <= p2i_loop1_n + 1; if (branch_ustep_redirect) p2i_loop1_t <= p2i_loop1_t + 1;
+        end
+    end
+final $display("[z486] loop1 coverage: LOOP %0d, %0d taken; JCXZ %0d, %0d taken", p2i_loop1_n, p2i_loop1_t, p2i_jcxz1_n, p2i_jcxz1_t);
+// synthesis translate_on
+`else
+assign loop_go = 1'b0;
+`endif
 
 // D2-AGU observer
 assign d2_agu_dec = ea_decode_of(d2_entry);
@@ -3531,7 +3627,7 @@ data_access data_access_inst (
     .mem_eff_size(mem_eff_size),
     .mem_is_io(mem_is_io),
     .mem_op_eligible(mem_op_eligible),
-    .q_flush(q_flush),
+    .q_flush(q_flush_be),                  // P2i Lab (ret1)
     .stall(stall),
     .stall_invlpg(stall_invlpg),
     .stall_wio(stall_wio),
@@ -3565,7 +3661,7 @@ data_access data_access_inst (
     .pop_direct_r(pop_direct_r),
     .rd_fast_finish(rd_fast_finish),
     .rd_fast_valid_r(rd_fast_valid_r),
-    .ret_redirect(ret_redirect),
+    .ret_redirect(ret_wb),                 // P2i Lab (ret1)
     .rmw_fallback_delay_r(rmw_fallback_delay_r),
     .rmw_fast_active_r(rmw_fast_active_r),
     .stall_fast_store(stall_fast_store),
@@ -4113,6 +4209,9 @@ wire [31:0] pf_branch_addr = CS_base + ea_reg;
 wire [31:0] pf_opr_ip   = is_dword ? OPR_R : {16'h0, OPR_R[15:0]};
 `Z486_KEEP_NODE wire [31:0] pf_opr_addr = CS_base + pf_opr_ip;
 wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_target_r) :
+`ifdef P2I_CORE_FAST
+                             ret_early           ? (CS_base + ret_pred_r) :             // P2i Lab (ret1)
+`endif
                              early_call_redirect ? (CS_base + br_call_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base + EIP) :
                              uc_ctl_pref_opr     ? pf_opr_addr :
@@ -4137,6 +4236,9 @@ wire [31:0] fl16_ret_base  = (fl16_break_sim == 4'd1) ? CS_base : CS_base_p16;
 wire [31:0] fl16_br_base   = (fl16_break_sim == 4'd2) ? CS_base : CS_base_p16;
 wire [31:0] pf_branch_next = fl16_br_base + ea_reg;
 wire [31:0] pf_other_next  = ret_redirect        ? (fl16_ret_base + vipt_load_wb_target_r) :
+`ifdef P2I_CORE_FAST
+                             ret_early           ? (fl16_ret_base + ret_pred_r) :       // P2i Lab (ret1)
+`endif
                              early_call_redirect ? (CS_base_p16 + br_call_target) :
                              (pe_mode_toggle_now || dbg_mode_flush) ? (CS_base_p16 + EIP) :
                              uc_ctl_pref_opr     ? (pf_opr_addr + 32'd16) :
@@ -4689,7 +4791,7 @@ always_ff @(posedge clk) begin
         EIP <= 32'h0000FFF0;  // 386 reset vector offset
     end else if (branch_ustep_redirect) begin
         EIP <= ea_reg;
-    end else if (ret_redirect) begin
+    end else if (ret_wb) begin
         EIP <= vipt_load_wb_target_r;
     end else if (i_issue && !halted /*&& (~uc_active || i_rni_delay)*/) begin
         // An issue can land on a control transfer's final word (issue_start is the target).
@@ -5220,7 +5322,7 @@ always_ff @(posedge clk)
 // routine's #MF sees the faulting instruction's pointers, as on a 486; p2i_x87_fptr case 20B.)
 logic x87_dload_r;
 always_ff @(posedge clk)
-    if (!reset_n || i_issue || gp_fault_trigger || page_fault || interrupt_entry || q_flush)
+    if (!reset_n || i_issue || gp_fault_trigger || page_fault || interrupt_entry || q_flush_be)
         x87_dload_r <= 1'b0;
     else if (x87_direct_active && !stall_x87_direct)
         x87_dload_r <= 1'b1;
@@ -5296,7 +5398,7 @@ data_unit data_unit_inst (
     // Load pipeline: registered VIPT load write-back into the register file
     .load_wb_valid(vipt_load_wb_valid_r),
     .load_issue(vipt_issue_load),
-    .load_pipe_flush(q_flush || any_fault || interrupt_entry),
+    .load_pipe_flush(q_flush_be || any_fault || interrupt_entry),      // P2i Lab (ret1)
     .load_wb_dst(vipt_load_wb_dst_r),
     .load_wb_size(vipt_load_wb_size_r),
     .load_wb_data(vipt_load_wb_data),
@@ -5569,7 +5671,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .mem_rdata(x87_fill_sel ? dcache_vipt_fill_resp_data :    // P2i Lab (x87fill)
                (ucrd_hit && ucrd_x87_r) ? dcache_vipt_resolve_data : dcache_rdata),
     .split_rdata(OPR_R),
-    .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush),
+    .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush_be),      // P2i Lab (ret1)
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
     .int_pending(interrupt_pending),
     .x87_ne(CR0[5]),                        // P2i Lab (mfx): CR0.NE for the x87's #MF cancel
@@ -5846,8 +5948,9 @@ pace486 pace (
     // A jump taken redirects the fetch (a mode change or a debug re-decode is not a jump).
     // LOOP, LOOPE and LOOPNE also flush when they fall through, in another word of their
     // routine: taken is the flush of the word that decrements the count.
-    .ev_taken(q_flush && !pe_mode_toggle_now && !dbg_mode_flush &&
-              (!pace_is_loop || (uc_aluop == ALUJMP_DECNTR))),
+    // P2i Lab (loop1): on one word it flushes when taken only. (ret1): a RET counts where its target is known.
+    .ev_taken((q_flush_be || ret_wb) && !pe_mode_toggle_now && !dbg_mode_flush &&
+              (!pace_is_loop || (uc_aluop == ALUJMP_DECNTR) || i.loop1)),
     // CMPXCHG: the JNcond word after the compare (r,r and m,r routines).
     .ev_cmpx(uc_exec && ((uc_addr == UADDR_CMPXCHG_R + 12'd1) ||
                          (uc_addr == UADDR_CMPXCHG_M + 12'd3))),

@@ -60,6 +60,7 @@ module hardwired_control
     input  logic        x87_reg_go,         //   the register form in execution is over in this cycle (x87_unit)
     input  logic        x87_mem_go,         //   the m32 form in execution is over in this cycle (x87_unit)
     input  logic        x87_reg_dq,         // P2i Lab (xrr): ...the register form's command goes into x87_control's queue now
+    input  logic        loop_go,          // P2i Lab (loop1): the LOOP / JCXZ in D2 jumps (its count register, z486.sv)
     output logic        pb_issue,         // Issue the skeleton into a dead RNI slot (B1)
     output logic        pb_slot,          // ROM port B supplies the next executing word
     output logic        recipe_rni,       // Current recipe uStep contains RNI
@@ -73,6 +74,7 @@ module hardwired_control
 
 logic branch_ustep_r;
 logic branch_ustep_jcc_r;
+logic branch_ustep_go_r;       // P2i Lab (loop1): branch_ustep_r, but not for a LOOP / JCXZ that does not jump
 logic jcc_fold_r;
 logic jcc_issue_valid_r;
 
@@ -213,7 +215,13 @@ wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
 wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
                               (uc_aluop == ALUJMP_SEZF));
 `endif
+// P2i Lab (loop1): a broken version for the checks: +p2i_loop1_break=2 (a LOOP always jumps)
+logic [3:0] loop1_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_loop1_break=%d", loop1_break_sim)) loop1_break_sim = 4'd0;
+// synthesis translate_on
 wire fold_now = i_issue && issue_hardwired && issue_recipe.jcc &&
+                !issue_instr.loop1 &&                  // (P2i Lab, loop1: no flag)
                 !(alu_write_flags || jcc_unsafe) &&
                 !condition_true(issue_instr.branch_condition, flags_live);
 assign fold_active = jcc_fold_r && i_first;
@@ -289,7 +297,7 @@ function automatic logic [7:0] pb_read_mask(input dec_entry_t e);
                ((o >= 8'hA0) && (o <= 8'hA3)) || (o == 8'hC2) || (o == 8'hC3) ||
                (o == 8'hC6) || (o == 8'hC7) || (o[7:3] == 5'b01011)));
         ecx_read = e.has_0f ? ((o == 8'hA5) || (o == 8'hAD))
-                            : ((o == 8'hD2) || (o == 8'hD3));
+                            : ((o == 8'hD2) || (o == 8'hD3) || e.loop1);      // (P2i Lab, loop1)
         mask = e.stack_op ? 8'h10 : 8'h00;
         if (dst_read) mask[op_byte ? {1'b0, e.dst_reg_sel[1:0]} : e.dst_reg_sel] = 1'b1;
         if (src_read) mask[op_byte ? {1'b0, e.src_reg_sel[1:0]} : e.src_reg_sel] = 1'b1;
@@ -350,10 +358,13 @@ wire pbn_shift_conf = (issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) && !sh1c_
 `include "pb_b1_class.svh"
 wire [3:0] pbn_class = pb_b1_class(pb_next_instr.has_0f, pb_next_instr.opcode,
                                    pb_next_instr.modrm);
-wire pbn_type = pbn_class[3] && (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
+// P2i Lab (loop1): LOOP and JCXZ on one word are not in the generated table; the decoder names them (loop1, from
+// the opcode, the sizes and the prefixes). Always 0 in the other cores.
+wire pbn_loop1 = pb_next_instr.loop1;
+wire pbn_type = (pbn_class[3] || pbn_loop1) && (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
 wire pbn_reads_flags = pbn_class[2];
-wire pbn_uses_ea = pbn_class[1];
-wire pbn_jcc = pbn_class[0];
+wire pbn_uses_ea = pbn_class[1] || pbn_loop1;
+wire pbn_jcc = pbn_class[0] || pbn_loop1;
 // P2i Lab (flagfwd, the Fast core): an ADC or SBB (10-15, 18-1D, 80 / 81 / 83 /2 /3) may follow a
 // flag writer without the dead clock of the flag rule. CF is its only flag input, and its hardwired
 // ALU takes it from the forwarded flags (eflags_fwd: the writer's flag2 registers, in the clock after
@@ -473,7 +484,7 @@ function automatic logic pb_b1m_opcode(input dec_entry_t e);
                         (o != 8'hF1) && (o != 8'hD6) && (o != 8'h0F);
     end
 endfunction
-wire pbn_type_m = !b1m_off_sim && !pbn_class[3] && (pb_b1m_opcode(pb_next_instr) || pbn_x87d) &&
+wire pbn_type_m = !b1m_off_sim && !pbn_class[3] && !pbn_loop1 && (pb_b1m_opcode(pb_next_instr) || pbn_x87d) &&
                   (pb_next_instr.rep_lock == PREFIX_NOREPLOCK);
 wire pred_regonly = issue_recipe.jcc ||
     (((issue_instr.recipe_early == RECIPE_EARLY_NONE) ||
@@ -704,14 +715,28 @@ assign pb_issue = pb_dead_slot && pb_b1_ready && (pb_load_slot_r || load_wb_reti
 // redirect itself remains execution-qualified below.
 assign branch_ustep_rni = i_first && branch_ustep_r;
 assign branch_ustep_exec = branch_ustep_rni && uc_exec;
-assign branch_redirect = branch_ustep_exec &&
+// P2i Lab (loop1): the branch uStep of a LOOP or JCXZ jumps or not by what D2 found in the count register (loop_go, in
+// branch_ustep_go_r), not by a flag.
+assign branch_redirect = i_first && branch_ustep_go_r && uc_exec &&
                          (!branch_ustep_jcc_r || jcc_exec_taken);
+
+wire branch_ustep_d = issue_hardwired &&
+                ((d2_kind == RECIPE_EARLY_BRANCH) ||
+                 (issue_instr.rel_branch_kind == REL_BRANCH_CALL)) &&
+                // P2i Lab: a 16-bit CALL too (it ran five microcode words): the store of
+                // its first word has the operand's size, the recipe commits the D2 stack
+                // value as for PUSH r16, and EIP takes the target kept at issue, truncated
+                // there for a 16-bit operand.
+                (!issue_instr.stack_op ||
+                 (issue_instr.rel_branch_kind == REL_BRANCH_CALL)) &&
+                (!issue_recipe.jcc || !jcc_unsafe || issue_instr.loop1);       // (P2i Lab, loop1: no flag)
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         recipe_state <= '0;
         branch_ustep_r <= 1'b0;
         branch_ustep_jcc_r <= 1'b0;
+        branch_ustep_go_r <= 1'b0;
         jcc_fold_r <= 1'b0;
         jcc_issue_valid_r <= 1'b0;
     end else begin
@@ -732,17 +757,10 @@ always_ff @(posedge clk) begin
             recipe_state.writes_flags <= issue_recipe.writes_flags;
             recipe_state.commit_sel <= issue_recipe.commit_sel;
             recipe_state.slot_has_work <= issue_recipe.slot_has_work;
-            branch_ustep_r <= issue_hardwired &&
-                ((d2_kind == RECIPE_EARLY_BRANCH) ||
-                 (issue_instr.rel_branch_kind == REL_BRANCH_CALL)) &&
-                // P2i Lab: a 16-bit CALL too (it ran five microcode words): the store of
-                // its first word has the operand's size, the recipe commits the D2 stack
-                // value as for PUSH r16, and EIP takes the target kept at issue, truncated
-                // there for a 16-bit operand.
-                (!issue_instr.stack_op ||
-                 (issue_instr.rel_branch_kind == REL_BRANCH_CALL)) &&
-                (!issue_recipe.jcc || !jcc_unsafe);
-            branch_ustep_jcc_r <= issue_instr.rel_branch_kind == REL_BRANCH_JCC;
+            branch_ustep_r <= branch_ustep_d;
+            // P2i Lab (loop1): +p2i_loop1_break=2 (a broken version for the checks): it always jumps
+            branch_ustep_go_r <= branch_ustep_d && (!issue_instr.loop1 || loop_go || (loop1_break_sim == 4'd2));
+            branch_ustep_jcc_r <= (issue_instr.rel_branch_kind == REL_BRANCH_JCC) && !issue_instr.loop1;
         end
         if (load_wb_retire && !i_issue) begin
             recipe_state.commit_sel <= RECIPE_COMMIT_NONE;
@@ -754,6 +772,7 @@ always_ff @(posedge clk) begin
             recipe_state.jcc <= 1'b0;
             recipe_state.commit_sel <= RECIPE_COMMIT_NONE;
             branch_ustep_r <= 1'b0;
+            branch_ustep_go_r <= 1'b0;
         end
     end
 end
@@ -795,7 +814,7 @@ always @(posedge clk)
                pbn_class, pbn_type_exact);
 always @(posedge clk)
     if (reset_n && pb_load && pbn_type &&
-        |(recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)) & ~pbn_read_mask))
+        |((recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)) | loop1_spec_mask(pb_next_instr)) & ~pbn_read_mask))
         $fatal(1, "pb_read_mask misses a GPR read: entry %03x opcode %02x mask %02x exact %02x",
                pb_next_instr.entry_point, pb_next_instr.opcode, pbn_read_mask,
                recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)));

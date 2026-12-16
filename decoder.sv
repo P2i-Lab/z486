@@ -151,6 +151,12 @@ initial if ($test$plusargs("p2i_sh1c_off")) sh1c_off_sim = 1'b1;
 // synthesis translate_on
 `endif
 `ifdef P2I_CORE_FAST
+// P2i Lab (loop1, the Fast core): +p2i_loop1_off (simulation) keeps LOOP and JCXZ on the 80386's routines
+// (instr_loop1 below).
+logic       loop1_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_loop1_off")) loop1_off_sim = 1'b1;
+// synthesis translate_on
 // P2i Lab (fmul, the Fast core, 2026-12-05): +p2i_fmul_off (simulation) enters the 386's IMUL /
 // MUL routines (instr_fmul below).
 logic      fmul_off_sim = 1'b0;
@@ -453,6 +459,11 @@ always_comb begin
     handoff_d2.entry.recipe_gpr_read_mask = 8'h00;
     {handoff_d2.entry.ea_index_onehot, handoff_d2.entry.ea_base_onehot} =
         dec_ea_onehots(handoff_work.entry);
+`ifdef P2I_CORE_FAST
+    // P2i Lab (loop1): the count register is read in D2 as an address's base register is, with its interlocks
+    if (handoff_work.entry.loop1)
+        handoff_d2.entry.ea_base_onehot = 8'h02;
+`endif
     // Match the i486 complex-EA rule: a displacement on an address that also
     // reads base and index requires a second D2 addition cycle. POP r/m may
     // add a synthetic post-pop ESP displacement even when none was encoded.
@@ -819,7 +830,8 @@ always @(posedge clk) begin
          (push_entry.ucode_action !== recipe_action(sh1c_spec_ep(push_entry))) ||
          (push_recipe_fc.hardwired &&
           (push_entry.recipe_gpr_read_mask !==
-           (recipe_gpr_read_mask(sh1c_spec_entry(push_entry)) | cmpd_read_mask(push_entry))))))
+           (recipe_gpr_read_mask(sh1c_spec_entry(push_entry)) | cmpd_read_mask(push_entry) |
+            loop1_spec_mask(push_entry))))))
         $fatal(1, "decode-ROM recipe mismatch: entry=%03x opcode=%02x modrm=%02x 0f=%b rl=%0d rom=%04x/%0d/%0d/%02x spec=%04x/%0d/%0d/%02x",
                push_entry.entry_point, push_entry.opcode, push_entry.modrm,
                push_entry.has_0f, push_entry.rep_lock, push_entry.recipe,
@@ -1067,6 +1079,7 @@ task automatic build_struct_work(
     logic        instr_x87sw3;               // P2i Lab (sw3): FNSTSW AX at B3C
     logic        instr_x87st8;               // P2i Lab (st8): an x87 m64 store at B40
     logic        instr_wait1;                // P2i Lab (wait1): WAIT at B32
+    logic        instr_loop1;                // P2i Lab (loop1): LOOP at B5B, JCXZ at B5D
     logic        is_setcc;
     logic        is_movzx_movsx;
     logic        is_movzx_word;
@@ -1207,7 +1220,16 @@ task automatic build_struct_work(
         // 3BD). The fast-off switch and +p2i_wait1_off keep 3BD.
         instr_wait1 = (entry_final[11:0] == UADDR_WAIT) && !prefix_0f && (opcode == 8'h9B) && !fast_off &&
                       !wait1_off_sim;
+        // P2i Lab (loop1, the Fast core, 2026-12-16): LOOP (E2, the routine 057, eight clocks taken) and JCXZ / JECXZ (E3, the
+        // routine 051) as a hardwired relative branch like a Jcc, one clock not taken and three taken. Its condition is the
+        // count register alone, read in D2 with the interlocks of an address register (handoff_d2 below; z486.sv loop_go);
+        // LOOP's only word (B5B) writes the count less one, no flag. Only where the operand size and the address size agree
+        // (the count register has the second, the new EIP the first); a REP or LOCK prefix, LOOPE / LOOPNE, the other cores,
+        // the fast-off switch and +p2i_loop1_off keep the routines.
+        instr_loop1 = !prefix_0f && (opcode[7:1] == 7'b1110001) && (data32 == addr32) &&
+                      (prefix_rep_lock == PREFIX_NOREPLOCK) && !prefix_lock && !fast_off && !loop1_off_sim;
 `else
+        instr_loop1 = 1'b0;
         instr_x87rf1 = 1'b0;
         instr_x87m64x = 1'b0;
         instr_x87st4 = 1'b0;
@@ -1255,6 +1277,8 @@ task automatic build_struct_work(
             w.entry.rel_branch_kind = REL_BRANCH_JMP;
         else if (!prefix_0f && (opcode == 8'hE8))
             w.entry.rel_branch_kind = REL_BRANCH_CALL;
+        else if (instr_loop1)                        // P2i Lab (loop1)
+            w.entry.rel_branch_kind = REL_BRANCH_JCC;
         // P2i Lab (lockbr, 2026-12-16): LOCK before a relative branch is #UD, and its entry (the #UD
         // routine, above) is no branch: with the kind kept, D2 asked for the branch's target line,
         // and the flush to the #UD handler, taken for the branch's own, ran the bytes of that line;
@@ -1262,8 +1286,8 @@ task automatic build_struct_work(
         // purpose): the kind kept.
         if (prefix_lock && !lockbr_off_sim)
             w.entry.rel_branch_kind = REL_BRANCH_NONE;
-        w.entry.branch_rel8 = !prefix_0f &&
-                              ((opcode[7:4] == 4'h7) || (opcode == 8'hEB));
+        w.entry.branch_rel8 = (!prefix_0f &&
+                               ((opcode[7:4] == 4'h7) || (opcode == 8'hEB))) || instr_loop1;
         // CMPXCHG's JNcond takes its mismatch path when ZF is clear.
 `ifdef P2I_CORE_FAST
         w.entry.branch_condition = instr_cmpxchg ? 4'h4 :
@@ -1289,6 +1313,7 @@ task automatic build_struct_work(
                               instr_x87sw3 ? UADDR_X87_SW3 :     // P2i Lab (sw3): Fast core only
                               instr_x87st8 ? UADDR_X87_ST8 :     // P2i Lab (st8): Fast core only
                               instr_wait1 ? UADDR_WAIT1 :        // P2i Lab (wait1): Fast core only
+                              instr_loop1 ? (opcode[0] ? UADDR_JCXZ1 : UADDR_LOOP1) :   // P2i Lab (loop1): Fast core only
                               entry_final[11:0];
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];
@@ -1313,8 +1338,20 @@ task automatic build_struct_work(
         if (instr_sh1w)
             w.entry.recipe.multi_ustep = 1'b0;
         w.entry.sh1w = instr_sh1w;
+        // P2i Lab (loop1): the decoder describes these two itself (the Jcc's recipe, sh1c_spec_recipe)
+        if (instr_loop1) begin
+            w.entry.recipe = '0;
+            w.entry.recipe.hardwired = 1'b1;
+            w.entry.recipe.commit_sel = opcode[0] ? RECIPE_COMMIT_NONE : RECIPE_COMMIT_ALU;
+            w.entry.recipe.uses_ea = 1'b1;
+            w.entry.recipe.reads_ecx = 1'b1;
+            w.entry.recipe.jcc = 1'b1;
+            w.entry.recipe.br_rel = 1'b1;
+        end
+        w.entry.loop1 = instr_loop1;
 `endif
-        w.entry.recipe_early = invalid_lock ? RECIPE_EARLY_SEQ : rom_recipe.early;
+        w.entry.recipe_early = invalid_lock ? RECIPE_EARLY_SEQ :
+                               instr_loop1 ? RECIPE_EARLY_BRANCH : rom_recipe.early;       // (P2i Lab, loop1)
         w.entry.ucode_action = invalid_lock ? RECIPE_ACTION_NONE : rom_recipe.action;
         // BSWAP has a fixed r32 operand even in a 16-bit code segment.
         if (instr_bswap)
@@ -1400,6 +1437,7 @@ task automatic build_struct_work(
             if (njcc_row) s_len = 3'd2;             // P2i Lab (njcc): both opcode bytes
             select_register_fields(prefix_0f, opcode, 1'b0, 8'h00,
                                    w.entry.src_reg_sel, w.entry.dst_reg_sel);
+            if (instr_loop1) w.entry.dst_reg_sel = 3'd1;           // P2i Lab (loop1): its word's DSTREG is (E)CX
 
             if (!prefix_0f && opcode[7:2] == 6'b101000) begin
                 // MOV AL/eAX,moffs and MOV moffs,AL/eAX.

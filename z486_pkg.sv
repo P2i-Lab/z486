@@ -304,6 +304,9 @@ typedef struct packed {
     // register ROL / ROR / SHL / SHR / SAR by imm8 (C0 / C1) or by 1 (D0 / D1) entered at its SHIFT2
     // word (0FA / 106) as a one-uStep recipe, its SHIFT1 state loaded at the issue (shifter.sv).
     logic        sh1w;                 // one-word shift: the recipe of 0F9 / 105, multi_ustep clear
+    // P2i Lab (loop1, the Fast core only, 2026-12-16): LOOP (E2) or JCXZ / JECXZ (E3) on one word, as a Jcc whose
+    // condition is the count register (decoder.sv instr_loop1).
+    logic        loop1;
     logic        cmptest_is_cmp;       // CMPTST selects CMP rather than TEST
     logic        port_io;              // IN/OUT/INS/OUTS require VM86 bitmap checks
     logic        ind_is_ea;            // First-cycle IND is an effective address
@@ -394,8 +397,13 @@ typedef enum logic [1:0] {
 // Fast core only) enters at 0FA / 106 with the recipe of 0F9 / 105 as one uStep: its entry is read
 // as 0F9 / 105 and its recipe has multi_ustep clear. The identity for every other entry, and in
 // the other cores (sh1w is 0 there).
+// P2i Lab (loop1): LOOP and JCXZ on one word are read as the Jcc 065 whose condition is not a flag but ECX, read in D2
+// as an address's base is (uses_ea) and, by LOOP, written by its ALU word.
 function automatic logic [11:0] sh1c_spec_ep(input dec_entry_t e);
-    sh1c_spec_ep = e.sh1w ? (e.opcode[4] ? 12'h105 : 12'h0F9) : e.entry_point;
+    sh1c_spec_ep = e.sh1w ? (e.opcode[4] ? 12'h105 : 12'h0F9) : e.loop1 ? 12'h065 : e.entry_point;
+endfunction
+function automatic logic [7:0] loop1_spec_mask(input dec_entry_t e);
+    loop1_spec_mask = e.loop1 ? 8'h02 : 8'h00;      // the GPR such an instruction reads: ECX
 endfunction
 function automatic dec_entry_t sh1c_spec_entry(input dec_entry_t e);
     dec_entry_t r;
@@ -408,6 +416,14 @@ function automatic recipe_meta_t sh1c_spec_recipe(input dec_entry_t e);
     r = recipe_metadata(sh1c_spec_entry(e));
     if (e.sh1w)
         r.multi_ustep = 1'b0;
+    if (e.loop1) begin                               // P2i Lab (loop1)
+        r.commit_sel = e.opcode[0] ? RECIPE_COMMIT_NONE : RECIPE_COMMIT_ALU;
+        r.multi_ustep = 1'b0;
+        r.reads_flags = 1'b0;
+        r.uses_ea = 1'b1;
+        r.reads_ecx = 1'b1;
+        r.op_byte = 1'b0;
+    end
     sh1c_spec_recipe = r;
 endfunction
 
@@ -1209,6 +1225,8 @@ localparam [11:0] UADDR_FMV            = 12'hB48;  // P2i Lab (fmv, the Fast cor
 localparam [11:0] UADDR_SCD            = 12'hB58;  // P2i Lab (scd, the Fast core): REP SCAS by double words
 localparam [11:0] UADDR_SCD_LOOP       = 12'hB59;  // P2i Lab (scd): its loop
 localparam [11:0] UADDR_SCD_END        = 12'h23D;  // P2i Lab (scd): where it goes back into the routine
+localparam [11:0] UADDR_LOOP1          = 12'hB5B;  // P2i Lab (loop1, the Fast core): LOOP, one word
+localparam [11:0] UADDR_JCXZ1          = 12'hB5D;  // P2i Lab (loop1, the Fast core): JCXZ / JECXZ, one word
 localparam [11:0] UADDR_FMV_LOOP       = 12'hB4B;  // P2i Lab (fmv): its loop
 localparam [11:0] UADDR_REP_MOVS_LOOP  = 12'h201;  // P2i Lab (fmv): REP MOVS's own loop
 localparam [11:0] UADDR_REP_MOVS_END   = 12'h205;  // P2i Lab (fmv): and what follows it
