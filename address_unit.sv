@@ -44,20 +44,11 @@ module address_unit
     input  logic [3:0]  seg_sel,             // Segment selected by segmentation unit
     input  logic [31:0] seg_base_pending,    // Base for current relocation
     input  logic        eff_mask_pending,    // 32-bit effective-offset enable
-    // P2i Lab: the LAR / LLIM / LBAS readbacks for the issuing instruction's INIT_SEG target
-    // (*_issue) and for the microcode word's target (*_exec): exec_ind_r selects with
-    // instr_issue at its last level (lt5-4).
-    input  logic [31:0] lar_issue,
+    // P2i Lab: the LAR / LLIM / LBAS readbacks of the microcode word's target, each valid in its
+    // own word (segmentation_unit.sv, segsel)
     input  logic [31:0] lar_exec,
-    input  logic [31:0] llim_issue,
     input  logic [31:0] llim_exec,
-    input  logic [31:0] lbas_issue,
     input  logic [31:0] lbas_exec,
-    // P2i Lab: the segmentation unit's issue-selected readbacks (instr_issue ? *_issue : *_exec),
-    // read by the simulation checks only (no synthesized reader).
-    input  logic [31:0] lar_result,
-    input  logic [31:0] llim_result,
-    input  logic [31:0] lbas_result,
     input  logic [2:0]  fault_code,
     input  logic [31:0] fault_addr,
     input  logic [31:0] cr3,
@@ -396,8 +387,7 @@ always_comb begin
             else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
                 ind_other = {16'd0, source_value[15:0]};
         end
-        // P2i Lab: the microcode word's readbacks; in an issue cycle exec_ind_d below takes
-        // the issue-time readback instead, at its last level.
+        // P2i Lab: the microcode word's readbacks (never in an issue cycle: rbiss below)
         INDOP_LAR:  ind_other = lar_exec;
         INDOP_LLIM: ind_other = llim_exec;
         INDOP_LBAS: ind_other = lbas_exec;
@@ -413,21 +403,15 @@ always_comb begin
     endcase
 end
 
-// P2i Lab: exec_ind_r's next value with the late instr_issue (= i_issue) at the last level
-// (timing study 5, lt5-4). Only a LAR / LLIM / LBAS word in an issue cycle takes the issue-time
-// readback (the issuing instruction's INIT_SEG target); every other case is the IND adder or
-// ind_other, which no longer depends on instr_issue. sum_take and keep are AND-OR masks from the
-// registered op fields, so that each bit's last LUT is {instr_issue && rb_op, rb_issue[k],
-// sum_take[k], sum[k], keep[k]}. The same value as the old
-// add_sel ? {m16 ? 0 : sum[31:16], sum[15:0]} : ind_other(issue ? *_issue : *_exec)
-// on every cycle (simulation check below).
-wire        ind_rb_op    = (ind_op == INDOP_LAR) || (ind_op == INDOP_LLIM) || (ind_op == INDOP_LBAS);
-wire [31:0] ind_rb_issue = (ind_op == INDOP_LAR) ? lar_issue
-                         : (ind_op == INDOP_LLIM) ? llim_issue : lbas_issue;
+// P2i Lab (rbiss, 2026-12-16): no LAR / LLIM / LBAS word runs in the cycle in which an instruction
+// issues: no word that ends an instruction carries one, nor the word that runs after it. The
+// readback of the issuing instruction's segment, which such a word would have taken, is gone, and
+// with it instr_issue from this cone. sum_take and keep are AND-OR masks from the registered op
+// fields. The same value as the old case on every edge that loads it (simulation checks below and
+// RBISS in segmentation_unit.sv).
 wire [31:0] ind_sum_take = {{16{ind_add_sel && !ind_add_m16}}, {16{ind_add_sel}}};
 wire [31:0] ind_keep     = ind_add_sel ? 32'd0 : ind_other;
-wire [31:0] exec_ind_d   = (instr_issue && ind_rb_op) ? ind_rb_issue
-                         : ((ind_sum_take & ind_add_sum) | ind_keep);
+wire [31:0] exec_ind_d   = (ind_sum_take & ind_add_sum) | ind_keep;
 
 // The execution IND value is a shadow while a simultaneous D2 issue owns the
 // architectural output. Let it update independently so D2 admission and its
@@ -437,93 +421,18 @@ always_ff @(posedge clk) begin
     if (!reset_n)
         exec_ind_r <= 32'd0;
     else if (exec)
-        exec_ind_r <= exec_ind_d;   // P2i Lab: lt5-4
+        exec_ind_r <= exec_ind_d;
 end
 
 // synthesis translate_off
-// P2i Lab: check of exec_ind_d (lt5-4): the old next-value expression, with the old ind_other
-// verbatim (its LAR / LLIM / LBAS arms read the segmentation unit's issue-selected
-// lar_result / llim_result / lbas_result), must equal exec_ind_d on every cycle. Both sides are
-// combinational functions of the same current state: no start-up phase, unaffected by the
-// testbench's writes after reset; compared also when exec is low (stricter than the register
-// needs). Premises asserted too: the issue-selected readbacks equal instr_issue ? *_issue :
-// *_exec (the instance wiring), and no op is both an adding and a readback op. Coverage: one
-// line each, the first time, with a prefix the harness's "P2I [A-Z]" check-line greps do not
-// count: a readback load in an issue cycle, a readback word in an issue cycle whose two
-// readbacks differ (the only case where the issue arm decides the value), the same loaded
-// (exec high). Totals from a final block (only on the benches that call final()).
-logic [31:0] p2i_ind_other_old;
-always_comb begin
-    p2i_ind_other_old = exec_ind_r;
-    case (ind_op)
-        INDOP_ALU2: p2i_ind_other_old = alu_value;
-        INDOP_SRC: begin
-            p2i_ind_other_old = source_value;
-            if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
-                p2i_ind_other_old = {16'd0, source_value[15:0]};
-            else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
-                p2i_ind_other_old = {16'd0, source_value[15:0]};
-        end
-        INDOP_LAR:  p2i_ind_other_old = lar_result;
-        INDOP_LLIM: p2i_ind_other_old = llim_result;
-        INDOP_LBAS: p2i_ind_other_old = lbas_result;
-        INDOP_LPCR: begin
-            case (ind_dest_class)
-                INDDEST_PFERRC: p2i_ind_other_old = {29'd0, fault_code};
-                INDDEST_LATTTF: p2i_ind_other_old = fault_addr;
-                INDDEST_PDBR:   p2i_ind_other_old = cr3;
-                default: ;
-            endcase
-        end
-        default: ;
-    endcase
-end
-wire [31:0] p2i_eind_old = ind_add_sel
-                         ? {ind_add_m16 ? 16'd0 : ind_add_sum[31:16], ind_add_sum[15:0]}
-                         : p2i_ind_other_old;
-// the value exec_ind_d takes when the issue arm is not selected (= ind_other under rb_op)
-wire [31:0] p2i_eind_else = (ind_sum_take & ind_add_sum) | ind_keep;
-wire        p2i_eind_rb_diff = instr_issue && ind_rb_op && !$isunknown({ind_rb_issue, p2i_eind_else})
-                             && (ind_rb_issue !== p2i_eind_else);
-longint p2i_eind_rb_n = 0, p2i_eind_rb_issue_n = 0, p2i_eind_rb_diff_n = 0;
-bit     p2i_eind_cov_load = 1'b0, p2i_eind_cov_diff = 1'b0, p2i_eind_cov_diff_load = 1'b0;
+// P2i Lab: the premise of rbiss, and no op both adding and reading back.
+wire p2i_rb_op = (ind_op == INDOP_LAR) || (ind_op == INDOP_LLIM) || (ind_op == INDOP_LBAS);
 always @(posedge clk) begin
-    if (reset_n && exec && ind_rb_op) begin
-        p2i_eind_rb_n <= p2i_eind_rb_n + 1;
-        if (instr_issue)
-            p2i_eind_rb_issue_n <= p2i_eind_rb_issue_n + 1;
-        if (p2i_eind_rb_diff)
-            p2i_eind_rb_diff_n <= p2i_eind_rb_diff_n + 1;
-    end
-    if (reset_n && exec && instr_issue && ind_rb_op && !p2i_eind_cov_load) begin
-        p2i_eind_cov_load <= 1'b1;
-        $display("[address_unit] eindiss coverage: first LAR/LLIM/LBAS load in an issue cycle at %0t: op=%0d issue readback %08x, microword readback %08x",
-                 $time, ind_op, ind_rb_issue, p2i_eind_else);
-    end
-    if (reset_n && p2i_eind_rb_diff && !p2i_eind_cov_diff) begin
-        p2i_eind_cov_diff <= 1'b1;
-        $display("[address_unit] eindiss coverage: first issue cycle with a readback word whose two readbacks differ at %0t: op=%0d exec=%0d issue %08x, microword %08x",
-                 $time, ind_op, exec, ind_rb_issue, p2i_eind_else);
-    end
-    if (reset_n && exec && p2i_eind_rb_diff && !p2i_eind_cov_diff_load) begin
-        p2i_eind_cov_diff_load <= 1'b1;
-        $display("[address_unit] eindiss coverage: first load of an issue readback that differs from the microword's at %0t: op=%0d issue %08x, microword %08x",
-                 $time, ind_op, ind_rb_issue, p2i_eind_else);
-    end
-    if (reset_n && !$isunknown(p2i_eind_old) && (exec_ind_d !== p2i_eind_old))
-        $fatal(1, "P2I EINDISS MISMATCH: d=%08x old=%08x op=%0d issue=%0d exec=%0d add_sel=%0d m16=%0d",
-               exec_ind_d, p2i_eind_old, ind_op, instr_issue, exec, ind_add_sel, ind_add_m16);
-    if (reset_n && ({lar_result, llim_result, lbas_result} !==
-                    (instr_issue ? {lar_issue, llim_issue, lbas_issue}
-                                 : {lar_exec, llim_exec, lbas_exec})))
-        $fatal(1, "P2I EINDISS MISMATCH: readback premise, issue=%0d lar %h (%h/%h) llim %h (%h/%h) lbas %h (%h/%h)",
-               instr_issue, lar_result, lar_issue, lar_exec, llim_result, llim_issue, llim_exec,
-               lbas_result, lbas_issue, lbas_exec);
-    if (reset_n && ind_add_sel && ind_rb_op)
-        $fatal(1, "P2I EINDISS MISMATCH: op %0d both adding and readback", ind_op);
+    if (reset_n && exec && instr_issue && p2i_rb_op)
+        $fatal(1, "P2I RBISS MISMATCH: a LAR / LLIM / LBAS word (op %0d) in an issue cycle", ind_op);
+    if (reset_n && ind_add_sel && p2i_rb_op)
+        $fatal(1, "P2I RBISS MISMATCH: op %0d both adding and readback", ind_op);
 end
-final $display("[address_unit] eindiss coverage: LAR/LLIM/LBAS loads %0d, in an issue cycle %0d, with the two readbacks different %0d",
-               p2i_eind_rb_n, p2i_eind_rb_issue_n, p2i_eind_rb_diff_n);
 // synthesis translate_on
 
 // synthesis translate_off
@@ -581,9 +490,9 @@ always_ff @(posedge clk) begin
                     next_ind = {16'd0, next_ind[15:0]};
                 exec_ind_ref_r <= next_ind;
             end
-            INDOP_LAR:  exec_ind_ref_r <= lar_result;
-            INDOP_LLIM: exec_ind_ref_r <= llim_result;
-            INDOP_LBAS: exec_ind_ref_r <= lbas_result;
+            INDOP_LAR:  exec_ind_ref_r <= lar_exec;
+            INDOP_LLIM: exec_ind_ref_r <= llim_exec;
+            INDOP_LBAS: exec_ind_ref_r <= lbas_exec;
             INDOP_LPCR: begin
                 case (ind_dest_class)
                     INDDEST_PFERRC: exec_ind_ref_r <= {29'd0, fault_code};

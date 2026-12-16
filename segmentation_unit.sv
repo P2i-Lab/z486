@@ -50,11 +50,6 @@ module segmentation_unit
     output logic [19:0] idt_limit,
     output logic [31:0] gdt_base,
     output logic [19:0] gdt_limit,
-    // P2i Lab: the three readbacks are selected by au_instr_issue at the last level (issue:
-    // init_seg_target, else exec_seg_target), the same values as keyed by seg_target.
-    output     [31:0]  lar_result,         // LAR combinational readback
-    output logic [31:0] llim_result,       // LLIM combinational readback
-    output     [31:0]  lbas_result,        // LBAS combinational readback
     input              lbas_dr_sel,        // COUNTR selects DR0-3/TR6-7: LBAS reads lbas_dr_value
     input      [31:0]  lbas_dr_value,
 
@@ -207,27 +202,20 @@ wire [31:0] eff_offset = (addr_size || is_dtable) ? offset : {16'h0, offset[15:0
 // Compute the older microcode instruction's relocation view independently of
 // a simultaneous issue-time INIT_SEG.  This prevents D2 admission and its EA
 // from selecting the execution address register's base/mask inputs.
-reg [31:0] seg_base_exec_c;
 reg        addr_size_exec_c;
 reg        is_dtable_exec_c;
 always_comb begin
-    seg_base_exec_c = seg_base_r;
     addr_size_exec_c = addr_size;
     is_dtable_exec_c = is_dtable;
-    if (stssaf_pulse && seg_sel == SEG_SS)
-        seg_base_exec_c = SS_base;
     case (exec_seg_cmd)
         SEG_CMD_UPDATE_SEG: begin
             is_dtable_exec_c = (exec_seg_target == SEG_IDT ||
                                 exec_seg_target == SEG_GDT);
             if (clear_descsw) begin
-                seg_base_exec_c = seg_base_for(exec_seg_target, 1'b0);
                 addr_size_exec_c = pe ? desc_cache[SEG_SS].D_B : i_addr32_r;
             end else if (exec_seg_target == SEG_IO) begin
-                seg_base_exec_c = 32'h0;
                 addr_size_exec_c = 1'b1;
             end else begin
-                seg_base_exec_c = seg_base_for(exec_seg_target, descsw_mode);
                 addr_size_exec_c =
                     ((i_stack_op_r || stack_push_mode) && pe &&
                      exec_seg_target == SEG_SS)
@@ -237,35 +225,76 @@ always_comb begin
             end
         end
         SEG_CMD_DESCSW: begin
-            seg_base_exec_c = CS_base;
             addr_size_exec_c = pe ? desc_cache[SEG_CS].D_B : i_addr32_r;
             is_dtable_exec_c = 1'b0;
         end
         default: ;
     endcase
 end
-assign seg_base_exec = seg_base_exec_c;
 assign eff_mask_exec = addr_size_exec_c || is_dtable_exec_c;
-// P2i Lab: the base seg_base_r takes from a microcode word: seg_base_exec_c with STSSAF from the
-// microword field (exact under uc_exec), so that uc_exec is not deep in its cone.
-reg [31:0] seg_base_exec_x;
+
+// P2i Lab (segsel, 2026-12-16): the microcode word in EX reads the descriptor registers once. A
+// word needs one descriptor at most: the segment it selects (UPDATE_SEG), CS (DESCSW), SS
+// (STSSAF, when SS is the selected segment), or the target of its readback into IND (LAR, LLIM,
+// LBAS; such a word carries no segment command). One index (xd_idx) therefore serves the new base
+// (the relocation of IND, seg_base_r) and LBAS, the new limit and LLIM, the expand-down and B bits
+// and LAR's access rights; the table bases and limits, the constants and the held base join after
+// the read. Until then every one of them had its own read of the eight registers. The same values
+// in every word that uses them: checks SEGSEL below and SEG REF (the old blocks) further down.
+// +p2i_segsel_break (simulation only, broken versions for the checks): 1 the SS slot under a
+// DESCSW in progress, 2 no reload at STSSAF, 3 the GDT's base for a selector with TI = 1.
+logic [1:0] segsel_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_segsel_break=%d", segsel_break_sim)) segsel_break_sim = 2'd0;
+// synthesis translate_on
+wire        rb_lar  = (au_ind_ctrl[3:0] == 4'd6);       // the readbacks' codes (ucode_rom.sv, ind_ctrl)
+wire        rb_llim = (au_ind_ctrl[3:0] == 4'd7);
+wire        rb_lbas = (au_ind_ctrl[3:0] == 4'd8);
+wire        xs_upd  = (exec_seg_cmd == SEG_CMD_UPDATE_SEG);
+wire        xs_dsw  = (exec_seg_cmd == SEG_CMD_DESCSW);
+wire        xs_sts  = exec_stssaf && (seg_sel == SEG_SS) && !xs_upd && !xs_dsw && (segsel_break_sim != 2'd2);
+wire        xt_arch = (exec_seg_target <= SEG_GS);      // ES, CS, SS, DS, FS, GS
+wire        xt_tr   = (exec_seg_target == SEG_TR);
+wire        xt_ldt  = (exec_seg_target == SEG_LDT);
+wire        xt_gdt  = (exec_seg_target == SEG_GDT);
+wire        xt_idt  = (exec_seg_target == SEG_IDT);
+logic [2:0] xd_idx;
 always_comb begin
-    seg_base_exec_x = seg_base_r;
-    if (exec_stssaf && seg_sel == SEG_SS)
-        seg_base_exec_x = SS_base;
-    case (exec_seg_cmd)
-        SEG_CMD_UPDATE_SEG: begin
-            if (clear_descsw)
-                seg_base_exec_x = seg_base_for(exec_seg_target, 1'b0);
-            else if (exec_seg_target == SEG_IO)
-                seg_base_exec_x = 32'h0;
-            else
-                seg_base_exec_x = seg_base_for(exec_seg_target, descsw_mode);
-        end
-        SEG_CMD_DESCSW: seg_base_exec_x = CS_base;
-        default: ;
-    endcase
+    if (xs_dsw)
+        xd_idx = 3'd1;                                  // CS holds the new stack's descriptor
+    else if (xs_sts)
+        xd_idx = 3'd2;
+    else if (xt_arch)
+        xd_idx = (xs_upd && (exec_seg_target == SEG_SS) && descsw_mode && !clear_descsw &&
+                  (segsel_break_sim != 2'd1)) ? 3'd1 : exec_seg_target[2:0];
+    else
+        xd_idx = xt_tr ? 3'd6 : 3'd7;                   // TR; LDT, also for a GDT target with TI = 1
 end
+wire [31:0] xd_base = desc_cache[xd_idx].base;
+wire [20:0] xd_lim  = {desc_cache[xd_idx].G, desc_cache[xd_idx].limit};
+wire [7:0]  xd_ar   = {desc_cache[xd_idx].P, desc_cache[xd_idx].DPL, desc_cache[xd_idx].S,
+                       desc_cache[xd_idx].seg_type};
+wire        xd_db   = desc_cache[xd_idx].D_B;
+// the base: a descriptor, GDTR, IDTR, zero (I/O and the targets without a base) or the held one
+wire        xb_desc = xs_dsw || xs_sts ||
+                      (xs_upd && (xt_arch || xt_tr || (xt_gdt && slctr[2] && (segsel_break_sim != 2'd3)))) ||
+                      (rb_lbas && (xt_arch || xt_tr || xt_ldt));
+wire        xb_hold = !(xs_upd || rb_lbas);             // (DESCSW and STSSAF: xb_desc goes first)
+wire [31:0] xb_oth  = xb_hold ? seg_base_r : xt_gdt ? gdt_base : xt_idt ? idt_base : 32'h0;
+wire [31:0] seg_base_exec_x = xb_desc ? xd_base : xb_oth;
+assign seg_base_exec = seg_base_exec_x;
+// the limit: {G, limit} of a descriptor, the table limits (LLIM), no limit (4 GB) or zero
+wire        xl_desc = xs_dsw || xs_sts || (xs_upd && (xt_arch || xt_tr)) ||
+                      (rb_llim && (xt_arch || xt_tr || xt_ldt));
+wire [20:0] xl_oth  = rb_llim ? (xt_gdt ? {1'b0, gdt_limit} : xt_idt ? {1'b0, idt_limit} : 21'h0)
+                              : 21'h1F_FFFF;
+wire [31:0] xl_val  = expand_raw_limit(xl_desc ? xd_lim : xl_oth);
+// {expand-down, B}: a data segment's; during DESCSW the new stack descriptor sits in the CS slot
+wire        xe_desc = xs_dsw || xs_sts || (xs_upd && xt_arch && (exec_seg_target != SEG_CS));
+wire [1:0]  xe_val  = xe_desc ? {!xd_ar[3] && xd_ar[2], xd_db} : 2'b00;
+// LAR: the access rights (IDTR and GDTR: those of seg_desc_idt_real_mode())
+wire [7:0]  xa_val  = (xt_arch || xt_tr || xt_ldt) ? xd_ar : (xt_gdt || xt_idt) ? 8'h92 : 8'h00;
+
 // P2i Lab: the next (addr_size || is_dtable): an issuing instruction's INIT_SEG mask (the
 // decoder's issue mask, the same expression), else the microcode word's, else the held one.
 assign eff_mask_pending = au_instr_issue ? au_issue_eff_mask
@@ -434,12 +463,16 @@ function automatic [3:0] effective_target(input [3:0] target);
     effective_target = (target == SEG_NONE) ? desc_write_seg : target;
 endfunction
 
-// LAR/LLIM/LBAS: z486 routes these to IND in same cycle
-// P2i Lab: the readback for an issuing instruction's INIT_SEG target and the readback for the
-// microcode word's target are computed separately and the issue selects at the last level, so
-// that i_issue (through seg_target) is not deep in the exec_ind_r cone. z486.sv drives
-// seg_target = i_issue ? init_final_seg : uc_seg_target, the two targets given here as
-// init_seg_target / exec_seg_target: each result equals the old seg_target-keyed one.
+// LAR/LLIM/LBAS: z486 routes these to IND in same cycle. P2i Lab (rbiss): never in the cycle in
+// which an instruction issues: no word that ends an instruction carries one, nor the word that runs
+// after it (its delay slot, or the target of the jump just before it). So the readback follows the
+// microcode word's target only, and shares segsel's read above.
+wire [31:0] lar_exec  = {16'h0, xa_val, 8'h0};
+wire [31:0] llim_exec = xl_val;
+wire [31:0] lbas_exec = lbas_dr_sel ? lbas_dr_value : seg_base_exec_x;
+
+// synthesis translate_off
+// P2i Lab: simulation references of segsel: the former lookups, one per reader, on the same state.
 function automatic [31:0] llim_for(input [3:0] target);
     case (target)
         SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS, SEG_TR, SEG_LDT:
@@ -449,62 +482,56 @@ function automatic [31:0] llim_for(input [3:0] target);
         default: llim_for = 32'h0;
     endcase
 endfunction
-// P2i Lab: the four lookups in an always_comb, not continuous assignments: desc_for / llim_for
-// read desc_cache, GDTR and IDTR from the module, and an event-driven simulator re-evaluates a
-// continuous assignment only when a function argument changes, an always_comb also when what the
-// called function reads changes (LRM 9.2.2.2.1). Synthesis and Verilator: the same logic.
-seg_desc_t lar_desc_issue, lar_desc_exec;
-logic [31:0] llim_issue, llim_exec;
+seg_desc_t   p2i_rb_desc;
+logic [31:0] p2i_rb_lim, p2i_xb_ref;
 always_comb begin
-    lar_desc_issue = desc_for(init_seg_target);
-    lar_desc_exec  = desc_for(exec_seg_target);
-    llim_issue     = llim_for(init_seg_target);
-    llim_exec      = llim_for(exec_seg_target);
-end
-wire [7:0] lar_ar_issue = {lar_desc_issue.P, lar_desc_issue.DPL, lar_desc_issue.S, lar_desc_issue.seg_type};
-wire [7:0] lar_ar_exec  = {lar_desc_exec.P, lar_desc_exec.DPL, lar_desc_exec.S, lar_desc_exec.seg_type};
-assign lar_result = au_instr_issue ? {16'h0, lar_ar_issue, 8'h0} : {16'h0, lar_ar_exec, 8'h0};
-always_comb begin
-    llim_result = au_instr_issue ? llim_issue : llim_exec;
-end
-wire [31:0] lbas_issue = lbas_dr_sel ? lbas_dr_value : lar_desc_issue.base;
-wire [31:0] lbas_exec  = lbas_dr_sel ? lbas_dr_value : lar_desc_exec.base;
-assign lbas_result = au_instr_issue ? lbas_issue : lbas_exec;
-// synthesis translate_off
-// P2i Lab: simulation reference: the old seg_target-keyed readback (base4's expressions, written
-// to *_ref; lar_desc_ref in an always_comb for the simulator reason above, same value).
-// Both sides are combinational functions of the same current state: compared on every cycle.
-seg_desc_t lar_desc_ref;
-wire [7:0] lar_ar_byte_ref = {lar_desc_ref.P, lar_desc_ref.DPL, lar_desc_ref.S, lar_desc_ref.seg_type};
-always_comb begin
-    lar_desc_ref = desc_for(seg_target);
-end
-wire [31:0] lar_result_ref = {16'h0, lar_ar_byte_ref, 8'h0};
-logic [31:0] llim_result_ref;
-always_comb begin
-    case (seg_target)
-        SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS, SEG_TR, SEG_LDT:
-            llim_result_ref = expand_raw_limit(raw_limit_for(seg_target, 1'b0));
-        SEG_IDT: llim_result_ref = {12'h0, idt_limit};
-        SEG_GDT: llim_result_ref = {12'h0, gdt_limit};
-        default: llim_result_ref = 32'h0;
+    p2i_rb_desc = desc_for(exec_seg_target);
+    p2i_rb_lim  = llim_for(exec_seg_target);
+    p2i_xb_ref  = seg_base_r;
+    if (exec_stssaf && seg_sel == SEG_SS)
+        p2i_xb_ref = SS_base;
+    case (exec_seg_cmd)
+        SEG_CMD_UPDATE_SEG: begin
+            if (clear_descsw)
+                p2i_xb_ref = seg_base_for(exec_seg_target, 1'b0);
+            else if (exec_seg_target == SEG_IO)
+                p2i_xb_ref = 32'h0;
+            else
+                p2i_xb_ref = seg_base_for(exec_seg_target, descsw_mode);
+        end
+        SEG_CMD_DESCSW: p2i_xb_ref = CS_base;
+        default: ;
     endcase
 end
-wire [31:0] lbas_result_ref = lbas_dr_sel ? lbas_dr_value : lar_desc_ref.base;
-always @(posedge clk) begin
-    if (reset_n && (seg_target !== (au_instr_issue ? init_seg_target : exec_seg_target)))
-        $fatal(1, "P2I LARRB MISMATCH: seg_target %0d, issue=%0d init=%0d exec=%0d",
-               seg_target, au_instr_issue, init_seg_target, exec_seg_target);
-    if (reset_n && ({lar_result, llim_result, lbas_result} !==
-                    {lar_result_ref, llim_result_ref, lbas_result_ref}))
-        $fatal(1, "P2I LARRB MISMATCH: issue=%0d init=%0d exec=%0d lar %h ref %h llim %h ref %h lbas %h ref %h",
-               au_instr_issue, init_seg_target, exec_seg_target,
-               lar_result, lar_result_ref, llim_result, llim_result_ref,
-               lbas_result, lbas_result_ref);
+longint p2i_rb_n = 0, p2i_xs_n = 0;
+always @(posedge clk) if (reset_n && au_exec) begin
+    if (rb_lar || rb_llim || rb_lbas) begin
+        p2i_rb_n <= p2i_rb_n + 1;
+        if (au_instr_issue)
+            $fatal(1, "P2I RBISS MISMATCH: a LAR / LLIM / LBAS word (op %0d, target %0d) in an issue cycle",
+                   au_ind_ctrl[3:0], exec_seg_target);
+        if (xs_upd || xs_dsw || (exec_stssaf && (seg_sel == SEG_SS)))
+            $fatal(1, "P2I SEGSEL MISMATCH: a readback word (op %0d) with a segment command %0d, stssaf %b",
+                   au_ind_ctrl[3:0], exec_seg_cmd, exec_stssaf);
+        if (rb_lar && (xa_val !== {p2i_rb_desc.P, p2i_rb_desc.DPL, p2i_rb_desc.S, p2i_rb_desc.seg_type}))
+            $fatal(1, "P2I SEGSEL MISMATCH: LAR of target %0d: %02x", exec_seg_target, xa_val);
+        if (rb_llim && (xl_val !== p2i_rb_lim))
+            $fatal(1, "P2I SEGSEL MISMATCH: LLIM of target %0d: %08x ref %08x", exec_seg_target, xl_val, p2i_rb_lim);
+        if (rb_lbas && (seg_base_exec_x !== p2i_rb_desc.base))
+            $fatal(1, "P2I SEGSEL MISMATCH: LBAS of target %0d: %08x ref %08x", exec_seg_target,
+                   seg_base_exec_x, p2i_rb_desc.base);
+    end else begin
+        if (xs_upd || xs_dsw || exec_stssaf)
+            p2i_xs_n <= p2i_xs_n + 1;
+        if (seg_base_exec_x !== p2i_xb_ref)
+            $fatal(1, "P2I SEGSEL MISMATCH: base %08x ref %08x (cmd %0d target %0d)", seg_base_exec_x,
+                   p2i_xb_ref, exec_seg_cmd, exec_seg_target);
+    end
 end
+final $display("[segmentation_unit] segsel coverage: %0d readbacks, %0d words that select a segment",
+               p2i_rb_n, p2i_xs_n);
 // synthesis translate_on
 
-// Testbench can't force unpacked array struct elements, so use individual regs
 `ifdef VERILATOR
 seg_desc_t seg_init_es, seg_init_cs, seg_init_ss, seg_init_ds;
 seg_desc_t seg_init_fs, seg_init_gs, seg_init_idt, seg_init_tr;
@@ -526,6 +553,68 @@ end
 //=============================================================================
 // Segment descriptor cache
 //=============================================================================
+// P2i Lab (segwb, 2026-12-16): one write bus for the eight descriptor registers: one index, one
+// value per field, one write enable per group of fields, instead of a choice between every source
+// in front of every bit of every register. The commands (the microcode word's own; at an issue the
+// command is INIT_SEG, which writes no descriptor, so the issue only kills the write):
+//   SBRM  real-mode load: base = selector x 16 (a load of CS also clears D). Limit and granularity
+//         are NOT reset, thus preserving "unreal mode". Its target is ES..GS.
+//   SAR   access rights; SLIM limit; SDEH the descriptor's bytes 6-7; DESC the whole descriptor:
+//         the word's target, or the last one (desc_write_seg) when it names none
+//   SDES  the descriptor's bytes 2-5; SDEL its bytes 0-1, or for a null selector the null
+//         descriptor (base and limit all ones, present, type 0): desc_write_seg
+// SDES and SDEL carry alu_src_data, every other command dest_value. The same values as the former
+// case per register (simulation reference SEG REF below).
+// +p2i_segwb_break (simulation only, broken versions for the check): 1 SBRM leaves CS.D,
+// 2 the null descriptor is not present, 3 SDEH leaves the limit's high bits.
+logic [1:0] segwb_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_segwb_break=%d", segwb_break_sim)) segwb_break_sim = 2'd0;
+// synthesis translate_on
+wire         wb_go   = au_exec && !au_instr_issue;
+wire         wc_sbrm = (exec_seg_cmd == SEG_CMD_SBRM);
+wire         wc_sar  = (exec_seg_cmd == SEG_CMD_SAR);
+wire         wc_slim = (exec_seg_cmd == SEG_CMD_SLIM);
+wire         wc_sdeh = (exec_seg_cmd == SEG_CMD_SDEH);
+wire         wc_sdes = (exec_seg_cmd == SEG_CMD_SDES);
+wire         wc_sdel = (exec_seg_cmd == SEG_CMD_SDEL);
+wire         wc_desc = (exec_seg_cmd == SEG_CMD_DESC);
+wire         wb_null = (slctr[15:2] == 14'b0);
+wire         wc_null = wc_sdel && wb_null;
+wire [3:0]   wb_tgt  = effective_target(exec_seg_target);
+wire [2:0]   wb_idx  = (wc_sdes || wc_sdel) ? desc_index(desc_write_seg)
+                     : wc_sbrm ? exec_seg_target[2:0] : desc_index(wb_tgt);
+wire         wb_val  = (wc_sdes || wc_sdel) ? 1'b1
+                     : wc_sbrm ? (exec_seg_target[2:0] < 3'd6) : desc_target_valid(wb_tgt);
+wire [7:0]   wb_sel  = wb_val ? (8'h01 << wb_idx) : 8'h00;
+wire         wg_bh   = wc_sbrm || wc_sdeh || wc_desc || wc_null;
+wire         wg_bl   = wc_sbrm || wc_sdes || wc_desc || wc_null;
+wire         wg_lh   = wc_slim || (wc_sdeh && (segwb_break_sim != 2'd3)) || wc_desc || wc_null;
+wire         wg_ll   = wc_slim || wc_sdel || wc_desc;
+wire         wg_ar   = wc_sar  || wc_sdes || wc_desc || wc_null;
+wire         wg_gd   = wc_sar  || wc_sdeh || wc_desc || wc_null;
+wire [7:0]   wb_bh   = wc_sdeh ? exec_seg_dval[31:24] : wc_desc ? desc_hi[31:24] : {8{!wc_sbrm}};
+wire [23:0]  wb_bl   = wc_sbrm ? {4'h0, exec_seg_dval[15:0], 4'h0}
+                     : wc_sdes ? exec_seg_aval[23:0]
+                     : wc_desc ? {desc_hi[7:0], desc_lo[31:16]} : 24'hFF_FFFF;
+wire [3:0]   wb_lh   = wc_desc ? desc_hi[19:16] : wc_sdel ? 4'hF : exec_seg_dval[19:16];
+wire [15:0]  wb_ll   = wc_desc ? desc_lo[15:0]
+                     : wc_sdel ? (exec_seg_aval[15:0] | {16{wb_null}}) : exec_seg_dval[15:0];
+wire [7:0]   wb_ar   = wc_sar  ? exec_seg_dval[15:8]       // {P, DPL, S, type}
+                     : wc_sdes ? exec_seg_aval[31:24]
+                     : wc_desc ? desc_hi[15:8] : {segwb_break_sim != 2'd2, 7'h00};
+wire [1:0]   wb_gd   = wc_sar  ? exec_seg_dval[7:6]        // {G, D/B}
+                     : wc_sdeh ? exec_seg_dval[23:22]
+                     : wc_desc ? desc_hi[23:22] : 2'b00;
+// synthesis translate_off
+// The premise of the two sources (SAR / SLIM / SDEH / SDES / SDEL: also checked at SSRT below).
+always @(posedge clk)
+    if (reset_n && wb_go && !$isunknown(exec_seg_data) &&
+        (exec_seg_cmd inside {SEG_CMD_SBRM, SEG_CMD_SBAS, SEG_CMD_SLIM_TABLE, SEG_CMD_SAR,
+                              SEG_CMD_SLIM, SEG_CMD_SDEH, SEG_CMD_SDES, SEG_CMD_SDEL}) &&
+        (exec_seg_data !== ((wc_sdes || wc_sdel) ? exec_seg_aval : exec_seg_dval)))
+        $fatal(1, "P2I SEGWB MISMATCH: payload %08x of command %0d is not its source", exec_seg_data, exec_seg_cmd);
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n) begin
 `ifdef VERILATOR
@@ -556,113 +645,42 @@ always_ff @(posedge clk) begin
         gdt_limit <= 20'h003FF;
 `endif
     end else begin
-        // P2i Lab: the microcode word's own command. At an issue the command was INIT_SEG,
-        // which writes no descriptor, so the issue only kills the write.
-        if (au_exec && !au_instr_issue) begin
-        case (exec_seg_cmd)
-            SEG_CMD_SBRM: begin
-                // Real-mode segment register load: set base = segment × 16.
-                // Limit and granularity are NOT reset, thus preserving "unreal mode"
-                case (exec_seg_target[2:0])
-                    SEG_ES:  desc_cache[0].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    SEG_CS: begin
-                        desc_cache[1].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                        desc_cache[1].D_B <= 1'b0;
-                    end
-                    SEG_SS:  desc_cache[2].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    SEG_DS:  desc_cache[3].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    SEG_FS:  desc_cache[4].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    SEG_GS:  desc_cache[5].base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    SEG_IDT: idt_base <= {12'h0, exec_seg_data[15:0], 4'h0};
-                    default: ;
-                endcase
+        for (int k = 0; k < 8; k++) begin
+            if (wb_go && wb_sel[k] && wg_bh) desc_cache[k].base[31:24]  <= wb_bh;
+            if (wb_go && wb_sel[k] && wg_bl) desc_cache[k].base[23:0]   <= wb_bl;
+            if (wb_go && wb_sel[k] && wg_lh) desc_cache[k].limit[19:16] <= wb_lh;
+            if (wb_go && wb_sel[k] && wg_ll) desc_cache[k].limit[15:0]  <= wb_ll;
+            if (wb_go && wb_sel[k] && wg_ar) begin
+                desc_cache[k].P        <= wb_ar[7];
+                desc_cache[k].DPL      <= wb_ar[6:5];
+                desc_cache[k].S        <= wb_ar[4];
+                desc_cache[k].seg_type <= wb_ar[3:0];
+                desc_cache[k].A        <= wb_ar[0];
             end
-
-            SEG_CMD_SAR: begin
-                automatic logic [3:0] sar_seg;
-                automatic logic [2:0] sar_idx;
-                sar_seg = effective_target(exec_seg_target);
-                sar_idx = desc_index(sar_seg);
-                if (desc_target_valid(sar_seg)) begin
-                    desc_cache[sar_idx].P        <= exec_seg_data[15];
-                    desc_cache[sar_idx].DPL      <= exec_seg_data[14:13];
-                    desc_cache[sar_idx].S        <= exec_seg_data[12];
-                    desc_cache[sar_idx].seg_type <= exec_seg_data[11:8];
-                    desc_cache[sar_idx].G        <= exec_seg_data[7];
-                    desc_cache[sar_idx].D_B      <= exec_seg_data[6];
-                    desc_cache[sar_idx].A        <= exec_seg_data[8];
-                end
+            if (wb_go && wb_sel[k] && wg_gd) begin
+                desc_cache[k].G   <= wb_gd[1];
+                desc_cache[k].D_B <= wb_gd[0];
             end
-
-            SEG_CMD_SLIM: begin
-                automatic logic [3:0] slim_seg;
-                slim_seg = effective_target(exec_seg_target);
-                if (desc_target_valid(slim_seg))
-                    desc_cache[desc_index(slim_seg)].limit <= exec_seg_data[19:0];
-            end
-
-            SEG_CMD_SDEH: begin
-                automatic logic [3:0] sdeh_seg;
-                automatic logic [2:0] sdeh_idx;
-                sdeh_seg = effective_target(exec_seg_target);
-                sdeh_idx = desc_index(sdeh_seg);
-                if (desc_target_valid(sdeh_seg)) begin
-                    desc_cache[sdeh_idx].base[31:24]  <= exec_seg_data[31:24];
-                    desc_cache[sdeh_idx].G            <= exec_seg_data[23];
-                    desc_cache[sdeh_idx].D_B          <= exec_seg_data[22];
-                    desc_cache[sdeh_idx].limit[19:16] <= exec_seg_data[19:16];
-                end
-            end
-
-            SEG_CMD_SDES: begin
-                automatic logic [2:0] sdes_idx;
-                sdes_idx = desc_index(desc_write_seg);
-                desc_cache[sdes_idx].P          <= exec_seg_data[31];
-                desc_cache[sdes_idx].DPL        <= exec_seg_data[30:29];
-                desc_cache[sdes_idx].S          <= exec_seg_data[28];
-                desc_cache[sdes_idx].seg_type   <= exec_seg_data[27:24];
-                desc_cache[sdes_idx].base[23:0] <= exec_seg_data[23:0];
-                desc_cache[sdes_idx].A          <= exec_seg_data[24];
-            end
-
-            SEG_CMD_SDEL: begin
-                if (slctr[15:2] == 14'b0) begin
-                    automatic seg_desc_t null_desc;
-                    null_desc = '0;
-                    null_desc.base = 32'hFFFFFFFF;
-                    null_desc.limit = 20'hFFFFF;
-                    null_desc.P = 1'b1;
-                    desc_cache[desc_index(desc_write_seg)] <= null_desc;
-                end else begin
-                    desc_cache[desc_index(desc_write_seg)].limit[15:0] <= exec_seg_data[15:0];
-                    if (desc_write_seg == SEG_TR)
-                        desc_cache[6].seg_type[1] <= 1'b1;
-                end
-            end
-
-            SEG_CMD_DESC: begin
-                automatic logic [3:0] full_seg;
-                full_seg = effective_target(exec_seg_target);
-                if (desc_target_valid(full_seg))
-                    desc_cache[desc_index(full_seg)] <= decode_descriptor(desc_lo, desc_hi);
-            end
-
-            SEG_CMD_SBAS: begin
-                if (dt_target_idt)
-                    idt_base <= exec_seg_data;
-                else
-                    gdt_base <= exec_seg_data;
-            end
-
-            SEG_CMD_SLIM_TABLE: begin
-                if (dt_target_idt)
-                    idt_limit <= {4'h0, exec_seg_data[15:0]};
-                else
-                    gdt_limit <= {4'h0, exec_seg_data[15:0]};
-            end
-
-            default: ;
-        endcase
+        end
+        // A real-mode load of CS also selects the 16-bit default size.
+        if (wb_go && wc_sbrm && wb_sel[1] && (segwb_break_sim != 2'd1))
+            desc_cache[1].D_B <= 1'b0;
+        // LTR's SDEL marks the TSS busy.
+        if (wb_go && wc_sdel && !wb_null && (desc_write_seg == SEG_TR))
+            desc_cache[6].seg_type[1] <= 1'b1;
+        if (wb_go && wc_sbrm && (exec_seg_target[2:0] == 3'd6))
+            idt_base <= {12'h0, exec_seg_dval[15:0], 4'h0};
+        if (wb_go && (exec_seg_cmd == SEG_CMD_SBAS)) begin
+            if (dt_target_idt)
+                idt_base <= exec_seg_dval;
+            else
+                gdt_base <= exec_seg_dval;
+        end
+        if (wb_go && (exec_seg_cmd == SEG_CMD_SLIM_TABLE)) begin
+            if (dt_target_idt)
+                idt_limit <= {4'h0, exec_seg_dval[15:0]};
+            else
+                gdt_limit <= {4'h0, exec_seg_dval[15:0]};
         end
 
         if (seg_cmd_valid) begin
@@ -1013,6 +1031,15 @@ end
 //=============================================================================
 // Segment selection, address size, and mode flags
 //=============================================================================
+// P2i Lab (segsel): the issuing instruction's segment is one of the six (init_seg_target <= GS).
+wire [2:0]  is_idx = init_seg_target[2:0];
+wire [23:0] is_lo  = {desc_cache[{1'b0, is_idx[1:0]}].G, desc_cache[{1'b0, is_idx[1:0]}].limit,
+                      desc_cache[{1'b0, is_idx[1:0]}].seg_type[3:2], desc_cache[{1'b0, is_idx[1:0]}].D_B};
+wire [23:0] is_fs  = {desc_cache[4].G, desc_cache[4].limit, desc_cache[4].seg_type[3:2], desc_cache[4].D_B};
+wire [23:0] is_gs  = {desc_cache[5].G, desc_cache[5].limit, desc_cache[5].seg_type[3:2], desc_cache[5].D_B};
+wire [23:0] is_dsc = is_idx[2] ? (is_idx[0] ? is_gs : is_fs) : is_lo;
+wire [20:0] is_lim = is_dsc[23:3];
+wire [1:0]  is_exp = (is_idx == 3'd1) ? 2'b00 : {!is_dsc[2] && is_dsc[1], is_dsc[0]};
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         seg_sel <= SEG_DS;
@@ -1037,7 +1064,8 @@ always_ff @(posedge clk) begin
         // P2i Lab: an issuing instruction (INIT_SEG) and a microcode word select at the last
         // level; the same values as the old seg_cmd-keyed block.
         if (au_instr_issue) begin
-            seg_base_r <= seg_base_for(init_seg_target, 1'b0);
+            // P2i Lab (segsel): the D2 base is this one (z486.sv: the decoder's segment)
+            seg_base_r <= au_issue_seg_base;
             addr_size  <= au_issue_eff_mask;
             is_dtable  <= 1'b0;
             if (stssaf_pulse)
@@ -1046,14 +1074,19 @@ always_ff @(posedge clk) begin
                 tss_access_flag <= 1'b0;
             seg_sel <= init_seg_target;
             seg_is_io <= (init_seg_target == SEG_IO);
-            seg_limit_r <= seg_limit_for(init_seg_target, 1'b0);
-            {seg_expdown_r, seg_big_r} <= seg_expdown_for(init_seg_target, 1'b0);
+            seg_limit_r <= expand_raw_limit(is_lim);
+            {seg_expdown_r, seg_big_r} <= is_exp;
             i_addr32_r <= init_addr32;
             i_stack_op_r <= init_stack_op;
             stack_push_mode <= 1'b0;
             descsw_mode <= 1'b0;
         end else if (au_exec) begin
-            seg_base_r <= seg_base_exec_x;
+            if (!rb_lbas)                  // (an LBAS word has no segment command: held)
+                seg_base_r <= seg_base_exec_x;
+            if (xs_upd || xs_dsw || xs_sts) begin
+                seg_limit_r <= xl_val;
+                {seg_expdown_r, seg_big_r} <= xe_val;
+            end
             addr_size  <= addr_size_exec_c;
             is_dtable  <= is_dtable_exec_c;
             // STSSAF/CTSSAF arrive as aluop sidebands so the same uop's busop
@@ -1064,10 +1097,6 @@ always_ff @(posedge clk) begin
                 stack_push_mode <= 1'b0;
                 descsw_mode <= 1'b0;
                 tss_access_flag <= 1'b1;
-                if (seg_sel == SEG_SS) begin
-                    seg_limit_r <= seg_limit_for(SEG_SS, 1'b0);
-                    {seg_expdown_r, seg_big_r} <= seg_expdown_for(SEG_SS, 1'b0);
-                end
             end
             if (exec_ctssaf)
                 tss_access_flag <= 1'b0;
@@ -1075,14 +1104,8 @@ always_ff @(posedge clk) begin
                 SEG_CMD_UPDATE_SEG: begin
                     seg_sel <= exec_seg_target;
                     seg_is_io <= (exec_seg_target == SEG_IO);
-                    if (clear_descsw) begin
+                    if (clear_descsw)
                         descsw_mode <= 1'b0;
-                        seg_limit_r <= seg_limit_for(exec_seg_target, 1'b0);
-                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(exec_seg_target, 1'b0);
-                    end else begin
-                        seg_limit_r <= seg_limit_for(exec_seg_target, descsw_mode);
-                        {seg_expdown_r, seg_big_r} <= seg_expdown_for(exec_seg_target, descsw_mode);
-                    end
                 end
 
                 SEG_CMD_SPCR: begin
@@ -1094,8 +1117,6 @@ always_ff @(posedge clk) begin
                     seg_sel <= SEG_SS;
                     seg_is_io <= 1'b0;
                     descsw_mode <= 1'b1;
-                    seg_limit_r <= seg_limit_for(SEG_CS, 1'b0);
-                    {seg_expdown_r, seg_big_r} <= seg_expdown_for(SEG_SS, 1'b1);
                 end
 
                 default: ;
@@ -1495,17 +1516,10 @@ address_unit address_unit_inst (
     .seg_sel(seg_sel),
     .seg_base_pending(seg_base_exec),
     .eff_mask_pending(eff_mask_exec),
-    // P2i Lab: both readbacks of each kind, selected by au_instr_issue at exec_ind_r's last
-    // level (lt5-4); the issue-selected results go along for the simulation check only.
-    .lar_issue({16'h0, lar_ar_issue, 8'h0}),
-    .lar_exec({16'h0, lar_ar_exec, 8'h0}),
-    .llim_issue(llim_issue),
+    // P2i Lab: each readback is valid in its own word (segsel)
+    .lar_exec(lar_exec),
     .llim_exec(llim_exec),
-    .lbas_issue(lbas_issue),
     .lbas_exec(lbas_exec),
-    .lar_result(lar_result),
-    .llim_result(llim_result),
-    .lbas_result(lbas_result),
     .fault_code(au_fault_code),
     .fault_addr(au_fault_addr),
     .cr3(au_cr3),

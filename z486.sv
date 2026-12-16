@@ -2236,7 +2236,9 @@ wire [31:0] d2_agu_a = d2_agu_prep[63:32];
 wire [31:0] d2_agu_b = d2_agu_prep[31:0];
 wire [31:0] d2_agu_c = d2_agu_dec.disp;
 wire [2:0] d2_agu_seg = d2_entry.mem_seg[2:0];
-wire [31:0] d2_agu_segbase = desc_cache[d2_agu_seg].base;
+// P2i Lab (segsel): a memory operand's segment is one of the six (checked with issue_seg_base)
+wire [31:0] d2_agu_segbase = d2_agu_seg[2] ? (d2_agu_seg[0] ? desc_cache[5].base : desc_cache[4].base)
+                                           : desc_cache[{1'b0, d2_agu_seg[1:0]}].base;
 wire [31:0] d2_agu_lin = (d2_agu_a ^ d2_agu_b ^ d2_agu_c)
                        + (((d2_agu_a & d2_agu_b) | (d2_agu_a & d2_agu_c) |
                            (d2_agu_b & d2_agu_c)) << 1)
@@ -2353,7 +2355,6 @@ wire        mem_is_dtable;
 wire        tss_access_flag;
 wire [31:0] seg_base_exec;     // microcode relocation view, excluding issue INIT_SEG
 wire        eff_mask_exec;
-wire [31:0] seg_lar_result, seg_llim_result, seg_lbas_result;
 
 // Segmentation unit command encoder
 reg  [3:0]  seg_cmd_target;
@@ -2364,16 +2365,25 @@ reg  [31:0] uc_seg_data;
 wire [3:0] modrm_resolved_seg = apply_seg_override_type(
     calc_default_seg_type(i.modrm, i.sib, i.has_sib, i.addr32), i.seg);
 
-// Pre-computed default segment for new instruction (combinational, used by INIT_SEG)
-wire [3:0] init_default_seg = i_bus.stack_op ? SEG_SS :
-                              i_bus.has_moffs ? SEG_DS :
-                              i_bus.has_modrm ? calc_default_seg_type(i_bus.modrm, i_bus.sib, i_bus.has_sib, i_bus.addr32) :
-                              SEG_DS;
-wire [3:0] init_final_seg = i_bus.stack_op ? init_default_seg :
-                            apply_seg_override_type(init_default_seg, i_bus.seg);
-
-// Issue-time segment base and mask come straight from the decoder.
-wire [31:0] issue_seg_base = desc_cache[i_bus.mem_seg[2:0]].base;
+// The issuing instruction's segment (INIT_SEG), base and mask come straight from the decoder.
+// P2i Lab (segsel, 2026-12-16): mem_seg, resolved at D1's handoff, is the segment that a second
+// resolver computed here from the ModR/M and SIB bytes (its value stays as the simulation check);
+// it is one of the six, so the base is a choice between six registers, not eight.
+wire [3:0]  init_final_seg = i_bus.mem_seg;
+wire [31:0] issue_seg_base = i_bus.mem_seg[2] ? (i_bus.mem_seg[0] ? desc_cache[5].base : desc_cache[4].base)
+                                              : desc_cache[{1'b0, i_bus.mem_seg[1:0]}].base;
+// synthesis translate_off
+wire [3:0] p2i_init_default_seg = i_bus.stack_op ? SEG_SS :
+                                  i_bus.has_moffs ? SEG_DS :
+                                  i_bus.has_modrm ? calc_default_seg_type(i_bus.modrm, i_bus.sib, i_bus.has_sib, i_bus.addr32) :
+                                  SEG_DS;
+wire [3:0] p2i_init_final_seg = i_bus.stack_op ? p2i_init_default_seg :
+                                apply_seg_override_type(p2i_init_default_seg, i_bus.seg);
+always @(posedge clk)
+    if (reset_n && i_issue && ((i_bus.mem_seg !== p2i_init_final_seg) || (i_bus.mem_seg > SEG_GS)))
+        $fatal(1, "P2I MEMSEG MISMATCH: mem_seg %0d, resolved %0d (opcode %02x modrm %02x sib %02x prefix %0d)",
+               i_bus.mem_seg, p2i_init_final_seg, i_bus.opcode, i_bus.modrm, i_bus.sib, i_bus.seg);
+// synthesis translate_on
 wire        issue_eff_mask = (i_bus.stack_op && pe)
                            ? desc_cache[SEG_SS].D_B : i_bus.addr32;
 
@@ -2428,9 +2438,6 @@ segmentation_unit seg_unit (
     .idt_limit        (idt_limit),
     .gdt_base         (gdt_base),
     .gdt_limit        (gdt_limit),
-    .lar_result       (seg_lar_result),
-    .llim_result      (seg_llim_result),
-    .lbas_result      (seg_lbas_result),
     // MOV r,DRn reads "-1 -> IRF" with LBAS; SGDT/SIDT's LBAS names its
     // descriptor in the destination and leaves COUNTR stale.
     .lbas_dr_sel      (irf_is_dr && uc_dest == DEST_IRF),

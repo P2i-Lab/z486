@@ -388,9 +388,8 @@ wire [7:0] pend_shift_mask = recipe_shift_write.valid ? (8'h01 << recipe_shift_w
 wire [7:0] pend_dly_mask   = dly_gpr_forward.valid ? (8'h01 << dly_gpr_forward.dst) : 8'h00;
 
 logic [31:0] gpr_ex_view [0:7];
-logic [31:0] gpr_capture_view [0:7];
 always_comb begin
-    logic [31:0] current, merged, captured;
+    logic [31:0] current, merged;
     for (int r = 0; r < 8; r++) begin
         current = read_gpr_value(3'(r), 2'd2);
 
@@ -403,8 +402,78 @@ always_comb begin
                 default:    merged = opr_r;
             endcase
         gpr_ex_view[r] = merged;
+    end
+end
 
-        captured = merged;
+// P2i Lab (rshare, 2026-12-16): the two registers the instruction in execution names (DSTREG and SRCREG) are read once,
+// from the EX views, for every operand tree: the shifter (shvw, timing study 8), the ALU source, the source field and the
+// shift count. Each of them read its register for itself (an eight-way select, the two forwards, the size in front of the
+// select). The two halves, registers 0-3 and 4-7, are selected by the register's bits 1:0 (flops), and each reader formats
+// them to its own size with the register's bit 2 (shvw_format). read_gpr_load_forwarded(r, s), kept for the checks, is the
+// same value ("P2I RSHARE MISMATCH" below).
+`Z486_KEEP_NODE wire [31:0] shvw_dst_lo = gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_dst_hi = gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_src_lo = gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}];
+`Z486_KEEP_NODE wire [31:0] shvw_src_hi = gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}];
+function automatic logic [31:0] shvw_format(input logic [31:0] lo, input logic [31:0] hi,
+                                            input logic r2, input logic [1:0] s);
+    if (s == 2'd0)
+        shvw_format = {24'd0, r2 ? lo[15:8] : lo[7:0]};
+    else if (s == 2'd1)
+        shvw_format = {16'd0, r2 ? hi[15:0] : lo[15:0]};
+    else
+        shvw_format = r2 ? hi : lo;
+endfunction
+// +p2i_rshare_break=N (simulation, the checks must see it): 1, a byte read of AH..BH for the ALU takes the low byte; 2, a
+// captured register without the delay-slot write.
+logic [1:0] rshare_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_rshare_break=%d", rshare_break_sim)) rshare_break_sim = 2'd0;
+// synthesis translate_on
+wire [31:0] rs_alu_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], op_size_rd);       // the ALU source
+wire [31:0] rs_alu_src = shvw_format(shvw_src_lo, shvw_src_hi,
+                                     src_reg_sel_r[2] && !((rshare_break_sim == 2'd1) && (op_size_rd == 2'd0)),
+                                     op_size_rd);
+wire [31:0] rs_src_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], srcreg_size_src);  // the source field
+wire [31:0] rs_src_src = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], op_size_src);
+wire [31:0] rs_op_src  = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], op_size);          // the shift count
+// The writes that land on this edge (a deferred shift, then the delay-slot write) merged into register idx, read through
+// its EX view: the value the register has after the edge, for the two readers that capture one ahead.
+function automatic logic [31:0] read_gpr_commits(input logic [2:0] idx, input logic [31:0] ex);
+    logic [31:0] v;
+    begin
+        v = ex;
+        // if/else, not case: Quartus 17 fails elaborating this case in a function
+        if (recipe_shift_write.valid && (recipe_shift_widx == idx)) begin
+            if (recipe_shift_write.size == 2'd0)
+                v = recipe_shift_write.dst[2] ? {v[31:16], recipe_shift_data[7:0], v[7:0]}
+                                              : {v[31:8], recipe_shift_data[7:0]};
+            else if (recipe_shift_write.size == 2'd1)
+                v = {v[31:16], recipe_shift_data[15:0]};
+            else
+                v = recipe_shift_data;
+        end
+        if (dly_gpr_forward.valid && (dly_gpr_forward.dst == idx) && (rshare_break_sim != 2'd2)) begin
+            if (dly_gpr_forward.mode == EA_FWD_BLO)
+                v = {v[31:8], dly_gpr_forward.data[7:0]};
+            else if (dly_gpr_forward.mode == EA_FWD_BHI)
+                v = {v[31:16], dly_gpr_forward.data[7:0], v[7:0]};
+            else if (dly_gpr_forward.mode == EA_FWD_W)
+                v = {v[31:16], dly_gpr_forward.data[15:0]};
+            else
+                v = dly_gpr_forward.data;
+        end
+        read_gpr_commits = v;
+    end
+endfunction
+
+// synthesis translate_off
+// The reference of the checks: the same merges formed for every register (the capture view).
+logic [31:0] gpr_capture_view [0:7];
+always_comb begin
+    logic [31:0] captured;
+    for (int r = 0; r < 8; r++) begin
+        captured = gpr_ex_view[r];
         if (pend_shift_mask[r]) begin
             if (recipe_shift_write.size == 2'd0)
                 captured = recipe_shift_write.dst[2]
@@ -425,6 +494,7 @@ always_comb begin
         gpr_capture_view[r] = captured;
     end
 end
+// synthesis translate_on
 
 // An EX operand read, formatted to its size.
 // The register is selected first and the plain-load WB and ROM-load commit
@@ -476,6 +546,12 @@ assign pend_write_mask = pend_dly_mask | pend_shift_mask |
 // A shift operand captured one cycle ahead (SHIFT2 SRCREG): a deferred shift
 // or delay-slot write landing on the capture edge must be seen, as for a
 // partial load's merge base.
+// P2i Lab (rshare): SRCREG's halves, then the writes landing on this edge.
+wire [2:0]  cap_src_idx = (op_size == 2'd0) ? {1'b0, src_reg_sel_r[1:0]} : src_reg_sel_r;
+wire [31:0] cap_src     = read_gpr_commits(cap_src_idx, cap_src_idx[2] ? shvw_src_hi : shvw_src_lo);
+wire [31:0] cap_src_value = (op_size == 2'd0) ? {24'd0, src_reg_sel_r[2] ? cap_src[15:8] : cap_src[7:0]} :
+                            (op_size == 2'd1) ? {16'd0, cap_src[15:0]} : cap_src;
+// synthesis translate_off
 function automatic logic [31:0] read_gpr_capture(
     input logic [2:0] reg_sel,
     input logic [1:0] size
@@ -492,6 +568,7 @@ function automatic logic [31:0] read_gpr_capture(
             read_gpr_capture = merged;
     end
 endfunction
+// synthesis translate_on
 
 // A D2 base/index read through the EA view: the delay-slot write, else a
 // deferred shift, else plain-load WB data, merged at its width into the
@@ -580,7 +657,7 @@ always_ff @(posedge clk)
 wire [2:0] load_capture_widx = (load_alu_dst_capture_size == 2'd0)
                              ? {1'b0, load_alu_dst_capture_dst[1:0]}
                              : load_alu_dst_capture_dst;
-wire [31:0] load_capture_base = gpr_capture_view[load_capture_widx];
+wire [31:0] load_capture_base = read_gpr_commits(load_capture_widx, gpr_ex_view[load_capture_widx]); // P2i Lab (rshare)
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -681,8 +758,9 @@ function automatic logic [31:0] read_alu_source(input logic [5:0] field);
             (op_size_rd == 2'd0 ? 32'd1 : op_size_rd == 2'd1 ? 32'd2 : 32'd4);
         ALUSRC_BITS_V: read_alu_source = op_size_rd == 2'd0 ? 32'd7 :
                                           op_size_rd == 2'd2 ? 32'd31 : 32'd15;
-        ALUSRC_DSTREG: read_alu_source = read_gpr_load_forwarded(dst_reg_sel_r, op_size_rd);
-        ALUSRC_SRCREG: read_alu_source = read_gpr_load_forwarded(src_reg_sel_r, op_size_rd);
+        // P2i Lab (rshare): the two shared register reads, at this tree's size
+        ALUSRC_DSTREG: read_alu_source = rs_alu_dst;
+        ALUSRC_SRCREG: read_alu_source = rs_alu_src;
         ALUSRC_ZERO: read_alu_source = 32'd0;
         default: read_alu_source = 32'd0;
     endcase
@@ -840,10 +918,9 @@ function automatic logic [31:0] read_factored_gpr_source(
             op_size_src == 2'd0 ? 3'd4 : 3'd2, op_size_src);
         SRC_IRF: read_factored_gpr_source = read_gpr_load_forwarded(
             countr[2:0], op_size_src == 2'd2 ? 2'd2 : 2'd1);
-        SRC_DSTREG: read_factored_gpr_source = read_gpr_load_forwarded(
-            dst_reg_sel_r, srcreg_size_src);
-        SRC_SRCREG: read_factored_gpr_source = read_gpr_load_forwarded(
-            src_reg_sel_r, op_size_src);
+        // P2i Lab (rshare): the two shared register reads, at this tree's sizes
+        SRC_DSTREG: read_factored_gpr_source = rs_src_dst;
+        SRC_SRCREG: read_factored_gpr_source = rs_src_src;
         default: read_factored_gpr_source = 32'd0;
     endcase
 endfunction
@@ -2025,7 +2102,7 @@ always_comb begin
                                     ? dest_value : tmpe;
         2'd2: shift2_capture_value = (exec && aluop == ALUJMP_SHIFT1)
                                     ? shift_setup_result : sigma;
-        2'd3: shift2_capture_value = read_gpr_capture(src_reg_sel_r, op_size);
+        2'd3: shift2_capture_value = cap_src_value;     // P2i Lab (rshare): read_gpr_capture(src_reg_sel_r, op_size)
         default: shift2_capture_value = 32'd0;
     endcase
 end
@@ -2053,19 +2130,7 @@ alu alu_inst (
 // takes the half by bit 2 and formats to the size (a byte is AL..BL or AH..BH: both in the low
 // half, bit 2 picks bits 15:8). read_gpr_load_forwarded(r, s) = format(s, gpr_ex_view[s == 0 ?
 // {0, r[1:0]} : r]), which is this. Checked below ("P2I SHVW MISMATCH").
-`Z486_KEEP_NODE wire [31:0] shvw_dst_lo = gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}];
-`Z486_KEEP_NODE wire [31:0] shvw_dst_hi = gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}];
-`Z486_KEEP_NODE wire [31:0] shvw_src_lo = gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}];
-`Z486_KEEP_NODE wire [31:0] shvw_src_hi = gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}];
-function automatic logic [31:0] shvw_format(input logic [31:0] lo, input logic [31:0] hi,
-                                            input logic r2, input logic [1:0] s);
-    if (s == 2'd0)
-        shvw_format = {24'd0, r2 ? lo[15:8] : lo[7:0]};
-    else if (s == 2'd1)
-        shvw_format = {16'd0, r2 ? hi[15:0] : lo[15:0]};
-    else
-        shvw_format = r2 ? hi : lo;
-endfunction
+// (rshare: shvw_dst_lo .. shvw_src_hi and shvw_format stand above, beside the views: every operand tree reads them.)
 wire [31:0] shvw_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], shift_data_size);
 wire [31:0] shvw_src = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], shift_data_size);
 // synthesis translate_off
@@ -2086,6 +2151,34 @@ always @(posedge clk)
     end
 final $display("[data_unit] shvw coverage: %0d shift words, %0d with a byte read of AH..BH selected",
                p2i_shvw_n, p2i_shvw_byte_hi);
+// synthesis translate_on
+// synthesis translate_off
+// P2i Lab (rshare): the shared reads and the merges after the selection equal the former reads, on every cycle.
+longint p2i_rs_shift_n = 0, p2i_rs_dly_n = 0, p2i_rs_base_n = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if ((rs_alu_dst !== read_gpr_load_forwarded(dst_reg_sel_r, op_size_rd)) ||
+            (rs_alu_src !== read_gpr_load_forwarded(src_reg_sel_r, op_size_rd)) ||
+            (rs_src_dst !== read_gpr_load_forwarded(dst_reg_sel_r, srcreg_size_src)) ||
+            (rs_src_src !== read_gpr_load_forwarded(src_reg_sel_r, op_size_src)) ||
+            (rs_op_src  !== read_gpr_load_forwarded(src_reg_sel_r, op_size)))
+            $fatal(1, "P2I RSHARE MISMATCH: dst r%0d src r%0d sizes %0d %0d %0d %0d", dst_reg_sel_r, src_reg_sel_r,
+                   op_size_rd, srcreg_size_src, op_size_src, op_size);
+        if (cap_src_value !== read_gpr_capture(src_reg_sel_r, op_size))
+            $fatal(1, "P2I RSHARE MISMATCH: captured r%0d size %0d %08x, old %08x", src_reg_sel_r, op_size,
+                   cap_src_value, read_gpr_capture(src_reg_sel_r, op_size));
+        if (load_capture_base !== gpr_capture_view[load_capture_widx])
+            $fatal(1, "P2I RSHARE MISMATCH: load base r%0d %08x, old %08x", load_capture_widx, load_capture_base,
+                   gpr_capture_view[load_capture_widx]);
+        if (shift2_capture_ce && shift2_next_valid && (shift2_next_source == 2'd3)) begin
+            if (pend_shift_mask[cap_src_idx]) p2i_rs_shift_n <= p2i_rs_shift_n + 1;
+            if (pend_dly_mask[cap_src_idx]) p2i_rs_dly_n <= p2i_rs_dly_n + 1;
+        end
+        if (load_alu_dst_capture && (pend_shift_mask[load_capture_widx] || pend_dly_mask[load_capture_widx]))
+            p2i_rs_base_n <= p2i_rs_base_n + 1;
+    end
+final $display("[data_unit] rshare coverage: captured shift operands with a deferred shift landing %0d, a delay-slot write %0d; load bases with a write landing %0d",
+               p2i_rs_shift_n, p2i_rs_dly_n, p2i_rs_base_n);
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
 // synthesis translate_off
@@ -2147,7 +2240,7 @@ shifter shifter_inst (
     .op_size(op_size_sh),               // P2i Lab: op_size's copy for the shifter
     .alu_dst(alu_dst),
     .alu_src(alu_src),
-    .gpr_src_op_size(read_gpr_load_forwarded(src_reg_sel_r, op_size)),
+    .gpr_src_op_size(rs_op_src),         // P2i Lab (rshare)
     .gpr_dst_shift_size(shvw_dst),       // P2i Lab (shvw)
     .gpr_src_shift_size(shvw_src),
     .gpr_src_lo(shvw_src_lo),           // P2i Lab (shpack): the views behind them
