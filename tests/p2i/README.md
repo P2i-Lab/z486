@@ -160,6 +160,13 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   of the next. Port E4: the number of steps; after a failure the form * 16 + the variant, the steps
   found, the expected, the sum of the EIPs found, the expected. `+p2i_rnislot_off` (microsequencer.sv,
   the sequencer as it was) stops for ever on the first form. Passes on both cores.
+- `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
+  cases. A target runs until its lines are kept, something changes, and the next branch goes there at
+  once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,
+  string, PUSH, x87, through another linear address, waiting for a page walk), its page given another
+  frame or taken away (INVLPG, MOV CR3, paging off and on), a target across two pages, a jump at CPL 3
+  into a supervisor line fetched at CPL 0. Port E4: the number of cases; after a failure the case, the
+  pass, EAX, the value expected. `+p2i_spkill_break=1` and `=2` (z486.sv) fail it. Passes on both cores.
 - `pgrand.py`, `xsrand.py`: two more random generators for `memrand.sh` (`GEN=pgrand.py`). `pgrand.py`:
   paging on, pages chosen to miss the TLBs, entries whose Accessed and Dirty bits are cleared, pages
   moved with INVLPG or a CR3 reload; the words include every page entry used; its mode 5 is string

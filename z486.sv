@@ -712,6 +712,7 @@ reg         pf_spec_owner_r;
 wire        pf_spec_store;
 wire [31:0] pf_spec_store_linear;
 wire        pf_spec_global_kill;
+wire        invlpg_active;             // P2i Lab (spkill): an INVLPG's word runs (assigned further down)
 `ifdef P2I_CORE_FAST
 wire        pf_qcap_kill;              // P2i Lab (qcap): an INVLPG runs (prefetch.sv qcap_kill)
 wire [5:0]  pf_bjh_ridx;               // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
@@ -1691,8 +1692,29 @@ always_ff @(posedge clk) begin
     else
         pf_snoop_kill_r <= snoop_valid;
 end
+// P2i Lab (spkill), 2026-12-16: three more events end the target lines, on both cores. A line fetched
+// before one of them was still used after it:
+//  - INVLPG, from its word's first clock to the clock paging takes it: a jump into a page whose entry
+//    had just changed ran the old page's code, and a page just taken away gave no #PF;
+//  - a change between CPL 3 and the other levels: a jump at CPL 3 into a supervisor line fetched at
+//    CPL 0 ran it, with no #PF;
+//  - a change of the A20 gate: the same linear address names another memory.
+// Check p2i_tline, parts D, E and G (the bench has no A20 gate). +p2i_spkill_break=1 / 2 (simulation):
+// without the INVLPG / without the level, as before.
+logic [3:0] spkill_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_spkill_break=%d", spkill_break_sim)) spkill_break_sim = 4'd0;
+// synthesis translate_on
+reg         spkill_user_r, spkill_a20_r;
+always_ff @(posedge clk) begin
+    spkill_user_r <= (cpl == 2'd3);
+    spkill_a20_r  <= a20_enable;
+end
+wire        spkill_event = (invlpg_active && (spkill_break_sim != 4'd1)) ||
+                           ((spkill_user_r != (cpl == 2'd3)) && (spkill_break_sim != 4'd2)) ||
+                           (spkill_a20_r != a20_enable);
 assign pf_spec_global_kill = pf_snoop_kill_r || cr3_write ||
-                             (uc_exec && (uc_dest == DEST_CR0));
+                             (uc_exec && (uc_dest == DEST_CR0)) || spkill_event;
 
 //=============================================================================
 // Unit 2: Decode1 (structural decode)
@@ -2638,7 +2660,7 @@ always @(posedge clk)
 // synthesis translate_on
 
 // INVLPG: decoder-registered action; its address is already in IND.
-wire invlpg_active = uc_active && i_first &&
+assign invlpg_active = uc_active && i_first &&
     (i.ucode_action == RECIPE_ACTION_INVLPG);
 `ifdef P2I_CORE_FAST
 // P2i Lab (qcap): from the INVLPG word's first clock to the clock paging takes it (stall_invlpg
