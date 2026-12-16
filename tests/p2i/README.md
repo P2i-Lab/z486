@@ -144,6 +144,17 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   two dwords, the pointers). Part F: FDIV m32 by zero with the exception unmasked, then the next one.
   Every value is known in advance. Status E0: 01 pass, FF fail (port E4 then: the index of the first
   wrong dword, its value, the expected value). Each `+p2i_x87sl_break=N` fails it.
+- `p2i_x87sp.asm`, `.json` (Fast core, sp24, fildx, fistx, regmv, fcomx), written by
+  `gen_p2i_x87sp.py`: the short x87 paths: arithmetic on 24-bit numbers at 24-bit precision (add,
+  subtract, multiply, divide; m32, m64 and register forms; the four roundings; a store, FNSTSW or
+  FXCH right behind), FILD, FIST, random runs of FLD, FST and FXCH ST(i) on a full or an empty
+  stack, the compares, chains as in a 3D transform; and what the short unit must leave alone:
+  numbers of more than 24 bits, also right behind an operation that it took, 53-bit and 64-bit
+  precision. 40,711 comparisons with values worked out by the generator in exact integers. Port
+  E4: the comparisons, the wrong ones, then the first wrong one (its number, the part, 96 bits
+  found, 96 bits expected). Passes on both cores; each `+p2i_sp24_break=N`, `+p2i_fistx_break=N`,
+  `+p2i_regmv_break=2`, `+p2i_fildx_break` and `+p2i_fcomx_break` fails it (`+p2i_regmv_break=1`
+  needs a command in the clock right behind another, which the core never sends).
 - `pgrand.py`, `xsrand.py`: two more random generators for `memrand.sh` (`GEN=pgrand.py`). `pgrand.py`:
   paging on, pages chosen to miss the TLBs, entries whose Accessed and Dirty bits are cleared, pages
   moved with INVLPG or a CR3 reload; the words include every page entry used; its mode 5 is string

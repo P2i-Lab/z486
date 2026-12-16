@@ -65,6 +65,8 @@ module fpu_arith (
     input             rst_n,
 
     input             start,
+    input             abort,       // P2i Lab (sp24, the Fast core): in the cycle after a start: drop this operation (fpu_sp24,
+                                   // at the end of this file, gives its result)
     input      [4:0]  op,          // OP_* below
     input      [79:0] a,           // first operand (FILD: a[63:0], FLD m32: a[31:0], FLD m64: a[63:0])
     input      [79:0] b,           // second operand
@@ -1790,6 +1792,12 @@ always @(posedge clk) begin
 
         default: state <= S_IDLE;
         endcase
+        // P2i Lab (sp24): the operation started in the cycle before is fpu_sp24's
+        if (abort) begin
+            state <= S_IDLE;
+            busy  <= 1'b0;
+            done  <= 1'b0;
+        end
     end
 end
 
@@ -1864,3 +1872,272 @@ assign p3ok_now = 1'b0;
 `endif
 
 endmodule
+
+`ifdef P2I_CORE_FAST
+//==============================================================================
+// fpu_sp24 (P2i Lab, the Fast core, 2026-12-16): add, subtract, multiply and divide of two plain numbers (zeros or
+// normal numbers of exponent field 3000h-4FFFh) whose significands have at most 24 bits, at 24-bit precision (PC = 0):
+// what a program that keeps its numbers in m32 does. fpu_arith takes them too, in 4 to 6 cycles (a division in 16),
+// through its 64-bit states; here a sum, a difference or a product is ready in the cycle after the operands
+// and a quotient in the fifth one. The result's exponent stays in the extended range: no exception but PE.
+//
+// The operand state (en) registers:
+//   add, subtract: the larger operand, the smaller one shifted right to its exponent (guard, round and sticky bits);
+//   multiply: the 48-bit product; divide: dividend, divisor, and the two terms of the divisor's reciprocal.
+// The result state: the sum or difference, normalized and rounded; a difference that loses two leading bits or more comes
+// from operands whose exponents differ by 0 or 1: exact, only shifted left. A product is normalized by one bit and rounded.
+//   divide, B = the divisor's significand in [1, 2), A = the dividend's, doubled when it is below B (the quotient is then
+//   in [1, 2)):  r ~ 1 / B from 64 intervals, r = c0 - c1 * dx (largest error 8.7 * 2^-18, tried on the 2^23 divisors);
+//   q0 = A * r; rem = A - q0 * B, exact; m = q0 + rem * r, rounded to 24 bits of fraction: less than 0.6 unit from the
+//   quotient; the sign of A - m * B, exact, gives the quotient's 25 leading bits (m or m - 1), its being zero the sticky
+//   bit. The registers of the operand state hold during S_OPW and every later register loads in every cycle: each one
+//   is right from the cycle after its inputs are.
+module fpu_sp24 (
+    input             clk,
+    input             rst_n,
+    input             en,          // an operand state of fpu_core
+    input             go,          // ...in which an operation of this unit starts
+    input             run,         // fpu_core waits for the result (S_OPW)
+    input      [1:0]  op,          // fpu_arith's OP_ADD, OP_SUB, OP_MUL, OP_DIV
+    input             rev,         // b - a, b / a
+    input      [39:0] a,           // { sign, exponent, the significand's 24 high bits }
+    input      [39:0] b,
+    input      [1:0]  rc,          // RC: 0 nearest even, 1 down, 2 up, 3 toward zero
+    input      [2:0]  brk,         // simulation: a broken version (0: none)
+    output reg        done,        // the result state
+    output     [39:0] z,
+    output            pe,
+    output            c1           // rounded up
+);
+
+// the increment of a rounding (RC, sign, the last bit kept, the guard bit, the sticky bit)
+function rnd; input [1:0] m; input s; input l; input g; input k;
+    begin
+        if (m == 2'd0)      rnd = g && (k || l);
+        else if (m == 2'd1) rnd = s && (g || k);
+        else if (m == 2'd2) rnd = !s && (g || k);
+        else                rnd = 1'b0;
+    end
+endfunction
+
+//------------------------------------------------------------------------------ the operand state
+
+wire        o_sub = (op == 2'd1);
+wire        o_div = (op == 2'd3);
+
+// add, subtract: the larger magnitude and the smaller one, aligned
+wire        sa    = a[39] ^ (o_sub && rev);
+wire        sb    = b[39] ^ (o_sub && !rev);
+wire        lt    = { a[38:24], a[22:0] } < { b[38:24], b[22:0] };
+wire [14:0] d_ab  = a[38:24] - b[38:24];
+wire [14:0] d_ba  = b[38:24] - a[38:24];
+wire [14:0] d     = lt ? d_ba : d_ab;
+wire [23:0] sml   = lt ? a[23:0] : b[23:0];
+wire [25:0] sh0   = { sml, 2'b00 };
+wire [25:0] sh1   = (d[4:3] == 2'd3) ? { 24'd0, sh0[25:24] } : (d[4:3] == 2'd2) ? { 16'd0, sh0[25:16] } :
+                    (d[4:3] == 2'd1) ? { 8'd0, sh0[25:8] } : sh0;
+wire        sk1   = (d[4:3] == 2'd3) ? (sh0[23:2] != 22'd0) : (d[4:3] == 2'd2) ? (sh0[15:2] != 14'd0) :
+                    (d[4:3] == 2'd1) ? (sh0[7:2] != 6'd0) : 1'b0;
+wire [25:0] sh2   = sh1 >> d[2:0];
+wire        sk2   = |(sh1[6:0] & ~(7'h7F << d[2:0]));
+wire        far   = (d[14:5] != 10'd0);
+
+reg  [23:0] bs;                     // the larger significand
+reg  [26:0] ss;                     // the smaller one, aligned: 24 bits, guard, round, sticky
+reg  [14:0] be;                     // the larger exponent
+reg         sg;                     // the sign of the larger operand
+reg         es;                     // the magnitudes are subtracted
+reg  [1:0]  opr;
+// multiply, divide
+wire [39:0] num   = rev ? b : a;
+wire [39:0] den   = rev ? a : b;
+reg  [47:0] mp;                     // the product
+reg  [14:0] me;                     // the exponent of a result in [1, 2)
+reg         msg, mz;                // its sign; the result is zero
+reg  [23:0] dva, dvb;               // the dividend and the divisor
+reg  [17:0] rc0;                    // r = rc0 - rp / 2^17, in 2^-18
+reg  [28:0] rp;
+reg  [29:0] rom;                    // { c0, c1 }
+always @(*)
+    case (den[22:17])
+        6'd0: rom = { 18'd262136, 12'd4033 };
+        6'd1: rom = { 18'd258103, 12'd3911 };
+        6'd2: rom = { 18'd254193, 12'd3794 };
+        6'd3: rom = { 18'd250399, 12'd3682 };
+        6'd4: rom = { 18'd246717, 12'd3576 };
+        6'd5: rom = { 18'd243141, 12'd3473 };
+        6'd6: rom = { 18'd239668, 12'd3376 };
+        6'd7: rom = { 18'd236293, 12'd3282 };
+        6'd8: rom = { 18'd233011, 12'd3192 };
+        6'd9: rom = { 18'd229819, 12'd3105 };
+        6'd10: rom = { 18'd226714, 12'd3023 };
+        6'd11: rom = { 18'd223691, 12'd2943 };
+        6'd12: rom = { 18'd220748, 12'd2867 };
+        6'd13: rom = { 18'd217881, 12'd2793 };
+        6'd14: rom = { 18'd215088, 12'd2723 };
+        6'd15: rom = { 18'd212365, 12'd2654 };
+        6'd16: rom = { 18'd209711, 12'd2589 };
+        6'd17: rom = { 18'd207122, 12'd2526 };
+        6'd18: rom = { 18'd204596, 12'd2465 };
+        6'd19: rom = { 18'd202131, 12'd2406 };
+        6'd20: rom = { 18'd199725, 12'd2350 };
+        6'd21: rom = { 18'd197375, 12'd2295 };
+        6'd22: rom = { 18'd195080, 12'd2242 };
+        6'd23: rom = { 18'd192838, 12'd2191 };
+        6'd24: rom = { 18'd190647, 12'd2142 };
+        6'd25: rom = { 18'd188505, 12'd2095 };
+        6'd26: rom = { 18'd186410, 12'd2048 };
+        6'd27: rom = { 18'd184362, 12'd2004 };
+        6'd28: rom = { 18'd182358, 12'd1961 };
+        6'd29: rom = { 18'd180397, 12'd1919 };
+        6'd30: rom = { 18'd178478, 12'd1879 };
+        6'd31: rom = { 18'd176599, 12'd1839 };
+        6'd32: rom = { 18'd174760, 12'd1802 };
+        6'd33: rom = { 18'd172958, 12'd1764 };
+        6'd34: rom = { 18'd171194, 12'd1730 };
+        6'd35: rom = { 18'd169464, 12'd1694 };
+        6'd36: rom = { 18'd167770, 12'd1661 };
+        6'd37: rom = { 18'd166109, 12'd1629 };
+        6'd38: rom = { 18'd164480, 12'd1597 };
+        6'd39: rom = { 18'd162883, 12'd1566 };
+        6'd40: rom = { 18'd161317, 12'd1536 };
+        6'd41: rom = { 18'd159781, 12'd1508 };
+        6'd42: rom = { 18'd158274, 12'd1480 };
+        6'd43: rom = { 18'd156794, 12'd1451 };
+        6'd44: rom = { 18'd155343, 12'd1426 };
+        6'd45: rom = { 18'd153917, 12'd1399 };
+        6'd46: rom = { 18'd152518, 12'd1374 };
+        6'd47: rom = { 18'd151144, 12'd1349 };
+        6'd48: rom = { 18'd149795, 12'd1326 };
+        6'd49: rom = { 18'd148469, 12'd1302 };
+        6'd50: rom = { 18'd147167, 12'd1280 };
+        6'd51: rom = { 18'd145887, 12'd1258 };
+        6'd52: rom = { 18'd144630, 12'd1237 };
+        6'd53: rom = { 18'd143393, 12'd1215 };
+        6'd54: rom = { 18'd142178, 12'd1195 };
+        6'd55: rom = { 18'd140983, 12'd1174 };
+        6'd56: rom = { 18'd139809, 12'd1156 };
+        6'd57: rom = { 18'd138653, 12'd1136 };
+        6'd58: rom = { 18'd137517, 12'd1119 };
+        6'd59: rom = { 18'd136399, 12'd1100 };
+        6'd60: rom = { 18'd135299, 12'd1083 };
+        6'd61: rom = { 18'd134216, 12'd1065 };
+        6'd62: rom = { 18'd133151, 12'd1048 };
+        6'd63: rom = { 18'd132103, 12'd1033 };
+    endcase
+wire [14:0] mex   = (o_div && rev) ? b[38:24] : a[38:24];
+wire [14:0] mey   = o_div ? ~den[38:24] : b[38:24];
+wire [14:0] mes   = mex + mey + { 14'd0, !o_div };      // + 4000h below: ea + eb - 3FFFh, en - ed + 3FFFh
+
+always @(posedge clk) if (en) begin
+    bs  <= lt ? b[23:0] : a[23:0];
+    ss  <= far ? { 26'd0, sml[23] } : { sh2, (sk1 || sk2) && (brk != 3'd1) };
+    be  <= lt ? b[38:24] : a[38:24];
+    sg  <= lt ? sb : sa;
+    es  <= sa ^ sb;
+    opr <= op;
+    mp  <= a[23:0] * b[23:0];
+    me  <= { !mes[14], mes[13:0] };
+    msg <= a[39] ^ b[39];
+    mz  <= o_div ? !num[23] : (!a[23] || !b[23]);
+    dva <= num[23:0];
+    dvb <= den[23:0];
+    rc0 <= rom[29:12];
+    rp  <= rom[11:0] * den[16:0];
+end
+
+//------------------------------------------------------------------------------ the steps of a division
+
+wire [17:0] r     = rc0 - { 6'd0, rp[28:17] };
+wire        ge    = (dva >= dvb);
+wire [24:0] a2    = ge ? { 1'b0, dva } : { dva, 1'b0 };
+reg  [17:0] r_r;
+reg         ge_r;
+reg  [24:0] a2_r;
+reg  [42:0] q0p;                    // A * r, in 2^-41
+wire [19:0] q0    = q0p[42:23];     // in 2^-18
+wire [43:0] q0b   = q0 * dvb;       // in 2^-41
+reg  signed [28:0] rem;             // A - q0 * B, in 2^-41 (its magnitude: below 2^27.3)
+wire signed [45:0] q1p = $signed(rem[28:2]) * $signed({ 1'b0, r_r });     // in 2^-57
+reg  [25:0] m, m1;                  // the quotient in 2^-24, rounded; less one
+wire [49:0] mb    = m * dvb;        // in 2^-47
+wire [25:0] rem2  = { a2_r[1:0], 24'd0 } - mb[25:0];
+reg         r2_n, r2_z;             // A - m * B: negative, zero
+always @(posedge clk) begin
+    r_r  <= r;
+    ge_r <= ge;
+    a2_r <= a2;
+    q0p  <= a2 * r;
+    rem  <= { a2_r[10:0], 18'd0 } - q0b[28:0];
+    m    <= { q0, 6'd0 } + { {13{q1p[45]}}, q1p[45:33] } + { 25'd0, q1p[32] };
+    m1   <= m - 26'd1;
+    r2_n <= rem2[25];
+    r2_z <= (rem2 == 26'd0);
+end
+
+reg  [4:1]  dv;                     // a division runs: its steps
+always @(posedge clk)
+    if (!rst_n) begin
+        dv   <= 4'd0;
+        done <= 1'b0;
+    end else begin
+        dv   <= { dv[3:1] & {3{run}}, go && o_div };
+        done <= (go && !o_div) || (dv[4] && run);
+    end
+
+//------------------------------------------------------------------------------ the result state
+
+wire        isadd = !opr[1];
+wire        isdiv = opr[0];         // (of a multiplication or a division)
+
+// add, subtract: bit 26 is the larger operand's integer bit
+wire [27:0] s     = es ? ({ 1'b0, bs, 3'd0 } - { 1'b0, ss }) : ({ 1'b0, bs, 3'd0 } + { 1'b0, ss });
+wire [23:0] am    = s[27] ? s[27:4] : s[26] ? s[26:3] : s[25:2];
+wire        ag    = s[27] ? s[3] : s[26] ? s[2] : s[1];
+wire        ak    = s[27] ? (s[2:0] != 3'd0) : s[26] ? (s[1:0] != 2'd0) : s[0];
+wire        ai    = rnd((brk == 3'd5) ? 2'd0 : rc, sg, am[0], ag, ak);
+wire [24:0] ar    = { 1'b0, am } + { 24'd0, ai };
+wire [14:0] bep   = be + 15'd1;
+wire [14:0] bem   = be - 15'd1;
+wire [14:0] ae    = (s[27] || (s[26] && ar[24])) ? bep : (s[26] || ar[24]) ? be : bem;
+// ...two leading bits lost or more (bits 1 and 0 are zero then): the zeros before the leading one of w, then the shift
+wire        near  = (s[27:25] == 3'd0);
+wire [27:0] w     = { s[26:2], 3'd0 };
+wire        n6    = (w[27:24] != 4'd0);
+wire        n5    = (w[23:20] != 4'd0);
+wire        n4    = (w[19:16] != 4'd0);
+wire        n3    = (w[15:12] != 4'd0);
+wire        n2    = (w[11:8] != 4'd0);
+wire        n1    = (w[7:4] != 4'd0);
+wire        n0    = (w[3:0] != 4'd0);
+wire        z4    = !(n6 || n5 || n4 || n3);                          // the four high digits are zero
+wire [1:0]  zd    = z4 ? (n2 ? 2'd0 : n1 ? 2'd1 : 2'd2) : (n6 ? 2'd0 : n5 ? 2'd1 : n4 ? 2'd2 : 2'd3);
+wire [27:0] w16   = z4 ? { w[11:0], 16'd0 } : w;
+wire [27:0] w4    = (zd == 2'd3) ? { w16[15:0], 12'd0 } : (zd == 2'd2) ? { w16[19:0], 8'd0 } :
+                    (zd == 2'd1) ? { w16[23:0], 4'd0 } : w16;
+wire [1:0]  zb    = w4[27] ? 2'd0 : w4[26] ? 2'd1 : w4[25] ? 2'd2 : 2'd3;
+wire [27:0] w1    = (zb == 2'd3) ? { w4[24:0], 3'd0 } : (zb == 2'd2) ? { w4[25:0], 2'd0 } :
+                    (zb == 2'd1) ? { w4[26:0], 1'b0 } : w4;
+wire        nz    = z4 && !(n2 || n1 || n0);                          // an exact zero
+wire [14:0] ne    = be - { 10'd0, z4, zd, zb } + ((brk == 3'd4) ? 15'd1 : 15'd0);
+wire [39:0] az    = !near ? { sg, ae, 1'b1, ar[22:0] } :
+                    nz    ? { es ? (rc == 2'd1) : sg, 39'd0 } : { sg, ne, w1[27:4] };
+
+// multiply, divide
+wire        hi    = isdiv ? r2_n : mp[47];
+wire [24:0] dq    = (hi && (brk != 3'd3)) ? m1[24:0] : m[24:0];
+wire [23:0] mm    = isdiv ? dq[24:1] : hi ? mp[47:24] : mp[46:23];
+wire        mg    = isdiv ? dq[0] : hi ? mp[23] : mp[22];
+wire        mk    = isdiv ? !r2_z : ((hi && mp[22]) || ((brk != 3'd2) && (mp[21:0] != 22'd0)));
+wire        mi    = rnd((brk == 3'd5) ? 2'd0 : rc, msg, mm[0], mg, mk);
+wire [24:0] mr    = { 1'b0, mm } + { 24'd0, mi };
+wire [14:0] mep   = me + 15'd1;
+wire [14:0] mem   = me - 15'd1;
+wire [14:0] mze   = isdiv ? (ge_r ? me : mem) : (hi || mr[24]) ? mep : me;
+wire [39:0] mdz   = { msg, mz ? 15'd0 : mze, !mz, mr[22:0] };
+
+assign z  = isadd ? az : mdz;
+assign pe = isadd ? (!near && (ag || ak)) : (mg || mk);
+assign c1 = isadd ? (!near && ai) : mi;
+endmodule
+`endif
