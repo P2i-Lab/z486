@@ -1262,6 +1262,46 @@ always_ff @(posedge clk) begin
 end
 // synthesis translate_on
 
+// P2i Lab (sbbs, the Fast core, 2026-12-16): SBB r,r of one register that took a direct ALU load's slot
+// (hardwired_control.sv pbn_sbbs, z486.sv d2_sbbs) executes in the load's write-back cycle, where the
+// load's carry is made: its result is that carry in every bit, its CF and AF are the carry, OF is 0, and
+// SF, ZF and PF follow from the result (flag2). An SBB that executes later (held by a stall) finds the
+// load's flags in the forwarded ones: the ALU's result, as ever. SIGMA keeps the ALU's: nothing reads it
+// behind a one-word instruction. +p2i_sbbs_break=N (simulation, broken versions for the checks): 1, the
+// result from the flags before the load; 2, CF and AF from them. Check "P2I SBBS".
+`ifdef P2I_CORE_FAST
+logic       sbbs_ex_r;                 // the instruction in execution is such an SBB
+logic [3:0] sbbs_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sbbs_break=%d", sbbs_break_sim)) sbbs_break_sim = 4'd0;
+// synthesis translate_on
+always_ff @(posedge clk)
+    if (!reset_n)
+        sbbs_ex_r <= 1'b0;
+    else if (instr_start)
+        sbbs_ex_r <= !next_instr.has_0f && (next_instr.opcode[7:2] == 6'b000110) &&
+                     (next_instr.modrm[7:6] == 2'b11) && (next_instr.modrm[5:3] == next_instr.modrm[2:0]);
+wire        sbbs_now = sbbs_ex_r && load_wb_alu_exec;
+wire [31:0] alu_commit = (sbbs_now && (sbbs_break_sim != 4'd1)) ? {32{load_wb_alu_flags[0]}} : alu_result;
+wire        sbbs_flags = sbbs_now && (sbbs_break_sim != 4'd2);
+// synthesis translate_off
+longint p2i_sbbs_n = 0, p2i_sbbs_c = 0;
+always @(posedge clk)
+    if (reset_n && sbbs_now && exec && update_arch_flags) begin
+        if ((dest != DEST_USTEP_ALU) || (alu_operation != ALU_SBB) || !update_carry || !alu_zsp_update ||
+            alu_flags[11] || (src_reg_sel_r != dst_reg_sel_r) || !recipe_state.hardwired)
+            $fatal(1, "P2I SBBS: dest %02x op %02x carry %b zsp %b of %b r%0d r%0d", dest, alu_operation,
+                   update_carry, alu_zsp_update, alu_flags[11], src_reg_sel_r, dst_reg_sel_r);
+        p2i_sbbs_n <= p2i_sbbs_n + 1;
+        if (load_wb_alu_flags[0] != eflags_fwd[0]) p2i_sbbs_c <= p2i_sbbs_c + 1;
+    end
+final $display("[data_unit] sbbs coverage: SBB r,r beside an ALU load's commit %0d, the carry changed by it %0d",
+               p2i_sbbs_n, p2i_sbbs_c);
+// synthesis translate_on
+`else
+wire [31:0] alu_commit = alu_result;
+`endif
+
 // All GPR producers retain their original ordering. Later assignments are
 // younger and therefore win when two producers target the same register.
 always_ff @(posedge clk) begin
@@ -1330,7 +1370,7 @@ always_ff @(posedge clk) begin
                 DEST_USTEP_ALU:
                     if (recipe_state.hardwired &&
                         !recipe_commit_cancel)
-                        write_gpr(dst_reg_sel_r, alu_result, op_size);
+                        write_gpr(dst_reg_sel_r, alu_commit, op_size);     // P2i Lab (sbbs)
 
                 // POPA/POPAD discard the popped ESP slot (their eSP words set
                 // the pointer); a task switch's IRF loads do write ESP. Index
@@ -1666,8 +1706,15 @@ wire flag2_exec_wins = exec && update_arch_flags && !aluslot2_break_sim;
 wire flag2_exec_wins = 1'b0;
 `endif
 wire flag2_from_load    = load_wb_alu_commit && !flag2_exec_wins;
+`ifdef P2I_CORE_FAST
+wire flag2_cf_from_load = load_wb_alu_commit &&            // P2i Lab (sbbs): the SBB's CF is the load's
+                          (!flag2_exec_wins || (!update_carry && !aluslot2_stalecf_sim) || sbbs_flags);
+wire flag2_af_exec      = sbbs_flags ? load_wb_alu_flags[0] : alu_flags[4];
+`else
 wire flag2_cf_from_load = load_wb_alu_commit &&
                           (!flag2_exec_wins || (!update_carry && !aluslot2_stalecf_sim));
+wire flag2_af_exec      = alu_flags[4];
+`endif
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -1678,11 +1725,11 @@ always_ff @(posedge clk) begin
         flag2_ucflags_p <= (exec && flag2_class_uc) || load_wb_alu_commit;
         if ((exec && flag2_class_uc) || load_wb_alu_commit) begin
             flag2_result_r <= flag2_from_load ? load_wb_alu_result
-                                              : alu_result;
+                                              : alu_commit;    // P2i Lab (sbbs)
             flag2_cf_r     <= flag2_cf_from_load ? load_wb_alu_flags[0]
                                                  : alu_flags[0];
             flag2_af_r     <= flag2_from_load ? load_wb_alu_flags[4]
-                                              : alu_flags[4];
+                                              : flag2_af_exec;
             flag2_of_r     <= flag2_from_load ? load_wb_alu_flags[11]
                                               : alu_flags[11];
             flag2_zsp_r    <= flag2_from_load ? 1'b1 : alu_zsp_update;
@@ -1695,11 +1742,11 @@ end
 // synthesis translate_off
 // P2I ALUSLOT2: an instruction that commits flags beside an ALU load's commit is a slot taker of the
 // aluslot2 rule: never with +p2i_aluslot2_off, never a carry reader (ADC / SBB) or an operation whose
-// flags do not all come from its result (ZSP).
+// flags do not all come from its result (ZSP); or SBB r,r of one register (sbbs).
 logic p2i_aluslot2_off_du = 1'b0;
 initial if ($test$plusargs("p2i_aluslot2_off")) p2i_aluslot2_off_du = 1'b1;
 always @(posedge clk) begin
-    if (reset_n && load_wb_alu_commit && exec && update_arch_flags &&
+    if (reset_n && load_wb_alu_commit && exec && update_arch_flags && !sbbs_now &&
         (p2i_aluslot2_off_du || !flag2_class_uc || !alu_zsp_update ||
          (aluop == ALUJMP_ADC) || (aluop == ALUJMP_AAAAAS) || (aluop == ALUJMP_DAADAS) ||
          (alu_operation == ALU_ADC) || (alu_operation == ALU_SBB)))

@@ -372,10 +372,37 @@ wire pf_ack_edge = (pf_ack_toggle != pf_ack_prev);
 
 wire [2:0] fetch_write_words = 3'd4 - {1'b0, pf_fetch_word_start};
 // A spec-fetch response goes to the spec buffer, never the queue.
+`ifdef P2I_CORE_FAST
+// P2i Lab (nline, the Fast core, 2026-12-16): THE NEXT LINE IS ASKED FOR EARLY. A sequential line was
+// asked for when the queue had room for it, 16 bytes or fewer left behind the pop cursor, and its bytes
+// reached the decoder three clocks later (the request, the look-up, the write into the queue): long
+// instructions, 6 bytes each in Quake's loops, emptied the queue first and waited 1 to 3 clocks a line.
+// Now the line is asked for while 6 words or fewer are left. The queue still takes a line only when it
+// has room for it (nl_room, 4 words or fewer left): a line that comes too early is dropped and asked for
+// again at once, every second clock, so nothing is kept outside the queue: it holds what it held, 32 bytes
+// at most, and a store before them is seen as before. A fault of an early line waits in pf_suspended until
+// the decoder needs the line. +p2i_nline=4 (simulation): the old rule. +p2i_nline_break=1 (simulation, a
+// broken version for the checks): a line that finds no room is taken for granted, so its bytes are lost.
+integer     nl_thr = 6;
+logic       nl_break_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if (!$value$plusargs("p2i_nline=%d", nl_thr)) nl_thr = 6;
+    if ($test$plusargs("p2i_nline_break=1")) nl_break_sim = 1'b1;
+end
+// synthesis translate_on
+wire nl_room  = (pf_word_count <= 4'd4);
+wire good_ack = pf_ack_edge && !pf_drop_inflight && !pf_fault && !spec_inflight && nl_room;
+`else
 wire good_ack = pf_ack_edge && !pf_drop_inflight && !pf_fault && !spec_inflight;
+`endif
 wire [4:0] pf_words_after_ack =
     {1'b0, pf_word_count} + (good_ack ? {2'b00, fetch_write_words} : 5'd0);
+`ifdef P2I_CORE_FAST
+wire pf_has_line_space = (pf_words_after_ack <= 5'(nl_thr));      // P2i Lab (nline)
+`else
 wire pf_has_line_space = (pf_words_after_ack <= 5'd4);
+`endif
 
 // P2i Lab: halt_ind_xfer holds the sequential fetch as halt_speculative does (seed_now with it).
 // The fetch at the flush (pf_can_fetch_after_flush) and the queued redirect are not held: the
@@ -1273,7 +1300,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                     pf_fault_code_r <= pf_fault_code;
                     pf_fault_addr_r <= pf_fault_addr;
                 end
-            end else begin
+            end else if (nl_room || nl_break_sim) begin      // P2i Lab (nline): no room: the same line again
                 pf_fetch_addr <= pf_fetch_addr + 32'd16;
                 pf_fetch_word_start <= 2'd0;
                 if (pf_wptr[2])

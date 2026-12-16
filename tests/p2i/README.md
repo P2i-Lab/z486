@@ -204,6 +204,14 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   trap flag, scans across a page. Port E4: one word per part, then the mask of the wrong parts. Port 80h: the
   clocks of three scans of 1 KB. `+p2i_scd_break=1` to `6` and `8` fail it or are stopped by a check; `7` only
   delays an interrupt. Passes on both cores.
+- `p2i_sbbs.asm`, `.json`: SBB r,r of one register behind an ALU instruction whose source lies in memory,
+  which the Fast core runs without a dead clock (sbbs, hardwired_control.sv, z486.sv, data_unit.sv). 5 parts:
+  every such ALU instruction with both carries in, then SBB of a 32-, 16- and 8-bit register; sequences of such
+  pairs and of what may follow them, on 24 places of the operand, against the same with NOPs between; the same
+  with the operand's page absent and under the trap flag; the texture step of Quake's span loop. Port E4: each
+  part's number, then the number of checks, 6, the number of #PF and of traps. `+p2i_sbbs_break=1` to `3` fail
+  it or are stopped by a check; `+p2i_nline=4` (prefetch.sv, the old rule for the next line) must give the same
+  words, `+p2i_nline_break=1` loses the program. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

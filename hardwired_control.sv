@@ -371,8 +371,25 @@ wire pbn_cfrd = !flagfwd_off_sim && !pb_next_instr.has_0f &&
     (((pb_next_instr.opcode[7:4] == 4'h1) && (pb_next_instr.opcode[2:1] != 2'b11)) ||
      (((pb_next_instr.opcode == 8'h80) || (pb_next_instr.opcode == 8'h81) ||
        (pb_next_instr.opcode == 8'h83)) && (pb_next_instr.modrm[5:4] == 2'b01)));
+// P2i Lab (sbbs, the Fast core, 2026-12-16): SBB r,r of one register (18-1B, mod = 11, reg = r/m) gives its
+// register and its flags from CF alone: r - r - CF. Behind a direct ALU load it need not wait for the
+// load's flags: it may take the load's first word, and executes in the cycle in which the load's result
+// and carry are made, which data_unit gives it directly (sbbs_now). ADD EDX,[m] then SBB ECX,ECX, the
+// step of the texture's fraction in Quake's span loop: no dead clock. Not behind a load of the same
+// register (pbn_read_mask, as before). +p2i_sbbs_off (simulation): the retire word, as every reader of
+// CF. +p2i_sbbs_break=N (broken versions for the checks): 1 and 2, see data_unit; 3, any SBB r1,r2.
+logic       sbbs_off_sim = 1'b0;
+logic [3:0] sbbs_break_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sbbs_off")) sbbs_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_sbbs_break=%d", sbbs_break_sim)) sbbs_break_sim = 4'd0;
+// synthesis translate_on
+wire pbn_sbbs = !sbbs_off_sim && !pb_next_instr.has_0f && (pb_next_instr.opcode[7:2] == 6'b000110) &&
+                (pb_next_instr.modrm[7:6] == 2'b11) &&
+                ((pb_next_instr.modrm[5:3] == pb_next_instr.modrm[2:0]) || (sbbs_break_sim == 4'd3));
 `else
 wire pbn_cfrd = 1'b0;
+wire pbn_sbbs = 1'b0;
 `endif
 // P2i Lab (aluslot, the Fast core): an instruction issuing beside a direct ALU load's token
 // (alu_tok_ex: it took the load's first word, z486.sv) executes in the load's write-back cycle,
@@ -521,7 +538,7 @@ wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
 // forwarding) or, after a flag-writing load, the flags (the Fast core's ADC /
 // SBB, pbn_cfrd, counts as a reader of the load: it takes the retire word).
 wire pbn_load_alu_conf = issue_recipe.writes_flags &&
-    (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx] || pbn_cfrd);
+    (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx] || (pbn_cfrd && !pbn_sbbs));
 // A direct POP writes ESP in its first cycle; a stack successor takes the
 // forwarded value, but an ESP base or index waits for the register.
 wire pb_b1_from_load = load_pipe_issue && !tf_issue &&

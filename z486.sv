@@ -971,8 +971,20 @@ logic aluslot2_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_aluslot2_off")) aluslot2_off_sim = 1'b1;
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
+// P2i Lab (sbbs, 2026-12-16): SBB r,r of one register too, the only flag reader: see hardwired_control.sv
+// (pbn_sbbs) and data_unit.sv (sbbs_now).
+logic       sbbs_off2_sim = 1'b0;
+logic [3:0] sbbs_break2_sim = 4'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sbbs_off")) sbbs_off2_sim = 1'b1;
+initial if (!$value$plusargs("p2i_sbbs_break=%d", sbbs_break2_sim)) sbbs_break2_sim = 4'd0;
+// synthesis translate_on
+wire       d2_sbbs = !sbbs_off2_sim && !i_bus.has_0f && (i_bus.opcode[7:2] == 6'b000110) &&
+                     (i_bus.modrm[7:6] == 2'b11) && !i_bus.recipe.multi_ustep &&
+                     ((i_bus.modrm[5:3] == i_bus.modrm[2:0]) || (sbbs_break2_sim == 4'd3));
 wire       d2_alu_slot_ok = !aluslot_off_sim && i_bus.recipe.hardwired &&
                             ((!i_bus.recipe.reads_flags && !i_bus.recipe.writes_flags) ||
+                             d2_sbbs ||
                              (!aluslot2_off_sim && !i_bus.recipe.reads_flags &&
                               !i_bus.recipe.multi_ustep && slot2_writer(i_bus)) ||
                              aluslot_break_sim);
