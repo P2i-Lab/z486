@@ -168,6 +168,8 @@ module fpu_core (
     input             spec_go,        // ...the destination is checked (held to the end of the store)
     output            spec_res,       // P2i Lab (umx2): ...such a store waits for spec_go with its result
     output            spec_stop,      //   ...and its write-back would stop it (an unmasked exception)
+    output            st_pre,         // P2i Lab (st4): the image of a data store is worked out in this cycle
+                                      //   (S_RD0W): st_valid in the next one, once its destination is checked
     output            p3_safe,        // P2i Lab (umx3, the Fast core): the instruction running (an
                                       //   arithmetic one; umx5: FLD ST(i), FXCH) can raise no unmasked
                                       //   exception (ES stays as it is)
@@ -1901,6 +1903,8 @@ wire        st_r_ok = st_r[34] && !st_x[64] && (d_mfmt == MF_F32) && cw[5] && (t
 wire        st_r_ok = 1'b0;
 `endif
 wire        st_xr_ok = st_x_ok || st_r_ok || st_i_ok;      // the image from S_RD0W: exact (fst_x) or rounded (R29, fistx)
+assign      st_pre   = (state == S_RD0W) && (d_cls == CLS_STORE) && i_mem && (d_mfmt != MF_F80) && !empty[top] &&
+                       st_xr_ok && !r21_off_sim;         // P2i Lab (st4): then S_STOUT (R21)
 // synthesis translate_off
 integer r29_n = 0, r29_inc = 0, r29_rc1 = 0, r29_rc2 = 0, r29_rc3 = 0, r29_wb = 0;
 always @(posedge clk)

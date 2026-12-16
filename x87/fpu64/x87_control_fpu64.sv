@@ -99,6 +99,8 @@ module x87_control (
     output logic        spec_res,               // P2i Lab (umx2): such a store holds its result
     output logic        spec_stop,              //   (waits for spec_go); its write-back would stop
                                                 //   it (an unmasked exception: nothing stored).
+    output logic        st_pre,                 // P2i Lab (st4): the unit of a store started ahead of its check
+                                                //   is ready in the next cycle, if spec_go holds in this one;
     output logic        st_unit_valid,          // P2i Lab: a unit of a data store is ready;
     output logic [31:0] st_unit_data,
     input  logic        st_take,                //   x87_unit takes it (no port cycle).
@@ -198,6 +200,7 @@ logic        f_p3_push_ok;              // P2i Lab (umx6): fpu_core's p3_push_ok
 logic        f_cmd_u6;                  // P2i Lab (umx6): the command is an FLD found safe (its check)
 logic        f_cmd_u10;                 // P2i Lab (umx10): the command is an FLD m32 / m64 of a plain number
 logic        f_p3s_take;                // P2i Lab (umx11): fpu_core takes a command found safe at its command
+logic        f_st_pre;                  // P2i Lab (st4): fpu_core's st_pre
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
 
 fpu_core core (
@@ -215,6 +218,7 @@ fpu_core core (
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
     .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
+    .st_pre(f_st_pre),
     .spec_res(f_spec_res), .spec_stop(f_spec_stop), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0),
     .p3_push_ok(f_p3_push_ok), .cmd_u6(f_cmd_u6), .cmd_u10(f_cmd_u10),
     .p3s_take(f_p3s_take)
@@ -222,6 +226,7 @@ fpu_core core (
 // P2i Lab (umx2): the store ahead of its check that x87_unit waits for (not one it drops)
 assign spec_res  = f_spec_res && core_spec_r && !rx_cancelling;
 assign spec_stop = f_spec_stop;
+assign st_pre    = f_st_pre && core_spec_r && !rx_cancelling;     // P2i Lab (st4)
 // Once the CPU is released, an instruction still running beyond its 486 duration delays it:
 // the credit is not absorbed (t_late: the pacer counts that time, the next instructions catch up).
 // Not for an image load that the CPU abandoned before its first word (rx_left_alone): the FPU

@@ -524,6 +524,9 @@ wire        x87sl_mem;                 // P2i Lab (x87sl): a direct m32 load or 
 wire        x87_store_opr_commit;      // the x87 m32 store result arrived for OPR_R
 wire [31:0] x87_store_opr_data;
 wire        x87_store_hold;            // the store word waits for the x87 result
+wire        x87_st4_void;              // P2i Lab (st4): the bus operation of a short store's word is void in this cycle
+wire        x87_st4_fwd;               // ...its write takes the x87's double word (x87_st4_data) ahead of OPR_R
+wire [31:0] x87_st4_data;
 wire        x87_direct_mem_req;
 wire        x87_iss_req;               // P2i Lab (xrd1): an x87 m32 load may read its operand at its issue,
 wire        x87_iss_taken;             // ...the data unit's probe of it went,
@@ -2646,7 +2649,7 @@ wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           uc_is_dword_op ? 2'd2 : srcreg_size;
 
 wire [31:0] mem_wdata = (uc_buscode == BUSOP_WR_OPR ||
-                         uc_buscode == BUSOP_WR_OPR_WORD) ? OPR_R :
+                         uc_buscode == BUSOP_WR_OPR_WORD) ? (x87_st4_fwd ? x87_st4_data : OPR_R) :     // P2i Lab (st4)
     uc_is_word_op ? memory_write_source_value :
     (uc_dest == DEST_OPR_W) ? (stack_init_pending ? source_value_live : dest_value) :
     OPR_W;
@@ -2824,7 +2827,8 @@ assign mem_op_eligible = core_live && !mem_servicing && !recipe_slot_stale && !s
                          !(i_rni_delay && d2_vipt_candidate);
 // A failed protection test blocks bus operations in its delay slots.
 // (P2i Lab, fptr: not the FSAVE / FRSTOR tests' redirects: protection.sv, redirect_prev_bus.)
-wire uc_data_busreq = !prot_redirect_prev_bus && !ldf_wslot_r &&
+// (P2i Lab, st4: nor the check and the write of a short x87 store that may not go yet, or falls back)
+wire uc_data_busreq = !prot_redirect_prev_bus && !ldf_wslot_r && !x87_st4_void &&
                       ((uc_is_mem_busop && !mem_is_io) ||
                        io_busop_rd || io_busop_wr);
 assign uc_busreq = uc_data_busreq || iack_busop;
@@ -3796,7 +3800,7 @@ assign uc_is_rpt = uc_p_rpt;
 // GP Fault Detection — handled by segmentation_unit
 assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req || x87_direct_chk ||    // (P2i Lab, xrd1)
                          rd_fast_valid_r ||
-                         (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D));
+                         (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D) && !x87_st4_void);      // (P2i Lab, st4)
 // synthesis translate_off
 // P2i Lab (xrd1): x87_unit takes mem_read_complete as its read at the issue's: no paging read completes then
 always @(posedge clk)
@@ -3957,6 +3961,25 @@ wire m64x_split_sel = 1'b0;
 wire m64x_split_taken = 1'b0;
 wire m64x_kill = 1'b0;
 `endif
+
+// synthesis translate_off
+`ifdef P2I_CORE_FAST
+// P2i Lab (st4): the words of a short x87 store as x87_unit follows them, and a write that ran without being made
+always @(posedge clk)
+    if (reset_n) begin
+        if (x87.st4_w1_r && uc_active && (uc_addr != UADDR_X87_ST4))
+            $fatal(1, "P2I ST4: the first word is %03x", uc_addr);
+        if (x87.st4_w2_r && uc_active && (uc_addr != UADDR_X87_ST4 + 12'd1))
+            $fatal(1, "P2I ST4: the second word is %03x", uc_addr);
+        if (uc_exec && (uc_addr == UADDR_X87_ST4) && !x87.st4_w1_r)
+            $fatal(1, "P2I ST4: B34 runs unseen by the x87 unit");
+        if (uc_exec && (uc_addr == UADDR_X87_ST4 + 12'd1) && x87_direct_taken && (x87_st4_void || !uc_data_busreq))
+            $fatal(1, "P2I ST4: a store retired without its write");
+        if (uc_exec && (uc_addr == UADDR_X87_ST4) && x87_direct_taken && (x87_st4_void || !uc_data_busreq))
+            $fatal(1, "P2I ST4: a store went on without its check");
+    end
+`endif
+// synthesis translate_on
 
 // The sequencer consumes the execution, fault, and instruction-boundary
 // commands above and owns the microcode ROM pipeline and address arbitration.
@@ -5035,6 +5058,16 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .store_opr_commit(x87_store_opr_commit),
     .store_opr_data(x87_store_opr_data),
     .store_hold(x87_store_hold),
+`ifdef P2I_CORE_FAST
+    .direct_st4(issue_entry == UADDR_X87_ST4),      // P2i Lab (st4): a short m32 store issues,
+`else
+    .direct_st4(1'b0),
+`endif
+    .iss_fop(i_bus.fop),                    // ...its command,
+    .st4_exec(uc_exec),                     // ...the word in execution is over,
+    .st4_void(x87_st4_void),
+    .st4_fwd(x87_st4_fwd),
+    .st4_data(x87_st4_data),
     .direct_taken(x87_direct_taken),
     .direct_reg_taken(x87_direct_reg_taken),
     .direct_reg_go(x87_reg_go),             // P2i Lab (x87sl)

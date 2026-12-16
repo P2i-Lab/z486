@@ -160,6 +160,13 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   of the next. Port E4: the number of steps; after a failure the form * 16 + the variant, the steps
   found, the expected, the sum of the EIPs found, the expected. `+p2i_rnislot_off` (microsequencer.sv,
   the sequencer as it was) stops for ever on the first form. Passes on both cores.
+- `p2i_x87st4.asm`, `.json`: FST, FSTP, FIST and FISTP m32 in 32-bit code, which the Fast core runs from
+  the short overlay B34, against the same stores behind 66h (9D3): 19 sequences, 4 stores, 4 control
+  words. The memory around the operand, the registers, the FNSAVE image and what the handlers of #DB,
+  #NM, #GP and #MF counted must be the same. Port E4: the number of comparisons; after a failure the
+  control word * 65536 + the store * 256 + the sequence, the item, the value found, the expected. Each
+  `+p2i_st4_break=1` to `5` (x87_unit.sv) fails it. Passes on both cores. (`+p2i_sw3_break`, FNSTSW AX
+  taken too early, fails `p2i_x87sp.asm`.)
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

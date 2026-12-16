@@ -95,7 +95,13 @@ function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
         12'hB30: recipe_fallback_entry = 12'h4C1;
 `endif
 `ifdef P2I_CORE_FAST
+        12'hB34: recipe_fallback_entry = 12'h53C;
+`endif
+`ifdef P2I_CORE_FAST
         12'hB38: recipe_fallback_entry = 12'h4DB;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB3C: recipe_fallback_entry = 12'h3DA;
 `endif
         default: recipe_fallback_entry = entry;
     endcase
@@ -120,7 +126,13 @@ function automatic logic [1:0] recipe_action(input logic [11:0] entry);
         12'hB30: recipe_action = RECIPE_ACTION_X87_OVERLAY;
 `endif
 `ifdef P2I_CORE_FAST
+        12'hB34: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+`endif
+`ifdef P2I_CORE_FAST
         12'hB38: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB3C: recipe_action = RECIPE_ACTION_X87_OVERLAY;
 `endif
         default: recipe_action = RECIPE_ACTION_NONE;
     endcase
@@ -139,7 +151,13 @@ function automatic logic [2:0] recipe_early_kind(input logic [11:0] entry);
         12'hB30: recipe_early_kind = RECIPE_EARLY_NONE;
 `endif
 `ifdef P2I_CORE_FAST
+        12'hB34: recipe_early_kind = RECIPE_EARLY_SEQ;
+`endif
+`ifdef P2I_CORE_FAST
         12'hB38: recipe_early_kind = RECIPE_EARLY_LOAD;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB3C: recipe_early_kind = RECIPE_EARLY_NONE;
 `endif
         default: recipe_early_kind = RECIPE_EARLY_SEQ;
     endcase
@@ -455,9 +473,21 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
             end
 `endif
 `ifdef P2I_CORE_FAST
+            12'hB34: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
             12'hB38: begin
                 // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
                 r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hB3C: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b0;
             end
 `endif
             default: ;

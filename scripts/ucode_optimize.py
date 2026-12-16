@@ -686,6 +686,18 @@ PATCHES = [
     Patch(0xA14, "FNSTSW AX overlay: OPR_R to AX in the RNI delay slot",
           copy_from=0x3E7),
 
+    # P2i Lab (sw3, the Fast core, 2026-12-16): the overlay A10 in three words, entered by decoder.sv instr_x87sw3 in the
+    # Fast core only (OVERLAY_ALIASES: B3C is A10 for the recipe functions, under P2I_CORE_FAST). B3C is the fallback
+    # point; B3D takes the status word into OPR_R once the x87 is idle and retires; B3E is the RNI delay slot (OPR_R to AX).
+    # A fallback redirects from B3C to 3DA, B3D being that jump's delay slot: no status word is taken there (x87_unit.sv
+    # direct_sw_r) and its RNI does not act. 5 -> 3 cycles.
+    Patch(0xB3C, "FNSTSW AX overlay, three words (Fast): fallback point",
+          copy_from=0x20E, fresh=True),
+    Patch(0xB3D, "FNSTSW AX overlay, three words (Fast): status word into OPR_R once the x87 is idle, retire",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_STATUS, sub=0, op=0), fresh=True),
+    Patch(0xB3E, "FNSTSW AX overlay, three words (Fast): OPR_R to AX in the RNI delay slot",
+          copy_from=0x3E7, fresh=True),
+
     # P2i Lab: FNSTCW m16 and FNSTSW m16 (3D9). As FNSTSW AX: hardware puts the control or
     # the status word into OPR_R once the x87 is idle; the routine's own last words (3E9,
     # 3EA) write it at IND (the operand address: the overlay never moved IND) and retire.
@@ -822,6 +834,19 @@ PATCHES = [
           copy_from=0x20F, fresh=True),
     Patch(0xB3A, "x87 m64 direct-load overlay, three words (Fast): RNI delay slot",
           copy_from=0x20E, fresh=True),
+
+    # P2i Lab (st4, the Fast core, 2026-12-16): the m32 store overlay 9D3 below in three words, for the 32-bit operand size,
+    # entered by decoder.sv instr_x87st4 in the Fast core only (OVERLAY_ALIASES: B34 is 9D3 for the recipe functions, under
+    # P2I_CORE_FAST). B34 checks the destination for writing and is the fallback point; B35 is the store word (9D6: the
+    # command's go-ahead and its result) and writes that result (9D7) and retires; B36 is the RNI delay slot, which waits for the
+    # write (9D8). A fallback voids B34's check and B35's write (x87_unit.sv st4_void) and redirects from B34 to 53C, B35
+    # being that jump's delay slot, where its RNI does not act (microsequencer.sv jump_taken_prev). 7 -> 5 cycles.
+    Patch(0xB34, "x87 m32 store overlay, three words (Fast): fallback point, check the destination for writing",
+          copy_from=0x030, fields=dict(bus=0x0A), fresh=True),
+    Patch(0xB35, "x87 m32 store overlay, three words (Fast): command and result, write it and retire",
+          copy_from=0x0AE, fields=dict(op=0, dst=DEST_USTEP_X87_STORE), fresh=True),
+    Patch(0xB36, "x87 m32 store overlay, three words (Fast): RNI delay slot waits for the write",
+          copy_from=0x047, fresh=True),
 
     # FST/FSTP/FIST/FISTP m32 (53C) in 32-bit code: check the destination for
     # writing first (FSTP pops, so the store must not fault after the
@@ -1374,8 +1399,8 @@ OVERLAY_RECIPES = [
 # in the Fast core only. ucode_recipes.svh gives them their overlay's fallback entry, action, early
 # kind and metadata under `ifdef P2I_CORE_FAST; their word carries that early kind
 # (annotate_recipes), is an RNI word (a one-word overlay) and the next word is not.
-# P2i Lab (m64x): or the first of three words (B38): not RNI, RNI, not RNI.
-OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB38: 0x9F6}
+# P2i Lab (m64x, st4): or the first of three words (B38, B34, B3C): not RNI, RNI, not RNI.
+OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10}      # (B34: st4, B3C: sw3)
 
 
 def overlay_alias_base(alias: int) -> "OverlayRecipe":

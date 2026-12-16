@@ -42,6 +42,13 @@ module x87_unit #(
     output logic        store_opr_commit,   // The store result arrived: write OPR_R.
     output logic        store_hold,         // Hold the ROM at the store word until then.
     output logic [31:0] store_opr_data,
+    // P2i Lab (st4, the Fast core): an m32 store in its three-word overlay B34 (below)
+    input  logic        direct_st4,         // The issuing store entered it.
+    input  logic [10:0] iss_fop,            // The issuing instruction's FOP.
+    input  logic        st4_exec,           // The word in execution is over (uc_exec).
+    output logic        st4_void,           // The bus operation of its word is void in this cycle.
+    output logic        st4_fwd,            // Its write takes st4_data, not OPR_R.
+    output logic [31:0] st4_data,
     output logic        direct_taken,       // The issued x87 overlay went direct.
     output logic        direct_reg_taken,   // ...as a register form (no operand).
     output logic        direct_reg_go,      // P2i Lab (x87sl): ...and its command is in the bridge or goes there now.
@@ -193,7 +200,46 @@ logic [31:0] br_rdata;
 typedef enum logic [1:0] {ST_IDLE, ST_CMD, ST_READ, ST_DONE} st_state_t;
 st_state_t   st_state;
 logic        direct_st_r;          // The issued instruction took the store path.
-wire         st_cmd = direct_st_r && store_go && !cancel &&
+// P2i Lab (st4, the Fast core, 2026-12-16): an m32 store (FST, FSTP, FIST, FISTP m32; a quarter of Quake's x87 time with
+// the FXCH before it) in 32-bit operand size enters the three-word overlay B34 (decoder.sv instr_x87st4) instead of 9D3's six
+// words: B34 checks the destination for writing and is the fallback point; B35 is the store word (the command's go-ahead
+// and its result), writes that result and retires; B36 is the RNI delay slot. The command goes to the FPU at the issue as
+// before. 7 -> 5 cycles.
+// Its command is in x87_control's queue one cycle earlier still (st_iss: written at the issue itself, not in the cycle after)
+// when that queue is free, every exception is masked and nothing older is on its way to it: 4 cycles.
+// The bus operation of B34 and of B35 is void (st4_void: z486.sv uc_data_busreq, and the word's segment check) while the
+// word may not make it:
+//   B34, until the store is sure to go direct. Under a masked control word it is, from its issue. Under an unmasked
+//   exception (umx2, st_wait) B34 waits with the ROM held until the FPU lets the store go (st_release), and checks in the
+//   next cycle. Not taken at the issue (CR0, a pending error) or given up in that wait (st_abandon), B34 runs with its
+//   check void and redirects to the 80386 routine 53C, so #NM and #MF come before any fault of the operand, as before;
+//   B35, that jump's delay slot, writes nothing.
+//   B35, until its double word is there (held with the ROM: store_hold): at x87_control (ST_READ: st4_fwd, the write takes
+//   it there) or in OPR_R (ST_DONE: the write was not taken at once).
+// st4_void_r is a register, as the bus request starts the longest paths: the cycle in which the double word comes is known
+// in the one before (st4_look: the FPU works the image out and the destination is checked). A store whose image takes
+// the long way (a denormal, an indefinite...) writes the cycle after its double word came.
+// B34's check is over once paging is idle (mem_servicing) in B35: answered in its own clock (cwfast) or by paging; a fault
+// there cancels the store. +p2i_st4_off (simulation, decoder.sv): 9D3; +p2i_st4q_off: no
+// command at the issue. +p2i_st4_break=N (broken versions for the checks):
+// 1, B34's check is made although the store falls back; 2, the write goes one cycle early, with what OPR_R holds; 3, the
+// write takes OPR_R in the cycle its double word comes; 4, B35's write is made in the fallback's delay slot; 5, the command of
+// the issue passes a register form's that is still on its way.
+logic        st4_w1_r;             // B34 is the word in execution,
+logic        st4_w2_r;             // ...B35 is
+logic        st4_void_r;           // ...and its bus operation is void in this cycle
+logic        st_pre;               // x87_control: the double word comes in the next cycle if spec_go holds
+logic [3:0]  st4_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_st4_break=%d", st4_break_sim)) st4_break_sim = 4'd0;
+// synthesis translate_on
+logic        st4q_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_st4q_off")) st4q_off_sim = 1'b1;
+// synthesis translate_on
+wire         st_iss;               // the issuing short store writes its command into the queue now
+wire         st4_chk_over = st4_w2_r && !mem_servicing;
+wire         st_cmd = direct_st_r && (st4_w2_r ? st4_chk_over : store_go) && !cancel &&
                       (st_state == ST_IDLE || st_state == ST_CMD);
 // P2i Lab, fpu64: the store command goes to x87_control through its direct queue at the issue
 // of the instruction, ahead of the destination check (the conversion runs meanwhile; nothing
@@ -250,8 +296,13 @@ initial if ($test$plusargs("p2i_cwq_off")) cwq_off_sim = 1'b1;
 // synthesis translate_on
 wire         cwq_use = (t_rate == 17'd0) && !cwq_off_sim && (direct_fop[10:8] == 3'b001);
 logic [15:0] sw_now;               // ...its status word.
-wire         sw_ready = (cwq_use ? cw_quiet : sw_quiet) && !posted_pending && !dcmd_pending_r &&
-                        (st_state == ST_IDLE) && !direct_active;
+// (P2i Lab, sw3: +p2i_sw3_break, a broken version for the checks: the word is taken without that wait)
+reg          sw3_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sw3_break")) sw3_break_sim = 1'b1;
+// synthesis translate_on
+wire         sw_ready = ((cwq_use ? cw_quiet : sw_quiet) && !posted_pending && !dcmd_pending_r &&
+                         (st_state == ST_IDLE) && !direct_active) || sw3_break_sim;
 wire         status_commit = direct_sw_r && status_word && sw_ready;
 // (FNSTCW m16 and FNSTSW m16 too: the control word for FNSTCW, D9)
 wire         status_cw = (direct_fop[10:8] == 3'b001);
@@ -261,7 +312,10 @@ assign direct_reg_taken = direct_reg_r;
 // P2i Lab (umx): the FPU is free for an instruction that waits under an unmasked exception: the
 // instruction before it is over (its error flags final) and nothing of it is queued, posted or in
 // transfer; umx_go: and no error is pending (+p2i_umx_break: not looked at).
-wire         umx_free = umx_idle && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+// (P2i Lab, st4: the state goes back to ST_IDLE in the cycle after the store word, the RNI delay slot of a short store,
+// beside the issue of the next instruction)
+wire         st_idle  = (st_state == ST_IDLE) || ((st_state == ST_DONE) && !store_word && !store2_word);
+wire         umx_free = umx_idle && !posted_pending && !dcmd_pending_r && st_idle;
 assign       quiet    = umx_free;   // P2i Lab (wait1, z486.sv)
 // P2i Lab (umx3, the Fast core, 2026-12-11): or the instruction before it still runs but can raise
 // no unmasked exception (an add, subtract, multiply or divide of plain operands with PE masked:
@@ -272,7 +326,7 @@ assign       quiet    = umx_free;   // P2i Lab (wait1, z486.sv)
 // WinPlay3's loops under 0x133A ran 91059 cycles at Fast for 74724 under an all-masked word.
 logic        p3_quiet;
 logic        p3_st;                // P2i Lab (umx3s): see st_release
-wire         p3_free  = p3_quiet && !posted_pending && !dcmd_pending_r && (st_state == ST_IDLE);
+wire         p3_free  = p3_quiet && !posted_pending && !dcmd_pending_r && st_idle;
 wire         umx_go   = (umx_free || p3_free) && (error_n || umx_break_sim);
 logic        umx_go_r;             // umx_go one cycle later (a waiting load's release)
 // P2i Lab (umx4, the Fast core, 2026-12-11): a load (or an arithmetic form with a memory operand)
@@ -538,7 +592,10 @@ assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
-assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != ST_DONE) && !u15_rel) ||
+// (st4: B35 waits for its double word: st4_void_r; B34 of a store that waits under an unmasked exception runs the cycle
+// after its release)
+assign store_hold = (direct_st_r && (store_word || store2_word) &&
+                     (st4_w2_r ? st4_void_r : ((st_state != ST_DONE) && !u15_rel))) ||
                     (direct_m64_hi && direct_last_word && !direct_release) ||
                     (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||
@@ -551,7 +608,7 @@ assign store_hold = (direct_st_r && (store_word || store2_word) && (st_state != 
                     reg_hold || reg_umx_r ||
                     (direct_active && direct_umx_r && !direct_m64_r && !direct_release) ||
                     (direct_m64_lo && direct_umx_r && !direct_lo_take && !direct_release) ||
-                    (st_wait && !st_release);
+                    (st_wait && (!st_release || st4_w1_r));
 // (m64x: a load whose two double words came is released from its first word)
 assign direct_stall = (direct_active && !direct_m64_r && !direct_release) ||
                       (direct_m64_lo && !direct_lo_take && !direct_release) || store_hold;
@@ -632,8 +689,8 @@ if (ENABLE_X87) begin : gen_x87
         .cmd_valid(cmd_valid), .cmd_fop(cmd_fop), .cmd_ready(cmd_ready),
 `ifdef X87_FPU64
         // (umx: a waiting load hands its operand over with its release only)
-        .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid),
-        .direct_m32_fop(direct_fop),
+        .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss),
+        .direct_m32_fop(st_iss ? iss_fop : direct_fop),        // P2i Lab (st4: st_iss)
         .direct_m32_data(cw_valid ? {16'h0, split_rdata[15:0]} :
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
         .direct_m64(direct_m64_r && !cw_valid),
@@ -641,8 +698,8 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_m32_free(direct_free),                          // P2i Lab (x87sl)
         .direct_cw(cw_valid), .cw_now(cw_now),
-        .direct_spec(spec_valid), .spec_go(spec_go), .spec_drop(spec_drop),
-        .spec_res(spec_res), .spec_stop(spec_stop),
+        .direct_spec(spec_valid || st_iss), .spec_go(spec_go), .spec_drop(spec_drop),
+        .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
         .p3_quiet(p3_quiet), .p3_st(p3_st),
@@ -667,6 +724,7 @@ if (ENABLE_X87) begin : gen_x87
     assign st_unit_data = 32'h0;
     assign spec_res = 1'b0;
     assign spec_stop = 1'b0;
+    assign st_pre = 1'b0;
     assign sw_quiet = 1'b0;
     assign cw_quiet = 1'b0;
     assign p3_quiet = 1'b0;
@@ -691,6 +749,7 @@ end else begin : gen_no_x87
     assign st_unit_data = 32'h0;
     assign spec_res = 1'b0;
     assign spec_stop = 1'b0;
+    assign st_pre = 1'b0;
     assign sw_quiet = 1'b0;
     assign p3_quiet = 1'b0;
     assign p3_st = 1'b0;
@@ -751,6 +810,84 @@ wire direct_st_ok = busy_n || queue_safe;
 // header. The pacer now absorbs the credit at each command and counts no time while a command
 // waits, so the instructions that run while a held command waits keep their 486 place.)
 wire         behind_ok = ST_SPEC;
+// The issuing instruction is a store that goes direct
+wire         st_launch = ENABLE_X87 && direct_candidate && direct_store && (!direct_store64 || DIRECT_M64_OK) &&
+                         direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
+                         (behind_ok || (!posted_pending && !dcmd_pending_r)) && st_idle;
+
+// P2i Lab (st4): the words of a short store and whether their bus operation is void (see st_cmd above)
+`ifdef P2I_CORE_FAST
+// (direct_free: registers alone; an m32 load or an FLDCW in execution uses the queue itself: the command then goes in the cycle
+// after, as a register form's command that the bridge takes or holds goes first)
+assign       st_iss = direct_launch && st_launch && direct_st4 && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
+                      ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !cancel && !st4q_off_sim;
+wire         st4_look = st_pre && (st_gone_r || st4_chk_over);      // the double word is at x87_control in the next cycle
+always_ff @(posedge clk) begin
+    if (!reset_n || cancel) begin
+        st4_w1_r   <= 1'b0;
+        st4_w2_r   <= 1'b0;
+        st4_void_r <= 1'b0;
+    end else if (direct_launch) begin
+        st4_w1_r   <= direct_st4;
+        st4_w2_r   <= 1'b0;
+        st4_void_r <= direct_st4 && !(st_launch && direct_st_ok) && (st4_break_sim != 4'd1);
+    end else if (st4_w1_r) begin
+        // B34: its check may go once the store is released (umx2); it was made (or the store fell back): B35 waits
+        st4_w1_r   <= !st4_exec;
+        st4_w2_r   <= st4_exec;
+        st4_void_r <= (st4_exec ? ((st4_break_sim != 4'd4) || direct_st_r)
+                                : !(direct_st_r && !st_abandon && (!st_umx_r || st_rel_r || st_release))) &&
+                      ((st4_break_sim != 4'd1) || st4_exec);
+    end else if (st4_w2_r) begin
+        // B35: its write goes in the next cycle if the double word is there then
+        st4_w2_r   <= !st4_exec;
+        st4_void_r <= !st4_exec && !(direct_st_r && (st4_look || st_got || !st4_void_r ||
+                                                     ((st4_break_sim == 4'd2) && (st_cmd || st_gone_r))));
+    end
+end
+assign st4_void = st4_void_r;
+assign st4_fwd  = st4_w2_r && (st_state == ST_READ) && (st4_break_sim != 4'd3);
+assign st4_data = st_unit_data;
+// synthesis translate_off
+int p2i_st4_q = 0, p2i_st4_n = 0, p2i_st4_late = 0, p2i_st4_umx = 0, p2i_st4_fb = 0, p2i_st4_wait = 0, p2i_st4_busy = 0;
+reg p2i_st4_late_r = 1'b0;
+always_ff @(posedge clk) begin
+    if (reset_n && st4_w2_r && direct_st_r && !st4_void_r && (st4_break_sim == 4'd0) &&
+        !((st_state == ST_DONE) || ((st_state == ST_READ) && st_unit_valid)))
+        $fatal(1, "P2I ST4: the write goes without its double word (state %0d, at x87_control %0d)", st_state, st_unit_valid);
+    if (reset_n && st4_w1_r && !st4_void_r && (st4_break_sim == 4'd0) && !(direct_st_r && (!st_umx_r || st_rel_r)))
+        $fatal(1, "P2I ST4: the check of a store that may fall back (direct %0d umx %0d released %0d)", direct_st_r, st_umx_r, st_rel_r);
+    if (reset_n && st_iss) p2i_st4_q <= p2i_st4_q + 1;
+    if (reset_n && st_iss && (!direct_ready || spec_valid || cw_valid || direct_valid_x))
+        $fatal(1, "P2I ST4: the queue is not free for the command of an issue (ready %0d, store %0d, FLDCW %0d, load %0d)",
+               direct_ready, spec_valid, cw_valid, direct_valid_x);
+    if (reset_n && direct_launch && cancel)
+        $fatal(1, "P2I ST4: an issue in the cycle of a cancel");
+    if (reset_n && direct_launch && (st4_w1_r || (st4_w2_r && !st4_exec)))
+        $fatal(1, "P2I ST4: an issue while a short store runs (%0d %0d)", st4_w1_r, st4_w2_r);
+    if (reset_n && !cancel) begin
+        if (st4_w2_r && st4_exec && direct_st_r) begin
+            p2i_st4_n <= p2i_st4_n + 1;
+            if (st_state == ST_DONE) p2i_st4_late <= p2i_st4_late + 1;
+            if (st_umx_r) p2i_st4_umx <= p2i_st4_umx + 1;
+        end
+        if (st4_w2_r && st4_exec && !direct_st_r) p2i_st4_fb <= p2i_st4_fb + 1;
+        if (st4_w2_r && !st4_exec && st4_void_r) p2i_st4_wait <= p2i_st4_wait + 1;
+        if (st4_w2_r && !st4_exec && !st4_void_r) p2i_st4_busy <= p2i_st4_busy + 1;
+    end
+end
+final $display("[z486] st4 coverage: %0d short stores (%0d with their command queued at the issue, %0d with their double word from OPR_R, %0d under an unmasked exception), %0d fell back; B35 waited %0d cycles for a double word, %0d for its write",
+               p2i_st4_n, p2i_st4_q, p2i_st4_late, p2i_st4_umx, p2i_st4_fb, p2i_st4_wait, p2i_st4_busy);
+// synthesis translate_on
+`else
+assign st_iss     = 1'b0;
+assign st4_w1_r   = 1'b0;
+assign st4_w2_r   = 1'b0;
+assign st4_void_r = 1'b0;
+assign st4_void   = 1'b0;
+assign st4_fwd    = 1'b0;
+assign st4_data   = 32'h0;
+`endif
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -874,16 +1011,8 @@ always_ff @(posedge clk) begin
             // (R13: behind a posted write too: spec_valid waits for it. dcmd_pending_r is
             // 0 at every issue then: a register form ends once the bridge has its command.)
             // (umx2: under an unmasked exception too, with no error pending: the store waits)
-            direct_st_r         <= ENABLE_X87 && direct_candidate && direct_store &&
-                                 (!direct_store64 || DIRECT_M64_OK) &&
-                                 direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
-                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
-                                 (st_state == ST_IDLE);
-            spec_pending_r      <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_store &&
-                                 (!direct_store64 || DIRECT_M64_OK) &&
-                                 direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
-                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
-                                 (st_state == ST_IDLE);
+            direct_st_r         <= st_launch;
+            spec_pending_r      <= ST_SPEC && st_launch && !st_iss;    // (st4: st_iss)
             st_umx_r            <= !direct_st_ok;
             st_rel_r            <= 1'b0;
             st_gone_r           <= 1'b0;
@@ -892,7 +1021,7 @@ always_ff @(posedge clk) begin
             direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
                                  direct_allowed && error_n && queue_safe_iss &&
                                  (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
-                                 (st_state == ST_IDLE);
+                                 st_idle;
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
             // (umx: with the FPU busy under an unmasked exception, the form waits in reg_umx_r;
