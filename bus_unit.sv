@@ -103,6 +103,9 @@ module bus_unit
     output logic [31:13] req_src_x,
     output logic [31:13] req_src_d,
     output logic [31:13] req_src_i,
+    output logic [12:10] req_src_xl,        // P2i Lab (bisel): bits 12:10 of the same addresses
+    output logic [12:10] req_src_dl,
+    output logic [12:10] req_src_il,
     output logic write,
     output logic io,
     output logic inta,
@@ -371,6 +374,9 @@ assign req_src_v  = {byp_i, byp_d, ext_valid_r && !ext_io_r && !ext_inta_r};
 assign req_src_x  = ext_addr_r[31:13];
 assign req_src_d  = dcache_mem_addr[31:13];
 assign req_src_i  = icache_mem_addr[31:13];
+assign req_src_xl = ext_addr_r[12:10];              // (bisel)
+assign req_src_dl = dcache_mem_addr[12:10];
+assign req_src_il = icache_mem_addr[12:10];
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && ((req_src_v & (req_src_v - 3'd1)) != 3'd0 ||

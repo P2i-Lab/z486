@@ -136,6 +136,9 @@ module memory #(
     output     [31:13] req_src_x,
     output     [31:13] req_src_d,
     output     [31:13] req_src_i,
+    output     [12:10] req_src_xl,            // P2i Lab (bisel)
+    output     [12:10] req_src_dl,
+    output     [12:10] req_src_il,
     input      [31:0]  din,
     input      [127:0] line_din,
     output     [31:0]  dout,
@@ -392,6 +395,9 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .req_src_x(req_src_x),
     .req_src_d(req_src_d),
     .req_src_i(req_src_i),
+    .req_src_xl(req_src_xl),                   // P2i Lab (bisel)
+    .req_src_dl(req_src_dl),
+    .req_src_il(req_src_il),
     .write(write),
     .io(io),
     .inta(inta),

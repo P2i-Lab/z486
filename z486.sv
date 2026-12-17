@@ -38,6 +38,11 @@ module z486
     output     [31:13] req_src_x,   // the registers' address
     output     [31:13] req_src_d,   // the data cache's
     output     [31:13] req_src_i,   // the instruction cache's
+    // P2i Lab (bisel, timing only): bits 12:10 of the same three addresses, for a memory controller that looks at each
+    // source's bank before the select. A system that does not use them leaves them open.
+    output     [12:10] req_src_xl,
+    output     [12:10] req_src_dl,
+    output     [12:10] req_src_il,
     input      [31:0]  din,         // Data input
     input      [31:0]  din_mem,     // P2i Lab (dinmem): the same, straight from the memory, in the clocks in which a cache line's dwords come (DIN_MEM)
     input      [127:0] line_din,    // Complete aligned cache-line response
@@ -1399,6 +1404,9 @@ memory #(
     .req_src_x(req_src_x),
     .req_src_d(req_src_d),
     .req_src_i(req_src_i),
+    .req_src_xl(req_src_xl),            // P2i Lab (bisel)
+    .req_src_dl(req_src_dl),
+    .req_src_il(req_src_il),
     .din(din),
     .line_din(line_din),
     .dout(dout),
