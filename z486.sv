@@ -5779,6 +5779,39 @@ always @(posedge clk) begin
 end
 // synthesis translate_on
 
+// synthesis translate_off
+// P2I UCFLG (2026-12-17): an instruction whose first word tests the microcode's flags (SALC 0E1, INTO 827) sees EFLAGS. The
+// words whose own additions end in the clock of the next instruction's issue are listed at the end.
+reg [11:0] p2i_ucf_pc_r = 12'd0;
+reg [11:0] p2i_ucf_list [0:31];
+int p2i_ucf_n = 0, p2i_ucf_k = 0, p2i_ucf_t = 0;
+reg p2i_ucf_new;
+always @(posedge clk) begin
+    if (uc_exec) p2i_ucf_pc_r <= uc_addr;
+    if (reset_n && i_issue && data_unit_inst.flag2_ucflags_p && !data_unit_inst.flag2_eflags_p) begin
+        p2i_ucf_n <= p2i_ucf_n + 1;
+        p2i_ucf_new = 1'b1;
+        for (int k = 0; k < p2i_ucf_k; k = k + 1)
+            if (p2i_ucf_list[k] == p2i_ucf_pc_r) p2i_ucf_new = 1'b0;
+        if (p2i_ucf_new && (p2i_ucf_k < 32)) begin
+            p2i_ucf_list[p2i_ucf_k] = p2i_ucf_pc_r;
+            p2i_ucf_k = p2i_ucf_k + 1;
+        end
+    end
+    if (reset_n && uc_exec && i_first &&
+        ((uc_aluop == ALUJMP_JNC) || (uc_aluop == ALUJMP_JNO) || (uc_aluop == ALUJMP_JG))) begin
+        p2i_ucf_t <= p2i_ucf_t + 1;
+        if ({uc_flags[11], uc_flags[7:6], uc_flags[0]} !== {eflags_fwd[11], eflags_fwd[7:6], eflags_fwd[0]})
+            $fatal(1, "P2I UCFLG: the word %03x tests OF SF ZF CF %b, EFLAGS have %b (EIP %08x)", uc_addr,
+                   {uc_flags[11], uc_flags[7:6], uc_flags[0]}, {eflags_fwd[11], eflags_fwd[7:6], eflags_fwd[0]}, EIP);
+    end
+end
+final begin
+    $display("[z486] ucflg coverage: first words that test the microcode's flags %0d; issues in the clock of a word's own flags %0d, behind %0d words",
+             p2i_ucf_t, p2i_ucf_n, p2i_ucf_k);
+    for (int k = 0; k < p2i_ucf_k; k = k + 1) $display("[z486] ucflg coverage word %03x", p2i_ucf_list[k]);
+end
+// synthesis translate_on
 logic tmpeip_break_sim = 1'b0;             // (tmpeip, below)
 // synthesis translate_off
 initial if ($test$plusargs("p2i_tmpeip_break")) tmpeip_break_sim = 1'b1;

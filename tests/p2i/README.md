@@ -248,6 +248,15 @@ Both run from `tests/` on the x87 build of the protected-mode bench
 - `p2i_bcd.asm`, `.json`: DAA, DAS, AAA and AAS on every value of AL, CF and AF against a model, behind the ADD, SUB,
   ADC or SBB that gives the value, and in sums of eight packed digits. Build the bench with `ALU_IMPL=alt` to run
   them through alu_alt.sv, where `+p2i_alufast_break=1` is stopped by a check.
+- `p2i_ucflg.asm`, `.json`: SALC (D6) and INTO (CE), whose first words test the microcode's own flags, right behind some 150
+  instructions and 30 kinds of jumps, calls and returns (around 8000h, so that IP and displacement carry and overflow),
+  with CF and OF clear and set, three times: the same as when they are spaced out. Port E4: the first cases that differ,
+  then a checksum, the cases that differ (0) and the number of cases (1488h). Passes on both cores.
+- `p2i_salc.asm`, `.json`: what takes up AL, AX or EAX right behind SALC (53 uses: addresses, operands, shifts, the
+  stack...), with CF clear and set and at a jump's target. Port E4: a checksum, the cases that differ (0), their number.
+- `p2i_ldint.asm`, `.json`: an interrupt right behind a load that keeps its microcode words (an absolute address in a
+  segment that does not start at 0, a POP at the end of a 16-bit stack), at 400 different moments: the sum of all loads
+  stays the same and each interrupt is taken once.
 - `p2i_stkfwd.asm`, `.json`: stack operations right behind every kind of write of ESP or SP (a move, a load, a shift, an
   addition, another stack operation), on 16-bit and 32-bit stacks whose base is not a multiple of 64 KB, with pointers
   around 0 and 64 KB: 16-bit and 32-bit protected mode code, then real mode with each kind of stack descriptor left in SS.

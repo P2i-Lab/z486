@@ -2532,13 +2532,22 @@ logic fmul_race_sim = 1'b0;
 initial if ($test$plusargs("p2i_fmul_race")) fmul_race_sim = 1'b1;
 // synthesis translate_on
 `endif
+logic ucflg_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ucflg_break")) ucflg_break_sim = 1'b1;
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         uc_flags <= 32'h0000_0002;
     end else begin
         if (instr_start)
             uc_flags <= eflags;
-        if (flag2_ucflags_p) begin
+        // P2i Lab (ucflg, a correction, 2026-12-17): the flags of an addition that a word makes for itself (an address, a
+        // pointer) are the microcode's own: in the clock in which the next instruction takes its copy of EFLAGS they must not
+        // take its place. They did when that instruction issues one clock behind such a word (a JMP to a kept target, dtc):
+        // SALC and INTO, whose first words test these flags, saw the addition's carry and overflow. Check "P2I UCFLG"
+        // (z486.sv). +p2i_ucflg_break (simulation only): as before.
+        if (flag2_ucflags_p && (flag2_eflags_p || !instr_start || ucflg_break_sim)) begin
             uc_flags[0]  <= flag2_cf_r;
             uc_flags[4]  <= flag2_af_r;
             uc_flags[11] <= flag2_of_r;
