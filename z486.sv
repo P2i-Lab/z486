@@ -489,6 +489,8 @@ wire [31:0] dcache_rdata;
 wire        dcache_rd_sink;             // P2i Lab: bus_unit's x87_sink, for paging's OPR_R write-back
 wire [31:0] dcache_rdata_normal;        // P2i Lab: bus_unit's normal_rdata, the same
 wire        dcache_rd_normal_done;      // P2i Lab (walkrd): its valid, for the page walker
+wire        dcache_rd_bus;              // P2i Lab (oprlate): the bus's data, not the data cache's
+wire [31:0] dcache_rd_din, dcache_rd_cache;
 wire        dcache_vipt_probe_valid;
 wire        dcache_vipt_probe_d2;       // P2i Lab (probesel): data_access -> l1_cache
 wire [11:0] dcache_vipt_probe_offset;
@@ -616,6 +618,7 @@ wire       issue_code_limit;        // ...as seen in D2, at its issue
 wire [31:0] issue_start;            // Offset of the first byte of the instruction in D2
 wire       i_rni_raw;               // Raw RNI decode from the resident ROM word
 wire       i_rni = i_rni_raw && !rmw_fallback_delay_r;
+wire       i_rni_nk_raw;                     // P2i Lab (rniesp): i_rni_raw without the x87's rni_kill
 wire       i_rni_delay;             // RNI delay slot - RNI has been executed. this is last instruction cycle
 wire       i_rni_delay_ea;          // Physically local copy for EA forwarding
 
@@ -1080,6 +1083,7 @@ wire        microcode_rom_base_ce = !stall_mem && !stall_wio && !repeat_active &
 `Z486_NO_PRUNE reg [2:0] early_kind_probe_r;
 wire [5:0]  uc_source_shift;
 wire [3:0]  uc_shift_source_class;
+wire [8:0]  uc_shift_src_oh;        // P2i Lab (shsrc): the shifter's source, one bit each (ucode_rom.sv)
 wire [1:0]  uc_shift2_source;
 wire        uc_is_shift2;
 wire        uc_shift_captured;      // P2i Lab: the shifter's captured-source decode, registered
@@ -1093,6 +1097,8 @@ wire [2:0]  uc_dly_source;
 wire [8:0]  uc_mem_ctrl;
 wire [8:0]  uc_ind_ctrl;
 wire [8:0]  uc_seg_pre;             // P2i Lab (segpre): the word's segment target, predecoded (ucode_rom.sv)
+wire [2:0]  uc_alu_src_pre;         // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
+wire [1:0]  uc_wr_sel;              // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
 wire        uc_fpu_f8;
 wire        uc_force_word;
 wire        microcode_rom_ce;
@@ -1207,6 +1213,9 @@ memory #(
     .dcache_rd_sink(dcache_rd_sink),
     .dcache_rdata_normal(dcache_rdata_normal),
     .dcache_rd_normal_done(dcache_rd_normal_done),
+    .dcache_rd_bus(dcache_rd_bus),             // P2i Lab (oprlate)
+    .dcache_rd_din(dcache_rd_din),
+    .dcache_rd_cache(dcache_rd_cache),
     .fast_store_valid(fast_store_valid),
     .fast_store_yield(fast_store_yield),
     .fast_store_phys_addr_raw(st_take ? st_phys : rmw_fast_phys_r),
@@ -2175,7 +2184,20 @@ end
 
 // A PUSH's RNI word holds post-push ESP in SIGMA. A following stack
 // recipe consumes this focused bypass during its own D2 address calculation.
-wire        recipe_esp_fwd = recipe_rni && (recipe_state.commit_sel == RECIPE_COMMIT_ESP);
+// P2i Lab (rniesp, timing only, 2026-12-17): without rni_kill, which only voids the end of a one-word x87 instruction, never of
+// one that commits ESP: the x87's answer stood in front of the next instruction's stack address. Check "P2I RNIESP";
+// +p2i_rniesp_break (simulation only, a broken version for it): every word of such an instruction counts as its last.
+logic rniesp_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rniesp_break")) rniesp_break_sim = 1'b1;
+// synthesis translate_on
+wire        recipe_esp_fwd = recipe_state.hardwired && uc_active && (i_rni_nk_raw || rniesp_break_sim) && !rmw_fallback_delay_r &&
+                             (recipe_state.commit_sel == RECIPE_COMMIT_ESP);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (recipe_esp_fwd !== (recipe_rni && (recipe_state.commit_sel == RECIPE_COMMIT_ESP))))
+        $fatal(1, "P2I RNIESP MISMATCH: ESP forwarded %b, by the instruction's end %b (word %03x)", recipe_esp_fwd, recipe_rni, uc_addr);
+// synthesis translate_on
 
 // RNI-slot architectural GPR writes use only these four sources in the Intel
 // ROM. Keep this mux narrow: it feeds the next instruction's D2 EA bypass.
@@ -2268,16 +2290,28 @@ always @(posedge clk)
 reg        dly_gpr_we_pre_r;
 reg [2:0]  dly_gpr_sel_pre_r;
 reg [1:0]  dly_gpr_mode_pre_r;
+reg [3:0]  dly_gpr_w_pre_r;                // P2i Lab (eahit): what it writes: {bytes 3-2, byte 1, byte 0, byte 1 from byte 0}
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         dly_gpr_we_pre_r <= 1'b0; dly_gpr_sel_pre_r <= 3'd0;
         dly_gpr_mode_pre_r <= FWD_D;
+        dly_gpr_w_pre_r <= 4'd0;
     end else if (microcode_rom_ce) begin
         dly_gpr_we_pre_r   <= dly_gpr_pre[5];
         dly_gpr_sel_pre_r  <= dly_gpr_pre[4:2];
         dly_gpr_mode_pre_r <= dly_gpr_pre[1:0];
+        dly_gpr_w_pre_r    <= {4{dly_gpr_pre[5]}} & {dly_gpr_pre[1:0] == FWD_D, dly_gpr_pre[1:0] != FWD_BLO,
+                                                     dly_gpr_pre[1:0] != FWD_BHI, dly_gpr_pre[1:0] == FWD_BHI};
     end
 end
+wire       dly_gpr_live = i_rni_delay_ea && !recipe_slot_stale;        // P2i Lab (eahit)
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && dly_gpr_live &&
+        (dly_gpr_w_pre_r !== ({4{dly_gpr_we_pre_r}} & {dly_gpr_mode_pre_r == FWD_D, dly_gpr_mode_pre_r != FWD_BLO,
+                                                       dly_gpr_mode_pre_r != FWD_BHI, dly_gpr_mode_pre_r == FWD_BHI})))
+        $fatal(1, "P2I EAHIT MISMATCH: the delay slot writes %b, its mode %0d (write %b)", dly_gpr_w_pre_r, dly_gpr_mode_pre_r, dly_gpr_we_pre_r);
+// synthesis translate_on
 
 // Delay-slot GPR write descriptor (a stale recipe slot word writes nothing).
 assign dly_gpr_we = i_rni_delay_ea && !recipe_slot_stale &&
@@ -2452,6 +2486,8 @@ gpr_ref_t ea_base_ref;
 gpr_ref_t ea_index_ref;
 wire [31:0] ea_base_value;
 wire [31:0] ea_index_value;
+wire [31:0] ea_base_sum, ea_index_sum;       // P2i Lab (eahit): the same as the address's two terms (data_unit.sv)
+wire [31:0] ea_partial;                      //   a three-term address's partial sum
 wire [31:0] ea_early;
 
 `ifdef P2I_CORE_FAST
@@ -2496,6 +2532,14 @@ assign d2_agu_dec = ea_decode_of(d2_entry);
 // Use the split cycle only once the incoming entry is resident.
 wire d2_ea_three_term = d2_resident && d2_push &&
                         (d2_entry.ea_complex || d2_entry.ea_uses_post_pop_esp);
+// P2i Lab (eahit): the second clock of a three-term address, from registers alone: the partial sum is only taken of a complete
+// instruction in D2 (d2_ea_three_term), which stays until it issues or a flush clears both.
+wire d2_split_use = d2_ea_split_done_r && (d2_entry.ea_complex || d2_entry.ea_uses_post_pop_esp);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && d2_resident && d2_push && (d2_split_use !== (d2_ea_three_term && d2_ea_split_done_r)))
+        $fatal(1, "P2I EAHIT MISMATCH: the split's second clock %b, before %b", d2_split_use, d2_ea_three_term && d2_ea_split_done_r);
+// synthesis translate_on
 wire [31:0] d2_agu_base  = onehot_gpr_mux(d2_agu_dec.base_sel);
 wire [31:0] d2_agu_index = onehot_gpr_mux(d2_agu_dec.index_sel);
 wire [63:0] d2_agu_prep  = ea_scale_operands(
@@ -2755,7 +2799,7 @@ segmentation_unit seg_unit (
     .au_d2_start(pb_ce),
     .au_d2_ea(d2_load_ea),
     .au_split_ea_prepare(d2_ea_three_term && !i_issue),
-    .au_split_ea_use(d2_ea_three_term && d2_ea_split_done_r),
+    .au_split_ea_use(d2_split_use),            // P2i Lab (eahit)
     .au_split_ea_adjust(d2_entry.ea_uses_post_pop_esp ? (d2_entry.data32 ? 3'd4 : 3'd2) : 3'd0),
     .au_displacement(d2_agu_dec.disp),
     .au_moffs_lit(d2_moffs_lit),               // P2i Lab (mofflit)
@@ -2768,6 +2812,9 @@ segmentation_unit seg_unit (
     .au_ea_index(ea_index_ref),
     .au_ea_base_value(ea_base_value),
     .au_ea_index_value(ea_index_value),
+    .au_ea_base_sum(ea_base_sum),              // P2i Lab (eahit)
+    .au_ea_index_sum(ea_index_sum),
+    .au_ea_partial(ea_partial),
     .au_forwarded_esp(forwarded_esp),
     .au_source_value(dest_value),
     .au_alu_value(alu_src),
@@ -2912,12 +2959,33 @@ wire [1:0] mem_eff_size = uc_probe_byte ? 2'd0 : uc_is_word_op
                           ? ((ind_delta_dword && !uc_force_word) ? 2'd2 : 2'd1) :
                           uc_is_dword_op ? 2'd2 : srcreg_size;
 
-assign mem_wdata =    (uc_buscode == BUSOP_WR_OPR || uc_buscode == BUSOP_WR_PLUS ||     // (P2i Lab, st8: WR_PLUS)
-                         uc_buscode == BUSOP_WR_FMV ||                                    // (P2i Lab, fmv)
-                         uc_buscode == BUSOP_WR_OPR_WORD) ? (x87_st4_fwd ? x87_st4_data : OPR_R) :     // P2i Lab (st4)
-    uc_is_word_op ? memory_write_source_value :
-    (uc_dest == DEST_OPR_W) ? (stack_init_pending ? source_value_live : dest_value) :
-    OPR_W;
+// P2i Lab (xraw, timing only, 2026-12-17): the word's own source (dest_value) and the x87's result join last, in one LUT, by
+// selects that come predecoded beside the word (uc_wr_sel); and the registers that keep a store's data for a later clock take
+// them as they are, with their offset and size, and place the bytes behind (data_access.sv: the second part of a store across
+// a double word; paging_unit.sv: the data of an OUT), as the data cache and the bus do since stdat. Before, two LUTs of this
+// select and two of the placement stood behind the microcode's source tree. Checks "P2I XRAW MISMATCH" (here: the former
+// select; there: the former registers) and "P2I STDAT". +p2i_xraw_break=N (simulation only, broken versions for them): 1, the
+// data of a PUSH or a MOV from OPR_W; 2, an OUT's data not placed; 3, the second part of a store placed as the first.
+logic [1:0] xraw_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xraw_break=%d", xraw_break_sim)) xraw_break_sim = 2'd0;
+// synthesis translate_on
+wire        mw_own = uc_wr_sel[0] && (xraw_break_sim != 2'd1);
+wire        mw_st4 = uc_wr_sel[1] && x87_st4_fwd;                                         // P2i Lab (st4)
+`Z486_KEEP_NODE wire [31:0] mw_rest = uc_wr_sel[1]  ? (x87_st4_fwd ? 32'd0 : OPR_R) :      // (st8: WR_PLUS too; fmv)
+                                      uc_is_word_op ? memory_write_source_value :
+                                      mw_own        ? 32'd0 : OPR_W;
+assign mem_wdata = mw_rest | ({32{mw_own}} & dest_value) | ({32{mw_st4}} & x87_st4_data);
+// synthesis translate_off
+wire [31:0] p2i_mw_old = (uc_buscode == BUSOP_WR_OPR || uc_buscode == BUSOP_WR_PLUS || uc_buscode == BUSOP_WR_FMV ||
+                          uc_buscode == BUSOP_WR_OPR_WORD) ? (x87_st4_fwd ? x87_st4_data : OPR_R) :
+                         uc_is_word_op ? memory_write_source_value :
+                         (uc_dest == DEST_OPR_W) ? (stack_init_pending ? source_value_live : dest_value) : OPR_W;
+always @(posedge clk)
+    if (reset_n && uc_active && (mem_wdata !== p2i_mw_old))
+        $fatal(1, "P2I XRAW MISMATCH: a write's data %08x, before %08x (word %03x bus code %02x destination %02x select %b)",
+               mem_wdata, p2i_mw_old, uc_addr, uc_buscode, uc_dest, uc_wr_sel);
+// synthesis translate_on
 
 // synthesis translate_off
 always @(posedge clk)
@@ -3148,9 +3216,33 @@ wire [1:0]  paging_mem_eff_size = vipt_slow_submit
 wire [31:0] paging_linear_addr = vipt_slow_addr_owned
                                ? vipt_load_slow_r.linear_addr
                                : ucrd_slow_req_r ? ucrd_linear_r : ind_linear;
+// P2i Lab (crossel, timing only, 2026-12-17): the byte enables and "the access crosses a double word" for each owner of the
+// request, the owner selected behind them: whether an x87 operand's read is asked now (x87_direct_mem_req, behind the
+// microcode word) stood in front of the size, of these tests, of the live write and of the caches' request. A write is always
+// the microcode word's own. Check "P2I CROSSEL" (simulation). +p2i_crossel_break=N (simulation only, broken versions for it):
+// 1, an x87 operand never crosses; 2, its byte enables are the word's; 3, a write never crosses.
+logic [1:0] crossel_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_crossel_break=%d", crossel_break_sim)) crossel_break_sim = 2'd0;
+// synthesis translate_on
+wire        pgs_slow     = vipt_slow_submit || ucrd_slow_submit;
+wire [1:0]  pgs_slow_sz  = vipt_slow_submit ? vipt_load_slow_r.mem_size : ucrd_size_r;
+wire        mem_wr_cross = access_crosses_dword(mem_eff_size, paging_linear_addr[1:0]) && (crossel_break_sim != 2'd3);
+wire        mem_cross_now = pgs_slow ? access_crosses_dword(pgs_slow_sz, paging_linear_addr[1:0]) :
+                            x87_direct_mem_req ? ((paging_linear_addr[1:0] != 2'b00) && (crossel_break_sim != 2'd1)) :
+                                                 access_crosses_dword(mem_eff_size, paging_linear_addr[1:0]);
 wire [3:0]  mem_be_now = iack_busop ? 4'b1111 :
-                          calc_be(paging_mem_eff_size,
-                                  paging_linear_addr[1:0]);
+                         pgs_slow ? calc_be(pgs_slow_sz, paging_linear_addr[1:0]) :
+                         (x87_direct_mem_req && (crossel_break_sim != 2'd2)) ? calc_be(2'd2, paging_linear_addr[1:0]) :
+                                    calc_be(mem_eff_size, paging_linear_addr[1:0]);
+// synthesis translate_off
+wire        p2i_cs_cross = access_crosses_dword(paging_mem_eff_size, paging_linear_addr[1:0]);
+always @(posedge clk)
+    if (reset_n && ((mem_cross_now !== p2i_cs_cross) || (mem_write_now && (mem_wr_cross !== p2i_cs_cross)) ||
+                    (mem_be_now !== (iack_busop ? 4'b1111 : calc_be(paging_mem_eff_size, paging_linear_addr[1:0])))))
+        $fatal(1, "P2I CROSSEL MISMATCH: crossing %b write %b before %b, byte enables %b, size %0d, address %08x, x87 %b", mem_cross_now,
+               mem_wr_cross, p2i_cs_cross, mem_be_now, paging_mem_eff_size, paging_linear_addr, x87_direct_mem_req);
+// synthesis translate_on
 // P2i Lab (rmwkill), 2026-12-05: a fast RMW store (ADD / OR / ADC / SBB / AND / SUB / XOR / INC / DEC /
 // NOT / NEG [m] and the like, written through data_access.sv's direct store port in the RMW's delay
 // slot: rmw_fast_active_r && i_rni_delay) never reached the prefetcher (upstream aebb001): the
@@ -3849,6 +3941,8 @@ paging_unit paging_inst (
     .linear_addr        (paging_linear_addr),
     .live_valid         (paging_live_valid),
     .mem_op_size        (paging_mem_eff_size),
+    .mem_crossing       (mem_cross_now),    // P2i Lab (crossel)
+    .mem_wr_crossing    (mem_wr_cross),
     .mem_write          (mem_write_now),
     .mem_wdata          (mem_wdata),
     .mem_rd_ind         (paging_mem_rd_ind),
@@ -3918,6 +4012,9 @@ paging_unit paging_inst (
     .dcache_rdata_x87   (x87_rdata),
     .dcache_rdata_normal(dcache_rdata_normal),
     .dcache_rd_normal_done(dcache_rd_normal_done),
+    .dcache_rd_bus(dcache_rd_bus),             // P2i Lab (oprlate)
+    .dcache_rd_din(dcache_rd_din),
+    .dcache_rd_cache(dcache_rd_cache),
 
     // Instruction-prefetch physical request interface
     .icache_req_valid   (icache_req_valid),
@@ -4713,6 +4810,7 @@ microsequencer microsequencer_inst (
     .load_wb_retire(direct_wb_retire),
     .rni_kill(x87rf1_kill || m64x_kill || wait1_kill),       // P2i Lab (m64x, wait1)
     .i_rni(i_rni_raw),
+    .i_rni_nk(i_rni_nk_raw),
     .i_rni_delay(i_rni_delay),
     .i_rni_delay_ea(i_rni_delay_ea),
     .jump_taken_prev(uc_jump_taken_prev),
@@ -4724,6 +4822,7 @@ microsequencer microsequencer_inst (
     .uc_next_b(uc_next_b),
     .uc_source_shift(uc_source_shift),
     .uc_shift_source_class(uc_shift_source_class),
+    .uc_shift_src_oh(uc_shift_src_oh),
     .uc_shift2_source(uc_shift2_source),
     .uc_is_shift2(uc_is_shift2),
     .uc_shift_captured(uc_shift_captured),
@@ -4737,6 +4836,8 @@ microsequencer microsequencer_inst (
     .uc_mem_ctrl(uc_mem_ctrl),
     .uc_ind_ctrl(uc_ind_ctrl),
     .uc_seg_pre(uc_seg_pre),
+    .uc_alu_src_pre(uc_alu_src_pre),
+    .uc_wr_sel(uc_wr_sel),
     .uc_fpu_f8(uc_fpu_f8),
     .uc_force_word(uc_force_word),
     .uc_ctl_pref(uc_ctl_pref),
@@ -5494,9 +5595,11 @@ data_unit data_unit_inst (
     .alu_source(uc_alu_src_shift),
     .alu_source_live(uc_alu_src),
     .fpu_f8(uc_fpu_f8),
+    .alu_src_pre(uc_alu_src_pre),         // P2i Lab (alusrc)
     .shift_aluop(uc_aluop_shift),
     .shift_sigma_sel(uc_shift_sigma_sel),
     .shift_source_class(uc_shift_source_class),
+    .shift_src_oh(uc_shift_src_oh),       // P2i Lab (shsrc)
     .shift2_source(uc_shift2_source),
     .shift_is_shift2(uc_is_shift2),
     .shift_captured(uc_shift_captured),
@@ -5571,6 +5674,12 @@ data_unit data_unit_inst (
     .ea_index(ea_index_ref),
     .ea_base_value(ea_base_value),
     .ea_index_value(ea_index_value),
+    .ea_base_sum(ea_base_sum),                   // P2i Lab (eahit)
+    .ea_index_sum(ea_index_sum),
+    .ea_partial(ea_partial),
+    .ea_split(d2_split_use),
+    .dly_live(dly_gpr_live),
+    .dly_w(dly_gpr_w_pre_r),
     .forwarded_esp(forwarded_esp),
     .pend_write_mask(pend_write_mask),
     .ldf_commit(ldf_tail),

@@ -23,6 +23,15 @@ module alu_alt
     input         update_carry, // gate CF updates
 
     output [31:0] result,
+    // P2i Lab (sigsum, 2026-12-17): the result's parts, for the registers that choose among more than this
+    // result: the sum, the other function and the sign fill, each with its selects for bits {31:16, 15:8, 7:4,
+    // 3:0}: result = sum | other | fill where selected, zero where none is.
+    output [31:0] part_sum,
+    output [31:0] part_other,
+    output        part_fill,
+    output [3:0]  sel_sum,
+    output [3:0]  sel_other,
+    output [3:0]  sel_fill,
     output [31:0] flags_out,
     // 1 when this op updates ZF/SF/PF (see alu.sv)
     output        zsp_update
@@ -128,6 +137,12 @@ wire fill = fill_7 ? dst[7] : fill_15 ? dst[15] : dst[31];
 wire [31:0] sel1 = {{16{sel_16[1]}}, {8{sel_8[1]}}, {4{sel_4[1]}}, {4{sel_0[1]}}};
 wire [31:0] sel0 = {{16{sel_16[0]}}, {8{sel_8[0]}}, {4{sel_4[0]}}, {4{sel_0[0]}}};
 assign result = (~sel1 & ~sel0 & other) | (~sel1 & sel0 & add_sum) | (sel1 & ~sel0 & {32{fill}});
+assign part_sum   = add_sum;
+assign part_other = other;
+assign part_fill  = fill;
+assign sel_sum    = {sel_16 == 2'd1, sel_8 == 2'd1, sel_4 == 2'd1, sel_0 == 2'd1};
+assign sel_other  = {sel_16 == 2'd0, sel_8 == 2'd0, sel_4 == 2'd0, sel_0 == 2'd0};
+assign sel_fill   = {sel_16 == 2'd2, sel_8 == 2'd2, sel_4 == 2'd2, sel_0 == 2'd2};
 
 // Flags.
 wire flag_byte_mode = is_byte || is_adjust;

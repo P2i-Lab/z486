@@ -76,6 +76,7 @@ module microsequencer
     input  logic        load_wb_retire,       // a direct-load hit supplies a synthetic RNI
     input  logic        rni_kill,             // P2i Lab (x87rf1): the executing word's RNI is void
     output logic        i_rni,                // the executing word ends the instruction
+    output logic        i_rni_nk,             // P2i Lab (rniesp): the same without rni_kill
     output logic        i_rni_delay,          // the RNI delay slot is executing
     output logic        i_rni_delay_ea,       // low-fanout copy for the D2 EA bypass
     output logic        jump_taken_prev,      // micro-jump delay-slot state
@@ -89,6 +90,7 @@ module microsequencer
     output logic [50:0] uc_next_b,            // P2i Lab: port B's word (uc_next when pb_slot)
     output logic [5:0]  uc_source_shift,
     output logic [3:0]  uc_shift_source_class,
+    output logic [8:0]  uc_shift_src_oh,     // P2i Lab (shsrc): the shifter's source, one bit each
     output logic [1:0]  uc_shift2_source,
     output logic        uc_is_shift2,
     output logic        uc_shift_captured,   // P2i Lab: registered captured-source decode
@@ -102,6 +104,8 @@ module microsequencer
     output logic [8:0]  uc_mem_ctrl,
     output logic [8:0]  uc_ind_ctrl,
     output logic [8:0]  uc_seg_pre,          // P2i Lab (segpre): the word's segment target, predecoded
+    output logic [2:0]  uc_alu_src_pre,      // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
+    output logic [1:0]  uc_wr_sel,           // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
     output logic        uc_ctl_pref,
@@ -139,11 +143,13 @@ wire normal_jump_taken = reljump_taken || prot_redirect_valid ||
 wire flow_call = uc_exec && (uc_aluop == ALUJMP_LCALL);
 wire flow_return = uc_exec && (uc_aluop == ALUJMP_RETURN);
 // P2i Lab (x87rf1): rni_kill voids the RNI of a one-word x87 overlay that falls back (z486.sv)
-wire rni_base = ((((uc_opcode == 3'b000) || (uc_opcode == 3'b010)) &&
-                  !jump_taken_prev) ||
-                 ((uc_opcode == 3'b001) && jump_taken_prev)) && !rni_kill;
+wire rni_base_nk = (((uc_opcode == 3'b000) || (uc_opcode == 3'b010)) &&
+                    !jump_taken_prev) ||
+                   ((uc_opcode == 3'b001) && jump_taken_prev);
+wire rni_base = rni_base_nk && !rni_kill;
 assign i_rni = rni_base || jcc_fold_active || branch_ustep_rni ||
                load_wb_retire;
+assign i_rni_nk = rni_base_nk || jcc_fold_active || branch_ustep_rni || load_wb_retire;    // P2i Lab (rniesp)
 
 seq_redirect_t exec_redirect;
 
@@ -311,6 +317,7 @@ ucode_rom microcode_rom_inst (
     .q(rom_q),
     .q_shift_source(uc_source_shift),
     .q_shift_source_class(uc_shift_source_class),
+    .q_shift_src_oh(uc_shift_src_oh),
     .q_shift2_source(uc_shift2_source),
     .q_is_shift2(uc_is_shift2),
     .q_shift_captured(uc_shift_captured),
@@ -324,6 +331,8 @@ ucode_rom microcode_rom_inst (
     .q_mem_ctrl(uc_mem_ctrl),
     .q_ind_ctrl(uc_ind_ctrl),
     .q_seg_pre(uc_seg_pre),
+    .q_alu_src_pre(uc_alu_src_pre),
+    .q_wr_sel(uc_wr_sel),
     .q_fpu_f8(uc_fpu_f8)
 );
 

@@ -102,6 +102,9 @@ module segmentation_unit
     output gpr_ref_t au_ea_index,
     input  logic [31:0] au_ea_base_value,
     input  logic [31:0] au_ea_index_value,
+    input  logic [31:0] au_ea_base_sum,        // P2i Lab (eahit)
+    input  logic [31:0] au_ea_index_sum,
+    output logic [31:0] au_ea_partial,
     input  logic [31:0] au_forwarded_esp,
     input  logic [31:0] au_source_value,
     input  logic [31:0] au_alu_value,
@@ -1537,6 +1540,9 @@ address_unit address_unit_inst (
     .ea_index(au_ea_index),
     .ea_base_value(au_ea_base_value),
     .ea_index_value(au_ea_index_value),
+    .ea_base_sum(au_ea_base_sum),              // P2i Lab (eahit)
+    .ea_index_sum(au_ea_index_sum),
+    .ea_partial(au_ea_partial),
     .branch_relative(au_branch_relative),
     .branch_target_eip(au_branch_target_eip),
     .forwarded_esp(au_forwarded_esp),

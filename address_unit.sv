@@ -21,6 +21,9 @@ module address_unit
     output gpr_ref_t    ea_index,            // Second GPR read request to data unit
     input  logic [31:0] ea_base_value,
     input  logic [31:0] ea_index_value,
+    input  logic [31:0] ea_base_sum,         // P2i Lab (eahit): the same two as terms of the address (data_unit.sv): the base, or
+    input  logic [31:0] ea_index_sum,        //   the partial sum in the split's second clock; the index, or 0 then
+    output logic [31:0] ea_partial,          //   that partial sum
     input  logic        branch_relative,     // EA is a relative branch target
     input  logic [31:0] branch_target_eip,   // D2-computed relative target
     input  logic [31:0] forwarded_esp,       // ESP including prior delay-slot write
@@ -68,7 +71,6 @@ module address_unit
 );
 
 // P2i Lab (eaterm, timing only, 2026-12-17): the scale of each register's term, 0 for a base unless the SIB byte has no index
-logic [1:0] ea_scale_a_r;
 logic [1:0] ea_scale_b_r;
 logic       ea_is_16bit_r;
 logic [31:0] ea_partial_r;
@@ -126,7 +128,7 @@ endfunction
 // select of three terms. A register that the address does not have reads as zero (data_unit.sv read_ea_gpr), so its term needs
 // no gate of its own. The sum is the same. Check "P2I EATERM" (simulation, below).
 // +p2i_eaterm_break=N (simulation only, broken versions for it): 1, an index without a base loses the displacement; 2, the
-// carry into bits 16-31 also reaches a stack address; 3, a base with an index takes its scale.
+// carry into bits 16-31 also reaches a stack address; 3, a base that its SIB byte scales is not scaled.
 logic [3:0] eaterm_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_eaterm_break=%d", eaterm_break_sim)) eaterm_break_sim = 4'd0;
@@ -134,13 +136,17 @@ initial if (!$value$plusargs("p2i_eaterm_break=%d", eaterm_break_sim)) eaterm_br
 function automatic logic [31:0] ea_scaled(input logic [31:0] v, input logic [1:0] s);
     ea_scaled = s[1] ? (s[0] ? {v[28:0], 3'b000} : {v[29:0], 2'b00}) : (s[0] ? {v[30:0], 1'b0} : v);
 endfunction
-wire [31:0] ea_term_a_live = ea_scaled(ea_base_value, ea_scale_a_r);
+// P2i Lab (eahit, timing only, 2026-12-17): only the second operand has a scale: a base that a SIB byte without an index scales
+// (the 80386's behaviour) is read in the index's place (d2_start, below). The gate of the split's second clock and its partial
+// sum stand in front of the registers' forwarding (ea_base_sum, ea_index_sum), so nothing but the displacement is behind it. In
+// that clock the two sums are of no use when one of the registers is being written: D2 takes the partial sum again and waits.
+wire [31:0] ea_term_a_live = ea_base_value;
 wire [31:0] ea_term_b_live = ea_scaled(ea_index_value, ea_scale_b_r);
-wire [31:0] ea_early_a = split_ea_use ? ea_partial_r :
-                         (!ea_base.valid && ea_index.valid && (eaterm_break_sim != 4'd1)) ? displacement : 32'd0;
+wire [31:0] ea_late_a = (!split_ea_use && !ea_base.valid && ea_index.valid && (eaterm_break_sim != 4'd1)) ? displacement : 32'd0;
 wire [31:0] ea_early_b = (split_ea_use || !ea_index.valid) ? displacement : 32'd0;
-wire [31:0] ea_add_a = ea_early_a | ({32{!split_ea_use}} & ea_term_a_live);
-wire [31:0] ea_add_b = ea_early_b | ({32{!split_ea_use}} & ea_term_b_live);
+wire [31:0] ea_add_a = ea_base_sum | ea_late_a;
+wire [31:0] ea_add_b = ea_scaled(ea_index_sum, ea_scale_b_r) | ea_early_b;
+assign ea_partial = ea_partial_r;
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
 wire [31:0] effective_addr = ea_is_16bit_r
                            ? {16'd0, ea_offset_full[15:0]} : ea_offset_full;
@@ -215,13 +221,13 @@ always_ff @(posedge clk) begin
         ea_partial_r <= ea_term_a_live + ea_term_b_live + split_ea_adjust;
 end
 
+wire ea_b2i = d2_ea.s2b && (d2_ea.scale != 2'd0) && (eaterm_break_sim != 4'd3);               // P2i Lab (eahit)
 always_ff @(posedge clk) begin
     if (d2_start) begin
-        ea_base.valid <= |d2_ea.base_sel;
+        ea_base.valid <= (|d2_ea.base_sel) && !ea_b2i;
         ea_base.index <= onehot_idx(d2_ea.base_sel);
-        ea_index.valid <= |d2_ea.index_sel;
-        ea_index.index <= onehot_idx(d2_ea.index_sel);
-        ea_scale_a_r <= (d2_ea.s2b || (eaterm_break_sim == 4'd3)) ? d2_ea.scale : 2'd0;     // P2i Lab (eaterm)
+        ea_index.valid <= (|d2_ea.index_sel) || ((|d2_ea.base_sel) && ea_b2i);              // P2i Lab (eahit)
+        ea_index.index <= ea_b2i ? onehot_idx(d2_ea.base_sel) : onehot_idx(d2_ea.index_sel);
         ea_scale_b_r <= d2_ea.scale;
         ea_is_16bit_r <= d2_ea.is16;
     end
@@ -562,14 +568,20 @@ assign issue_mem_linear = {issue_is_ea32 ? linear32[31:16] : lin_cy16 ? issue_hi
 // P2I EATERM: the former terms and the former select of the address, on the same inputs.
 logic [1:0]  p2i_et_scale_r;
 logic        p2i_et_s2b_r;
+logic        p2i_et_b2i_r;               // (eahit: the base is read in the index's place)
 always @(posedge clk) if (d2_start) begin
     p2i_et_scale_r <= d2_ea.scale;
     p2i_et_s2b_r <= d2_ea.s2b;
+    p2i_et_b2i_r <= (|d2_ea.base_sel) && ea_b2i;
 end
-wire [63:0] p2i_et_terms = ea_scale_operands(ea_base_value, ea_index_value, p2i_et_scale_r, p2i_et_s2b_r);
-wire [31:0] p2i_et_a = split_ea_use ? ea_partial_r : ea_base.valid ? p2i_et_terms[63:32] : p2i_et_terms[31:0];
+wire         p2i_et_bv = ea_base.valid || p2i_et_b2i_r;
+wire         p2i_et_iv = ea_index.valid && !p2i_et_b2i_r;
+wire         p2i_et_wait = split_ea_use && !instr_issue;        // (eahit: the address of this clock is not used)
+wire [63:0] p2i_et_terms = ea_scale_operands(p2i_et_b2i_r ? ea_index_value : ea_base_value, p2i_et_b2i_r ? 32'd0 : ea_index_value,
+                                             p2i_et_scale_r, p2i_et_s2b_r);
+wire [31:0] p2i_et_a = split_ea_use ? ea_partial_r : p2i_et_bv ? p2i_et_terms[63:32] : p2i_et_terms[31:0];
 wire [31:0] p2i_et_b = split_ea_use ? displacement :
-                       (ea_base.valid && ea_index.valid && !p2i_et_s2b_r) ? p2i_et_terms[31:0] : displacement;
+                       (p2i_et_bv && p2i_et_iv && !p2i_et_s2b_r) ? p2i_et_terms[31:0] : displacement;
 wire [31:0] p2i_et_sum = p2i_et_a + p2i_et_b;
 wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(issue_stack_offset)
                        : instr.has_moffs ? relocate_issue(instr.immediate)
@@ -577,7 +589,7 @@ wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(issue_stack_offset)
 longint p2i_et_n = 0, p2i_et_x_n = 0, p2i_et_s_n = 0;
 always @(posedge clk)
     if (reset_n && !$isunknown({p2i_et_sum, p2i_et_lin, ea_add_a, ea_add_b, issue_mem_linear})) begin
-        if (p2i_et_sum !== ea_offset_full)
+        if (!p2i_et_wait && (p2i_et_sum !== ea_offset_full))
             $fatal(1, "P2I EATERM MISMATCH: offset %08x, before %08x (base %b %08x index %b %08x scale %0d to the base %b disp %08x split %b)",
                    ea_offset_full, p2i_et_sum, ea_base.valid, ea_base_value, ea_index.valid, ea_index_value, p2i_et_scale_r,
                    p2i_et_s2b_r, displacement, split_ea_use);
@@ -589,7 +601,7 @@ always @(posedge clk)
                    p2i_et_lin, instr.stack_op, instr.has_moffs, ea_is_16bit_r || !issue_eff_mask);
         if (instr_issue && instr.has_modrm && !instr.has_moffs && !instr.stack_op) begin
             p2i_et_n <= p2i_et_n + 1;
-            if (!ea_base.valid && ea_index.valid) p2i_et_x_n <= p2i_et_x_n + 1;
+            if (!p2i_et_bv && p2i_et_iv) p2i_et_x_n <= p2i_et_x_n + 1;
             if (p2i_et_s2b_r && (p2i_et_scale_r != 2'd0)) p2i_et_s_n <= p2i_et_s_n + 1;
         end
     end

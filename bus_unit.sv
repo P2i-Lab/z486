@@ -33,6 +33,7 @@ module bus_unit
     output logic dcache_rd_sink,             // P2i Lab: x87_sink (dcache_rdata = all ones)
     output logic [31:0] dcache_rdata_normal, // P2i Lab: normal_rdata (cache or external data)
     output logic dcache_rd_normal_done,      // P2i Lab (walkrd): its valid (no write, no x87 cycle)
+    output logic dcache_rd_bus,              // P2i Lab (oprlate): those data are the bus's, not the data cache's
 
     // Execution core: WR_FAST store in flight
     input  logic fast_store_valid,
@@ -290,6 +291,7 @@ assign dcache_rdata = x87_sink ? 32'hFFFF_FFFF :
 assign dcache_rd_sink = x87_sink;
 assign dcache_rdata_normal = normal_rdata;
 assign dcache_rd_normal_done = normal_read_complete;
+assign dcache_rd_bus = direct_rd_wait;
 
 // (busbyp) with the registers free, the data cache's request if it has one, else the instruction
 // cache's (selected by the request itself: an instruction line is never let through beside it)

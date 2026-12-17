@@ -112,6 +112,9 @@ module tb_memory_order;
         .dcache_req_complete(dcache_req_complete),
         .dcache_read_complete(dcache_read_complete),
         .dcache_rd_normal_done(),                   // P2i Lab (walkrd)
+        .dcache_rd_bus(),                           // P2i Lab (oprlate)
+        .dcache_rd_din(),
+        .dcache_rd_cache(),
         .dcache_rdata(dcache_rdata),
 
         .fast_store_valid(1'b0),

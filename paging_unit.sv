@@ -52,6 +52,8 @@ module paging_unit
                                            // seg-adder stays off the live cone since it is registered
     input               live_valid,        // linear_addr is the true linear (trust live write-post)
     input        [1:0]  mem_op_size,       // 0=byte, 1=word, 2=dword
+    input               mem_crossing,      // P2i Lab (crossel): the access crosses a double word,
+    input               mem_wr_crossing,   //   the same for a write alone
     input               mem_write,         // 1=write, 0=read
     input        [31:0] mem_wdata,         // Write data (pre-computed by z486.sv)
     input               mem_rd_ind,        // BUSOP_RD_IND flag
@@ -133,6 +135,9 @@ module paging_unit
     input        [31:0] dcache_rdata_x87,     // x87 port read data
     input        [31:0] dcache_rdata_normal,  // cache / external read data
     input               dcache_rd_normal_done, // P2i Lab (walkrd): they are here (no write, no x87 cycle)
+    input               dcache_rd_bus,         // P2i Lab (oprlate): they are the bus's (dcache_rd_din), else the cache's
+    input        [31:0] dcache_rd_din,
+    input        [31:0] dcache_rd_cache,
 
     //=========================================================================
     // PA bus to the cache unit: prefetch side
@@ -309,7 +314,18 @@ reg [31:0] dcache_req_phys_addr_r;
 reg        dcache_req_write_r;
 reg [3:0]  dcache_req_be_r;
 reg [31:0] dcache_req_wdata_r;
-reg [31:0] dcache_io_wdata_r;       // Isolate address-aligned IO data from the shared request mux.
+// P2i Lab (xraw, timing only, 2026-12-17): the data of an OUT as they came, with their offset and size; their bytes are placed
+// behind the register. The first half of an OUT across a double word comes from here too (a double word is placed by its
+// offset, a word at offset 3 alike). See mem_wdata in z486.sv.
+reg [31:0] dcache_io_raw_r;
+reg [1:0]  dcache_io_off_r, dcache_io_size_r;
+logic [1:0] xraw_break_sim = 2'd0;   // +p2i_xraw_break=2 (z486.sv)
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xraw_break=%d", xraw_break_sim)) xraw_break_sim = 2'd0;
+// synthesis translate_on
+wire [31:0] dcache_io_wdata = (xraw_break_sim == 2'd2)   ? dcache_io_raw_r :
+                              (dcache_io_size_r == 2'd2) ? split_write_first(dcache_io_raw_r, dcache_io_off_r, 2'd2)
+                                                         : shift_write_data(dcache_io_raw_r, dcache_io_size_r, dcache_io_off_r);
 reg        dcache_io_wdata_valid_r;
 reg        dcache_req_is_io_r;
 reg        dcache_req_is_inta_r;
@@ -458,7 +474,7 @@ assign mem_read_complete = dcache_read_complete && !opr_is_walk_r &&
 assign pf_ack_bypass = ((state == PG_PF_BIU_WAIT) || pf_fast_pending) &&
                        icache_req_complete;
 
-wire idle_mem_crossing = access_crosses_dword(mem_op_size, linear_addr[1:0]);
+wire idle_mem_crossing = mem_crossing;       // P2i Lab (crossel): from z486.sv, checked there
 wire idle_io_crossing = mem_is_io && idle_mem_crossing;
 // P2i Lab: one pulse per data access that crosses a doubleword boundary: the one-cycle
 // handoff between its halves. Port I/O and check-only requests are not memory operands.
@@ -534,7 +550,7 @@ assign mem_accepted = mem_accepted_r || idle_mem_ready;
 wire        req_mem_present    = (state == PG_MEM_TLB);
 
 wire        early_wr_idx_drive = idle_data_req && mem_write && !mem_is_io;
-wire        early_wr_present   = early_wr_idx_drive && !idle_mem_crossing &&
+wire        early_wr_present   = early_wr_idx_drive && !mem_wr_crossing &&       // P2i Lab (crossel)
                                  !mem_check_only && live_store_posts;
 // Only a write that can actually post owns the live write-data input. Keeping
 // mere request intent out of this select prevents a faulting/missing live
@@ -582,7 +598,7 @@ wire ro_idle1  = s_idle && !mem_servicing;
 wire ro_pre1   = ro_idle1 && pretrans_valid && !mem_write && !mem_is_io && !idle_mem_crossing &&
                  (reqoff_break_sim != 4'd1);
 wire ro_eidx1  = ro_idle1 && mem_write && !mem_is_io;
-wire ro_epres1 = (ro_eidx1 && !idle_mem_crossing && !mem_check_only && live_store_posts) || ro_pre1;
+wire ro_epres1 = (ro_eidx1 && !mem_wr_crossing && !mem_check_only && live_store_posts) || ro_pre1;
 wire [19:0] ro_frame0 = req_mem_present ? req_mem_phys[31:12] : dcache_req_phys_addr_r[31:12];
 wire [11:0] ro_off0   = req_mem_present ? req_linear[11:0] : dcache_req_phys_addr_r[11:0];
 `Z486_KEEP_NODE wire [19:0] ro_frame1 = ro_pre1 ? pretrans_phys[31:12] :
@@ -609,13 +625,13 @@ assign dcache_req_be = early_present ? mem_be :
 assign dcache_req_wdata = req_mem_present ?
                           (req_crossing ? split_write_first(req_wdata, req_offset, req_op_size) :
                                           shift_write_data(req_wdata, req_op_size, req_offset)) :
-                          dcache_io_wdata_valid_r ? dcache_io_wdata_r :
+                          dcache_io_wdata_valid_r ? dcache_io_wdata :        // (xraw)
                                                    dcache_req_wdata_r;
 // External direct requests need the same payload but not the cache-admission
 // qualifier. Keep the live TLB hit and early-write-present cone off the
 // external data register by selecting only from request stage ownership.
 assign dcache_direct_wdata = dcache_req_valid_r
-                           ? (dcache_io_wdata_valid_r ? dcache_io_wdata_r
+                           ? (dcache_io_wdata_valid_r ? dcache_io_wdata      // (xraw)
                                                      : dcache_req_wdata_r)
                            : (req_crossing
                                ? split_write_first(req_wdata, req_offset,
@@ -634,7 +650,23 @@ always @(posedge clk)
         $fatal(1, "P2I STDAT MISMATCH: paging request at %08x: %08x bytes %b, before %08x (live %b early %b)",
                dcache_req_phys_addr, p2i_sd_new, dcache_req_be, p2i_sd_old, dcache_wd_live, early_wr_present);
 // synthesis translate_on
-assign x87_req_wdata = dcache_io_wdata_r;
+assign x87_req_wdata = dcache_io_wdata;                 // (xraw)
+// synthesis translate_off
+// P2I XRAW: an OUT's data as the former registers held them, while they are asked for
+logic [31:0] p2i_xio_ref;
+logic        p2i_xio_v = 1'b0;
+always @(posedge clk) begin
+    if ((state == PG_IDLE) && idle_mem_capture && (mem_is_io || idle_inta_req)) begin
+        p2i_xio_ref <= idle_io_crossing ? split_write_first(mem_wdata, linear_addr[1:0], mem_op_size)
+                                        : shift_write_data(mem_wdata, mem_op_size, idle_request_linear[1:0]);
+        p2i_xio_v <= 1'b1;
+    end else if (dcache_req_accepted)
+        p2i_xio_v <= 1'b0;
+    if (reset_n && p2i_xio_v && dcache_req_valid_r && dcache_req_write_r && (dcache_direct_wdata !== p2i_xio_ref))
+        $fatal(1, "P2I XRAW MISMATCH: an OUT's data %08x, before %08x (size %0d offset %0d)",
+               dcache_direct_wdata, p2i_xio_ref, dcache_io_size_r, dcache_io_off_r);
+end
+// synthesis translate_on
 assign dcache_req_is_io = (early_present || req_mem_present) ? 1'b0 : dcache_req_is_io_r;
 assign dcache_req_is_inta = (early_present || req_mem_present) ? 1'b0 : dcache_req_is_inta_r;
 assign dcache_req_is_x87 = (early_present || req_mem_present) ? 1'b0 : dcache_req_is_x87_r;
@@ -814,6 +846,63 @@ always @(posedge clk)
 // synthesis translate_on
 wire [31:0] opr_rd_word = opr_sink ? opr_pl_ones :
                           dcache_rd_x87  ? opr_pl_x87 : opr_pl_norm;
+// P2i Lab (oprlate, timing only, 2026-12-17): OPR_R's bytes from the data cache: each byte of OPR_R is one of the word's four
+// bytes or 0, by two select bits and an enable that come from the request's registers (opr_lane: the place of opr_r_placed
+// turned round); so the cache's word passes one LUT for the byte and one that joins it with everything else: the bus's data,
+// the x87's, all ones, and the fast paths' word. Five LUTs stood there. Checks "P2I OPRLATE" and "P2I OPRRD" (simulation).
+// +p2i_oprlate_break=2, 3 (simulation only, broken versions for them): 2, a fragment that starts at OPR_R's byte 0 does not
+// clear the bytes above it; 3, the bus's data not taken.
+function automatic logic [2:0] opr_lane(      // {the byte comes from the word, its number there}
+    input [1:0] k,                            // OPR_R's byte
+    input [1:0] phys_low,
+    input [1:0] opr_offset,
+    input [1:0] opr_bytes
+);
+    logic [2:0] n;                            // the fragment's byte (k - offset)
+    logic [2:0] s;                            // its place in the word
+    logic       v;
+    n = {1'b0, k} - {1'b0, opr_offset};
+    s = {1'b0, n[1:0]} + {1'b0, phys_low};
+    v = !n[2] && (n[1:0] <= opr_bytes) && !s[2] &&
+        !((opr_offset == 2'd1) && (opr_bytes == 2'd3)) && !((opr_offset == 2'd2) && (opr_bytes >= 2'd2));
+    if (opr_offset == 2'd3) v = (k == 2'd3) && !s[2];
+    opr_lane = {v, s[1:0]};
+endfunction
+function automatic logic [7:0] opr_byte_of(input [31:0] w, input [1:0] n);
+    opr_byte_of = n[1] ? (n[0] ? w[31:24] : w[23:16]) : (n[0] ? w[15:8] : w[7:0]);
+endfunction
+logic [1:0] oprlate_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_oprlate_break=%d", oprlate_break_sim)) oprlate_break_sim = 2'd0;
+// synthesis translate_on
+wire [2:0] ol0 = opr_lane(2'd0, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [2:0] ol1 = opr_lane(2'd1, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [2:0] ol2 = opr_lane(2'd2, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+wire [2:0] ol3 = opr_lane(2'd3, opr_phys_low_r, opr_offset_r, opr_bytes_r);
+`Z486_KEEP_NODE wire [31:0] opr_c = {opr_byte_of(dcache_rd_cache, ol3[1:0]), opr_byte_of(dcache_rd_cache, ol2[1:0]),
+                                     opr_byte_of(dcache_rd_cache, ol1[1:0]), opr_byte_of(dcache_rd_cache, ol0[1:0])};
+wire [31:0] opr_b = {opr_byte_of(dcache_rd_din, ol3[1:0]), opr_byte_of(dcache_rd_din, ol2[1:0]),
+                     opr_byte_of(dcache_rd_din, ol1[1:0]), opr_byte_of(dcache_rd_din, ol0[1:0])};
+wire [3:0]  ol_v = {ol3[2], ol2[2], ol1[2], ol0[2]};
+wire        opr_take_c = !opr_sink && !dcache_rd_x87 && !dcache_rd_bus && !fast_opr_commit;
+`Z486_KEEP_NODE wire [3:0]  opr_gc = {4{opr_take_c}} & ol_v;
+`Z486_KEEP_NODE wire [31:0] opr_oth = opr_sink      ? opr_pl_ones :
+                                      dcache_rd_x87 ? opr_pl_x87 :
+                                      (dcache_rd_bus && (oprlate_break_sim != 2'd3)) ?
+                                          ({{8{ol_v[3]}}, {8{ol_v[2]}}, {8{ol_v[1]}}, {8{ol_v[0]}}} & opr_b) : 32'd0;
+`Z486_KEEP_NODE wire        opr_go = !fast_opr_commit;
+wire [31:0] opr_d = ({{8{opr_gc[3]}}, {8{opr_gc[2]}}, {8{opr_gc[1]}}, {8{opr_gc[0]}}} & opr_c) |
+                    ({32{opr_go}} & opr_oth) | ({32{fast_opr_commit}} & fast_opr_data);
+wire [3:0]  opr_wm = (oprlate_break_sim == 2'd2) ? (opr_wr_mask & (ol_v | {4{dcache_rd_x87}})) : opr_wr_mask;
+wire [3:0]  opr_we = {4{fast_opr_commit}} |
+                     ({4{dcache_read_complete && !opr_is_walk_r && !opr_is_write_r && !opr_suppress_r}} & opr_wm);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && dcache_read_complete && !opr_is_walk_r && !opr_is_write_r && !opr_suppress_r && !fast_opr_commit &&
+        (((opr_d ^ opr_rd_word) & {{8{opr_wr_mask[3]}}, {8{opr_wr_mask[2]}}, {8{opr_wr_mask[1]}}, {8{opr_wr_mask[0]}}}) !== 32'd0))
+        $fatal(1, "P2I OPRLATE MISMATCH: OPR_R takes %08x, before %08x (bytes %b, place %0d offset %0d count %0d, bus %b x87 %b sink %b)",
+               opr_d, opr_rd_word, opr_wr_mask, opr_phys_low_r, opr_offset_r, opr_bytes_r, dcache_rd_bus, dcache_rd_x87, opr_sink);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab: check of the OPR_R read write-back ("P2I OPRRD MISMATCH"), every edge with reset_n
@@ -1017,7 +1106,9 @@ always_ff @(posedge clk or negedge reset_n) begin
         dcache_req_write_r <= 1'b0;
         dcache_req_be_r <= 4'h0;
         dcache_req_wdata_r <= 32'h0;
-        dcache_io_wdata_r <= 32'h0;
+        dcache_io_raw_r <= 32'h0;
+        dcache_io_off_r <= 2'd0;
+        dcache_io_size_r <= 2'd0;
         dcache_io_wdata_valid_r <= 1'b0;
     end else begin
         // Default: clear one-shot signals
@@ -1085,10 +1176,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             // Memory/IO/INTA read: byte-lane extraction (suppressed for first INTA dummy)
             // P2i Lab: each source placed first, the x87 / 486SX selects last (opr_rd_word),
             // written in the bytes the old task wrote (opr_wr_mask); the others keep OPR_R
-            if (opr_wr_mask[0]) OPR_R[7:0]   <= opr_rd_word[7:0];
-            if (opr_wr_mask[1]) OPR_R[15:8]  <= opr_rd_word[15:8];
-            if (opr_wr_mask[2]) OPR_R[23:16] <= opr_rd_word[23:16];
-            if (opr_wr_mask[3]) OPR_R[31:24] <= opr_rd_word[31:24];
+            // (oprlate: written below, with the fast paths' word)
             // synthesis translate_off
             if (TRACE_MEM_EN)
                 $display("PG MEM RD done: din=%08x phys_low=%0d offset=%0d bytes=%0d",
@@ -1098,8 +1186,11 @@ always_ff @(posedge clk or negedge reset_n) begin
 
         // RD_FAST commits on the ending edge of its own uStep. The following
         // ordinary microinstruction therefore reads normal registered OPR_R.
-        if (fast_opr_commit)
-            OPR_R <= fast_opr_data;
+        // (P2i Lab, oprlate: opr_d and opr_we above hold it and the read's bytes)
+        if (opr_we[0]) OPR_R[7:0]   <= opr_d[7:0];
+        if (opr_we[1]) OPR_R[15:8]  <= opr_d[15:8];
+        if (opr_we[2]) OPR_R[23:16] <= opr_d[23:16];
+        if (opr_we[3]) OPR_R[31:24] <= opr_d[31:24];
 
         if (dcache_req_complete) begin
             // Clear fast_path_pending and ack mem toggle for non-crossing fast path
@@ -1122,7 +1213,9 @@ always_ff @(posedge clk or negedge reset_n) begin
                             dcache_req_phys_addr_r <= idle_request_linear;
                             dcache_req_write_r <= mem_write;
                             dcache_req_be_r <= mem_be;
-                            dcache_io_wdata_r <= shift_write_data(mem_wdata, mem_op_size, idle_request_linear[1:0]);
+                            dcache_io_raw_r <= mem_wdata;                                 // (xraw)
+                            dcache_io_off_r <= idle_request_linear[1:0];
+                            dcache_io_size_r <= mem_op_size;
                             dcache_io_wdata_valid_r <= 1'b1;
                             dcache_req_is_x87_r <= !idle_inta_req && idle_x87_io_req;
                             // First INTA cycle (addr=4) is dummy — suppress OPR_R update.
@@ -1139,8 +1232,10 @@ always_ff @(posedge clk or negedge reset_n) begin
                             dcache_req_phys_addr_r <= linear_addr;
                             dcache_req_write_r <= mem_write;
                             dcache_req_be_r <= calc_be_first(mem_op_size, linear_addr[1:0]);
-                            dcache_req_wdata_r <= split_write_first(mem_wdata, linear_addr[1:0], mem_op_size);
-                            dcache_io_wdata_valid_r <= 1'b0;
+                            dcache_io_raw_r <= mem_wdata;                                 // (xraw)
+                            dcache_io_off_r <= linear_addr[1:0];
+                            dcache_io_size_r <= mem_op_size;
+                            dcache_io_wdata_valid_r <= 1'b1;
                             latch_biu_meta(2'd0, first_half_bytes(linear_addr[1:0]) - 2'd1,
                                            linear_addr[1:0], 1'b0, 1'b0);
                         end

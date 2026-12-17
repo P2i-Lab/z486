@@ -13,6 +13,7 @@ module shifter
     input  logic [6:0]  shift_aluop,        // ROM-early ALU/jump field
     input  logic [5:0]  source_field,
     input  logic [3:0]  source_class,       // Predecoded SHIFT1 operand source
+    input  logic [8:0]  src_oh,             // P2i Lab (shsrc): {captured, ones, COUNTR, TMPE, TMPD, TMPC, TMPB, immediate, SIGMA}
     input  logic [1:0]  shift2_source,      // Predecoded SHIFT2 operand source
     input  logic        is_shift2,          // ROM-predecoded SHIFT2 control
     input  logic        captured,           // P2i Lab: SHIFT2 or SHIFT SRCREG, registered with the word
@@ -51,7 +52,6 @@ module shifter
     input  logic        shpk_r2s,
     input  logic        shpk_r2d,
     input  logic [31:0] immediate,
-    input  logic [31:0] ecx,
     input  logic [31:0] sigma,
     input  logic [31:0] tmpb,
     input  logic [31:0] tmpc,
@@ -77,7 +77,12 @@ module shifter
     output logic        flags_of,
     output logic        flags_zf,
     output logic        flags_sf,
-    output logic        flags_pf
+    output logic        flags_pf,
+    // P2i Lab (condlast): what those three come from: the raw value, which of its bits 31-16, 15-8 and 7-0 count (none behind
+    // an overflow), and an overflow's fill of ones
+    output logic [31:0] flags_raw,
+    output logic [2:0]  flags_lanes,
+    output logic        flags_ones
 );
 
 logic        instr_is_shxd;
@@ -176,48 +181,22 @@ wire src_is_gpr = pre_terms[0];
 `endif
 // P2i Lab (timing study 8, shopr): class 9 (OPR_R) leaves the case too and is picked by src_is_opr
 // in the swap select below (src_mem_other).
-`ifdef P2I_CORE_FAST
-wire src_is_opr = !sh1c_fast && pre_terms[1];
-`else
+// (shsrc: never set in a one-word shift's word, a SHIFT2, whose source counts as captured)
 wire src_is_opr = pre_terms[1];
-`endif
-// P2i Lab (shsel, timing, 2026-12-16): the class for the case below. The source of a one-word shift
-// is DSTREG, which src_is_gpr picks after the case, or 0: the case gives 0 for both (class 2 falls to
-// its default), so the operation is not looked at here. It was at the start of the longest path of
-// the Fast core (kit trial z486m-fast62-s1: operation, this case, the barrel, recipe_shift_data:
-// 11 levels, -6.02 ns). src_class keeps the former decode for the checks (SHOP, SHCLASS below).
-// +p2i_shsel_break (simulation only, a broken version for SHOP): all ones instead of 0.
-`ifdef P2I_CORE_FAST
-logic shsel_break_sim = 1'b0;
+// P2i Lab (shsrc, timing only, 2026-12-17): the source operand that is neither DSTREG nor OPR_R, as an AND-OR of two levels behind
+// one bit of the microcode ROM's registers for each value (src_oh). It was a selection by a class that a one-word shift's word
+// changed on the way: up to six levels in front of the packing. For such a word the value here is the captured operand and is not
+// used: the packing's enables give the zero (hi_pre, lo_pre below). +p2i_shsrc_break=N (simulation only, broken versions for the
+// check P2I SHOP): 1, it is used; 2, TMPE is lost.
+logic [1:0] shsrc_break_sim = 2'd0;
 // synthesis translate_off
-initial if ($test$plusargs("p2i_shsel_break")) shsel_break_sim = 1'b1;
+initial if (!$value$plusargs("p2i_shsrc_break=%d", shsrc_break_sim)) shsrc_break_sim = 2'd0;
 // synthesis translate_on
-wire [3:0] src_class_o = sh1c_fast ? (shsel_break_sim ? 4'd11 : 4'd0) : source_class;
-`else
-wire [3:0] src_class_o = source_class;
-`endif
-logic [31:0] src_other;
-always_comb begin
-    if (use_captured_source) begin
-        src_other = shift2_operand_r;
-    end else begin
-        case (src_class_o)
-            4'd1:    src_other = sigma;
-            // The only DSTREG source sites are BITTST, whose operand width is
-            // the same width already selected for the shifter ALU operand.
-            // P2i Lab: 4'd2 (DSTREG: gpr_dst_shift_size) is src_is_gpr (fwd5-shop).
-            4'd4:    src_other = immediate;
-            4'd5:    src_other = tmpb;
-            4'd6:    src_other = tmpc;
-            4'd7:    src_other = tmpd;
-            4'd8:    src_other = tmpe;
-            // P2i Lab: 4'd9 (OPR_R) is src_is_opr (shopr).
-            4'd10:   src_other = countr;
-            4'd11:   src_other = 32'hffff_ffff;
-            default: src_other = 32'd0;
-        endcase
-    end
-end
+`Z486_KEEP_NODE wire [31:0] so_a = ({32{src_oh[0]}} & sigma) | ({32{src_oh[1]}} & immediate) | ({32{src_oh[2]}} & tmpb);
+`Z486_KEEP_NODE wire [31:0] so_b = ({32{src_oh[3]}} & tmpc)  | ({32{src_oh[4]}} & tmpd) |
+                                   ({32{src_oh[5] && (shsrc_break_sim != 2'd2)}} & tmpe);
+`Z486_KEEP_NODE wire [31:0] so_c = ({32{src_oh[6]}} & countr) | ({32{src_oh[8]}} & shift2_operand_r) | {32{src_oh[7]}};
+wire [31:0] src_other = so_a | so_b | so_c;
 
 // synthesis translate_off
 // Prove that moving the only plain SRCREG SHIFT operands and widths to the
@@ -238,6 +217,9 @@ always @(posedge clk)
         $fatal(1, "BITTST DSTREG source/ALU width mismatch");
 // synthesis translate_on
 
+// P2i Lab (shsrc): ECX and the width less one (BITS_V) are left out: only SHIFT1 words name them (the count, taken from the ALU's
+// own operand in data_unit.sv), whose result is the setup's; no word that uses the barrel or the bit test does (checked: P2I SHOP).
+// ECX came with the loads forwarded to it, in front of the whole selection: the shifter's longest paths.
 // P2i Lab (fwd5-shop): the ALU operand without its two GPR terms: alu_other is the old alu_value
 // case with DSTREG and SRCREG removed (they fall to the default); alu_is_gpr / alu_is_src select
 // the forwarded reads at the last level instead. Every other entry is unchanged.
@@ -274,10 +256,7 @@ always_comb begin
         ALUSRC_TMPD:         alu_other = tmpd;
         ALUSRC_TMPB:         alu_other = tmpb;
         // P2i Lab: DSTREG / SRCREG are alu_is_gpr / alu_is_src (fwd5-shop).
-        ALUSRC_ECX:          alu_other = ecx;
         ALUSRC_IMM:          alu_other = immediate;
-        ALUSRC_BITS_V:       alu_other = data_size == 2'd0 ? 32'd7 :
-                                         data_size == 2'd2 ? 32'd31 : 32'd15;
         ALUSRC_CONST_1:      alu_other = 32'd1;
         ALUSRC_CONST_3:      alu_other = 32'd3;
         ALUSRC_CONST_7:      alu_other = 32'd7;
@@ -299,19 +278,23 @@ end
 //   swap = 0: high = the source operand, low = the ALU operand.
 // Every select is a flop (swap, captured, source_class, alu_source).
 // P2i Lab (shopr): the memory operand joins at this level, in the same LUT as the swap select.
-wire [31:0] src_mem_other = src_is_opr ? opr_r : src_other;
+wire [31:0] src_mem_other = ({32{src_is_opr}} & opr_r) | src_other;                // (shsrc: src_other is 0 then)
 `Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_mem_other;
 `Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_mem_other : alu_other;
 wire hi_gpr = swap ? alu_is_gpr : src_is_gpr;
 wire hi_src = swap && alu_is_src;
 wire lo_gpr = swap ? src_is_gpr : alu_is_gpr;
 wire lo_src = !swap && alu_is_src;
-wire [31:0] high_word = hi_gpr ? (hi_src ? gpr_src_shift_size : gpr_dst_shift_size) : pre_hi;
-wire [31:0] low_word  = lo_gpr ? (lo_src ? gpr_src_shift_size : gpr_dst_shift_size) : pre_lo;
+// P2i Lab (shsrc): the half that comes from pre_hi / pre_lo. In a one-word shift the half beside the register is the register
+// again (ROL, ROR) or 0, whatever pre_* holds then (the captured operand): the packing's enables leave it out.
+wire hi_pre = swap ? !alu_is_gpr : (!src_is_gpr && !(sh1c_fast && (shsrc_break_sim != 2'd1)));
+wire lo_pre = swap ? (!src_is_gpr && !(sh1c_fast && (shsrc_break_sim != 2'd1))) : !alu_is_gpr;
+wire [31:0] high_word = hi_gpr ? (hi_src ? gpr_src_shift_size : gpr_dst_shift_size) : hi_pre ? pre_hi : 32'd0;
+wire [31:0] low_word  = lo_gpr ? (lo_src ? gpr_src_shift_size : gpr_dst_shift_size) : lo_pre ? pre_lo : 32'd0;
 // P2i Lab: the two operands as before. alu_value feeds bit_test_cf; source_value has no other
 // reader now (high_word / low_word select directly) and stays for the check and for debugging.
 assign alu_value    = alu_is_gpr ? (alu_is_src ? gpr_src_shift_size : gpr_dst_shift_size) : alu_other;
-assign source_value = src_is_gpr ? gpr_dst_shift_size : src_mem_other;
+assign source_value = src_is_gpr ? gpr_dst_shift_size : sh1c_fast ? 32'd0 : src_mem_other;
 
 // synthesis translate_off
 // P2i Lab: check of fwd5-shop ("P2I SHOP MISMATCH"). p2i_shop_sv_ref / p2i_shop_av_ref are the
@@ -355,10 +338,7 @@ always_comb begin
         ALUSRC_TMPB:         p2i_shop_av_ref = tmpb;
         ALUSRC_DSTREG:       p2i_shop_av_ref = gpr_dst_shift_size;
         ALUSRC_SRCREG:       p2i_shop_av_ref = gpr_src_shift_size;
-        ALUSRC_ECX:          p2i_shop_av_ref = ecx;
         ALUSRC_IMM:          p2i_shop_av_ref = immediate;
-        ALUSRC_BITS_V:       p2i_shop_av_ref = data_size == 2'd0 ? 32'd7 :
-                                               data_size == 2'd2 ? 32'd31 : 32'd15;
         ALUSRC_CONST_1:      p2i_shop_av_ref = 32'd1;
         ALUSRC_CONST_3:      p2i_shop_av_ref = 32'd3;
         ALUSRC_CONST_7:      p2i_shop_av_ref = 32'd7;
@@ -385,6 +365,10 @@ initial
         p2i_shop_other_code(ALUSRC_SRCREG))
         $fatal(1, "P2I SHOP MISMATCH: ALUSRC_DSTREG (%02x) / ALUSRC_SRCREG (%02x) share a code with another shifter ALU source",
                ALUSRC_DSTREG, ALUSRC_SRCREG);
+always @(posedge clk)
+    if (reset_n && exec && ((alu_source == ALUSRC_ECX) || (alu_source == ALUSRC_BITS_V)) &&       // (shsrc)
+        ((aluop == ALUJMP_SHIFT) || (aluop == ALUJMP_SHIFT2) || (aluop == ALUJMP_BITTST)))
+        $fatal(1, "P2I SHOP MISMATCH: the shifter's operation %02x on ALU source %02x", aluop, alu_source);
 always @(posedge clk)
     if (!$isunknown({swap, use_captured_source, src_class, alu_source}) &&
         ((high_word !== p2i_shop_hi_ref) || (low_word !== p2i_shop_lo_ref) ||
@@ -443,38 +427,38 @@ wire [63:0] shpk_input;
 `Z486_KEEP_NODE wire shpk_e0 = (!shpk_b && lo_gpr && !lo_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e1 = (lo_gpr && !lo_src && !shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e2 = (shpk_b && lo_gpr && !lo_src && shpk_r2d);
-`Z486_KEEP_NODE wire shpk_e3 = (!lo_gpr);
+`Z486_KEEP_NODE wire shpk_e3 = (lo_pre);
 `Z486_KEEP_NODE wire shpk_e4 = (!shpk_b && lo_gpr && lo_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e5 = (lo_gpr && lo_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e6 = (shpk_b && lo_gpr && lo_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e7 = (shpk_b && hi_gpr && !hi_src && !shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e8 = (shpk_b && hi_gpr && !hi_src && shpk_r2d) || (!shpk_b && lo_gpr && !lo_src && !shpk_r2d);
-`Z486_KEEP_NODE wire shpk_e9 = (shpk_b && !hi_gpr);
-`Z486_KEEP_NODE wire shpk_e10 = (!shpk_b && !lo_gpr);
+`Z486_KEEP_NODE wire shpk_e9 = (shpk_b && hi_pre);
+`Z486_KEEP_NODE wire shpk_e10 = (!shpk_b && lo_pre);
 `Z486_KEEP_NODE wire shpk_e11 = (shpk_b && hi_gpr && hi_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e12 = (shpk_b && hi_gpr && hi_src && shpk_r2s) || (!shpk_b && lo_gpr && lo_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e13 = (shpk_w && hi_gpr && !hi_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e14 = (shpk_d && lo_gpr && !lo_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e15 = (shpk_w && hi_gpr && !hi_src && !shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e16 = (shpk_d && lo_gpr && !lo_src && !shpk_r2d);
-`Z486_KEEP_NODE wire shpk_e17 = (shpk_w && !hi_gpr);
-`Z486_KEEP_NODE wire shpk_e18 = (shpk_d && !lo_gpr);
+`Z486_KEEP_NODE wire shpk_e17 = (shpk_w && hi_pre);
+`Z486_KEEP_NODE wire shpk_e18 = (shpk_d && lo_pre);
 `Z486_KEEP_NODE wire shpk_e19 = (shpk_w && hi_gpr && hi_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e20 = (shpk_d && lo_gpr && lo_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e21 = (shpk_w && hi_gpr && hi_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e22 = (shpk_d && lo_gpr && lo_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e23 = ((shpk_wd || shpk_d) && hi_gpr && !hi_src && shpk_r2d) || (shpk_ws && lo_gpr && !lo_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e24 = ((shpk_wd || shpk_d) && hi_gpr && !hi_src && !shpk_r2d) || (shpk_ws && lo_gpr && !lo_src && !shpk_r2d);
-`Z486_KEEP_NODE wire shpk_e25 = ((shpk_wd || shpk_d) && !hi_gpr);
-`Z486_KEEP_NODE wire shpk_e26 = (shpk_wn && !hi_gpr);
-`Z486_KEEP_NODE wire shpk_e27 = (shpk_ws && !lo_gpr);
+`Z486_KEEP_NODE wire shpk_e25 = ((shpk_wd || shpk_d) && hi_pre);
+`Z486_KEEP_NODE wire shpk_e26 = (shpk_wn && hi_pre);
+`Z486_KEEP_NODE wire shpk_e27 = (shpk_ws && lo_pre);
 `Z486_KEEP_NODE wire shpk_e28 = ((shpk_wd || shpk_d) && hi_gpr && hi_src && shpk_r2s) || (shpk_ws && lo_gpr && lo_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e29 = ((shpk_wd || shpk_d) && hi_gpr && hi_src && !shpk_r2s) || (shpk_ws && lo_gpr && lo_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e30 = (shpk_ws && lo_gpr && !lo_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e31 = (shpk_d && hi_gpr && !hi_src && shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e32 = (shpk_ws && lo_gpr && !lo_src && !shpk_r2d);
 `Z486_KEEP_NODE wire shpk_e33 = (shpk_d && hi_gpr && !hi_src && !shpk_r2d);
-`Z486_KEEP_NODE wire shpk_e34 = (shpk_d && !hi_gpr);
+`Z486_KEEP_NODE wire shpk_e34 = (shpk_d && hi_pre);
 `Z486_KEEP_NODE wire shpk_e35 = (shpk_ws && lo_gpr && lo_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e36 = (shpk_d && hi_gpr && hi_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e37 = (shpk_ws && lo_gpr && lo_src && !shpk_r2s);
@@ -603,7 +587,7 @@ wire lsg_bh = (shpk2_break_sim != 2'd3);
 `Z486_KEEP_NODE wire lsg_a  = (lsg_e0 && gpr_dst_lo[7]) || (lsg_e1 && gpr_dst_lo[15]) || (lsg_e2 && gpr_dst_hi[15]);
 `Z486_KEEP_NODE wire lsg_b  = (lsg_e3 && gpr_dst_lo[31]) || (lsg_e4 && gpr_dst_hi[31]) || (lsg_e5 && gpr_src_lo[7]);
 `Z486_KEEP_NODE wire lsg_c  = (lsg_e6 && gpr_src_lo[15]) || (lsg_e7 && gpr_src_hi[15]) || (lsg_e8 && gpr_src_lo[31]);
-`Z486_KEEP_NODE wire lsg_p  = !lo_gpr && (shpk_b ? pre_lo[7] : shpk_w ? pre_lo[15] : pre_lo[31]);
+`Z486_KEEP_NODE wire lsg_p  = lo_pre && (shpk_b ? pre_lo[7] : shpk_w ? pre_lo[15] : pre_lo[31]);
 wire        low_sign = lsg_a || lsg_b || lsg_c || (lsg_e9 && gpr_src_hi[31]) || lsg_p;
 // synthesis translate_off
 wire p2i_low_sign_old = data_size == 2'd0 ? low_word[7] :
@@ -707,6 +691,9 @@ wire fv_sf_raw = fv_size == 2'd0 ? flags_value_r[7] :
 assign flags_pf = fv_ovf_r ? 1'b1 : ~^flags_value_r[7:0];
 assign flags_zf = fv_ovf_r ? !fv_fill_r : fv_zf_raw;
 assign flags_sf = fv_ovf_r ? fv_fill_r : fv_sf_raw;
+assign flags_raw   = flags_value_r;                                     // P2i Lab (condlast)
+assign flags_lanes = {3{!fv_ovf_r}} & {fv_size[1], fv_size != 2'd0, 1'b1};
+assign flags_ones  = fv_ovf_r && fv_fill_r;
 
 always_comb begin
     setup_result = alu_dst;

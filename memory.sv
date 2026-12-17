@@ -46,6 +46,9 @@ module memory #(
     output             dcache_rd_sink,       // P2i Lab: bus_unit's x87_sink (dcache_rdata = all ones)
     output     [31:0]  dcache_rdata_normal,  // P2i Lab: bus_unit's normal_rdata
     output             dcache_rd_normal_done, // P2i Lab (walkrd): its valid
+    output             dcache_rd_bus,         // P2i Lab (oprlate): the bus's data (dcache_rd_din), not the cache's (dcache_rd_cache)
+    output     [31:0]  dcache_rd_din,
+    output     [31:0]  dcache_rd_cache,
 
     // Retained, already-qualified physical store from a microcode fast path.
     // Acceptance transfers irrevocable ownership to the ordinary cache/store
@@ -134,6 +137,8 @@ module memory #(
 );
 
 wire [31:0] dcache_cpu_dout;
+assign dcache_rd_din = din;                  // P2i Lab (oprlate)
+assign dcache_rd_cache = dcache_cpu_dout;
 wire dcache_cpu_ready;
 wire dcache_cpu_wr_ready;
 assign dcache_wr_ready = dcache_cpu_wr_ready;
@@ -291,6 +296,7 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_rd_sink(dcache_rd_sink),
     .dcache_rdata_normal(dcache_rdata_normal),
     .dcache_rd_normal_done(dcache_rd_normal_done),
+    .dcache_rd_bus(dcache_rd_bus),             // P2i Lab (oprlate)
     // Execution core: WR_FAST store in flight
     .fast_store_valid(fast_store_valid),
     // FPU: coprocessor data-port cycles

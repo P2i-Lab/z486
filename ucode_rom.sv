@@ -30,6 +30,7 @@ module ucode_rom
     output      [50:0] q,               // the executing microword
     output      [5:0]  q_shift_source,
     output      [3:0]  q_shift_source_class,
+    output      [8:0]  q_shift_src_oh,    // P2i Lab (shsrc): the shifter's source, one bit each, see shift_src_oh_predecode
     output      [1:0]  q_shift2_source,
     output             q_is_shift2,
     output             q_shift_captured,  // P2i Lab: SHIFT2, or SHIFT with source class 3 (SRCREG)
@@ -43,11 +44,14 @@ module ucode_rom
     output      [8:0]  q_mem_ctrl,
     output      [8:0]  q_ind_ctrl,
     output      [8:0]  q_seg_pre,         // P2i Lab (segpre): the word's segment target, see seg_pre_predecode
+    output      [2:0]  q_alu_src_pre,     // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
+    output      [1:0]  q_wr_sel,          // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output             q_fpu_f8
 );
 
 `Z486_KEEP reg [5:0] q_shift_source_r;
 `Z486_KEEP reg [3:0] q_shift_source_class_r;
+`Z486_KEEP reg [8:0] q_shift_src_oh_r;
 `Z486_KEEP reg [1:0] q_shift2_source_r;
 `Z486_KEEP reg q_is_shift2_r;
 `Z486_KEEP reg q_shift_captured_r;
@@ -64,7 +68,17 @@ reg [2:0] q_dly_source_r;
 reg [8:0] q_ind_ctrl_r;
 // Powers up as the predecode of the all-zero word (no target, no command).
 `Z486_KEEP reg [8:0] q_seg_pre_r = 9'h00F;
+`Z486_KEEP reg [2:0] q_alu_src_pre_r = 3'd0;      // (the all-zero word's ALU source is EAX)
+`Z486_KEEP reg [1:0] q_wr_sel_r = 2'd0;
 reg q_fpu_f8_r;
+
+// P2i Lab (xraw): a write's data: OPR_R's (the four bus codes that write OPR_R), the word's own source (OPR_W is its
+// destination and it is no WR W), or, with neither, what z486.sv takes by the WR W decode and from OPR_W.
+function automatic logic [1:0] wr_sel_predecode(input [36:0] w);
+    logic opr;
+    opr = (w[5:0] == BUSOP_WR_OPR) || (w[5:0] == BUSOP_WR_PLUS) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_WR_OPR_WORD);
+    wr_sel_predecode = {opr, !opr && (w[5:0] != BUSOP_WR_WORD) && (w[5:0] != BUSOP_RD_WORD) && (w[5:0] != BUSOP_RD_OPR_WORD) && (w[30:24] == DEST_OPR_W)};
+endfunction
 
 // ALU source 1e is the historical 0x800000f8 coprocessor command port. z486
 // also reuses that encoding for SIGMA in non-FPU words, so keep the distinction
@@ -181,6 +195,20 @@ function automatic [3:0] shift_source_predecode(input [5:0] s);
         SRC_NEG1:   shift_source_predecode = 4'd11;
         default:    shift_source_predecode = 4'd0;
     endcase
+endfunction
+
+// P2i Lab (shsrc, timing only, 2026-12-17): the shifter's source operand, one bit for each value: {the captured register, all
+// ones, COUNTR, TMPE, TMPD, TMPC, TMPB, the immediate, SIGMA}. None for DSTREG and OPR_R (shift_pre_predecode's terms) and for
+// zero. The shifter selected them from the class above.
+function automatic [8:0] shift_src_oh_predecode(input [5:0] s, input [6:0] aluop);
+    logic [3:0] cls;
+    logic       cap;
+    begin
+        cls = shift_source_predecode(s);
+        cap = (aluop == ALUJMP_SHIFT2) || ((aluop == ALUJMP_SHIFT) && (cls == 4'd3));
+        shift_src_oh_predecode = cap ? 9'h100 :
+            {1'b0, cls == 4'd11, cls == 4'd10, cls == 4'd8, cls == 4'd7, cls == 4'd6, cls == 4'd5, cls == 4'd4, cls == 4'd1};
+    end
 endfunction
 
 // P2i Lab (shclass, 2026-12-06): the shifter's four operand terms, registered with the word from
@@ -472,6 +500,7 @@ always_ff @(posedge clk) begin
         q_r <= {ucode_predecode(q_mem[36:0]), q_mem[36:0]};
         q_shift_source_r <= q_mem[23:18];
         q_shift_source_class_r <= shift_source_predecode(q_mem[23:18]);
+        q_shift_src_oh_r <= shift_src_oh_predecode(q_mem[23:18], q_mem[17:11]);
         q_shift2_source_r <= shift2_source_predecode(q_mem[23:18]);
         q_is_shift2_r <= (q_mem[17:11] == ALUJMP_SHIFT2);
         q_shift_captured_r <= (q_mem[17:11] == ALUJMP_SHIFT2) ||
@@ -487,6 +516,8 @@ always_ff @(posedge clk) begin
         q_mem_ctrl_r <= mem_ctrl_predecode(q_mem[36:0]);
         q_ind_ctrl_r <= ind_ctrl_predecode(q_mem[36:0]);
         q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]);
+        q_alu_src_pre_r <= {q_mem[36:31] == ALUSRC_OPR_R, q_mem[36:31] == ALUSRC_DSTREG, q_mem[36:31] == ALUSRC_SRCREG};
+        q_wr_sel_r <= wr_sel_predecode(q_mem[36:0]);
         // synthesis translate_off
         if ((segpre_break_sim == 2'd1) && (q_mem[30:24] == DEST_DES_OS))
             q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h1EF | 9'h003;
@@ -508,6 +539,7 @@ assign q_kind_b = q_mem_b[39:37];
 
 assign q_shift_source = q_shift_source_r;
 assign q_shift_source_class = q_shift_source_class_r;
+assign q_shift_src_oh = q_shift_src_oh_r;
 assign q_shift2_source = q_shift2_source_r;
 assign q_is_shift2 = q_is_shift2_r;
 assign q_shift_captured = q_shift_captured_r;
@@ -521,6 +553,8 @@ assign q_dly_source = q_dly_source_r;
 assign q_mem_ctrl = q_mem_ctrl_r;
 assign q_ind_ctrl = q_ind_ctrl_r;
 assign q_seg_pre = q_seg_pre_r;
+assign q_alu_src_pre = q_alu_src_pre_r;
+assign q_wr_sel = q_wr_sel_r;
 assign q_fpu_f8 = q_fpu_f8_r;
 
 // synthesis translate_off

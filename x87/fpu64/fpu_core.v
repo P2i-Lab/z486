@@ -268,6 +268,15 @@ reg [1:0] m6_break_sim = 2'd0;
 integer m6_pa;
 initial if ($value$plusargs("p2i_m6_break=%d", m6_pa)) m6_break_sim = m6_pa[1:0];
 // synthesis translate_on
+// P2i Lab (eoutq, timing only, 2026-12-17; S_EOUT below): +p2i_eoutq_break (simulation only, a broken version for the check
+// "P2I EOUTQ"): the odd registers of FNSAVE's image are not read.
+reg eoutq_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_eoutq_break")) eoutq_break_sim = 1'b1;
+reg [79:0] p2i_eoutq_ref;
+integer    p2i_eoutq_n = 0;
+final if (p2i_eoutq_n != 0) $display("[fpu_core] eoutq coverage: %0d registers of an image", p2i_eoutq_n);
+// synthesis translate_on
 
 localparam [4:0] S_IDLE   = 5'd0;
 localparam [4:0] S_DEC    = 5'd1;   // dispatch
@@ -3438,6 +3447,11 @@ always @(posedge clk) begin : fsm_main
         S_EOUT: begin : eout
             // one image byte per cycle into e_buf; units leave through st_* (unit_bytes).
             // A register is read in two cycles (ram_ra = top + e_r, then ram_q into opb).
+            // P2i Lab (eoutq): ram_q goes into opb in a clock in which a unit leaves too (it is read again then, the same
+            // register: nothing uses opb before e_have). Whether a unit leaves (st_ack: from the CPU's side, behind a taken
+            // branch's flush and the limit checks) was the last signal of opb's selection.
+            if (!e_have && e_fetch && (e_n < 3'd4) && (e_k < m_bytes) && (e_k >= env_size) && !(eoutq_break_sim && e_r[0]))
+                op_pick = OP_RAMQ;
             if (st_ack && st_valid) begin
                 e_buf <= e_buf >> { unit_bytes, 3'b000 };
                 e_n   <= e_n - unit_bytes;
@@ -3448,8 +3462,7 @@ always @(posedge clk) begin : fsm_main
                     e_n <= e_n + 3'd1;
                     e_k <= e_k + 7'd1;
                 end else if (!e_have) begin
-                    if (e_fetch) begin
-                        op_pick = OP_RAMQ;
+                    if (e_fetch) begin                  // (eoutq: opb takes ram_q, above)
                         e_have  <= 1'b1;
                         e_fetch <= 1'b0;
                     end else e_fetch <= 1'b1;
@@ -3636,6 +3649,15 @@ always @(posedge clk) begin : fsm_main
             fcs <= cmd_cs;
             fop <= cmd_fop;
         end
+        // synthesis translate_off
+        // P2I EOUTQ: the register of the image in opb against the former load (only in a clock in which no unit leaves)
+        if ((state == S_EOUT) && !(st_ack && st_valid) && (e_n < 3'd4) && (e_k < m_bytes) && (e_k >= env_size)) begin
+            if (!e_have && e_fetch) p2i_eoutq_ref <= ram_q;
+            if (e_have && (e_j == 4'd0)) p2i_eoutq_n <= p2i_eoutq_n + 1;
+            if (e_have && (opb !== p2i_eoutq_ref))
+                $fatal(1, "P2I EOUTQ MISMATCH: register %0d of the image is %020x, before %020x", e_r, opb, p2i_eoutq_ref);
+        end
+        // synthesis translate_on
         // M6: this cycle's opb and obuf (see OP_NONE)
         case (op_pick)
         OP_FCV:   opb <= f_cv[79:0];

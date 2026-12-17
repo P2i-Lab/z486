@@ -248,6 +248,10 @@ Both run from `tests/` on the x87 build of the protected-mode bench
 - `p2i_bcd.asm`, `.json`: DAA, DAS, AAA and AAS on every value of AL, CF and AF against a model, behind the ADD, SUB,
   ADC or SBB that gives the value, and in sums of eight packed digits. Build the bench with `ALU_IMPL=alt` to run
   them through alu_alt.sv, where `+p2i_alufast_break=1` is stopped by a check.
+- `p2i_outx.asm`, `.json`: the bytes of OUT and OUTS at every offset inside a double word of ports, alone and behind
+  REP, and across two double words (paging_unit.sv, dcache_io_wdata). Port E4: 60 double words as that port receives
+  them, then 1; the list that the manual's rules give is at the program's end. `+p2i_xraw_break=2` is stopped by a
+  check. Passes on both cores.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

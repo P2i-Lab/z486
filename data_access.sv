@@ -2130,6 +2130,7 @@ wire        ucrd_next_scratch = !hardwired_off && !x87_direct_mem_req && !strrd_
 // instruction may issue beside part 1).
 logic       xstore_off_sim = 1'b0;
 logic [3:0] xstore_break_sim = 4'd0;
+reg         st_x2_rmw_r;               // P2i Lab (xraw): the second part is an RMW's
 // synthesis translate_off
 initial if ($test$plusargs("p2i_xstore_off")) xstore_off_sim = 1'b1;
 initial if (!$value$plusargs("p2i_xstore_break=%d", xstore_break_sim)) xstore_break_sim = 4'd0;
@@ -2138,7 +2139,15 @@ wire        st_cross = access_crosses_dword(mem_eff_size, ind_linear[1:0]);
 wire        st_xok = (ind_linear[11:2] != 10'h3FF) && !xstore_off_sim;
 reg  [31:0] st_x2_phys_r;              // part 2's dword (part 1's + 4)
 reg  [3:0]  st_x2_be_r;
-reg  [31:0] st_x2_wdata_r;
+reg  [31:0] st_x2_raw_r;               // P2i Lab (xraw): the store's data as they came, their offset and size: placed behind
+reg  [1:0]  st_x2_off_r, st_x2_size_r;
+logic [1:0] xraw_break_sim = 2'd0;      // +p2i_xraw_break=3 (z486.sv)
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xraw_break=%d", xraw_break_sim)) xraw_break_sim = 2'd0;
+// synthesis translate_on
+wire [31:0] st_x2_wdata = ((xraw_break_sim == 2'd3) || (st_x2_rmw_r ? (xrmw_break_sim == 4'd2) : (xstore_break_sim == 4'd2)))
+                        ? split_write_first(st_x2_raw_r, st_x2_off_r, st_x2_size_r)
+                        : split_write_second(st_x2_raw_r, st_x2_off_r, st_x2_size_r);
 // P2i Lab (cwfast, the Fast core, 2026-12-16): a word that only checks its operand's page for writing
 // (BUSOP_CW, CWB: the x87 stores before their command, ENTER) asks what a write asks: the same test, on the
 // translation the sidecar already holds (the page of the operand, preread at the issue or from ind_linear),
@@ -2205,13 +2214,13 @@ assign st_be = st_x2_r ? st_x2_be_r
              : calc_be(mem_eff_size, ind_linear[1:0]);
 // P2i Lab (stdat): the RMW's result or the crossing store's second part (a direct store's data: mem_wdata)
 assign fast_store_other = rmw_store_valid || (st_x2_r && paging_demand_idle);
-assign fast_store_wdata = st_x2_r ? st_x2_wdata_r : SIGMA;
+assign fast_store_wdata = st_x2_r ? st_x2_wdata : SIGMA;
 assign fast_store_off = st_x2_r ? 2'd0 : rmw_store_valid ? rmw_fast_lane_r :
                         (stdat_break_sim == 4'd1) ? 2'd0 : ind_linear[1:0];
 // synthesis translate_off
 // P2I STDAT: the data of a store at this port as they were placed before, against those that the cache places now.
 wire [31:0] p2i_sd_old = !st_take ? (SIGMA << {rmw_fast_lane_r, 3'b000})
-                       : st_x2_r ? st_x2_wdata_r
+                       : st_x2_r ? st_x2_wdata
                        : st_cross ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
                        : shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
 wire [31:0] p2i_sd_new = (fast_store_other ? fast_store_wdata : mem_wdata) << {fast_store_off, 3'b000};
@@ -2231,19 +2240,31 @@ always_ff @(posedge clk) begin
         st_x2_r <= 1'b1;
         st_x2_phys_r <= {rmw_fast_phys_r[31:12], rmw_fast_phys_r[11:2] + 10'd1, 2'b00};
         st_x2_be_r <= (xrmw_break_sim == 4'd1) ? 4'b0000 : calc_be_second(rmw_fast_size_r, rmw_fast_lane_r);
-        st_x2_wdata_r <= (xrmw_break_sim == 4'd2)
-                       ? split_write_first(SIGMA, rmw_fast_lane_r, rmw_fast_size_r)
-                       : split_write_second(SIGMA, rmw_fast_lane_r, rmw_fast_size_r);
     end
     else if (st_x1) begin
         st_x2_r <= 1'b1;
         st_x2_phys_r <= {st_phys1[31:12], st_phys1[11:2] + 10'd1, 2'b00};
         st_x2_be_r <= (xstore_break_sim == 4'd1) ? 4'b0000 : calc_be_second(mem_eff_size, ind_linear[1:0]);
-        st_x2_wdata_r <= (xstore_break_sim == 4'd2)
-                       ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
-                       : split_write_second(mem_wdata, ind_linear[1:0], mem_eff_size);
     end
 end
+// P2i Lab (xraw): taken in every clock without a second part, the RMW's result in its store's clock (st_route_pre is 0 there)
+always_ff @(posedge clk)
+    if (!st_x2_r) begin
+        st_x2_raw_r  <= rmw_store_valid ? SIGMA : mem_wdata;
+        st_x2_off_r  <= rmw_store_valid ? rmw_fast_lane_r : ind_linear[1:0];
+        st_x2_size_r <= rmw_store_valid ? rmw_fast_size_r : mem_eff_size;
+        st_x2_rmw_r  <= rmw_store_valid;
+    end
+// synthesis translate_off
+// P2I XRAW: the second part's data as the former register held them
+logic [31:0] p2i_x2_ref;
+always @(posedge clk) begin
+    if (!st_x2_r && rmw_x_go) p2i_x2_ref <= split_write_second(SIGMA, rmw_fast_lane_r, rmw_fast_size_r);
+    else if (!st_x2_r && st_x1) p2i_x2_ref <= split_write_second(mem_wdata, ind_linear[1:0], mem_eff_size);
+    if (reset_n && st_x2_r && (xstore_break_sim != 4'd2) && (xrmw_break_sim != 4'd2) && (st_x2_wdata !== p2i_x2_ref))
+        $fatal(1, "P2I XRAW MISMATCH: the second part of a store: %08x, before %08x (RMW %b)", st_x2_wdata, p2i_x2_ref, st_x2_rmw_r);
+end
+// synthesis translate_on
 // synthesis translate_off
 // P2I XSTORE: part 2 follows part 1 of the same word: no other word presents a write meanwhile (the
 // word holds), and nothing else takes the store port (an RMW's store, st_route_pre's !rmw_store_valid).

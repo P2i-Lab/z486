@@ -527,7 +527,37 @@ reg  [31:0] patch_fwd_data_r;
 reg  [SET_BITS+WORD_OFFSET_BITS-1:0] patch_fwd_addr_r;
 wire patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == lookup_way) &&
                      (patch_fwd_addr_r == {req_set_r, req_word_r});
-wire [31:0] lookup_way_data = patch_fwd_hit ? patch_fwd_data_r : lookup_way_ram_data;
+// P2i Lab (oprlate, timing only, 2026-12-17): the value of a store that raced the RAM read replaces its way's word before the
+// hit is known (registers), and the hit selects the ways in an AND-OR of two LUTs whose second one also takes the store
+// queue's bytes (lookup_forward_data). Before, the way's number was encoded, compared with the store's and used as a select:
+// two LUTs more between the tags and OPR_R. Without a hit the word is 0 (way 3's before): nobody takes it then. Check
+// "P2I OPRLATE MISMATCH" (simulation, below). +p2i_oprlate_break=N (simulation only, broken versions for the checks): 1, a
+// store that raced the read is not seen; 2 and 3, see paging_unit.sv.
+logic [1:0] oprlate_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_oprlate_break=%d", oprlate_break_sim)) oprlate_break_sim = 2'd0;
+// synthesis translate_on
+wire       patch_fwd_here = patch_fwd_valid_r && (patch_fwd_addr_r == {req_set_r, req_word_r}) && (oprlate_break_sim != 2'd1);
+wire [3:0] patch_fwd_ways = {4{patch_fwd_here}} & (4'b0001 << patch_fwd_way_r);
+`Z486_KEEP_NODE wire [31:0] lw_d0 = patch_fwd_ways[0] ? patch_fwd_data_r : rd_data0_r;
+`Z486_KEEP_NODE wire [31:0] lw_d1 = patch_fwd_ways[1] ? patch_fwd_data_r : rd_data1_r;
+`Z486_KEEP_NODE wire [31:0] lw_d2 = patch_fwd_ways[2] ? patch_fwd_data_r : rd_data2_r;
+`Z486_KEEP_NODE wire [31:0] lw_d3 = patch_fwd_ways[3] ? patch_fwd_data_r : rd_data3_r;
+`Z486_KEEP_NODE wire [31:0] lw_01 = ({32{lookup_hit_vec[0]}} & lw_d0) | ({32{lookup_hit_vec[1]}} & lw_d1);
+`Z486_KEEP_NODE wire [31:0] lw_23 = ({32{lookup_hit_vec[2]}} & lw_d2) | ({32{lookup_hit_vec[3]}} & lw_d3);
+wire [31:0] lookup_way_data = lw_01 | lw_23;
+// synthesis translate_off
+wire [31:0] p2i_lw_old = patch_fwd_hit ? patch_fwd_data_r : lookup_way_ram_data;
+integer p2i_lw_n = 0;
+always @(posedge clk)
+    if (!reset && (state == S_LOOKUP) && req_valid_r && lookup_hit) begin
+        if ((lookup_way_data !== p2i_lw_old) || ((lookup_hit_vec & (lookup_hit_vec - 4'd1)) != 4'd0))
+            $fatal(1, "P2I OPRLATE MISMATCH: the way's word %08x, before %08x (hit %b, a racing store %b way %0d)",
+                   lookup_way_data, p2i_lw_old, lookup_hit_vec, patch_fwd_hit, patch_fwd_way_r);
+        if (patch_fwd_hit) p2i_lw_n <= p2i_lw_n + 1;
+    end
+final $display("[l1_cache] oprlate coverage: lookups behind a racing store %0d", p2i_lw_n);
+// synthesis translate_on
 wire [TAG_BITS-1:0] vipt_resolve_tag =
     vipt_resolve_phys_addr[TAG_MSB:TAG_LSB];
 wire [TAG_BITS-1:0] vipt_resolve_tag_a = vipt_resolve_phys_a[TAG_MSB:TAG_LSB];   // P2i Lab (tlbsel)
@@ -834,7 +864,7 @@ always_comb begin : sqf_forward
         sqf_m_fill[i] = storeq_valid[i] && sqf_fl[i] && (storeq_addr[i][1:0] == fill_count);   // (sqfill)
         sqf_m_line[i] = sqf_hi[i] && sqf_ll[i];
     end
-    lookup_forward_data = lookup_way_data;
+    lookup_forward_data = 32'd0;
     fill_word_data = mem_dout;
     bypass_forward_data = mem_dout;
     wide_line_data = mem_line_dout;
@@ -843,10 +873,9 @@ always_comb begin : sqf_forward
         for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_req[i] && storeq_own_be_r[i][b];
         v = 8'h00;
         for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-        if (|win) begin
-            lookup_forward_data[8*b +: 8] = v;
-            bypass_forward_data[8*b +: 8] = v;
-        end
+        // P2i Lab (oprlate): the store queue's byte, and the way's behind its gate: one LUT (v is 0 without a match)
+        lookup_forward_data[8*b +: 8] = v | ({8{!(|win)}} & (lw_01[8*b +: 8] | lw_23[8*b +: 8]));
+        if (|win) bypass_forward_data[8*b +: 8] = v;
         // the fill's current dword
         for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_fill[i] && storeq_own_be_r[i][b];
         v = 8'h00;
