@@ -126,6 +126,12 @@ logic        direct_issued_r;      // Demand read has crossed the paging handsha
 logic        direct_crossing_r;    // Dword spans two naturally aligned memory words.
 logic        direct_data_valid_r;  // Complete fault-checked operand is buffered.
 logic [31:0] direct_data_r;        // Buffered direct m32 operand.
+logic [1:0]  payfree_break_sim = 2'd0;      // (payfree, below)
+logic        x87canc_break_sim = 1'b0;      // (x87canc, below)
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_payfree_break=%d", payfree_break_sim)) payfree_break_sim = 2'd0;
+initial if ($test$plusargs("p2i_x87canc_break=1")) x87canc_break_sim = 1'b1;
+// synthesis translate_on
 logic        direct_iss_r;         // P2i Lab (xrd1): the operand was read at the issue (the cycle after it)
 logic        direct_chkp_r;        // P2i Lab (xrd1 (chk)): ...and its segment check has not run yet
 wire         direct_valid = direct_active && direct_data_valid_r && !direct_chkp_r;   // (P2i Lab, xrd1 (chk))
@@ -295,6 +301,7 @@ logic        st4q_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_st4q_off")) st4q_off_sim = 1'b1;
 // synthesis translate_on
 wire         st_iss;               // the issuing short store writes its command into the queue now
+wire         st_iss_c;             // P2i Lab (x87canc): ...if no flush comes
 wire         st4_chk_over = st4_w2_r && !mem_servicing;
 wire         st_cmd = direct_st_r && (st4_w2_r ? (st4_chk_over && st8_fit_r) : store_go) && !cancel &&      // (st8: st8_fit_r)
                       (st_state == ST_IDLE || st_state == ST_CMD);
@@ -791,7 +798,7 @@ if (ENABLE_X87) begin : gen_x87
 `ifdef X87_FPU64
         // (umx: a waiting load hands its operand over with its release only)
         .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq),
-        .direct_m32_fop(st_iss ? iss_fop : direct_fop),        // P2i Lab (st4: st_iss)
+        .direct_m32_fop(st_iss_c ? iss_fop : direct_fop),      // P2i Lab (st4, x87canc)
         .direct_m32_data(cw_valid ? ((direct_m16_r && (fint_break_sim != 2'd1)) ? {split_rdata[15:0], 16'h0} :
                                                                                  {16'h0, split_rdata[15:0]}) :      // (fint)
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
@@ -801,7 +808,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m32_free(direct_free), .direct_m32_free1(direct_free1),      // P2i Lab (x87sl, cw4)
         .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
         .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
-        .direct_spec(spec_valid || st_iss), .spec_go(spec_go), .spec_drop(spec_drop),
+        .direct_spec((ST_SPEC && spec_pending_r) || st_iss_c), .spec_go(spec_go), .spec_drop(spec_drop),      // (x87canc)
         .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
@@ -931,8 +938,11 @@ wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1); 
 `ifdef P2I_CORE_FAST
 // (direct_free: registers alone; an m32 load or an FLDCW in execution uses the queue itself: the command then goes in the cycle
 // after, as a register form's command that the bridge takes or holds goes first)
-assign       st_iss = direct_launch && st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
-                      ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !cancel && !st4q_off_sim;
+// (x87canc: what the queue is given is chosen without the flush, st_iss_c: no other command can come in such a clock, nothing being
+// in progress; whether it is given waits for it)
+assign       st_iss_c = direct_launch && st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
+                        ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !st4q_off_sim;
+assign       st_iss = st_iss_c && !cancel;
 wire         st4_look = st_pre && (st_gone_r || st4_chk_over);      // the double word is at x87_control in the next cycle
 always_ff @(posedge clk) begin
     if (!reset_n || cancel) begin
@@ -1028,6 +1038,7 @@ final $display("[z486] st4 coverage: %0d short stores (%0d with their command qu
 // synthesis translate_on
 `else
 assign st_iss     = 1'b0;
+assign st_iss_c   = 1'b0;
 assign st4_w1_r   = 1'b0;
 assign st4_w2_r   = 1'b0;
 always_ff @(posedge clk)                        // P2i Lab (cw4): the first word of an FLDCW that falls back
@@ -1210,8 +1221,12 @@ always_ff @(posedge clk) begin
             direct_crossing_r <= mem_addr_low != 2'b00;
         end
 
+        // P2i Lab (payfree, timing only, 2026-12-17): the operand's register takes what the read gives in every clock in which a
+        // read is under way; the end of the read, its clock enable before, only sets direct_data_valid_r. Check "P2I PAYFREE
+        // MISMATCH (x87)"; +p2i_payfree_break=3 (simulation only, a broken version for it): also once the operand is in.
+        if (direct_issued_r && (!direct_data_valid_r || (payfree_break_sim == 2'd3)))
+            direct_data_r <= direct_crossing_r ? split_rdata : mem_rdata;
         if (direct_issued_r && !direct_crossing_r && mem_read_complete) begin
-            direct_data_r       <= mem_rdata;
             direct_data_valid_r <= 1'b1;
             // P2i Lab (m64x): both double words of the first read (the high one is mem_rdata)
             if (direct_wide && wide_hit) begin
@@ -1219,7 +1234,6 @@ always_ff @(posedge clk) begin
                 direct_wide_r   <= 1'b1;
             end
         end else if (direct_issued_r && direct_crossing_r && !mem_servicing) begin
-            direct_data_r       <= split_rdata;
             direct_data_valid_r <= 1'b1;
         end
 
@@ -1260,35 +1274,56 @@ always_ff @(posedge clk) begin
             direct_umx_r        <= 1'b0;
         end
 
+        // P2i Lab (x87canc, timing only, 2026-12-17): a flush ends the operation in progress. The twelve registers that only describe it
+        // (its operand's size and parts, its progress, its waits) keep their value: they count only while the operation's own
+        // bit stands (direct_active, direct_st_r, direct_cw_r), and the next issue loads them all. A taken branch was behind
+        // each of them. Check "P2I X87CANC" (below). +p2i_x87canc_break=1 (simulation only, a broken version for it): the flush does
+        // not end a store either.
         if (cancel) begin
-            direct_st_r         <= 1'b0;
+            if (!x87canc_break_sim) direct_st_r <= 1'b0;
             st_state            <= ST_IDLE;
             st_read_issued_r    <= 1'b0;
             direct_reg_r        <= 1'b0;
             dcmd_pending_r      <= 1'b0;
             direct_active       <= 1'b0;
             direct_issued_r     <= 1'b0;
-            direct_data_valid_r <= 1'b0;
-            direct_m64_r        <= 1'b0;
-            direct_lo_valid_r   <= 1'b0;
-            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
-            direct_m80_r        <= 1'b0;
-            direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= 1'b0;
             spec_pending_r      <= 1'b0;
-            st_gone_r           <= 1'b0;
             direct_cw_r         <= 1'b0;
-            cw_sent_r           <= 1'b0;
-            direct_umx_r        <= 1'b0;
             direct_rel_r        <= 1'b0;
             reg_umx_r           <= 1'b0;
-            st_umx_r            <= 1'b0;
-            st_rel_r            <= 1'b0;
-            direct_chkp_r       <= 1'b0;   // P2i Lab (xrd1 (chk))
         end
     end
 end
 
+// synthesis translate_off
+// P2i Lab (x87canc): from a flush to the next issue nothing is in progress, and what the unit tells the others does not depend on the
+// registers that the flush leaves as they were
+logic   p2i_xcn_r = 1'b0;
+longint p2i_xcn_n = 0, p2i_xcn_s_n = 0;
+wire    p2i_xcn_any = direct_m64_r || direct_lo_valid_r || direct_wide_r || direct_m80_r || direct_mid_valid_r || direct_data_valid_r ||
+                      direct_umx_r || cw_sent_r || st_gone_r || st_umx_r || st_rel_r || direct_chkp_r;
+always @(posedge clk) begin
+    p2i_xcn_r <= reset_n && (cancel || (p2i_xcn_r && !direct_launch));
+    // a command that the queue takes: the same choice with and without the flush
+    if (reset_n && direct_ready && ((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq) &&
+        ((st_iss_c !== st_iss) || (((ST_SPEC && spec_pending_r) || st_iss_c) !== (spec_valid || st_iss))))
+        $fatal(1, "P2I X87CANC MISMATCH: the command of a store %b %b, ahead of its check %b %b", st_iss_c, st_iss, spec_pending_r, spec_valid);
+    if (reset_n && cancel) begin
+        p2i_xcn_n <= p2i_xcn_n + 1;
+        if (p2i_xcn_any) p2i_xcn_s_n <= p2i_xcn_s_n + 1;
+    end
+    if (reset_n && p2i_xcn_r && (direct_active || direct_st_r || direct_cw_r || direct_reg_r || direct_sw_r || direct_rel_r || direct_issued_r ||
+                                 spec_pending_r || dcmd_pending_r || reg_umx_r || (st_state != ST_IDLE)))
+        $fatal(1, "P2I X87CANC MISMATCH: in progress behind a flush: load %b store %b word %b register %b", direct_active, direct_st_r,
+               direct_cw_r, direct_reg_r);
+    if (reset_n && p2i_xcn_r && (direct_taken || direct_stall || store_hold || direct_mem_req || direct_wide || m64x_split || direct_chk ||
+                                 direct_mem_go || direct_release || umx8_commit || umx_abandon || spec_valid || spec_go || spec_drop || cw_valid))
+        $fatal(1, "P2I X87CANC MISMATCH: an answer behind a flush: taken %b stall %b hold %b read %b", direct_taken, direct_stall, store_hold,
+               direct_mem_req);
+end
+final $display("[x87_unit] x87canc coverage: flushes %0d, with an operation described %0d", p2i_xcn_n, p2i_xcn_s_n);
+// synthesis translate_on
 // synthesis translate_off
 // P2i Lab (R13): no register command waits for the bridge at an issue (a register form ends
 // once the bridge has its command), and a hold waits only behind a posted write (no port cycle
@@ -1351,4 +1386,14 @@ function int cosim_x87_idle();
 endfunction
 `endif
 
+// synthesis translate_off
+// P2i Lab (payfree): "P2I PAYFREE MISMATCH (x87)": the operand's register with its former clock enable
+logic [31:0] p2i_pf_data;
+always @(posedge clk) begin
+    if (reset_n && direct_data_valid_r && (direct_data_r !== p2i_pf_data))
+        $fatal(1, "P2I PAYFREE MISMATCH (x87): the operand %08x, before %08x", direct_data_r, p2i_pf_data);
+    if (direct_issued_r && !direct_crossing_r && mem_read_complete) p2i_pf_data <= mem_rdata;
+    else if (direct_issued_r && direct_crossing_r && !mem_servicing) p2i_pf_data <= split_rdata;
+end
+// synthesis translate_on
 endmodule

@@ -248,6 +248,31 @@ Both run from `tests/` on the x87 build of the protected-mode bench
 - `p2i_bcd.asm`, `.json`: DAA, DAS, AAA and AAS on every value of AL, CF and AF against a model, behind the ADD, SUB,
   ADC or SBB that gives the value, and in sums of eight packed digits. Build the bench with `ALU_IMPL=alt` to run
   them through alu_alt.sv, where `+p2i_alufast_break=1` is stopped by a check.
+- `p2i_stkfwd.asm`, `.json`: stack operations right behind every kind of write of ESP or SP (a move, a load, a shift, an
+  addition, another stack operation), on 16-bit and 32-bit stacks whose base is not a multiple of 64 KB, with pointers
+  around 0 and 64 KB: 16-bit and 32-bit protected mode code, then real mode with each kind of stack descriptor left in SS.
+  Port E4: one word for each of 23 start values and one for the memory, 24 stacks. Passes on both cores.
+- `p2i_x87cls.asm`, `.json`: the classes of x87 operands: 28 forms (m32, m64 and register operands) with 16 values in ST(0)
+  and 16 operands (zeros, denormals, infinities, NaNs, unnormals, the largest and the smallest numbers), the status word,
+  then FTST. Port E4: one checksum a form. Passes on both cores.
+- `p2i_divedge.asm`, `.json` (`gen_p2i_divedge.py`): DIV and IDIV around the edge of their overflow: 3360 pairs of
+  operands of the three sizes, each with the divisor in a register and in memory, against results computed beforehand (a
+  #DE where the quotient does not fit). Port E4: a checksum and a count for each size and kind. Passes on both cores.
+- `p2i_sibnx.asm`, `.json` (`gen_p2i_sibnx.py`): a SIB byte without index whose scale is not 0 (undefined by Intel): the
+  base is scaled, as on a real 386EX (captures of SingleStepTests); without a base the displacement is taken as it is. 144
+  LEA, 72 loads.
+- `p2i_hiphys.asm`, `.json`: eight pages mapped to physical addresses whose bits 31-27 differ: a load's hit, its fill and
+  the store queue's bytes must look at the whole address.
+- `p2i_lduse.asm`, `p2i_lduse16.asm`, `.json` (made by `gen_p2i_lduse.py`): sequences of ten instructions, each taking up
+  the register that the one before wrote: 133 forms (loads, operations, shifts, bytes in AH..BH, XADD, AAM, string
+  instructions...). Every sequence runs spaced out, back to back and with a NOP behind every other instruction; registers,
+  flags, stack and memory must agree. Port E4: a checksum and the number of sequences.
+- `p2i_tgtuse.asm`, `p2i_tgtuse16.asm`, `.json` (the same generator, `tgt`): every form at the target of a jump (kept
+  decoded by the Fast core), at any place of its line, followed by one that takes up its register.
+- `p2i_lim64k.asm`, `.json`: segment limits around 64 KB (and 0, 1, 3, 7FFFh), expand-up and expand-down, against 42
+  instructions with 32-bit and 16-bit addresses at the limit and at FFFCh-FFFFh: the fault or the data expected is worked
+  out by the program itself (the second half of a quadword with a 16-bit address at FFFCh is expected at 0: what the core
+  does; no measurement of a real processor is known for it).
 - `p2i_ldcw.asm`, `.json`: FLDCW (x87_unit.sv, cw4) against a longer way to the same control word (FWAIT, FNSTENV, the
   word written into the image, FLDENV): 24 sequences with 4 pairs of words, every exception masked or not: rounding and
   precision of what follows, divisions in flight, one behind the other, an exception that the word unmasks, stores before

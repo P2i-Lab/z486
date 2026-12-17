@@ -107,7 +107,7 @@ reg        req_valid_r;
 reg [31:0] req_addr_r;
 reg        req_uncacheable_r;
 reg [TAG_BITS-1:0] req_tag_r;
-reg        req_snoop_conflict_r;   // the request's tag read raced a snoop's tag clear
+// (req_snoop_conflict_r, the request's tag read raced a snoop's tag clear: icconf, below)
 reg [SET_BITS-1:0] req_set_r;
 
 reg        mem_valid_r;
@@ -244,6 +244,18 @@ wire [127:0] lookup_way_line = way_line_mux(lookup_way, rd_line0_r, rd_line1_r, 
 // line, so reject that live collision. External DMA invalidation is held and
 // reaches the registered snoop before the pending DMA write can commit; keeping
 // it out of this hit cone avoids a system-to-prefetch timing path.
+// P2i Lab (icconf, timing only, 2026-12-17): the invalidation of the clock in which the request was accepted is compared here, with the
+// request's registers (S_LOOKUP is one clock): a copy of it one clock later. It was compared with the fetch's address itself, as
+// that came out of the translation. Check: ICAP. +p2i_icconf_break (simulation only, a broken version for it): the copy's set is
+// not compared.
+reg                     snoop_vq;
+reg  [TAG_BITS-1:0]     snoop_tq;
+reg  [SET_BITS-1:0]     snoop_sq;
+logic icconf_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_icconf_break")) icconf_break_sim = 1'b1;
+// synthesis translate_on
+wire req_snoop_conflict_r = snoop_vq && (snoop_tq == req_tag_r) && ((snoop_sq == req_set_r) || icconf_break_sim);
 wire lookup_snoop_conflict = req_snoop_conflict_r ||
     (snoop_valid_r && (snoop_tag_r == req_tag_r) && (snoop_set_r == req_set_r)) ||
     (patch_valid && (patch_tag == req_tag_r) && (patch_set == req_set_r));
@@ -289,6 +301,12 @@ logic [3:0] icap_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_icap_break=%d", icap_break_sim)) icap_break_sim = 4'd0;
 // synthesis translate_on
+// P2i Lab (icconf): the copy of the registered invalidation, one clock later
+always @(posedge clk) begin
+    snoop_vq <= snoop_valid_r && !reset && (icap_break_sim != 4'd2);
+    snoop_tq <= snoop_tag_r;
+    snoop_sq <= snoop_set_r;
+end
 wire lookup_read_hit_now = (state == S_LOOKUP) && req_valid_r &&
                            !req_uncacheable_r && lookup_hit_usable;
 // P2i Lab (icmerge, 2026-12-15): a store to the line being filled goes into the fill line itself,
@@ -476,10 +494,12 @@ always @(posedge clk) begin
         if (snoop_valid_r && (snoop_tag_r == cpu_tag) && (snoop_set_r == cpu_set))
             p2i_icap_race <= p2i_icap_race + 1;
     end
+    if (!reset && p2i_icap_loaded && (state == S_LOOKUP) && (req_snoop_conflict_r !== p2i_icap_conf))      // (icconf)
+        $fatal(1, "P2I ICAP: an invalidation meets the accepted request %b, from its registers %b (%08x)", p2i_icap_conf, req_snoop_conflict_r, req_addr_r);
     if (!reset && p2i_icap_loaded && ((state == S_LOOKUP) || (state == S_FILL))) begin
         p2i_icap_n <= p2i_icap_n + 1;
-        if ({req_addr_r, req_uncacheable_r, req_tag_r, req_set_r, req_snoop_conflict_r} !==
-            {p2i_icap_addr, p2i_icap_unc, p2i_icap_tag, p2i_icap_set, p2i_icap_conf})
+        if ({req_addr_r, req_uncacheable_r, req_tag_r, req_set_r} !==
+            {p2i_icap_addr, p2i_icap_unc, p2i_icap_tag, p2i_icap_set})
             $fatal(1, "P2I ICAP: request registers %08x unc %0d conflict %0d, the accepted request %08x unc %0d conflict %0d",
                    req_addr_r, req_uncacheable_r, req_snoop_conflict_r, p2i_icap_addr, p2i_icap_unc, p2i_icap_conf);
     end
@@ -561,7 +581,6 @@ always_ff @(posedge clk) begin
         state <= S_RESET_INIT;
         init_set <= {SET_BITS{1'b0}};
         req_valid_r <= 1'b0;
-        req_snoop_conflict_r <= 1'b0;
         ready_r <= 1'b0;
         resp_valid_r <= 1'b0;
         line_r <= 128'h0;
@@ -609,10 +628,8 @@ always_ff @(posedge clk) begin
                     req_tag_r <= cpu_tag;
                     req_set_r <= cpu_set;
                 end
-                // A matching snoop clears its tag on this edge, while this
-                // request reads the old one.
-                req_snoop_conflict_r <= snoop_valid_r && (snoop_tag_r == cpu_tag) &&
-                                        (snoop_set_r == cpu_set) && (icap_break_sim != 4'd2);
+                // (A matching snoop clears its tag on this edge, while this
+                // request reads the old one: icconf, above.)
                 if (accept_cpu) begin
                     ready_r <= 1'b0;
                     req_valid_r <= 1'b1;

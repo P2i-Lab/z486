@@ -25,6 +25,20 @@ module bus_unit
     input  logic dcache_req_is_io,
     input  logic dcache_req_is_inta,
     input  logic dcache_req_is_vga_mem,
+    input  logic dcache_req_c,              // P2i Lab (tlbway): the request's class (paging_unit.sv)
+    input  logic dcache_req_v,
+    input  logic dcache_rq_reg_c,
+    input  logic dcache_rq_reg_v,
+    input  logic dcache_rq_reg_wr,
+    input  logic dcache_rq_io,
+    input  logic dcache_rq_x87,
+    output logic dcache_rdy_rd,             //   what can be accepted in this clock
+    output logic dcache_rdy_wr,
+    output logic dcache_rdy_x,
+    output logic dcache_rdy_xwr,
+    output logic dcache_rq_reg_acc,         //   the registered request is accepted
+    output logic dcache_rq_done,            //   the request in service ends
+    output logic dcache_rq_done_mem,        //   (walkend) the same for a request that is not for the x87's ports
     input  logic dcache_req_is_x87,
     output logic dcache_req_accepted,
     output logic dcache_req_complete,
@@ -108,16 +122,15 @@ logic [7:0] dcache_rd_pending;
 logic [7:0] icache_rd_pending;
 // direct_rd_pending: port
 
-assign x87_req_selected = ENABLE_X87 && !x87_off && dcache_req_valid && dcache_req_is_x87;
+// P2i Lab (tlbway): an x87 port's cycle is always a registered request: the TLB and the idle state's requests are not asked
+assign x87_req_selected = ENABLE_X87 && !x87_off && dcache_rq_x87;
 // With the x87 off a 486SX has no coprocessor and no coprocessor bus cycles:
 // a port cycle that an ESC routine still issues completes here, writes
 // dropped and reads all ones.
-wire x87_sink = ENABLE_X87 && x87_off && dcache_req_valid && dcache_req_is_x87;
+wire x87_sink = ENABLE_X87 && x87_off && dcache_rq_x87;
 
-wire dcache_direct_req = dcache_req_valid && !x87_req_selected && !x87_sink &&
-                         (dcache_req_is_io || dcache_req_is_inta ||
-                          dcache_req_is_vga_mem ||
-                          dcache_req_is_device_mmio);
+wire dcache_io_req = (dcache_rq_io && !x87_req_selected && !x87_sink) ||            // (tlbway) I/O, INTA, a device
+                     (dcache_req_c && dcache_req_is_device_mmio);
 assign dcache_read_pending = (dcache_rd_pending != 8'd0);
 assign icache_read_pending = (icache_rd_pending != 8'd0);
 
@@ -153,9 +166,7 @@ wire vwq_room = (vwq_cnt != 3'd4);
 // the queue, or its last write still on the bus: an access ordered behind the posted writes waits
 wire vwq_busy = vwq_any || (ext_valid_r && ext_posted_r);
 // a VGA memory write of the paging unit goes to the queue (when full, it waits there)
-wire vga_wr_post = VGAPOST && !vgapost_off_sim && dcache_req_valid && dcache_req_write &&
-                   dcache_req_is_vga_mem && !dcache_req_is_io && !dcache_req_is_inta &&
-                   !x87_req_selected && !x87_sink;
+wire vga_wr_post = VGAPOST && !vgapost_off_sim && dcache_req_v && dcache_req_write;       // (tlbway)
 wire vwq_push = vga_wr_post && vwq_room;
 
 // I/O and INTA transactions must not overtake older posted stores.  This is
@@ -163,8 +174,7 @@ wire vwq_push = vga_wr_post && vwq_room;
 // DSP command lets DMA consume it.  VGA memory already bypasses the posted
 // queue, so direct VGA accesses remain mutually ordered without draining
 // unrelated normal-RAM stores first.
-wire direct_req_ordered = dcache_req_is_vga_mem || dcache_stores_drained;
-wire ext_direct_req = dcache_direct_req && direct_req_ordered &&
+wire ext_direct_req = (dcache_req_v || (dcache_io_req && dcache_stores_drained)) &&      // (tlbway)
                       !vga_wr_post && !vwq_busy &&            // P2i Lab (vgapost)
                       !direct_rd_pending &&
                       !dcache_read_pending && !icache_read_pending;
@@ -260,8 +270,29 @@ wire direct_rd_resp_now = resp_valid &&
 // lookup), so each request type sees its own registered ready.
 wire dcache_req_ready = dcache_req_write ? dcache_cpu_wr_ready : dcache_cpu_ready;
 // P2i Lab (vgapost): a posted VGA write is accepted and complete when it enters the queue
-wire normal_req_accepted = normal_cache_req ? (dcache_req_ready && !fast_store_valid)
-                                            : (ext_cpu_direct_accept || vwq_push);
+// P2i Lab (tlbway): a cache request never stands beside the end of a direct one (the paging unit shows one at a time), so the
+// two are joined, not selected by the request's class.
+wire normal_req_accepted = (normal_cache_req && dcache_req_ready && !fast_store_valid) || ext_cpu_direct_accept || vwq_push;
+assign dcache_rdy_rd  = dcache_cpu_ready && !fast_store_valid;
+assign dcache_rdy_wr  = dcache_cpu_wr_ready && !fast_store_valid;
+assign dcache_rdy_x   = ext_cpu_direct_accept;
+assign dcache_rdy_xwr = ext_cpu_direct_accept || (VGAPOST && !vgapost_off_sim && vwq_room);
+wire   rq_reg_cc      = dcache_rq_reg_c && !dcache_req_is_device_mmio;
+wire   rq_reg_vpush   = VGAPOST && !vgapost_off_sim && dcache_rq_reg_v && dcache_rq_reg_wr && vwq_room;
+assign dcache_rq_reg_acc = x87_sink || (x87_req_selected && x87_req_accepted) || ext_cpu_direct_accept || rq_reg_vpush ||
+                           (rq_reg_cc && (dcache_rq_reg_wr ? dcache_rdy_wr : dcache_rdy_rd));
+// P2i Lab (walkend, timing only, 2026-12-17): a page walk's request and the halves of a crossing operand never go to the x87's
+// ports: their end is looked at without the x87's answer, the latest one (it waits for the flush, which cancels a store's command
+// of the x87's own queue). Check "P2I WALKEND MISMATCH" (paging_unit.sv). +p2i_walkend_break (simulation only, a broken version for
+// it): the end of a write is missed.
+logic walkend_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_walkend_break")) walkend_break_sim = 1'b1;
+// synthesis translate_on
+assign dcache_rq_done_mem = dcache_cpu_resp_valid || direct_rd_resp_now || (ext_cpu_direct_accept && ext_write_r) ||
+                            rq_reg_vpush || (rq_reg_cc && dcache_rq_reg_wr && dcache_rdy_wr && !walkend_break_sim);
+assign dcache_rq_done    = dcache_cpu_resp_valid || direct_rd_resp_now || (ext_cpu_direct_accept && ext_write_r) ||
+                           rq_reg_vpush || (rq_reg_cc && dcache_rq_reg_wr && dcache_rdy_wr) || x87_req_complete || x87_sink;
 wire normal_req_complete = dcache_cpu_resp_valid ||
                            (normal_cache_req && dcache_req_write &&
                             dcache_cpu_wr_ready && !fast_store_valid) ||
@@ -280,7 +311,23 @@ always @(posedge clk)
                normal_rdata, dcache_cpu_resp_valid, dcache_cpu_resp_valid ? dcache_cpu_dout : din);
 // synthesis translate_on
 
-assign dcache_req_accepted = x87_sink || (x87_req_selected ? x87_req_accepted : normal_req_accepted);
+assign dcache_req_accepted = x87_sink || (x87_req_selected && x87_req_accepted) || normal_req_accepted;       // (tlbway)
+// synthesis translate_off
+// P2I REQCLS: against the former selects by the request's class
+wire p2i_rq_x87 = ENABLE_X87 && dcache_req_valid && dcache_req_is_x87;
+wire p2i_rq_dir = dcache_req_valid && !p2i_rq_x87 &&
+                  (dcache_req_is_io || dcache_req_is_inta || dcache_req_is_vga_mem || dcache_req_is_device_mmio);
+wire p2i_rq_nrm = dcache_req_valid && !dcache_req_is_io && !dcache_req_is_inta && !dcache_req_is_vga_mem &&
+                  !dcache_req_is_device_mmio && !(p2i_rq_x87 && !x87_off);
+wire p2i_rq_acc = x87_sink || (x87_req_selected ? x87_req_accepted :
+                               p2i_rq_nrm ? (dcache_req_ready && !fast_store_valid) : (ext_cpu_direct_accept || vwq_push));
+always @(posedge clk)
+    if (reset_n && ({x87_req_selected || x87_sink, dcache_req_v || dcache_io_req, normal_cache_req, dcache_req_accepted} !==
+                    {p2i_rq_x87, p2i_rq_dir, p2i_rq_nrm, p2i_rq_acc}))
+        $fatal(1, "P2I REQCLS MISMATCH: bus_unit: x87 %b direct %b %b cache %b accepted %b, before %b %b %b %b (%08x)",
+               x87_req_selected || x87_sink, dcache_req_v, dcache_io_req, normal_cache_req, dcache_req_accepted,
+               p2i_rq_x87, p2i_rq_dir, p2i_rq_nrm, p2i_rq_acc, dcache_req_phys_addr);
+// synthesis translate_on
 assign dcache_req_complete = normal_req_complete || x87_req_complete || x87_sink;
 assign dcache_read_complete = normal_read_complete || x87_read_complete ||
                               (x87_sink && !dcache_req_write);

@@ -26,6 +26,11 @@ module protection_unit
     input               selector_null,    // Null selector (TI=0 AND Index=0)
     input               selector_oob,     // Selector exceeds GDT/LDT limit
     input               idt_gate_oob,     // P2i Lab: the gate at SLCTR (vector * 8) exceeds the IDT limit
+    // P2i Lab (seltest, timing only, 2026-12-17): the selector in SLCTR itself, and against the tables' limits: what the second
+    // stage reads. The five inputs above only serve the check in simulation (and, for PTOVRR, nothing at all).
+    input        [15:0] selector_q,
+    input               selector_oob_q,
+    input               idt_gate_oob_q,
 
     // Processor State
     input        [1:0]  cpl,              // Current Privilege Level
@@ -231,14 +236,10 @@ localparam bit TRACE_PROT_EN = 1'b0;
 // Stage 1 Pipeline Registers (Tiny PLA outputs → PLA4 inputs)
 //==============================================================================
 // Registered versions of Tiny PLA outputs, used by Main PLA4
-logic       p1;
-logic       p2;
 logic       b13;
 logic       b12;
-logic       p;
 logic       u;
 logic       x;
-logic       ce;
 logic       rw;
 logic       a;
 
@@ -250,15 +251,39 @@ logic [1:0] s1_desc_rpl;        // Pipelined descriptor_hi[1:0] (dest RPL for AR
 logic [1:0] s1_cpl;             // Pipelined CPL for CPL guards
 logic [1:0] s1_desc_dpl;        // Pipelined descriptor DPL for CPL guards
 logic       s1_desc_low16_nonzero;
-logic       s1_selector_oob;
 logic       s1_sel_test;         // P2i Lab: stage 1 holds a selector test (PTSELE / PTSELA)
-logic       s1_idt_gate_oob;     // P2i Lab: the interrupt's gate lies past the IDT limit
+// P2i Lab (seltest, timing only, 2026-12-17): a word that tests a selector, or compares its RPL, either writes it to SLCTR in the
+// same clock or finds it there; so in the second stage, one clock later, SLCTR holds it, and the second stage reads it from that
+// register. (Its value used to go through the selection of every microcode source, then through a test for zero, two comparisons
+// with the tables' limits and those of the privileges, to the registers of the first stage.) PTOVRR alone reads SLCTR as it was
+// before its own write: its comparison stays in the first stage, where that is a register. Check: "P2I SELTEST MISMATCH".
+// +p2i_seltest_break=N (simulation only, broken versions for it): 1, a null selector is not seen; 2, the RPL is not compared with
+// the descriptor's privilege; 3, the table indicator is lost.
+logic       p1_r, p2_r, p_r, ce_r;       // what does not depend on the selector
+logic       s1_rpl_lt_cpl;               // PTSELE: p1 = RPL below CPL
+logic       s1_rpl_gt_cpl;               // PTSELA: p1 = RPL above CPL
+logic       s1_rpl_gt_dpl;               // the descriptor tests but PTF and PTOVRR: p1 = RPL above DPL, or (p1_r) CPL above DPL
+logic       s1_rpl_eq_cpl;               // p2 asks for RPL = CPL as well
+logic       s1_sel_null;                 // p = a null selector
+logic       s1_sel_ti;                   // ce = the table indicator
+logic [1:0] seltest_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_seltest_break=%d", seltest_break_sim)) seltest_break_sim = 2'd0;
+// synthesis translate_on
+wire        s1_selector_oob = selector_oob_q;
+wire        s1_idt_gate_oob = idt_gate_oob_q;      // P2i Lab: the interrupt's gate lies past the IDT limit
 
 //==============================================================================
 // Stage 2 Pipeline Registers (PLA4 outputs)
 //==============================================================================
 logic [11:0] s2_jump_addr;
 logic        s2_jump_valid;
+wire  [1:0]  sq_rpl = selector_q[1:0];
+wire         p1 = p1_r || (s1_rpl_lt_cpl && (sq_rpl < s1_cpl)) || (s1_rpl_gt_cpl && (sq_rpl > s1_cpl)) ||
+                  (s1_rpl_gt_dpl && (sq_rpl > s1_desc_dpl) && (seltest_break_sim != 2'd2));
+wire         p2 = p2_r && (!s1_rpl_eq_cpl || (sq_rpl == s1_cpl));
+wire         p  = p_r  || (s1_sel_null && (selector_q[15:2] == 14'd0) && (seltest_break_sim != 2'd1));
+wire         ce = ce_r || (s1_sel_ti && selector_q[2] && (seltest_break_sim != 2'd3));
 logic [3:0]  s2_flags;
 logic        s2_valid;
 logic        s2_cpl_transition;
@@ -382,6 +407,47 @@ assign state_vector_comb = {p1_comb, p2_comb, b13_comb, b12_comb, p_comb,
 
 // Stage 1: Register Tiny PLA outputs (posedge clk when pipe_en)
 wire s0_is_checking = test_en && (aluop_type != 4'hB);
+// P2i Lab (seltest): the kinds of test
+wire s0_ptsele = (aluop_type == 4'hE) && !test_mode;
+wire s0_ptsela = (aluop_type == 4'hA) && !test_mode;
+wire s0_ptf    = (aluop_type == 4'hF);
+wire s0_ovrr   = (aluop_type == 4'h8);
+wire s0_desc   = !((aluop_type == 4'hE) || (aluop_type == 4'hA) || s0_ptf || s0_ovrr) && !test_mode;
+wire s0_fpu    = (test_const[5:4] == 2'b11) && (test_const[3:2] != 2'b00);
+// p1 without the selector that the word writes: PTOVRR's comparison with SLCTR as it is, else CPL above DPL
+wire s0_p1     = s0_ovrr ? ((desc_s && desc_x && desc_ce) ? (desc_dpl > selector_q[1:0]) : (selector_q[1:0] > desc_dpl))
+                         : (cpl_live > desc_dpl);
+// synthesis translate_off
+// P2I SELTEST (simulation): the former inputs of the second stage, from the former first stage (p1_comb ... above, the selector as
+// the word writes it), against what it reads now.
+logic       p2i_st_v;
+logic [5:0] p2i_st_ref;
+longint     p2i_st_n = 0, p2i_st_null = 0, p2i_st_oob = 0, p2i_st_idt = 0, p2i_st_ti = 0, p2i_st_gd = 0;
+always_ff @(posedge clk)
+    if (!reset_n) p2i_st_v <= 1'b0;
+    else if (pipe_en) begin
+        p2i_st_v   <= test_en;
+        p2i_st_ref <= {p1_comb, p2_comb, p_comb, ce_comb, selector_oob, idt_gate_oob};
+    end
+always @(posedge clk)
+    if (reset_n && p2i_st_v) begin
+        if (({p1, p2, p, ce} !== p2i_st_ref[5:2]) || (s1_sel_test && (s1_selector_oob !== p2i_st_ref[1])) ||
+            (((s1_test_const == TST_DES_INT_SW) || (s1_test_const == TST_DES_INT_HW)) && (s1_idt_gate_oob !== p2i_st_ref[0])))
+            $fatal(1, "P2I SELTEST MISMATCH: test %02x of selector %04x: p1 p2 p ce oob idt %b%b%b%b%b%b, before %b (kinds %b%b%b%b%b%b)",
+                   s1_test_const, selector_q, p1, p2, p, ce, s1_selector_oob, s1_idt_gate_oob, p2i_st_ref,
+                   s1_rpl_lt_cpl, s1_rpl_gt_cpl, s1_rpl_gt_dpl, s1_rpl_eq_cpl, s1_sel_null, s1_sel_ti);
+        if (pipe_en) begin
+            p2i_st_n <= p2i_st_n + 1;
+            if (s1_sel_null && p) p2i_st_null <= p2i_st_null + 1;
+            if (s1_sel_test && s1_selector_oob) p2i_st_oob <= p2i_st_oob + 1;
+            if (((s1_test_const == TST_DES_INT_SW) || (s1_test_const == TST_DES_INT_HW)) && s1_idt_gate_oob) p2i_st_idt <= p2i_st_idt + 1;
+            if (s1_sel_ti && selector_q[2]) p2i_st_ti <= p2i_st_ti + 1;
+            if (s1_rpl_gt_dpl && (sq_rpl > s1_desc_dpl)) p2i_st_gd <= p2i_st_gd + 1;
+        end
+    end
+final $display("[protection] seltest coverage: tests %0d, null selectors %0d, past the table %0d, gates past the IDT %0d, in the LDT %0d, RPL above DPL %0d",
+               p2i_st_n, p2i_st_null, p2i_st_oob, p2i_st_idt, p2i_st_ti, p2i_st_gd);
+// synthesis translate_on
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -393,17 +459,21 @@ always_ff @(posedge clk) begin
         s1_cpl <= 2'b0;
         s1_desc_dpl <= 2'b0;
         s1_desc_low16_nonzero <= 1'b0;
-        s1_selector_oob <= 1'b0;
         s1_sel_test <= 1'b0;
-        s1_idt_gate_oob <= 1'b0;
-        p1 <= 1'b0;
-        p2 <= 1'b0;
+        p1_r <= 1'b0;                     // P2i Lab (seltest)
+        p2_r <= 1'b0;
+        p_r <= 1'b0;
+        ce_r <= 1'b0;
+        s1_rpl_lt_cpl <= 1'b0;
+        s1_rpl_gt_cpl <= 1'b0;
+        s1_rpl_gt_dpl <= 1'b0;
+        s1_rpl_eq_cpl <= 1'b0;
+        s1_sel_null <= 1'b0;
+        s1_sel_ti <= 1'b0;
         b13 <= 1'b0;
         b12 <= 1'b0;
-        p <= 1'b0;
         u <= 1'b0;
         x <= 1'b0;
-        ce <= 1'b0;
         rw <= 1'b0;
         a <= 1'b0;
     end else if (pipe_en) begin
@@ -415,17 +485,23 @@ always_ff @(posedge clk) begin
         s1_cpl <= cpl_live;
         s1_desc_dpl <= desc_dpl;
         s1_desc_low16_nonzero <= descriptor_low16_nonzero;
-        s1_selector_oob <= selector_oob;
         s1_sel_test <= (aluop_type == 4'hE) || (aluop_type == 4'hA);
-        s1_idt_gate_oob <= idt_gate_oob;
-        p1 <= p1_comb;
-        p2 <= p2_comb;
+        // P2i Lab (seltest)
+        p1_r <= test_mode ? test_state_vector[9] : (!s0_ptsele && !s0_ptsela && s0_p1);
+        p2_r <= test_mode ? test_state_vector[8] : (s0_ptsele || s0_ptsela || (desc_dpl == cpl_live));
+        p_r  <= test_mode ? test_state_vector[5] :
+                (!s0_fpu && !s0_ptsele && !s0_ptsela && ((test_const == 6'h20) ? desc_g : desc_p));
+        ce_r <= test_mode ? test_state_vector[2] : s0_fpu ? cr0_em : (!s0_ptsela && desc_ce);
+        s1_rpl_lt_cpl <= s0_ptsele;
+        s1_rpl_gt_cpl <= s0_ptsela;
+        s1_rpl_gt_dpl <= s0_desc;
+        s1_rpl_eq_cpl <= s0_ptsele || s0_ptsela || s0_desc;
+        s1_sel_null <= (s0_ptsele || s0_ptsela) && !s0_fpu;
+        s1_sel_ti <= s0_ptsela && !s0_fpu;
         b13 <= b13_comb;
         b12 <= b12_comb;
-        p <= p_comb;
         u <= u_comb;
         x <= x_comb;
-        ce <= ce_comb;
         rw <= rw_comb;
         a <= a_comb;
     end

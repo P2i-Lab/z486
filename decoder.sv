@@ -52,6 +52,8 @@ module decoder
 
     // Decoded instruction output
     output dec_entry_t  i_bus,          // Decoded instruction
+    output iss_class_t  d2_cls,         // P2i Lab (d2pre): what its issue asks of it, registered with it
+    output       [31:0] d2_disp,        // P2i Lab (eadisp): the displacement of its ModR/M address, a register
     output              decq_empty,     // Legacy name: unified D2 has no skeleton
     output              decq_has_jmp_call, // JMP/CALL rel in flight (halt speculative prefetch)
     // Microsequencer ROM port B: the skeleton's first word is read ahead
@@ -116,6 +118,7 @@ typedef struct packed {
 
 `include "pla_control.svh"
 `include "pla_entry.svh"
+`include "pla_group_row.svh"                       // P2i Lab (grprow)
 `include "length_table.svh"
 
 //=============================================================================
@@ -261,7 +264,55 @@ wire [53+16+2*RECIPE_ID_BITS:0] struct_work_inputs = {
     opcode, modrm, sib_b, prefix_0f, prefix_rep, prefix_count, data32, addr32,    // (njcc_row: from them)
     prefix_rep_lock, prefix_seg, entry_rom_sel, group_rom_sel, pe_enable
 };
-always_comb build_struct_work(struct_work_inputs, struct_work, struct_len);
+// P2i Lab (entals, timing only, 2026-12-17): the routines that take the place of the tables' one. The x87's six (below) were found by
+// comparing the tables' answer with six addresses, and a chain of selects stood behind that, in front of the microcode memory's
+// address. The opcode, its second byte and the operand size say the same: scripts/ucode_optimize.py's overlays give
+//   9D1 (x87rf1): D8, D9, DA, DC, DD, DE with a register, DF /0../3 with a register      -> B30, one word
+//   9F6 (m64x):   DC with memory, DD /0 and DF /5 with memory                            -> B38, both double words at once
+//   9D3 (st4):    D9 and DB, /2 and /3 with memory, 32-bit operand size                  -> B34 (with 16-bit 9D3's first word makes
+//                 the store four bytes wide)
+//   A10 (sw3):    DF /4 with a register, FNSTSW AX                                       -> B3C
+//   A00 (st8):    DD /2 and /3, DF /7 with memory, 32-bit operand size                   -> B40
+//   3BD (wait1):  9B, WAIT                                                               -> B32 (it retires there when the x87 is quiet,
+//                 or falls back to 3BD)
+// The recipe stays the tables' one. The fast-off switch and +p2i_x87rf1_off, +p2i_m64x_off, +p2i_st4_off, +p2i_sw3_off, +p2i_st8_off,
+// +p2i_wait1_off (simulation) keep the routines; so does the 486 core. Check "P2I ENTALS" (simulation): the six against the tables' answer,
+// for every instruction handed on. +p2i_entals_break=1, 2 (simulation only, broken versions for it): FNSTSW AX is taken for a register
+// form; the operand size of an m32 store is not looked at.
+decoder_work_t struct_work_raw;
+logic          als_oth_go;
+logic [11:0]   als_oth_ep;
+always_comb build_struct_work(struct_work_inputs, struct_work_raw, struct_len, als_oth_go, als_oth_ep);
+`ifdef P2I_CORE_FAST
+logic [1:0] entals_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_entals_break=%d", entals_break_sim)) entals_break_sim = 2'd0;
+// synthesis translate_on
+wire als_esc  = !prefix_0f && (opcode[7:3] == 5'b11011) && !fast_off;
+wire als_rgf  = (modrm[7:6] == 2'b11);
+wire als_rf1  = als_esc && als_rgf && (opcode[2:0] != 3'd3) &&
+                !((opcode[2:0] == 3'd7) && modrm[5] && (entals_break_sim != 2'd1)) && !x87rf1_off_sim;
+wire als_m64x = als_esc && !als_rgf && ((opcode[2:0] == 3'd4) || ((opcode[2:0] == 3'd5) && (modrm[5:3] == 3'd0)) ||
+                                        ((opcode[2:0] == 3'd7) && (modrm[5:3] == 3'd5))) && !m64x_off_sim;
+wire als_st4  = als_esc && !als_rgf && ((opcode[2:0] == 3'd1) || (opcode[2:0] == 3'd3)) && (modrm[5:4] == 2'b01) &&
+                (data32 || (entals_break_sim == 2'd2)) && !st4_off_sim;
+wire als_sw3  = als_esc && als_rgf && (opcode[2:0] == 3'd7) && (modrm[5:3] == 3'd4) && !sw3_off_sim;
+wire als_st8  = als_esc && !als_rgf && (((opcode[2:0] == 3'd5) && (modrm[5:4] == 2'b01)) ||
+                                        ((opcode[2:0] == 3'd7) && (modrm[5:3] == 3'd7))) && data32 && !st8_off_sim;
+wire als_w1   = !prefix_0f && (opcode == 8'h9B) && !fast_off && !wait1_off_sim;
+wire als_x87  = als_rf1 || als_m64x || als_st4 || als_sw3 || als_st8 || als_w1;
+wire [11:0] als_x87_ep = ({12{als_rf1}} & UADDR_X87_RF1) | ({12{als_m64x}} & UADDR_X87_M64X) | ({12{als_st4}} & UADDR_X87_ST4) |
+                         ({12{als_sw3 && !als_rf1}} & UADDR_X87_SW3) | ({12{als_st8}} & UADDR_X87_ST8) | ({12{als_w1}} & UADDR_WAIT1);
+`else
+wire        als_x87 = 1'b0;
+wire [11:0] als_x87_ep = 12'h000;
+`endif
+`Z486_KEEP_NODE wire        als_go = als_oth_go || als_x87;
+`Z486_KEEP_NODE wire [11:0] als_ep = als_oth_go ? als_oth_ep : als_x87_ep;
+always_comb begin
+    struct_work = struct_work_raw;
+    struct_work.entry.entry_point = als_go ? als_ep : struct_work_raw.entry.entry_point;
+end
 
 wire struct_bytes_ok = k1q_avail >= {3'b000, struct_len};
 
@@ -281,6 +332,28 @@ wire d1_struct_ready = struct_bytes_ok &&
 wire d1_preread_handoff = !consume_prefix && !consume_0f && d1_struct_ready;
 wire d1_handoff = !consume_prefix && !consume_0f && d1_slot_ready &&
                   d1_struct_ready;
+// synthesis translate_off
+`ifdef P2I_CORE_FAST
+wire [11:0] p2i_als_e = struct_work_raw.entry.entry_point;
+wire [5:0]  p2i_als_old = { (p2i_als_e == 12'h9D1) && !fast_off && !x87rf1_off_sim,
+                            (p2i_als_e == 12'h9F6) && !fast_off && !m64x_off_sim,
+                            (p2i_als_e == 12'h9D3) && data32 && !fast_off && !st4_off_sim,
+                            (p2i_als_e == 12'hA10) && !fast_off && !sw3_off_sim,
+                            (p2i_als_e == 12'hA00) && data32 && !fast_off && !st8_off_sim,
+                            (p2i_als_e == UADDR_WAIT) && !prefix_0f && (opcode == 8'h9B) && !fast_off && !wait1_off_sim };
+longint     p2i_als_n[6];
+initial for (int k = 0; k < 6; k++) p2i_als_n[k] = 0;
+always @(posedge clk)
+    if (reset_n && d1_handoff && !q_flush && (^p2i_als_e !== 1'bx)) begin
+        if ({als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1} !== p2i_als_old)
+            $fatal(1, "P2I ENTALS MISMATCH: %02x %02x 0f=%b data32=%b, routine %03x of the tables: found %b, before %b", opcode, modrm, prefix_0f,
+                   data32, p2i_als_e, {als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1}, p2i_als_old);
+        for (int k = 0; k < 6; k++) if (p2i_als_old[k]) p2i_als_n[k] = p2i_als_n[k] + 1;
+    end
+final $display("[decoder] entals coverage: wait1 %0d st8 %0d sw3 %0d st4 %0d m64x %0d rf1 %0d", p2i_als_n[0], p2i_als_n[1], p2i_als_n[2],
+               p2i_als_n[3], p2i_als_n[4], p2i_als_n[5]);
+`endif
+// synthesis translate_on
 
 // Preread the macro-entry PLA from M10K one cycle before D1 handoff. The
 // speculative cursor deliberately ignores D2 backpressure; when D1 cannot
@@ -305,6 +378,30 @@ always_comb begin
     end
 end
 
+// P2i Lab (entdup, timing only, 2026-12-17): the first-level ROM is read as the second-level one is (grpsrc, below): port A at the address of
+// the queue's byte, a copy of the ROM at that of the fill's byte, port B at that of the flush view, without a select in front of the
+// address. Both levels pick their word behind the ROM with one registered select of two bits: the queue's, the fill's, the flush's or the
+// held one, one gate where there were three for the second level. Check "P2I ENTDUP" (simulation) against the former reads and selects.
+// +p2i_entdup_break=N (simulation only, broken versions for it): 1, the fill's word is not taken; 2, nor the flush's.
+`Z486_KEEP_NODE wire prefix_0f_nf = !d1_preread_handoff && (consume_0f || prefix_0f);
+`Z486_KEEP_NODE wire prefix_rep_nf = !d1_preread_handoff &&
+                                     (prefix_rep || (!consume_0f && consume_prefix && ((opcode == 8'hf2) || (opcode == 8'hf3))));
+`Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom [0:1023];
+initial $readmemh("pla_entry_rom.hex", entry_rom);
+`Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom2 [0:1023];
+initial $readmemh("pla_entry_rom.hex", entry_rom2);
+reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_qa;
+reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_qa2;
+reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_qb;
+always_ff @(posedge clk) begin
+    entry_rom_qa  <= entry_rom[{k1q_pre_b0_q, prefix_rep_nf, prefix_0f_nf}];
+    entry_rom_qa2 <= entry_rom2[{k1q_pre_b0_r, prefix_rep_nf, prefix_0f_nf}];
+    entry_rom_qb  <= entry_rom[{k1q_early_fl[7:0], 2'b00}];
+end
+logic [1:0] entdup_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_entdup_break=%d", entdup_break_sim)) entdup_break_sim = 2'd0;
+// (the former single read)
 // P2i Lab (timing study 8, entrom): the opcode byte from grpsrc's byte-0 sources with the fill
 // pick last. k1q_early[7:0] = q_flush ? k1q_flush_next[7:0] : (f0 ? r0 : q0) = (!q_flush && f0)
 // ? r0 : (q_flush ? fl0 : q0), here a kept node of its own instead of the 64-bit window select
@@ -314,12 +411,9 @@ wire entry_rom_use_r = !q_flush && k1q_pre_b0_f;
                                           q_flush ? k1q_early_fl[7:0] : k1q_pre_b0_q;
 wire [9:0] entry_rom_addr = {entry_rom_b0,
                              prefix_rep_early, prefix_0f_early};
-`Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom [0:1023];
-initial $readmemh("pla_entry_rom.hex", entry_rom);
 reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_q;
 always_ff @(posedge clk)
     entry_rom_q <= entry_rom[entry_rom_addr];
-// synthesis translate_off
 // P2i Lab: ENTROM check (entrom), every clock edge out of reset: the entry ROM's opcode byte must
 // be the old one, k1q_early[7:0]. A combinational identity on the current signals.
 always @(posedge clk)
@@ -345,20 +439,24 @@ always @(posedge clk)
 // ROM[{row(f ? r : q), lo}] = f ? ROM[{row(r), lo}] : ROM[{row(q), lo}], the old word. The fill
 // line reaches the address through a 16:1 select and the PLA only, and good_ack ends at the
 // fill flag's flop.
-wire prefix_0f_nf = !d1_preread_handoff && (consume_0f || prefix_0f);
-wire [6:0] group_early_a = pla_group_lookup({1'b0, k1q_pre_b0_q, 1'b1, prefix_0f_nf});
-wire [6:0] group_early_a2 = pla_group_lookup({1'b0, k1q_pre_b0_r, 1'b1, prefix_0f_nf});
-wire [9:0] group_rom_addr_a = {group_early_a[5:0], k1q_pre_lo};
-wire [9:0] group_rom_addr_a2 = {group_early_a2[5:0], k1q_pre_lo};
-wire [6:0] group_early_b = pla_group_lookup({1'b0, k1q_early_fl[7:0], 1'b1,
-                                             1'b0});
-wire [9:0] group_rom_addr_b = {group_early_b[5:0], k1q_early_fl[13:11],
-                               (k1q_early_fl[15:14] != 2'b11)};
+// P2i Lab (grprow, timing only, 2026-12-17): the ROM holds the same words in other rows (pla_group_row.hex, scripts/gen_group_row.py):
+// every bit of the row's number is one gate behind the opcode byte, where the group's number was three (pla_group_lookup). The check
+// "group ROM preread mismatch" below compares each word used with the former image at the former address. +p2i_grprow_break (simulation
+// only, a broken version for it): one bit of every row's number inverted.
+logic grprow_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_grprow_break")) grprow_break_sim = 1'b1;
+// synthesis translate_on
+wire [9:0] grprow_x = {5'd0, grprow_break_sim, 4'd0};
+`Z486_KEEP_NODE wire [9:0] group_rom_addr_a  = group_row_lookup({prefix_0f_nf, k1q_pre_b0_q}, k1q_pre_lo) ^ grprow_x;
+`Z486_KEEP_NODE wire [9:0] group_rom_addr_a2 = group_row_lookup({prefix_0f_nf, k1q_pre_b0_r}, k1q_pre_lo) ^ grprow_x;
+`Z486_KEEP_NODE wire [9:0] group_rom_addr_b  = group_row_lookup({1'b0, k1q_early_fl[7:0]},
+                                                                {k1q_early_fl[13:11], (k1q_early_fl[15:14] != 2'b11)}) ^ grprow_x;
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] group_entry_rom [0:1023];
-initial $readmemh("pla_group_entry.hex", group_entry_rom);
+initial $readmemh("pla_group_row.hex", group_entry_rom);
 // P2i Lab (grpsrc): the same image, read at the fill byte's address.
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] group_entry_rom2 [0:1023];
-initial $readmemh("pla_group_entry.hex", group_entry_rom2);
+initial $readmemh("pla_group_row.hex", group_entry_rom2);
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_qa;
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_qa2;
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_qb;
@@ -367,8 +465,9 @@ always_ff @(posedge clk) begin
     group_rom_qa2 <= group_entry_rom2[group_rom_addr_a2];
     group_rom_qb <= group_entry_rom[group_rom_addr_b];
 end
+// synthesis translate_off
 // P2i Lab: no reset and no enable, like the ROM reads: copies of the last edge's q_flush and
-// (grpsrc) fill flag.
+// (grpsrc) fill flag. (entdup: the former selects, for the checks)
 reg group_rom_flush_r;
 reg group_rom_fill_r;
 always_ff @(posedge clk) begin
@@ -377,31 +476,70 @@ always_ff @(posedge clk) begin
 end
 wire [4*ENTRY_SLOT_BITS-1:0] group_rom_q = group_rom_flush_r ? group_rom_qb :
                                            group_rom_fill_r ? group_rom_qa2 : group_rom_qa;
+reg [4*ENTRY_SLOT_BITS-1:0] p2i_ed_ehold_r;
+reg [4*ENTRY_SLOT_BITS-1:0] p2i_ed_ghold_r;
+reg        entry_rom_use_q_r;
+// synthesis translate_on
 
 reg [4*ENTRY_SLOT_BITS-1:0] entry_rom_hold_r;
 reg [4*ENTRY_SLOT_BITS-1:0] group_rom_hold_r;
-reg        entry_rom_use_q_r;
 // P2i Lab: q_flush || (k1p_adv == k1p_preread_adv), with the compare written as the exact
 // identity !k1p_hold_req || i_issue (see k1p_hold_req below): no 4-bit compare of the two
 // advances, and i_issue enters at the last level instead of through d1_handoff.
-wire       entry_rom_use_q_next = q_flush || !k1p_hold_req || i_issue;
+// P2i Lab (entdup): the select of the next cycle's words, one copy for each level: 0 the queue's, 1 the fill's, 2 the flush's, 3 the held ones.
+`Z486_KEEP_NODE wire [1:0] entry_pick_n = {q_flush || (k1p_hold_req && !i_issue),
+                                           !q_flush && (k1q_pre_b0_f || (k1p_hold_req && !i_issue))};
+`Z486_KEEP_NODE wire [1:0] group_pick_n = {q_flush || !(!k1p_hold_req || i_issue),
+                                           !(q_flush || !(k1q_pre_b0_f || !(!k1p_hold_req || i_issue)))};
+`Z486_KEEP reg [1:0] entry_pick_r;
+`Z486_KEEP reg [1:0] group_pick_r;
+wire [1:0] entdup_pk_e = ((entdup_break_sim == 2'd1) && (entry_pick_r == 2'd1)) || ((entdup_break_sim == 2'd2) && (entry_pick_r == 2'd2)) ? 2'd0 : entry_pick_r;
+wire [1:0] entdup_pk_g = ((entdup_break_sim == 2'd1) && (group_pick_r == 2'd1)) || ((entdup_break_sim == 2'd2) && (group_pick_r == 2'd2)) ? 2'd0 : group_pick_r;
+wire [4*ENTRY_SLOT_BITS-1:0] entry_rom_current = entdup_pk_e[1] ? (entdup_pk_e[0] ? entry_rom_hold_r : entry_rom_qb)
+                                                                : (entdup_pk_e[0] ? entry_rom_qa2 : entry_rom_qa);
+wire [4*ENTRY_SLOT_BITS-1:0] group_rom_current = entdup_pk_g[1] ? (entdup_pk_g[0] ? group_rom_hold_r : group_rom_qb)
+                                                                : (entdup_pk_g[0] ? group_rom_qa2 : group_rom_qa);
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
         entry_rom_hold_r <= '0;
         group_rom_hold_r <= '0;
+        entry_pick_r <= 2'd3;
+        group_pick_r <= 2'd3;
+    end else begin
+        entry_rom_hold_r <= entry_rom_current;
+        group_rom_hold_r <= group_rom_current;
+        entry_pick_r <= entry_pick_n;
+        group_pick_r <= group_pick_n;
+    end
+end
+// synthesis translate_off
+// P2I ENTDUP: the words are those of the former single read, its select and its held words
+wire       entry_rom_use_q_next = q_flush || !k1p_hold_req || i_issue;
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        p2i_ed_ehold_r <= '0;
+        p2i_ed_ghold_r <= '0;
         entry_rom_use_q_r <= 1'b0;
     end else begin
         if (entry_rom_use_q_r) begin
-            entry_rom_hold_r <= entry_rom_q;
-            group_rom_hold_r <= group_rom_q;
+            p2i_ed_ehold_r <= entry_rom_q;
+            p2i_ed_ghold_r <= group_rom_q;
         end
         entry_rom_use_q_r <= entry_rom_use_q_next;  // P2i Lab: the same value (see above)
     end
 end
-wire [4*ENTRY_SLOT_BITS-1:0] entry_rom_current = entry_rom_use_q_r
-                              ? entry_rom_q : entry_rom_hold_r;
-wire [4*ENTRY_SLOT_BITS-1:0] group_rom_current = entry_rom_use_q_r
-                              ? group_rom_q : group_rom_hold_r;
+longint p2i_ed_n [0:3] = '{default: 0};
+wire [4*ENTRY_SLOT_BITS-1:0] p2i_ed_eold = entry_rom_use_q_r ? entry_rom_q : p2i_ed_ehold_r;
+wire [4*ENTRY_SLOT_BITS-1:0] p2i_ed_gold = entry_rom_use_q_r ? group_rom_q : p2i_ed_ghold_r;
+always @(posedge clk)
+    if (reset_n && (^{p2i_ed_eold, p2i_ed_gold} !== 1'bx)) begin
+        if ((entry_rom_current !== p2i_ed_eold) || (group_rom_current !== p2i_ed_gold))
+            $fatal(1, "P2I ENTDUP MISMATCH: entry word %h before %h, group word %h before %h (select %0d %0d, read before %b)",
+                   entry_rom_current, p2i_ed_eold, group_rom_current, p2i_ed_gold, entry_pick_r, group_pick_r, entry_rom_use_q_r);
+        p2i_ed_n[entry_pick_r] <= p2i_ed_n[entry_pick_r] + 1;
+    end
+final $display("[decoder] entdup coverage: words from the queue %0d, the fill %0d, the flush %0d, held %0d", p2i_ed_n[0], p2i_ed_n[1], p2i_ed_n[2], p2i_ed_n[3]);
+// synthesis translate_on
 // An explicit 4:1 select: a variable part-select with a non-power-of-two
 // stride synthesizes as a shifter.
 always_comb begin
@@ -541,13 +679,31 @@ wire [3:0] handoff_lit_size = {1'b0, handoff_work.lit1_size} +
 // P2i Lab: handoff_one_d2 (the literal-fit test AND k1q_avail >= handoff_adv) is gone: its
 // only reader, decq_has_jmp_call, no longer needs the fit half. The old expression is kept in
 // the "P2I JMPCALL" simulation check after decq_has_jmp_call.
-wire [3:0] handoff_raw_need = (handoff_work.lit2_kind == LIT_NONE ||
-                               handoff_lit_size <= 4'd4)
-                            ? handoff_lit_size
-                            : {1'b0, handoff_work.lit1_size};
-wire [5:0] handoff_raw_end = {1'b0, handoff_raw_lit_off_w} +
-                             {2'b00, handoff_raw_need};
-wire handoff_raw_valid = (k1q_avail >= handoff_raw_end);
+// P2i Lab (rawend, timing only, 2026-12-17): the literals end with the instruction (body_len), or, when the two do not fit into four
+// bytes together, the first one ends where the second begins. Whether the window reaches byte n is known for each n from the
+// window's count alone (raw_ge, registers): the end only picks one of them. It was the start of the literals (a subtraction) plus
+// their size (an addition), compared with the count. Check "P2I RAWEND". +p2i_rawend_break=N (simulation only, broken versions for
+// it): 1, the second literal is always waited for; 2, never.
+logic [1:0] rawend_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_rawend_break=%d", rawend_break_sim)) rawend_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [15:0] raw_ge = {k1q_avail >= 6'd15, k1q_avail >= 6'd14, k1q_avail >= 6'd13, k1q_avail >= 6'd12,
+                                      k1q_avail >= 6'd11, k1q_avail >= 6'd10, k1q_avail >= 6'd9, k1q_avail >= 6'd8,
+                                      k1q_avail >= 6'd7, k1q_avail >= 6'd6, k1q_avail >= 6'd5, k1q_avail >= 6'd4,
+                                      k1q_avail >= 6'd3, k1q_avail >= 6'd2, k1q_avail >= 6'd1, 1'b1};
+wire       raw_fit  = (handoff_work.lit2_kind == LIT_NONE) || (handoff_lit_size <= 4'd4) || (rawend_break_sim == 2'd1);
+wire [3:0] raw_end2 = handoff_work.body_len[3:0] - {1'b0, handoff_work.lit2_size};
+wire handoff_raw_valid = (raw_fit && (rawend_break_sim != 2'd2)) ? raw_ge[handoff_work.body_len[3:0]] : raw_ge[raw_end2];
+// synthesis translate_off
+wire [3:0] p2i_re_need = (handoff_work.lit2_kind == LIT_NONE || handoff_lit_size <= 4'd4) ? handoff_lit_size
+                                                                                          : {1'b0, handoff_work.lit1_size};
+wire [5:0] p2i_re_end  = {1'b0, handoff_raw_lit_off_w} + {2'b00, p2i_re_need};
+always @(posedge clk)
+    if (reset_n && d1_handoff && !q_flush && (handoff_raw_valid !== (k1q_avail >= p2i_re_end)))
+        $fatal(1, "P2I RAWEND MISMATCH: literals in the window %b, they end at %0d of %0d (length %0d, %0d + %0d)", handoff_raw_valid,
+               p2i_re_end, k1q_avail, handoff_work.body_len, handoff_work.lit1_size, handoff_work.lit2_size);
+// synthesis translate_on
 // Launch the synchronous ROM as soon as structural decode owns an empty D2.
 // D2 holds the returned word while late or second literals are captured.
 assign d1_issue_direct = d1_handoff && !skel_v;
@@ -598,6 +754,12 @@ always @(posedge clk)
 //=============================================================================
 
 decoder_work_t skel;
+iss_class_t    skel_cls;         // P2i Lab (d2pre): issue_class(skel.entry), z486_pkg.sv
+logic [1:0]    d2pre_break_sim = 2'd0;   // +p2i_d2pre_break=1 (simulation only, a broken version): not loaded from a kept target
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_d2pre_break=%d", d2pre_break_sim)) d2pre_break_sim = 2'd0;
+// synthesis translate_on
+assign         d2_cls = skel_cls;
 reg [4:0]      skel_lit_off;
 reg [31:0]     skel_raw_hi_r;    // upper half of the opcode-relative D1 window
 reg [1:0]      skel_raw_lit_off_r;
@@ -815,6 +977,7 @@ always_ff @(posedge clk or negedge reset_n) begin
 `ifdef P2I_CORE_FAST
         skel_v <= dtc_take;                     // P2i Lab (dtc): D2 takes the target's instruction, when it is kept
         skel <= dtc_work;
+        if (d2pre_break_sim != 2'd1) skel_cls <= issue_class(dtc_work.entry);     // (d2pre)
         skel_lit_off <= dtc_e.lit_off;
 `else
         skel_v <= 1'b0;
@@ -871,6 +1034,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         // D2 takes D1's instruction when it is empty or its instruction issues.
         if (d1_handoff) begin
             skel <= handoff_d2;
+            skel_cls <= issue_class(handoff_d2.entry);     // (d2pre)
             skel_v <= 1'b1;
             skel_lit_off <= handoff_lit_off;
         end else if (i_issue) begin
@@ -1015,6 +1179,62 @@ always_ff @(posedge clk or negedge reset_n) begin
     end
 end
 
+// P2i Lab (eadisp, timing only, 2026-12-17): the displacement of a ModR/M address, registered with the instruction: D2 moved its
+// window to the literal, extended it and chose between the entry's literals (four LUTs) in front of the address's sum. D1's
+// window holds the opcode, the ModR/M byte, the SIB byte and the displacement in this order at the hand-off: the ModR/M byte
+// alone tells where it stands and how long it is. A window that was short of bytes is loaded again from the literal port
+// (d2_late_capture), where the literal comes first, as in a kept target's entry. The second literal's clock (phase B) keeps it.
+// Without a ModR/M byte nothing reads it. Check "P2I EADISP". +p2i_eadisp_break=N (simulation only, broken versions for it): 1,
+// the SIB byte is taken for the displacement's first; 2, a kept target's 8-bit displacement is not extended; 3, a window that was
+// short of bytes is not loaded again.
+reg  [31:0] skel_disp_r;
+logic [1:0] eadisp_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_eadisp_break=%d", eadisp_break_sim)) eadisp_break_sim = 2'd0;
+// synthesis translate_on
+wire        ead_sib  = addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100);
+wire        ead_one  = (modrm[7:6] == 2'b01);                              // one byte, extended
+wire        ead_more = (modrm[7:6] == 2'b10) ||                            // two or four
+                       ((modrm[7:6] == 2'b00) &&
+                        (addr32 ? ((modrm[2:0] == 3'b101) || ((modrm[2:0] == 3'b100) && (sib_b[2:0] == 3'b101)))
+                                : (modrm[2:0] == 3'b110)));
+wire [31:0] ead_win  = (ead_sib && (eadisp_break_sim != 2'd1)) ? k1q[55:24] : k1q[47:16];
+wire [31:0] ead_raw  = {(ead_more && addr32) ? ead_win[31:16] : {16{ead_one && ead_win[7]}},
+                        ead_more ? ead_win[15:8] : {8{ead_one && ead_win[7]}},
+                        (ead_more || ead_one) ? ead_win[7:0] : 8'd0};
+wire [31:0] ead_late = (skel.lit1_kind == LIT_DISP) ? literal_value(k2q, skel.lit1_size, skel.lit1_sign_extend) : 32'd0;
+`ifdef P2I_CORE_FAST
+wire [31:0] ead_kept = (dtc_e.k1 == LIT_DISP) ? literal_value(dtc_e.lit, dtc_e.s1, dtc_e.x1 && (eadisp_break_sim != 2'd2)) : 32'd0;
+`endif
+always_ff @(posedge clk) begin
+    if (q_flush) begin
+`ifdef P2I_CORE_FAST
+        skel_disp_r <= ead_kept;
+`endif
+    end else if (d1_handoff) begin
+        skel_disp_r <= ead_raw;
+    end else if (d2_late_capture && !d2_phaseB && (eadisp_break_sim != 2'd3)) begin
+        skel_disp_r <= ead_late;
+    end
+end
+assign d2_disp = skel_disp_r;
+// synthesis translate_off
+longint p2i_ead_n = 0, p2i_ead_b_n = 0, p2i_ead_l_n = 0;
+always @(posedge clk) begin
+    if (reset_n && skel_v && d2_window_valid && skel.entry.has_modrm && !skel.entry.has_moffs &&
+        (skel_disp_r !== d2_final.entry.displacement))
+        $fatal(1, "P2I EADISP MISMATCH: displacement %08x, the instruction's %08x (opcode %02x modrm %02x sib %02x, 32-bit %b, phase B %b)",
+               skel_disp_r, d2_final.entry.displacement, skel.entry.opcode, skel.entry.modrm, skel.entry.sib, skel.entry.addr32, d2_phaseB);
+    if (reset_n && i_issue && skel.entry.has_modrm && (skel_disp_r != 32'd0)) begin
+        p2i_ead_n <= p2i_ead_n + 1;
+        if (d2_phaseB) p2i_ead_b_n <= p2i_ead_b_n + 1;
+    end
+    if (reset_n && !q_flush && !d1_handoff && d2_late_capture && !d2_phaseB && (skel.lit1_kind == LIT_DISP)) p2i_ead_l_n <= p2i_ead_l_n + 1;
+end
+final $display("[decoder] eadisp coverage: issues with a displacement %0d, behind a second literal %0d, loaded late %0d",
+               p2i_ead_n, p2i_ead_b_n, p2i_ead_l_n);
+// synthesis translate_on
+
 // Literal capture does not change structural EA fields; use the selectors and
 // segment index registered at the D1 handoff directly.
 dec_entry_t push_entry;
@@ -1033,6 +1253,13 @@ end
 
 assign d2_entry = push_entry;
 assign d2_push  = d2_complete;
+// synthesis translate_off
+// P2i Lab (d2pre): "P2I D2PRE MISMATCH": the class registers are those of the instruction in D2
+always @(posedge clk)
+    if (reset_n && skel_v && (skel_cls !== issue_class(skel.entry)))
+        $fatal(1, "P2I D2PRE MISMATCH: class %h, the instruction's %h (0f %b op %02x modrm %02x entry %03x)", skel_cls,
+               issue_class(skel.entry), skel.entry.has_0f, skel.entry.opcode, skel.entry.modrm, skel.entry.entry_point);
+// synthesis translate_on
 assign i_bus = push_entry;
 assign decq_empty = !skel_v;
 
@@ -1449,7 +1676,9 @@ end
 task automatic build_struct_work(
     input logic [53+RECIPE_ID_BITS:0] sensitivity_inputs,
     output decoder_work_t w,
-    output logic [2:0]    s_len
+    output logic [2:0]    s_len,
+    output logic          oth_go,            // P2i Lab (entals): another routine than the tables' one,
+    output logic [11:0]   oth_ep             // ...which
 );
     logic [11:0] ctl_bits;
     logic [ENTRY_SLOT_BITS-1:0] entry_first;
@@ -1476,12 +1705,6 @@ task automatic build_struct_work(
     logic [11:0] entry_486;
     logic        instr_fmul;                 // P2i Lab (fmul): IMUL / MUL at the fast routines
     logic [11:0] entry_fmul;                 // P2i Lab (fmul): their entry, from opcode and mod
-    logic        instr_x87rf1;               // P2i Lab (x87rf1): an x87 register form at B30
-    logic        instr_x87m64x;              // P2i Lab (m64x): an x87 m64 load at B38
-    logic        instr_x87st4;               // P2i Lab (st4): an x87 m32 store at B34
-    logic        instr_x87sw3;               // P2i Lab (sw3): FNSTSW AX at B3C
-    logic        instr_x87st8;               // P2i Lab (st8): an x87 m64 store at B40
-    logic        instr_wait1;                // P2i Lab (wait1): WAIT at B32
     logic        instr_loop1;                // P2i Lab (loop1): LOOP at B5B, JCXZ at B5D
     logic        is_setcc;
     logic        is_movzx_movsx;
@@ -1596,33 +1819,7 @@ task automatic build_struct_work(
         entry_fmul = 12'h000;
 `endif
 `ifdef P2I_CORE_FAST
-        // P2i Lab (x87rf1, the Fast core): the x87 register forms of the overlay 9D1 (4C1, mod 11)
-        // enter its one-word copy B30 (ucode_optimize.py OVERLAY_ALIASES), 3 -> 2 cycles. The
-        // recipe stays 9D1's (this ROM slot). The other cores, the fast-off switch and
-        // +p2i_x87rf1_off keep 9D1.
-        instr_x87rf1 = (entry_final[11:0] == 12'h9D1) && !fast_off && !x87rf1_off_sim;
-        // P2i Lab (m64x, the Fast core): the x87 m64 loads of the overlay 9F6 (4DB: DC m64
-        // arithmetic, DD /0 FLD m64) enter its three-word copy B38, which reads both double words
-        // at once (z486.sv m64x). The recipe stays 9F6's. The fast-off switch and +p2i_m64x_off
-        // keep 9F6.
-        instr_x87m64x = (entry_final[11:0] == 12'h9F6) && !fast_off && !m64x_off_sim;
-        // P2i Lab (st4, the Fast core): the x87 m32 stores of the overlay 9D3 (53C: FST, FSTP, FIST, FISTP m32)
-        // in 32-bit operand size enter its three-word copy B34 (x87_unit.sv st4). The recipe stays 9D3's. 16-bit
-        // operand size (9D3's first word makes the store four bytes wide there), the fast-off switch and
-        // +p2i_st4_off keep 9D3.
-        instr_x87st4 = (entry_final[11:0] == 12'h9D3) && data32 && !fast_off && !st4_off_sim;
-        // P2i Lab (sw3, the Fast core): FNSTSW AX (the overlay A10) enters its three-word copy B3C. The recipe stays
-        // A10's. The fast-off switch and +p2i_sw3_off keep A10.
-        instr_x87sw3 = (entry_final[11:0] == 12'hA10) && !fast_off && !sw3_off_sim;
-        // P2i Lab (st8, the Fast core): the x87 m64 stores of the overlay A00 (540: FST, FSTP, FISTP m64) in 32-bit operand
-        // size enter its four-word copy B40 (x87_unit.sv st8). The recipe stays A00's. 16-bit operand size, the fast-off switch
-        // and +p2i_st8_off keep A00.
-        instr_x87st8 = (entry_final[11:0] == 12'hA00) && data32 && !fast_off && !st8_off_sim;
-        // P2i Lab (wait1, the Fast core, 2026-12-14): WAIT / FWAIT (9B, the routine 3BD) enters its
-        // one-word overlay B32 (z486.sv wait1: it retires there when the x87 is quiet, or falls back to
-        // 3BD). The fast-off switch and +p2i_wait1_off keep 3BD.
-        instr_wait1 = (entry_final[11:0] == UADDR_WAIT) && !prefix_0f && (opcode == 8'h9B) && !fast_off &&
-                      !wait1_off_sim;
+        // (x87rf1, m64x, st4, sw3, st8, wait1: the aliased routines, found outside this task: entals)
         // P2i Lab (loop1, the Fast core, 2026-12-16): LOOP (E2, the routine 057, eight clocks taken) and JCXZ / JECXZ (E3, the
         // routine 051) as a hardwired relative branch like a Jcc, one clock not taken and three taken. Its condition is the
         // count register alone, read in D2 with the interlocks of an address register (handoff_d2 below; z486.sv loop_go);
@@ -1633,12 +1830,6 @@ task automatic build_struct_work(
                       (prefix_rep_lock == PREFIX_NOREPLOCK) && !prefix_lock && !fast_off && !loop1_off_sim;
 `else
         instr_loop1 = 1'b0;
-        instr_x87rf1 = 1'b0;
-        instr_x87m64x = 1'b0;
-        instr_x87st4 = 1'b0;
-        instr_x87sw3 = 1'b0;
-        instr_x87st8 = 1'b0;
-        instr_wait1 = 1'b0;
 `endif
         w.entry.boundary_action = invalid_lock ? BOUNDARY_ACTION_NONE :
             decode_boundary_action(prefix_0f, opcode, has_modrm, modrm);
@@ -1703,21 +1894,18 @@ task automatic build_struct_work(
             w.entry.repeat_kind = opcode[0] ? REPEAT_KIND_LOOPE
                                              : REPEAT_KIND_LOOPNE;
         // P2i Lab: PUSHA and POPA keep their stack flags and take another routine.
-        w.entry.entry_point = invalid_lock ? UADDR_INVALID_LOCK :
-                              (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
-                                  ? entry_486 :
-                              instr_pusha ? UADDR_PUSHA486 :
-                              instr_popa ? UADDR_POPA486 :
-                              (instr_popsr_rm || instr_lxs_rm || instr_sh1w) ? entry_rm :
-                              instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
-                              instr_x87rf1 ? UADDR_X87_RF1 :     // P2i Lab (x87rf1): Fast core only
-                              instr_x87m64x ? UADDR_X87_M64X :   // P2i Lab (m64x): Fast core only
-                              instr_x87st4 ? UADDR_X87_ST4 :     // P2i Lab (st4): Fast core only
-                              instr_x87sw3 ? UADDR_X87_SW3 :     // P2i Lab (sw3): Fast core only
-                              instr_x87st8 ? UADDR_X87_ST8 :     // P2i Lab (st8): Fast core only
-                              instr_wait1 ? UADDR_WAIT1 :        // P2i Lab (wait1): Fast core only
-                              instr_loop1 ? (opcode[0] ? UADDR_JCXZ1 : UADDR_LOOP1) :   // P2i Lab (loop1): Fast core only
-                              entry_final[11:0];
+        // P2i Lab (entals): the tables' routine here; the one that takes its place goes beside it, chosen outside this task
+        w.entry.entry_point = entry_final[11:0];
+        oth_go = invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg || instr_invd ||
+                 instr_pusha || instr_popa || instr_popsr_rm || instr_lxs_rm || instr_sh1w || instr_fmul || instr_loop1;
+        oth_ep = invalid_lock ? UADDR_INVALID_LOCK :
+                 (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
+                     ? entry_486 :
+                 instr_pusha ? UADDR_PUSHA486 :
+                 instr_popa ? UADDR_POPA486 :
+                 (instr_popsr_rm || instr_lxs_rm || instr_sh1w) ? entry_rm :
+                 instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
+                 (opcode[0] ? UADDR_JCXZ1 : UADDR_LOOP1);   // P2i Lab (loop1): Fast core only
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
                             instr_invd) ? 1'b0 : entry_final[13];
         w.entry.stack_dir = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
@@ -1946,6 +2134,14 @@ initial $readmemh("pla_group_entry.hex", group_rom_ref);
 wire [6:0]  group_row_now = pla_group_lookup({1'b0, opcode, 1'b1, prefix_0f});
 wire [6:0]  group_dec_now = pla_group_lookup({data32, opcode, pe_enable, prefix_0f});
 wire [11:0] group_ctl_now = pla_control_opcode_lookup(prefix_0f, opcode);
+longint p2i_grprow_n = 0;                                                                                             // P2i Lab (grprow)
+bit [1023:0] p2i_grprow_seen = '0;
+always_ff @(posedge clk)
+    if (reset_n && d1_handoff && group_dec_now[6] && group_ctl_now[2] && !group_ctl_now[0]) begin
+        p2i_grprow_n <= p2i_grprow_n + 1;
+        p2i_grprow_seen[group_row_lookup({prefix_0f, opcode}, {modrm[5:3], (modrm[7:6] != 2'b11)})] <= 1'b1;
+    end
+final $display("[decoder] grprow coverage: %0d second-level entries used, of %0d different rows", p2i_grprow_n, $countones(p2i_grprow_seen));
 wire [4*ENTRY_SLOT_BITS-1:0] group_ref_word =
     group_rom_ref[{group_row_now[5:0], modrm[5:3], (modrm[7:6] != 2'b11)}];
 always_ff @(posedge clk) begin
@@ -1961,10 +2157,8 @@ end
 // P2i Lab: the old single-port read (its address from k1q_early and prefix_0f_early, both
 // selected by q_flush), kept here only: every edge, the address the two ports select must be
 // the old address, and from the second edge on the selected word must be the old word.
-wire [6:0] p2i_group_early_old = pla_group_lookup({1'b0, k1q_early[7:0], 1'b1,
-                                                   prefix_0f_early});
-wire [9:0] p2i_group_rom_addr_old = {p2i_group_early_old[5:0], k1q_early[13:11],
-                                     (k1q_early[15:14] != 2'b11)};
+wire [9:0] p2i_group_rom_addr_old = group_row_lookup({prefix_0f_early, k1q_early[7:0]},                              // (grprow)
+                                                     {k1q_early[13:11], (k1q_early[15:14] != 2'b11)}) ^ grprow_x;
 reg [4*ENTRY_SLOT_BITS-1:0] p2i_group_rom_q_old;
 reg [1:0] p2i_grp_edges = 2'd0;     // clock edges seen, saturating at 2
 always @(posedge clk) begin

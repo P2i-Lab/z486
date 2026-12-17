@@ -196,6 +196,7 @@ logic        direct_spec_r;             // The queued direct command is a store 
 logic        direct_cw_r;               // The queued direct command is FLDCW.
 logic        core_spec_r;               // ...the store in the FPU is one.
 logic        f_spec_res, f_spec_stop;   // P2i Lab (umx2): fpu_core's spec_res, spec_stop
+logic        f_cwm;                     // P2i Lab (esreg): every exception masked
 logic        f_p3_safe;                 // P2i Lab (umx3): fpu_core's p3_safe
 logic        f_p3_res0;                 // P2i Lab (umx3s): fpu_core's p3_res0
 logic        f_p3_push_ok;              // P2i Lab (umx6): fpu_core's p3_push_ok
@@ -216,7 +217,7 @@ fpu_core core (
     .cmd_ld(f_cmd_ld), .cmd_opnd(direct_opnd_r),
     .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
-    .sw(f_sw), .cw_out(f_cw), .es(f_es), .busy(f_busy),
+    .sw(f_sw), .cw_out(f_cw), .cw_msk(f_cwm), .es(f_es), .busy(f_busy),          // P2i Lab (esreg: cw_msk)
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
     .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
@@ -462,7 +463,7 @@ logic p3q_r;
 // masks' value whenever cw_busy is clear (FNINIT and FNSAVE only mask more: a cycle late). Checked in x87_unit.
 logic cw_masked_r;
 always_ff @(posedge clk)
-    cw_masked_r <= !reset && (&f_cw[5:0]);
+    cw_masked_r <= !reset && f_cwm;                                  // (esreg)
 reg   x87sl_brk3_sim = 1'b0;   // +p2i_x87sl_break=3 (a broken version for the checks): under unmasked exceptions too
 // synthesis translate_off
 int   x87sl_brk_sim = 0;
@@ -544,11 +545,11 @@ assign cw_now     = f_cw;
 assign cw_quiet   = (!cwq_busy || cwq_break_sim) && !cmd_valid && !direct_m32_pending && protocol_idle &&
                     !status_read_pending;                       // P2i Lab (cwq)
 // (not while a direct FLDCW is queued either: it is about to change the masks)
-assign queue_safe = (&f_cw[5:0]) && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r);
+assign queue_safe = f_cwm && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r);          // (esreg)
 // P2i Lab (cwla): see cw_busy_d
 wire   cw_la_fly      = (direct_m32_pending && direct_cw_r) || cw_busy_d;
 wire   queue_safe_la  = error_n && !(cw_busy && !cw_busy_d) &&
-                        (cw_la_fly ? (cw_la_r || cwla_break_sim) : (&f_cw[5:0]));
+                        (cw_la_fly ? (cw_la_r || cwla_break_sim) : f_cwm);                   // (esreg)
 assign queue_safe_iss = ((t_rate == 17'd0) && !cwla_off_sim) ? queue_safe_la : queue_safe;
 // P2i Lab (umx3, the Fast core): the FPU runs one instruction that can raise no unmasked exception
 // (an arithmetic one; umx5: an FLD ST(i) or FXCH: fpu_core's p3_safe; never at the 486 settings), with

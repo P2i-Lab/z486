@@ -61,6 +61,7 @@ module paging_unit
     input               mem_check_only,    // CW: check write permission only, no actual bus write
     input               pretrans_valid,    // this read is already translated (cache-only miss)
     input        [31:0] pretrans_phys,     //   at this physical address
+    input        [31:0] idle_req_addr,     // P2i Lab (reqadr): the address a request would have now (registers; below)
     input        [1:0]  cpl,               // Current privilege level
     input               mem_is_io,         // This request is IO (skip translation)
     input        [3:0]  mem_be,            // Pre-computed byte enables (for IO and non-crossing mem)
@@ -122,6 +123,28 @@ module paging_unit
     output logic        dcache_req_is_inta,   // Request is INTA cycle
     output logic        dcache_req_is_x87,    // Registered reserved x87 pseudo-I/O request
     output logic        dcache_req_is_vga_mem,// Physical VGA aperture
+    // P2i Lab (tlbway, timing only, 2026-12-17): the same request by its class, each of its three sources (the registers, the TLB
+    // cycle, the idle state's own request) classed beside the others, and the registered one's class alone; and what the caches
+    // and the bus can take in this clock, so that each source knows by itself that it is accepted. The class came behind the
+    // selected request and the acceptance behind the class, and then went back into each source.
+    output logic        dcache_req_c,         // a request for the data cache (or a device outside the VGA aperture)
+    output logic        dcache_req_v,         // a request for the VGA aperture
+    output logic        dcache_rq_reg_c,      // registers only: the registered request is of the first kind
+    output logic        dcache_rq_reg_v,      //   of the second
+    output logic        dcache_rq_reg_wr,     //   a write
+    output logic        dcache_rq_io,         //   an I/O or INTA cycle (an x87 port's too)
+    output logic        dcache_rq_x87,        //   an x87 port's
+    output logic        dcache_rq_tlb,        // registers only: the frame is the TLB's
+    output logic [31:12] dcache_rq_tlb_frame, //   which is this one
+    output logic [31:12] dcache_rq_oth_frame, // the frame of every other request
+    input               dcache_rdy_rd,        // the data cache takes a read of the paging unit in this clock
+    input               dcache_rdy_wr,        //   a write
+    input               dcache_rdy_x,         // the bus takes the direct request shown to it
+    input               dcache_rdy_xwr,       //   or the queue of posted VGA writes has room for it
+    input               dcache_req_mmio,      // a device outside the VGA aperture (ENABLE_DEVICE_MMIO)
+    input               dcache_rq_reg_acc,    // the registered request is accepted in this clock
+    input               dcache_rq_done,       // the request in service ends in this clock
+    input               dcache_rq_done_mem,   // P2i Lab (walkend): the same, for a request that is not for the x87's ports
 
     input               dcache_req_accepted,  // Demand-side request accepted this cycle
     input               dcache_req_complete,  // Demand-side request complete
@@ -251,6 +274,12 @@ always_ff @(posedge clk) begin
 end
 wire idle_pf_req = s_idle && pf_pending && !fast_path_pending && !pf_fast_pending;
 
+reg        req_is_write;     // (P2i Lab, tlbway: declared here, in front of the TLB that uses them)
+reg [1:0]  req_cpl;
+wire       tlb_ok_mem;       // P2i Lab (tlbway): the TLB allows the registered request: ordinary memory,
+wire       tlb_ok_vga;       //   the VGA aperture;
+wire       tlb_refused;      // it holds the page and refuses the request;
+wire       tlb_ok_pf;        // it holds the prefetch's page and allows it
 paging_tlb tlb_inst (
     .clk            (clk),
     .reset_n        (reset_n),
@@ -261,6 +290,14 @@ paging_tlb tlb_inst (
     .user           (tlb_user),
     .dirty          (tlb_dirty),
     .is_vga_mem     (tlb_is_vga_mem),
+    .req_user       (req_cpl == 2'd3),       // P2i Lab (tlbway)
+    .req_write      (req_is_write),
+    .req_wp         (wp_enable),
+    .pf_at_user     (cpl == 2'd3),
+    .ok_mem         (tlb_ok_mem),
+    .ok_vga         (tlb_ok_vga),
+    .refused        (tlb_refused),
+    .ok_pf          (tlb_ok_pf),
     .vipt_preread   (vipt_preread),
     .vipt_linear_addr(vipt_linear_addr),
     .vipt_hit       (vipt_tlb_hit),
@@ -336,7 +373,7 @@ reg [31:0] icache_req_phys_addr_r;
 // Walker bus read/write tracking: prevents re-emission while op is in flight
 reg walk_biu_pending;
 assign invlpg_ack = s_idle && !walk_biu_pending;
-wire walker_feed_ready = dcache_req_complete && walk_biu_pending;
+wire walker_feed_ready = dcache_rq_done_mem && walk_biu_pending;   // P2i Lab (tlbway): a walk's requests are registered ones
 // P2i Lab (walkrd, timing only, 2026-12-17): a page entry's read ends with the cache's or the bus's own answer.
 // dcache_req_complete also holds the ends of writes and x87 cycles, taken from the request that the paging unit
 // shows now, which comes from the TLB in PG_MEM_TLB: that cone stood in front of the walker's pde and pte
@@ -354,10 +391,6 @@ wire walker_rd_ready = (dcache_rd_normal_done || ((walkrd_break_sim == 4'd1) && 
 // back into the walker request registers.
 wire walker_issue_ready = (walker_mem_rd || walker_mem_wr) &&
                           !walk_biu_pending && !dcache_req_valid_r;
-
-// Forward declarations — Gowin synthesis requires these before first use
-reg        req_is_write;     // declared fully at line ~217
-reg [1:0]  req_cpl;          // declared fully at line ~220
 
 // P2i Lab (walkq, the Fast core only, 2026-12-16): a shorter page walk (paging_walker's header). Here:
 // a demand access that misses the TLB (PG_MEM_TLB) puts the directory entry's read into the request
@@ -471,6 +504,7 @@ assign mem_complete_now = 1'b0;
 assign mem_read_complete = dcache_read_complete && !opr_is_walk_r &&
                            !opr_is_write_r && !opr_suppress_r;
 
+`Z486_KEEP_NODE wire pf_wait_done = (state == PG_PF_BIU_WAIT) && icache_req_complete;       // P2i Lab (acklast)
 assign pf_ack_bypass = ((state == PG_PF_BIU_WAIT) || pf_fast_pending) &&
                        icache_req_complete;
 
@@ -487,18 +521,25 @@ wire cache_lookup_granted = 1'b1;
 wire idle_mem_ready = s_idle && !mem_servicing;
 assign demand_idle = idle_mem_ready;
 wire req_tlb_dirty_ok = !req_is_write || tlb_dirty;
-wire req_can_translate = !pg_enable || (tlb_hit && slow_tlb_access_ok && req_tlb_dirty_ok);
+wire req_can_translate = !pg_enable || tlb_ok_mem || tlb_ok_vga;     // P2i Lab (tlbway): hit, rights and D bit, way by way
 // P2i Lab (cwx2): the second half of a crossing request is in the next page: req_linear2 =
 // {req_linear[31:2] + 1, 2'b00} carries into bit 12 only from a page's last doubleword.
 wire req_cross_page = req_linear2[12] ^ req_linear[12];
-wire req_perm_fault = pg_enable && tlb_hit && !slow_tlb_access_ok;
+wire req_perm_fault = pg_enable && tlb_refused;                       // (tlbway)
 wire [31:0] req_mem_phys = pg_enable ? {tlb_physical_addr[31:12], req_linear[11:0]} : req_linear;
 wire req_mem_dcache_candidate = (state == PG_MEM_TLB) && req_can_translate &&
                                 !req_perm_fault && !req_check_only &&
                                 cache_lookup_granted;
-wire req_mem_dcache_accept = req_mem_dcache_candidate && dcache_req_accepted;
+// P2i Lab (tlbway): the request of the TLB cycle is accepted by the data cache or, in the VGA aperture, by the bus: what they can
+// take does not depend on it. A write ends when it is accepted.
+wire rq_tlb     = (state == PG_MEM_TLB) && !req_check_only;
+wire rq_lin_dev = is_device_page(req_linear[31:12]);
+wire rq_rdy_v   = req_is_write ? dcache_rdy_xwr : dcache_rdy_x;
+wire rq_rdy_c   = dcache_req_mmio ? dcache_rdy_x : req_is_write ? dcache_rdy_wr : dcache_rdy_rd;
+wire req_mem_dcache_accept = rq_tlb && (pg_enable ? ((tlb_ok_mem && rq_rdy_c) || (tlb_ok_vga && rq_rdy_v))
+                                                  : (rq_lin_dev ? rq_rdy_v : rq_rdy_c));
 
-wire req_mem_posted_done = req_mem_dcache_accept && req_is_write && dcache_req_complete;
+wire req_mem_posted_done = req_mem_dcache_accept && req_is_write;
 assign mem_write_dly_grace = (state == PG_MEM_TLB) && req_is_write && write_will_post && !req_crossing;
 // Fault-capable window of a demand write (see the port comment).  States
 // after translation succeeds (WALK_LOOKUP, CROSS_LOOKUP2/WAIT2, IDLE with
@@ -525,7 +566,7 @@ wire pf_xlat_hit = !fast_off && pf_xlat_valid && (pf_xlat_vpn == pf_linear_addr[
                    ((cpl != 2'd3) || pf_xlat_user);
 wire fast_pf_candidate = idle_pf_req && cache_lookup_granted &&
                          (!pg_enable || pf_xlat_hit ||
-                          (pf_tlb_match && tlb_hit && pf_tlb_user_ok));
+                          (pf_tlb_match && tlb_ok_pf));              // (tlbway)
 wire [31:0] fast_pf_phys = !pg_enable ? pf_linear_addr :
                            pf_xlat_hit ? {pf_xlat_pfn, pf_linear_addr[11:0]} :
                                          {tlb_physical_addr[31:12], pf_linear_addr[11:0]};
@@ -568,12 +609,18 @@ wire        early_idx_drive    = early_wr_idx_drive;
 wire [31:0] early_phys         = linear_addr;
 wire        req_is_vga_mem     = pg_enable ? tlb_is_vga_mem
                                            : is_device_page(req_linear[31:12]);
-wire        early_wr_accept    = early_wr_present && dcache_req_accepted;
+// P2i Lab (tlbway): each of the idle state's two requests with its own class: mem_req, the late one, last
+wire        rq_idle1           = s_idle && !mem_servicing;
+wire        rq_ewr1            = rq_idle1 && mem_write && !mem_is_io && !mem_wr_crossing && !mem_check_only && live_store_posts;
+wire        rq_pre1            = rq_idle1 && pretrans_valid && !mem_write && !mem_is_io && !idle_mem_crossing;
+wire        rq_ewr_dev         = is_device_page(linear_addr[31:12]);
+wire        rq_pre_dev         = is_device_page(pretrans_phys[31:12]);
+wire        early_wr_accept    = mem_req && rq_ewr1 && (rq_ewr_dev ? dcache_rdy_xwr : dcache_req_mmio ? dcache_rdy_x : dcache_rdy_wr);
 // A read whose probe-path resolve found a TLB hit but no line presents its
 // registered physical address directly: no translation cycle.
 wire        pretrans_present   = idle_data_req && pretrans_valid && !mem_write &&
                                  !mem_is_io && !idle_mem_crossing;
-wire        pretrans_accept    = pretrans_present && dcache_req_accepted;
+wire        pretrans_accept    = mem_req && rq_pre1 && ((rq_pre_dev || dcache_req_mmio) ? dcache_rdy_x : dcache_rdy_rd);   // (tlbway)
 wire        early_present      = early_wr_present || pretrans_present;
 
 assign dcache_req_valid = dcache_req_valid_r || req_mem_dcache_candidate || early_present;
@@ -591,22 +638,31 @@ assign dcache_req_valid = dcache_req_valid_r || req_mem_dcache_candidate || earl
 // against the old chain on every edge; +p2i_reqoff_break=1 (simulation only, a broken version for
 // that check): the mem_req = 1 legs without the pretranslated read.
 logic [3:0] reqoff_break_sim = 4'd0;
+logic       reqadr_break_sim = 1'b0;
 // synthesis translate_off
+initial if ($test$plusargs("p2i_reqadr_break=1")) reqadr_break_sim = 1'b1;
 initial if (!$value$plusargs("p2i_reqoff_break=%d", reqoff_break_sim)) reqoff_break_sim = 4'd0;
 // synthesis translate_on
 wire ro_idle1  = s_idle && !mem_servicing;
-wire ro_pre1   = ro_idle1 && pretrans_valid && !mem_write && !mem_is_io && !idle_mem_crossing &&
-                 (reqoff_break_sim != 4'd1);
-wire ro_eidx1  = ro_idle1 && mem_write && !mem_is_io;
-wire ro_epres1 = (ro_eidx1 && !mem_wr_crossing && !mem_check_only && live_store_posts) || ro_pre1;
-wire [19:0] ro_frame0 = req_mem_present ? req_mem_phys[31:12] : dcache_req_phys_addr_r[31:12];
+wire [19:0] ro_frame0 = req_mem_present ? req_linear[31:12] : dcache_req_phys_addr_r[31:12];      // (tlbway: without the TLB's)
 wire [11:0] ro_off0   = req_mem_present ? req_linear[11:0] : dcache_req_phys_addr_r[11:0];
-`Z486_KEEP_NODE wire [19:0] ro_frame1 = ro_pre1 ? pretrans_phys[31:12] :
-                                        ro_epres1 ? early_phys[31:12] : ro_frame0;
-`Z486_KEEP_NODE wire [11:0] ro_off1   = ro_pre1 ? pretrans_phys[11:0] :
-                                        ro_eidx1 ? linear_addr[11:0] : ro_off0;
-wire [19:0] dcache_req_frame  = mem_req ? ro_frame1 : ro_frame0;
-wire [11:0] dcache_req_offset = mem_req ? ro_off1 : ro_off0;
+// P2i Lab (reqadr, timing only, 2026-12-17): which address an idle unit's request has no longer waits for whether there is one, nor for
+// whether it writes, crosses or only checks (behind the microcode word and the operand's size): a request that goes to the cache
+// or the bus in its own clock is a read already translated (pretrans_phys) or a write without paging (its linear address), and
+// idle_req_addr (z486.sv) is the one or the other by which unit's request is waiting, registers alone. Without a request nobody
+// looks at the address. The unit's own registers own it while a request of theirs is there. Checks REQOFF (at the end of the
+// module: the former address whenever there is a request or the cache's read port is asked for) and "P2I REQADR" (the two
+// requests of registers never wait together). +p2i_reqadr_break=1 (simulation only, a broken version for REQOFF, as
+// +p2i_reqoff_break=1): a translated read takes the former request's.
+wire ro_own    = ro_idle1 && !dcache_req_valid_r;
+`Z486_KEEP_NODE wire [31:0] ro_addr = (ro_own && !((reqadr_break_sim || (reqoff_break_sim == 4'd1)) && pretrans_valid)) ? idle_req_addr
+                                             : {ro_frame0, ro_off0};
+// P2i Lab (tlbway): the TLB's frame comes last. Its cycle excludes the idle state's two requests, so it stands beside them.
+assign dcache_rq_tlb       = req_mem_present && pg_enable;
+assign dcache_rq_tlb_frame = tlb_physical_addr[31:12];
+assign dcache_rq_oth_frame = ro_addr[31:12];                                                      // (reqadr)
+wire [19:0] dcache_req_frame  = dcache_rq_tlb ? dcache_rq_tlb_frame : dcache_rq_oth_frame;
+wire [11:0] dcache_req_offset = ro_addr[11:0];
 assign dcache_req_phys_addr = {dcache_req_frame, dcache_req_offset};
 assign dcache_req_preread_offset = dcache_req_offset;
 // Conservatively reserve the preread port for any registered demand request.
@@ -614,9 +670,8 @@ assign dcache_req_preread_offset = dcache_req_offset;
 // here only lengthens the arbitration cone and cannot improve demand latency.
 assign dcache_req_preread_priority = early_idx_drive || pretrans_present || req_mem_present ||
                                      dcache_req_valid_r;
-assign dcache_req_write = pretrans_present ? 1'b0 :
-                          early_wr_present ? 1'b1 :
-                          req_mem_present  ? req_is_write : dcache_req_write_r;
+// (P2i Lab, tlbway: no request, or a pretranslated read: 0)
+assign dcache_req_write = (mem_req && rq_ewr1) || (req_mem_present ? req_is_write : (dcache_req_write_r && dcache_req_valid_r));
 assign dcache_req_be = early_present ? mem_be :
                        req_mem_present ?
                        (req_crossing ? calc_be_first(req_op_size, req_offset) :
@@ -675,6 +730,60 @@ wire        early_is_vga_mem   = pretrans_present ? is_device_page(pretrans_phys
 assign dcache_req_is_vga_mem = early_present ? early_is_vga_mem :
                                req_mem_present ? req_is_vga_mem :
                                is_device_page(dcache_req_phys_addr_r[31:12]);
+// P2i Lab (tlbway): the request's class. The three sources exclude one another: the registers hold a request only while one is in
+// service and no TLB cycle runs, the idle state's own two need the idle state with none in service.
+wire   rq_reg     = dcache_req_valid_r && !req_mem_present;
+wire   rq_reg_mem = rq_reg && !dcache_req_is_io_r && !dcache_req_is_inta_r && !dcache_req_is_x87_r;
+wire   rq_reg_dev = is_device_page(dcache_req_phys_addr_r[31:12]);
+assign dcache_rq_reg_c  = rq_reg_mem && !rq_reg_dev;
+assign dcache_rq_reg_v  = rq_reg_mem && rq_reg_dev;
+assign dcache_rq_reg_wr = dcache_req_write_r;
+assign dcache_rq_io     = rq_reg && (dcache_req_is_io_r || dcache_req_is_inta_r);
+assign dcache_rq_x87    = rq_reg && dcache_req_is_x87_r;
+// +p2i_reqcls_break=N (simulation only, broken versions for the check "P2I REQCLS"): 1, a write to the VGA aperture without
+// paging goes to the cache; 2, so does a pretranslated read; 3, the registers keep an accepted request's end to themselves.
+logic [1:0] reqcls_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_reqcls_break=%d", reqcls_break_sim)) reqcls_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire rq_e_c = (rq_pre1 && (!rq_pre_dev || (reqcls_break_sim == 2'd2))) ||
+                              (rq_ewr1 && (!rq_ewr_dev || (reqcls_break_sim == 2'd1)));
+`Z486_KEEP_NODE wire rq_e_v = (rq_pre1 && rq_pre_dev && (reqcls_break_sim != 2'd2)) ||
+                              (rq_ewr1 && rq_ewr_dev && (reqcls_break_sim != 2'd1));
+assign dcache_req_c = dcache_rq_reg_c || (mem_req && rq_e_c) || (rq_tlb && (pg_enable ? tlb_ok_mem : !rq_lin_dev));
+assign dcache_req_v = dcache_rq_reg_v || (mem_req && rq_e_v) || (rq_tlb && (pg_enable ? tlb_ok_vga : rq_lin_dev));
+// synthesis translate_off
+// P2I REQCLS: the class, the acceptance and the end of the request, against what the selected request gave
+wire p2i_rq_mem = dcache_req_valid && !dcache_req_is_io && !dcache_req_is_inta && !dcache_req_is_x87;
+always @(posedge clk) if (reset_n) begin
+    if ({dcache_req_c, dcache_req_v, dcache_rq_io, dcache_rq_x87} !==
+        {p2i_rq_mem && !dcache_req_is_vga_mem, p2i_rq_mem && dcache_req_is_vga_mem,
+         dcache_req_valid && (dcache_req_is_io || dcache_req_is_inta), dcache_req_valid && dcache_req_is_x87})
+        $fatal(1, "P2I REQCLS MISMATCH: cache %b VGA %b I/O %b x87 %b, request %b at %08x (I/O %b INTA %b x87 %b VGA %b) state %0d",
+               dcache_req_c, dcache_req_v, dcache_rq_io, dcache_rq_x87, dcache_req_valid, dcache_req_phys_addr, dcache_req_is_io,
+               dcache_req_is_inta, dcache_req_is_x87, dcache_req_is_vga_mem, state);
+    if (dcache_req_valid && (dcache_req_write !== (pretrans_present ? 1'b0 : early_wr_present ? 1'b1 :
+                                                   req_mem_present ? req_is_write : dcache_req_write_r)))
+        $fatal(1, "P2I REQCLS MISMATCH: write %b at %08x", dcache_req_write, dcache_req_phys_addr);
+    if (({req_mem_dcache_accept, early_wr_accept, pretrans_accept} !==
+         {req_mem_dcache_candidate && dcache_req_accepted, early_wr_present && dcache_req_accepted,
+          pretrans_present && dcache_req_accepted}) ||
+        (dcache_req_valid_r && (dcache_rq_reg_acc !== dcache_req_accepted)))
+        $fatal(1, "P2I REQCLS MISMATCH: accepted TLB %b write %b pretranslated %b registers %b, the bus unit %b (candidate %b early %b %b registers %b) state %0d",
+               req_mem_dcache_accept, early_wr_accept, pretrans_accept, dcache_rq_reg_acc, dcache_req_accepted,
+               req_mem_dcache_candidate, early_wr_present, pretrans_present, dcache_req_valid_r, state);
+    if (req_mem_posted_done !== (req_mem_dcache_candidate && dcache_req_accepted && req_is_write && dcache_req_complete))
+        $fatal(1, "P2I REQCLS MISMATCH: a write's end %b, accepted %b complete %b", req_mem_posted_done, dcache_req_accepted,
+               dcache_req_complete);
+    if ((fast_path_pending || walk_biu_pending || (state == PG_CROSS_WAIT1) || (state == PG_CROSS_WAIT2)) &&
+        (dcache_rq_done !== dcache_req_complete))
+        $fatal(1, "P2I REQCLS MISMATCH: the end %b of the request in service, the bus unit %b (state %0d)", dcache_rq_done,
+               dcache_req_complete, state);
+    if ((walk_biu_pending || (state == PG_CROSS_WAIT1) || (state == PG_CROSS_WAIT2)) && (dcache_rq_done_mem !== dcache_rq_done))
+        $fatal(1, "P2I WALKEND MISMATCH: the end %b, with the x87's %b (walk %b, state %0d)", dcache_rq_done_mem, dcache_rq_done,
+               walk_biu_pending, state);
+end
+// synthesis translate_on
 assign icache_req_valid = icache_req_valid_r || fast_pf_candidate;
 assign icache_req_phys_addr = icache_req_valid_r ? icache_req_phys_addr_r : fast_pf_phys;
 
@@ -1117,11 +1226,12 @@ always_ff @(posedge clk or negedge reset_n) begin
         // Optimistic read tracking: completion (this includes a hit during the
         // grace cycle itself) clears the wait; an expired grace without
         // completion turns into a hard wait until the miss/fill finishes.
-        if (dcache_req_complete && fast_path_pending)
+        if (dcache_rq_done && fast_path_pending)                       // (tlbway: here and below, the end of the request in service)
             mem_opt_wait <= 1'b0;
         else if (mem_dly_grace)
             mem_opt_wait <= 1'b1;
-        if (dcache_req_accepted) begin
+        // P2i Lab (tlbway): the registered request's own acceptance; they are free in the TLB cycle
+        if ((dcache_rq_reg_acc && (reqcls_break_sim != 2'd3)) || req_mem_present) begin
             dcache_req_valid_r <= 1'b0;
             dcache_io_wdata_valid_r <= 1'b0;
             dcache_req_is_io_r <= 1'b0;
@@ -1147,7 +1257,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         end
 
         // Clear walker pending on completion
-        if (dcache_req_complete && walk_biu_pending)
+        if (dcache_rq_done_mem && walk_biu_pending)                    // (walkend)
             walk_biu_pending <= 1'b0;
 
         // P2i Lab (walkq): the table entry's read, behind the directory entry's data. The other
@@ -1192,7 +1302,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         if (opr_we[2]) OPR_R[23:16] <= opr_d[23:16];
         if (opr_we[3]) OPR_R[31:24] <= opr_d[31:24];
 
-        if (dcache_req_complete) begin
+        if (dcache_rq_done) begin
             // Clear fast_path_pending and ack mem toggle for non-crossing fast path
             if (fast_path_pending) begin
                 fast_path_pending <= 1'b0;
@@ -1410,7 +1520,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             end
 
             PG_CROSS_WAIT1: begin
-                if (dcache_req_complete) begin
+                if (dcache_rq_done_mem) begin                          // (walkend)
                     state <= PG_CROSS_PREP2;
                 end
             end
@@ -1433,14 +1543,14 @@ always_ff @(posedge clk or negedge reset_n) begin
                         emit_second_half(req_linear2);
                         state <= PG_CROSS_WAIT2;
                     end
-                end else if (tlb_hit && slow_tlb_access_ok && (!req_is_write || tlb_dirty)) begin
+                end else if (tlb_ok_mem || tlb_ok_vga) begin                                          // (tlbway)
                     if (req_check_only) begin
                         complete_mem_request();
                     end else if (cache_lookup_granted) begin
                         emit_second_half(tlb_physical_addr);
                         state <= PG_CROSS_WAIT2;
                     end
-                end else if (tlb_hit && !slow_tlb_access_ok) begin
+                end else if (tlb_refused) begin
                     raise_perm_fault(req_linear2, req_is_write, slow_is_user_mode);
                 end else begin
                     walk_request <= 1'b1;
@@ -1476,7 +1586,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             end
 
             PG_CROSS_WAIT2: begin
-                if (dcache_req_complete)
+                if (dcache_rq_done_mem)                                // (walkend)
                     complete_mem_request();
             end
 
@@ -1517,14 +1627,15 @@ always_ff @(posedge clk or negedge reset_n) begin
             end
 
             PG_PF_BIU_WAIT: begin
-                if (icache_req_complete) begin
+                if (icache_req_complete)
                     pf_ack_toggle_r <= ~pf_ack_toggle_r; // registered ack
-                    state <= PG_IDLE;
-                end
             end
 
             default: state <= PG_IDLE;
         endcase
+        // P2i Lab (acklast): out of PG_PF_BIU_WAIT; behind the case, so that the cache's hit comes last in the state
+        if (pf_wait_done)
+            state <= PG_IDLE;
     end
 end
 
@@ -1693,7 +1804,8 @@ wire [11:0] p2i_ro_off_old   = pretrans_present ? pretrans_phys[11:0] :
                                                   dcache_req_phys_addr_r[11:0];
 integer p2i_ro_pre_n = 0;
 always @(posedge clk) begin
-    if (reset_n && ({dcache_req_frame, dcache_req_offset} !== {p2i_ro_frame_old, p2i_ro_off_old}))
+    if (reset_n && ((dcache_req_valid && ({dcache_req_frame, dcache_req_offset} !== {p2i_ro_frame_old, p2i_ro_off_old})) ||      // (reqadr)
+                    (dcache_req_preread_priority && (dcache_req_offset !== p2i_ro_off_old))))
         $fatal(1, "P2I REQOFF: address %05x%03x, old %05x%03x (mem_req %b pretrans %b early %b idx %b mem %b)",
                dcache_req_frame, dcache_req_offset, p2i_ro_frame_old, p2i_ro_off_old, mem_req,
                pretrans_present, early_present, early_idx_drive, req_mem_present);

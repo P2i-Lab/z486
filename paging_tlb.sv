@@ -19,6 +19,17 @@ module paging_tlb
     output reg          user,           // Combined PDE & PTE U/S
     output reg          dirty,          // D bit from PTE
     output              is_vga_mem,     // Physical address is in A0000-BFFFF
+    // P2i Lab (tlbway, timing only, 2026-12-17): the rights of the registered request tested in each way beside its tag compare, so
+    // that the way that matches selects the answer last. Its number selected the entry's bits first, and the paging unit tested
+    // them behind that: nine LUTs from the lookup address to the request, with the cache, the walker and OPR_R behind them.
+    input               req_user,       // the request runs at CPL 3
+    input               req_write,      // it writes
+    input               req_wp,         // CR0.WP
+    input               pf_at_user,     // the prefetch runs at CPL 3
+    output              ok_mem,         // the page is here, its rights and its D bit allow the request; ordinary memory
+    output              ok_vga,         //   the same, in the VGA aperture
+    output              refused,        // the page is here, its rights refuse the request
+    output              ok_pf,          // the page is here, the prefetch may read it
 
     // Side-effect-free D2 preread for hardwired loads. The direct-mapped
     // sidecar is a second TLB lookup port; an EX miss simply falls back to the
@@ -119,11 +130,36 @@ assign {lookup_tag_q[1], lookup_pfn_q[1]} = lookup_copy1[lookup_set];
 assign {lookup_tag_q[2], lookup_pfn_q[2]} = lookup_copy2[lookup_set];
 assign {lookup_tag_q[3], lookup_pfn_q[3]} = lookup_copy3[lookup_set];
 
-// Hit detection - combinational, parallel comparison within selected set
-wire hit0 = valid_q[lookup_set][0] && (lookup_tag_q[0] == lookup_tag);
-wire hit1 = valid_q[lookup_set][1] && (lookup_tag_q[1] == lookup_tag);
-wire hit2 = valid_q[lookup_set][2] && (lookup_tag_q[2] == lookup_tag);
-wire hit3 = valid_q[lookup_set][3] && (lookup_tag_q[3] == lookup_tag);
+// Hit detection - combinational, parallel comparison within selected set. At most one way matches: a walk's entry takes
+// the place of the one that holds its page (victim_way). (tlbway: kept nodes, the last select of everything below)
+`Z486_KEEP_NODE wire [3:0] way_hit = {valid_q[lookup_set][3] && (lookup_tag_q[3] == lookup_tag),
+                                      valid_q[lookup_set][2] && (lookup_tag_q[2] == lookup_tag),
+                                      valid_q[lookup_set][1] && (lookup_tag_q[1] == lookup_tag),
+                                      valid_q[lookup_set][0] && (lookup_tag_q[0] == lookup_tag)};
+wire hit0 = way_hit[0];
+wire hit1 = way_hit[1];
+wire hit2 = way_hit[2];
+wire hit3 = way_hit[3];
+// P2i Lab (tlbway): each way's rights, without its tag. +p2i_tlbway_break=N (simulation only, broken versions for the check
+// "P2I TLBWAY"): 1, the D bit is not asked for; 2, a supervisor page is open to CPL 3; 3, way 3's frame is way 2's.
+logic [1:0] tlbway_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_tlbway_break=%d", tlbway_break_sim)) tlbway_break_sim = 2'd0;
+// synthesis translate_on
+wire [3:0] way_us = {user_q[lookup_set][3], user_q[lookup_set][2], user_q[lookup_set][1], user_q[lookup_set][0]} |
+                    {4{tlbway_break_sim == 2'd2}};
+wire [3:0] way_rw = {writable_q[lookup_set][3], writable_q[lookup_set][2], writable_q[lookup_set][1], writable_q[lookup_set][0]};
+wire [3:0] way_di = {dirty_q[lookup_set][3], dirty_q[lookup_set][2], dirty_q[lookup_set][1], dirty_q[lookup_set][0]} |
+                    {4{tlbway_break_sim == 2'd1}};
+wire [3:0] way_vg = {vga_mem[lookup_set][3], vga_mem[lookup_set][2], vga_mem[lookup_set][1], vga_mem[lookup_set][0]};
+wire       any_rw = !req_write || (!req_user && !req_wp);       // the request needs no R/W bit
+wire [3:0] way_ro = (way_us | {4{!req_user}}) & (way_rw | {4{any_rw}});
+`Z486_KEEP_NODE wire [3:0] way_okm = way_ro & (way_di | {4{!req_write}}) & ~way_vg;
+`Z486_KEEP_NODE wire [3:0] way_okv = way_ro & (way_di | {4{!req_write}}) & way_vg;
+assign ok_mem  = |(way_hit & way_okm);
+assign ok_vga  = |(way_hit & way_okv);
+assign refused = |(way_hit & ~way_ro);
+assign ok_pf   = |(way_hit & (way_us | {4{!pf_at_user}}));
 
 // Compute device classification per way, in parallel with hit detection. This
 // avoids putting the selected-PFN mux on cache request routing controls.
@@ -286,19 +322,40 @@ always_comb begin
     hit = hit0 | hit1 | hit2 | hit3;
 
     // Select physical address from matching entry
-    physical_addr = {lookup_pfn_q[hit_way], linear_addr[11:0]};
+    // (P2i Lab, tlbway: each way's frame and, with no match, the linear page, under their own selects)
+    physical_addr = {({20{hit0}} & lookup_pfn_q[0]) | ({20{hit1}} & lookup_pfn_q[1]) | ({20{hit2}} & lookup_pfn_q[2]) |
+                     ({20{hit3}} & ((tlbway_break_sim == 2'd3) ? lookup_pfn_q[2] : lookup_pfn_q[3])) |
+                     ({20{!(hit0 || hit1 || hit2 || hit3)}} & linear_addr[31:12]), linear_addr[11:0]};
     writable = writable_q[lookup_set][hit_way];
     user = user_q[lookup_set][hit_way];
     dirty = dirty_q[lookup_set][hit_way];
 
     // If no hit, output linear address (will be overridden by page walker result)
     if (!hit) begin
-        physical_addr = linear_addr;
         writable = 1'b1;
         user = 1'b0;
         dirty = 1'b0;
     end
 end
+
+// synthesis translate_off
+// P2I TLBWAY: one way at most matches, and the answers above are those of the selected entry's own bits
+wire p2i_tw_wr = writable_q[lookup_set][hit_way], p2i_tw_us = user_q[lookup_set][hit_way], p2i_tw_di = dirty_q[lookup_set][hit_way];
+wire p2i_tw_ok = hit && (!req_user || p2i_tw_us) && (!req_write || p2i_tw_wr || (!req_user && !req_wp));
+always @(posedge clk)
+    if (reset_n && (^{way_hit, linear_addr[31:12], req_user, req_write} !== 1'bx)) begin
+        if ((way_hit & (way_hit - 4'd1)) != 4'd0)
+            $fatal(1, "P2I TLBWAY MISMATCH: ways %b hold page %05x", way_hit, lookup_vpn);
+        if (physical_addr !== (hit ? {lookup_pfn_q[hit_way], linear_addr[11:0]} : linear_addr))
+            $fatal(1, "P2I TLBWAY MISMATCH: address %08x, before %08x (ways %b)", physical_addr,
+                   hit ? {lookup_pfn_q[hit_way], linear_addr[11:0]} : linear_addr, way_hit);
+        if ({ok_mem, ok_vga, refused, ok_pf} !==
+            {p2i_tw_ok && (!req_write || p2i_tw_di) && !is_vga_mem, p2i_tw_ok && (!req_write || p2i_tw_di) && is_vga_mem,
+             hit && !p2i_tw_ok, hit && (!pf_at_user || p2i_tw_us)})
+            $fatal(1, "P2I TLBWAY MISMATCH: page %05x ways %b: memory %b VGA %b refused %b prefetch %b (user %b write %b WP %b: U %b W %b D %b)",
+                   lookup_vpn, way_hit, ok_mem, ok_vga, refused, ok_pf, req_user, req_write, req_wp, p2i_tw_us, p2i_tw_wr, p2i_tw_di);
+    end
+// synthesis translate_on
 
 // PLRU victim selection for the update set (existing entry wins). The
 // existing-entry match is the lookup port's hit vector (see update_set above).

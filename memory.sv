@@ -35,10 +35,30 @@ module memory #(
     input       [1:0]  dcache_wd_size,
     input              fast_store_other,     // P2i Lab (stdat): the direct store's data are fast_store_wdata (data_access.sv)
     input       [1:0]  fast_store_off,
+    input              fast_store_own,       // P2i Lab (stown): the cache request's address is the direct store port's, taken or not
     input              dcache_req_is_io,
     input              dcache_req_is_inta,
     input              dcache_req_is_x87,
     input              dcache_req_is_vga_mem,
+    // P2i Lab (tlbway): the request's class, and what can be accepted (paging_unit.sv)
+    input              dcache_req_c,
+    input              dcache_req_v,
+    input              dcache_rq_reg_c,
+    input              dcache_rq_reg_v,
+    input              dcache_rq_reg_wr,
+    input              dcache_rq_io,
+    input              dcache_rq_x87,
+    input              dcache_rq_tlb,
+    input      [31:12] dcache_rq_tlb_frame,
+    input      [31:12] dcache_rq_oth_frame,
+    output             dcache_rdy_rd,
+    output             dcache_rdy_wr,
+    output             dcache_rdy_x,
+    output             dcache_rdy_xwr,
+    output             dcache_req_mmio,
+    output             dcache_rq_reg_acc,
+    output             dcache_rq_done,
+    output             dcache_rq_done_mem,  // P2i Lab (walkend)
     output             dcache_req_accepted, // Request ownership transferred
     output             dcache_req_complete, // Read or write operation completed
     output             dcache_read_complete, // Read data is valid this cycle
@@ -84,6 +104,10 @@ module memory #(
     output             dcache_vipt_miss_retry,     // P2i Lab (fillrp): the miss may be tried again
     output             dcache_vipt_fill_resp_valid,
     output     [31:0]  dcache_vipt_fill_resp_data,
+    output             dcache_fill_now,            // P2i Lab (dinmem): see l1_cache.sv
+    output      [3:0]  dcache_fill_sq_be,
+    output     [31:0]  dcache_fill_sq_data,
+    output     [31:0]  dcache_fill_dout_r,
 
     // x87 data-port response
     output             x87_req_selected,    // Route demand request to x87 port space
@@ -188,9 +212,14 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_wd_off(dcache_wd_off),
     .fast_store_other(fast_store_other),
     .fast_store_off(fast_store_off),
+    .fast_store_own(fast_store_own),             // P2i Lab (stown)
     .dcache_req_is_io(dcache_req_is_io),
     .dcache_req_is_inta(dcache_req_is_inta),
     .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
+    .dcache_req_c(dcache_req_c),                 // P2i Lab (tlbway)
+    .dcache_rq_tlb(dcache_rq_tlb),
+    .dcache_rq_tlb_frame(dcache_rq_tlb_frame),
+    .dcache_rq_oth_frame(dcache_rq_oth_frame),
     // Execution core: WR_FAST store and VIPT load/RMW preread
     .fast_store_valid(fast_store_valid),
     .fast_store_yield(fast_store_yield),
@@ -219,6 +248,8 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
+    .dcache_fill_now(dcache_fill_now), .dcache_fill_sq_be(dcache_fill_sq_be),                    // P2i Lab (dinmem)
+    .dcache_fill_sq_data(dcache_fill_sq_data), .dcache_fill_dout_r(dcache_fill_dout_r),
     // Paging unit: instruction line request (prefetch)
     .icache_req_valid(icache_req_valid),
     .icache_req_phys_addr_raw(icache_req_phys_addr_raw),
@@ -271,6 +302,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .bm_code_line(bm_code_line)
 );
 
+assign dcache_req_mmio = dcache_req_is_device_mmio;      // P2i Lab (tlbway)
 bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     // Clock and reset
     .clk(clk),
@@ -288,6 +320,20 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_req_is_io(dcache_req_is_io),
     .dcache_req_is_inta(dcache_req_is_inta),
     .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
+    .dcache_req_c(dcache_req_c),                 // P2i Lab (tlbway)
+    .dcache_req_v(dcache_req_v),
+    .dcache_rq_reg_c(dcache_rq_reg_c),
+    .dcache_rq_reg_v(dcache_rq_reg_v),
+    .dcache_rq_reg_wr(dcache_rq_reg_wr),
+    .dcache_rq_io(dcache_rq_io),
+    .dcache_rq_x87(dcache_rq_x87),
+    .dcache_rdy_rd(dcache_rdy_rd),
+    .dcache_rdy_wr(dcache_rdy_wr),
+    .dcache_rdy_x(dcache_rdy_x),
+    .dcache_rdy_xwr(dcache_rdy_xwr),
+    .dcache_rq_reg_acc(dcache_rq_reg_acc),
+    .dcache_rq_done(dcache_rq_done),
+    .dcache_rq_done_mem(dcache_rq_done_mem),
     .dcache_req_is_x87(dcache_req_is_x87),
     .dcache_req_accepted(dcache_req_accepted),
     .dcache_req_complete(dcache_req_complete),

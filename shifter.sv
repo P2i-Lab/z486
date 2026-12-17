@@ -14,6 +14,7 @@ module shifter
     input  logic [5:0]  source_field,
     input  logic [3:0]  source_class,       // Predecoded SHIFT1 operand source
     input  logic [8:0]  src_oh,             // P2i Lab (shsrc): {captured, ones, COUNTR, TMPE, TMPD, TMPC, TMPB, immediate, SIGMA}
+    input  logic [11:0] alu_oh,             // P2i Lab (shalu): {the constants' groups of bits, immediate, TMPD, TMPC, TMPB}
     input  logic [1:0]  shift2_source,      // Predecoded SHIFT2 operand source
     input  logic        is_shift2,          // ROM-predecoded SHIFT2 control
     input  logic        captured,           // P2i Lab: SHIFT2 or SHIFT SRCREG, registered with the word
@@ -248,26 +249,45 @@ always @(posedge clk) begin
 end
 final $display("[shifter] shclass coverage: executed shifter words with a GPR term %0d", p2i_shc_n);
 // synthesis translate_on
-logic [31:0] alu_other;
+// P2i Lab (shalu, timing only, 2026-12-17): that operand as an AND-OR of two levels behind one bit of the microcode ROM's registers
+// for each value and for each group of the constants' bits (alu_oh). It was a selection by the ALU source's code: four levels in
+// front of the packing. The former selection, alu_other_ref, is the reference (check "P2I SHALU", and P2I SHOP behind it).
+// +p2i_shalu_break=N (simulation only, broken versions for it): 1, TMPD is lost; 2, FFFF0000h loses its bits 19-16.
+logic [1:0] shalu_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_shalu_break=%d", shalu_break_sim)) shalu_break_sim = 2'd0;
+// synthesis translate_on
+wire [31:0] alu_const = {{12{alu_oh[11]}}, {4{alu_oh[10] && !((shalu_break_sim == 2'd2) && alu_oh[11])}}, alu_oh[8], alu_oh[9],
+                         {5{alu_oh[8]}}, {6{alu_oh[7]}}, alu_oh[6], alu_oh[5], alu_oh[4]};
+`Z486_KEEP_NODE wire [31:0] ao_a = ({32{alu_oh[0]}} & tmpb) | ({32{alu_oh[1]}} & tmpc) |
+                                   ({32{alu_oh[2] && (shalu_break_sim != 2'd1)}} & tmpd);
+`Z486_KEEP_NODE wire [31:0] ao_b = ({32{alu_oh[3]}} & immediate) | alu_const;
+wire [31:0] alu_other = ao_a | ao_b;
+// synthesis translate_off
+logic [31:0] alu_other_ref;
+always @(posedge clk)
+    if (p2i_cap_on && (alu_other !== alu_other_ref))
+        $fatal(1, "P2I SHALU MISMATCH: %08x, by the code %02x %08x (bits %03x)", alu_other, alu_source, alu_other_ref, alu_oh);
 always_comb begin
     case (alu_source)
-        ALUSRC_CONST_0:      alu_other = 32'd0;
-        ALUSRC_TMPC:         alu_other = tmpc;
-        ALUSRC_TMPD:         alu_other = tmpd;
-        ALUSRC_TMPB:         alu_other = tmpb;
+        ALUSRC_CONST_0:      alu_other_ref = 32'd0;
+        ALUSRC_TMPC:         alu_other_ref = tmpc;
+        ALUSRC_TMPD:         alu_other_ref = tmpd;
+        ALUSRC_TMPB:         alu_other_ref = tmpb;
         // P2i Lab: DSTREG / SRCREG are alu_is_gpr / alu_is_src (fwd5-shop).
-        ALUSRC_IMM:          alu_other = immediate;
-        ALUSRC_CONST_1:      alu_other = 32'd1;
-        ALUSRC_CONST_3:      alu_other = 32'd3;
-        ALUSRC_CONST_7:      alu_other = 32'd7;
-        ALUSRC_CONST_1FF:    alu_other = 32'h0000_01ff;
-        ALUSRC_CONST_4000:   alu_other = 32'h0000_4000;
-        ALUSRC_CONST_F0000:  alu_other = 32'h000f_0000;
-        ALUSRC_MASK16:       alu_other = 32'h0000_ffff;
-        ALUSRC_CONST_FFFF0000: alu_other = 32'hffff_0000;
-        default:             alu_other = 32'd0;
+        ALUSRC_IMM:          alu_other_ref = immediate;
+        ALUSRC_CONST_1:      alu_other_ref = 32'd1;
+        ALUSRC_CONST_3:      alu_other_ref = 32'd3;
+        ALUSRC_CONST_7:      alu_other_ref = 32'd7;
+        ALUSRC_CONST_1FF:    alu_other_ref = 32'h0000_01ff;
+        ALUSRC_CONST_4000:   alu_other_ref = 32'h0000_4000;
+        ALUSRC_CONST_F0000:  alu_other_ref = 32'h000f_0000;
+        ALUSRC_MASK16:       alu_other_ref = 32'h0000_ffff;
+        ALUSRC_CONST_FFFF0000: alu_other_ref = 32'hffff_0000;
+        default:             alu_other_ref = 32'd0;
     endcase
 end
+// synthesis translate_on
 
 // P2i Lab (fwd5-shop): high_word = swap ? alu_value : source_value and low_word = swap ?
 // source_value : alu_value, with the swap folded into the selects so that the forwarded GPR
@@ -278,7 +298,7 @@ end
 //   swap = 0: high = the source operand, low = the ALU operand.
 // Every select is a flop (swap, captured, source_class, alu_source).
 // P2i Lab (shopr): the memory operand joins at this level, in the same LUT as the swap select.
-wire [31:0] src_mem_other = ({32{src_is_opr}} & opr_r) | src_other;                // (shsrc: src_other is 0 then)
+`Z486_KEEP_NODE wire [31:0] src_mem_other = ({32{src_is_opr}} & opr_r) | src_other; // (shsrc: src_other is 0 then)
 `Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_mem_other;
 `Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_mem_other : alu_other;
 wire hi_gpr = swap ? alu_is_gpr : src_is_gpr;
@@ -503,8 +523,7 @@ initial if (!$value$plusargs("p2i_shpk2_break=%d", shpk2_break_sim)) shpk2_break
 `Z486_KEEP_NODE wire [7:0] shpn_32_b = ({8{shpk_e29}} & gpr_src_lo[7:0]) |
                                   ({8{shpk_e25}} & pre_hi[7:0]) |
                                   ({8{shpk_e26}} & pre_hi[23:16]);
-`Z486_KEEP_NODE wire [7:0] shpn_32_c = ({8{shpk_e9}} & pre_hi[31:24]) |
-                                  ({8{shpk_e27}} & pre_lo[7:0]);
+// (shreg: shpn_32_c stands behind the sign fill's enables, below)
 `Z486_KEEP_NODE wire [7:0] shpn_40_a = ({8{shpk_e23}} & gpr_dst_hi[15:8]) |
                                   ({8{shpk_e28}} & gpr_src_hi[15:8]) |
                                   ({8{shpk_e29}} & gpr_src_lo[15:8]);
@@ -535,6 +554,9 @@ wire        sh1c_sar = 1'b0;
 `Z486_KEEP_NODE wire shpf_ebw = sh1c_sar && ((shpk_b && shpk_r2d) || (shpk_w && (!shpk_r2d || (shpk2_break_sim == 2'd2))));
 `Z486_KEEP_NODE wire shpf_ed0 = sh1c_sar && shpk_d && !shpk_r2d;
 `Z486_KEEP_NODE wire shpf_ed1 = sh1c_sar && shpk_d && shpk_r2d;
+// P2i Lab (shreg): bits 39-32 take a dword's fill here and a byte's or word's below: both together went through one more LUT
+// that the eight bits shared
+`Z486_KEEP_NODE wire [7:0] shpn_32_c = ({8{shpk_e27}} & pre_lo[7:0]) | {8{shpf_ed0 && gpr_dst_lo[31]}} | {8{shpf_ed1 && gpr_dst_hi[31]}};
 `Z486_KEEP_NODE wire shpf_b  = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_eb1 && gpr_dst_lo[15]);
 `Z486_KEEP_NODE wire shpf_bw = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_ebw && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
 `Z486_KEEP_NODE wire shpf_w  = (shpf_ew0 && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
@@ -542,7 +564,7 @@ wire        sh1c_sar = 1'b0;
 wire [63:0] shift_input = {
     shpn_48_a | shpn_48_b | shpn_48_c | ({16{shpk_e33}} & gpr_dst_lo[31:16]) | {16{shpf_d}},
     shpn_40_a | shpn_40_b | ({8{shpk_e24}} & gpr_dst_lo[15:8]) | {8{shpf_w}} | {8{shpf_d}},
-    shpn_32_a | shpn_32_b | shpn_32_c | {8{shpf_bw}} | {8{shpf_d}},
+    shpn_32_a | shpn_32_b | shpn_32_c | ({8{shpk_e9}} & pre_hi[31:24]) | {8{shpf_bw}},
     shpn_16_a | shpn_16_b | shpn_16_c | shpn_16_d | {16{shpf_bw}},
     shpn_8_a | shpn_8_b | shpn_8_c | {8{shpf_b}},
     shpn_0_a | shpn_0_b | ({8{shpk_e1}} & gpr_dst_lo[7:0])};
@@ -550,7 +572,7 @@ wire [63:0] shift_input = {
 assign shpk_input = {                                          // (without the fill: for the check SHPACK)
     shpn_48_a | shpn_48_b | shpn_48_c | ({16{shpk_e33}} & gpr_dst_lo[31:16]),
     shpn_40_a | shpn_40_b | ({8{shpk_e24}} & gpr_dst_lo[15:8]),
-    shpn_32_a | shpn_32_b | shpn_32_c,
+    shpn_32_a | shpn_32_b | ({8{shpk_e9}} & pre_hi[31:24]) | ({8{shpk_e27}} & pre_lo[7:0]),
     shpn_16_a | shpn_16_b | shpn_16_c | shpn_16_d,
     shpn_8_a | shpn_8_b | shpn_8_c,
     shpn_0_a | shpn_0_b | ({8{shpk_e1}} & gpr_dst_lo[7:0])};

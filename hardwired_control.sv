@@ -17,7 +17,12 @@ module hardwired_control
     input  logic        i_first,
     input  logic        uc_active,
     input  logic        uc_exec,
-    input  logic        uc_slot_live,        // uc_exec without a direct load's own hold
+    input  logic        uc_exec_ns,          // P2i Lab (stallast): uc_exec if nothing stalls
+    input  logic        uc_slot_ns,          //   the same without a direct load's own hold
+    output logic        pb_issue_ns,         //   pb_issue if nothing stalls, faults, jumps or flushes
+    output logic        branch_redirect_ns,  //   branch_redirect if nothing stalls
+    output logic        branch_first,        // P2i Lab (brsel): a branch's first word is in EX
+    output logic        branch_redirect_be,  // P2i Lab (flushtwo): the same, for the units behind D2
     input  logic        i_rni,
     input  logic        i_rni_delay,
     input  logic        uc_next_rni,
@@ -25,6 +30,7 @@ module hardwired_control
     input  logic        alu_write_flags,
     input  logic [31:0] flags_live,      // Current-cycle condition flags
     input  logic        exec_condition_true,
+    input  logic        exec_condition_be,   // P2i Lab (flushtwo)
     input  logic [1:0]  op_size,
     input  recipe_pending_write_t mem_commit,   // Deferred load GPR write
     input  recipe_pending_write_t shift_commit, // Deferred shift GPR write
@@ -701,8 +707,9 @@ wire pb_b1_ready = pb_b1_ok && d2_push && pb_load_ready && !throttle_hold &&
 assign pb_slot = pb_valid &&
                  ((pb_dead_slot && pb_b1_ready) || i_rni_delay || !uc_active);
 
-assign pb_issue = pb_dead_slot && pb_b1_ready && (pb_load_slot_r || load_wb_retire ? uc_slot_live : uc_exec) && pb_valid &&
-                  !branch_redirect && !any_fault_issue && !q_flush && !stall;
+// (stallast: the stall, a fault, the flush and the branch join behind it, in z486.sv's issue)
+assign pb_issue_ns = pb_dead_slot && pb_b1_ready && (pb_load_slot_r || load_wb_retire ? uc_slot_ns : uc_exec_ns) && pb_valid;
+assign pb_issue = pb_issue_ns && !branch_redirect && !any_fault_issue && !q_flush && !stall;
 
 
 //=============================================================================
@@ -717,8 +724,10 @@ assign branch_ustep_rni = i_first && branch_ustep_r;
 assign branch_ustep_exec = branch_ustep_rni && uc_exec;
 // P2i Lab (loop1): the branch uStep of a LOOP or JCXZ jumps or not by what D2 found in the count register (loop_go, in
 // branch_ustep_go_r), not by a flag.
-assign branch_redirect = i_first && branch_ustep_go_r && uc_exec &&
-                         (!branch_ustep_jcc_r || jcc_exec_taken);
+assign branch_redirect_ns = i_first && branch_ustep_go_r && uc_exec_ns && (!branch_ustep_jcc_r || jcc_exec_taken);     // (stallast)
+assign branch_redirect_be = i_first && branch_ustep_go_r && uc_exec_ns && (!branch_ustep_jcc_r || exec_condition_be);      // (flushtwo)
+assign branch_redirect = branch_redirect_ns && !stall;
+assign branch_first = i_first && branch_ustep_go_r;             // P2i Lab (brsel)
 
 wire branch_ustep_d = issue_hardwired &&
                 ((d2_kind == RECIPE_EARLY_BRANCH) ||

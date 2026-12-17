@@ -37,6 +37,7 @@ module ucode_rom
     output      [3:0]  q_shift_pre,       // P2i Lab (shclass): the shifter's operand terms, see shift_pre_predecode
     output             q_shift_uc_carry,
     output      [5:0]  q_shift_alu_src,
+    output      [11:0] q_shift_alu_oh,    // P2i Lab (shalu): the shifter's ALU operand, one bit each, see shift_alu_oh_predecode
     output      [6:0]  q_shift_aluop,
     output      [1:0]  q_shift_sigma_sel,
     output      [6:0]  q_alu_op_sel,     // {from IR, CMP/TEST, constant ALU op}
@@ -44,7 +45,12 @@ module ucode_rom
     output      [8:0]  q_mem_ctrl,
     output      [8:0]  q_ind_ctrl,
     output      [8:0]  q_seg_pre,         // P2i Lab (segpre): the word's segment target, see seg_pre_predecode
+    output      [5:0]  q_seg_wc,          // P2i Lab (segcmd): the descriptor write that the word holds, see seg_wc_predecode
+    output      [5:0]  q_xd_pre,          // P2i Lab (xdpre): the descriptor register that the word reads, see xd_pre_predecode
     output      [2:0]  q_alu_src_pre,     // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
+    output      [7:0]  q_src_pre,         // P2i Lab (srcsel): what the word's source field is, see src_pre_predecode
+    output      [2:0]  q_src_ix,          // P2i Lab (srccpy): the source field's low three bits,
+    output      [5:0]  q_src_tree,        //   and the whole field, in registers of their own for the data unit
     output      [1:0]  q_wr_sel,          // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output             q_fpu_f8
 );
@@ -58,6 +64,7 @@ module ucode_rom
 `Z486_KEEP reg [3:0] q_shift_pre_r;
 `Z486_KEEP reg q_shift_uc_carry_r;
 `Z486_KEEP reg [5:0] q_shift_alu_src_r;
+`Z486_KEEP reg [11:0] q_shift_alu_oh_r = 12'd0;   // P2i Lab (shalu: the all-zero word's ALU source is EAX, none of them)
 `Z486_KEEP reg [6:0] q_shift_aluop_r;
 `Z486_KEEP reg [1:0] q_shift_sigma_sel_r;
 // Powers up as the pre-decode of the all-zero field (ALUJMP_ALU), like the
@@ -68,8 +75,15 @@ reg [2:0] q_dly_source_r;
 reg [8:0] q_ind_ctrl_r;
 // Powers up as the predecode of the all-zero word (no target, no command).
 `Z486_KEEP reg [8:0] q_seg_pre_r = 9'h00F;
+`Z486_KEEP reg [5:0] q_seg_wc_r = 6'd0;           // P2i Lab (segcmd)
+`Z486_KEEP reg [5:0] q_xd_pre_r = 6'h07;         // P2i Lab (xdpre)
 `Z486_KEEP reg [2:0] q_alu_src_pre_r = 3'd0;      // (the all-zero word's ALU source is EAX)
+`Z486_KEEP reg [7:0] q_src_pre_r = 8'h09;         // P2i Lab (srcsel: ...and its source)
 `Z486_KEEP reg [1:0] q_wr_sel_r = 2'd0;
+// P2i Lab (srccpy, timing only, 2026-12-17): copies of the source field, kept apart by synthesis, each with its own gate in front, so that the
+// fitter can place them by the data unit's register file and by its source tree: the field itself serves the whole processor.
+(* preserve, dont_merge *) reg [2:0] q_src_ix_r = 3'd0;
+(* preserve, dont_merge *) reg [5:0] q_src_tree_r = 6'd0;
 reg q_fpu_f8_r;
 
 // P2i Lab (xraw): a write's data: OPR_R's (the four bus codes that write OPR_R), the word's own source (OPR_W is its
@@ -454,6 +468,54 @@ end
 // descriptor, decoded from the memory's output beside the word: {DESCSW, UPDATE_SEG, the register named by COUNTR (DEST_IRF), by
 // the instruction's segment field, by its address, the target itself (zero when one of those three gives it)}. z486.sv took them
 // from the word's bus code and destination: five LUTs in front of the descriptor registers' read, the limit and IND.
+// P2i Lab (srcsel, timing only, 2026-12-17): {OPR_R, the two registers that the instruction names (DSTREG, SRCREG), the multiplier's and
+// divider's result, a register that the word names itself, this one by COUNTR, AH or (E)DX, a double word whatever the size}
+function automatic [7:0] src_pre_predecode(input [5:0] s);
+    logic own;
+    begin
+        own = (s == SRC_EAX) || (s == SRC_ECX) || (s == SRC_EDX) || (s == SRC_EBX) || (s == SRC_ESP) || (s == SRC_EBP) || (s == SRC_ESI) ||
+              (s == SRC_EDI) || (s == SRC_eCX) || (s == SRC_eAX_AL) || (s == SRC_eDX_AH) || (s == SRC_IRF);
+        src_pre_predecode = {s == SRC_OPR_R, s == SRC_DSTREG, s == SRC_SRCREG, s == SRC_MDTMP, own, s == SRC_IRF, s == SRC_eDX_AH,
+                             (s[5:3] == 3'd0) || (s == SRC_eCX)};
+    end
+endfunction
+// P2i Lab (shalu, timing only, 2026-12-17): the shifter's ALU operand that is no register of the instruction: {the constants by the
+// groups of their bits: 31-20, 19-16, 14, (15, 13-9), 8-3, 2, 1, 0; the immediate, TMPD, TMPC, TMPB}
+function automatic [11:0] shift_alu_oh_predecode(input [5:0] s);
+    logic m16, c1ff, c7, c3;
+    begin
+        m16  = (s == ALUSRC_MASK16);
+        c1ff = (s == ALUSRC_CONST_1FF) || m16;
+        c7   = (s == ALUSRC_CONST_7) || c1ff;
+        c3   = (s == ALUSRC_CONST_3) || c7;
+        shift_alu_oh_predecode = {s == ALUSRC_CONST_FFFF0000, (s == ALUSRC_CONST_F0000) || (s == ALUSRC_CONST_FFFF0000),
+                                  (s == ALUSRC_CONST_4000) || m16, m16, c1ff, c7, c3, (s == ALUSRC_CONST_1) || c3,
+                                  s == ALUSRC_IMM, s == ALUSRC_TMPD, s == ALUSRC_TMPC, s == ALUSRC_TMPB};
+    end
+endfunction
+// P2i Lab (segcmd, timing only, 2026-12-17): the word's write of a descriptor, one bit for each command: {SBRM, SAR, SLIM (not a table's),
+// SDEH, SDES, SDEL}. Its bus code and destination, then the command's number, stood in front of the descriptor registers'
+// enables. z486.sv adds what is no part of the word (uc_seg_go).
+function automatic [5:0] seg_wc_predecode(input [36:0] w);
+    seg_wc_predecode = {w[5:0] == BUSOP_SBRM, w[5:0] == BUSOP_SAR, (w[5:0] == BUSOP_SLIM) && (w[30:24] != DEST_DESPTR),
+                        w[5:0] == BUSOP_SDEH, w[5:0] == BUSOP_SDES, w[5:0] == BUSOP_SDEL} & {6{w[30:24] != DEST_DESCSW}};
+endfunction
+// P2i Lab (xdpre, timing only, 2026-12-17): which of the eight descriptor registers the word reads, for the segment that it selects
+// (UPDATE_SEG), the new stack's (DESCSW), the stack's (STSSAF) or a readback (LAR, LLIM, LBAS), as far as the word says it:
+// {STSSAF and no other selection, the register that COUNTR names, the one of the instruction's address, the word's own register}.
+// The own register (3 bits) is 0 when one of the two others gives it, CS for DESCSW (the new stack's descriptor is there), SS for
+// STSSAF, LDT's (7) for a target that has none. No word that reads a descriptor takes the instruction's segment field's.
+function automatic [5:0] xd_pre_predecode(input [36:0] w);
+    logic [8:0] sp;
+    logic       sts;
+    begin
+        sp  = seg_pre_predecode(w);                                                     // {DESCSW, UPDATE_SEG, irf, sr, mrm, target}
+        sts = (w[17:11] == ALUJMP_STSSAF) && !sp[7] && !sp[8];
+        xd_pre_predecode = {sts, sp[6] && !sts && !sp[8], sp[4] && !sts && !sp[8],
+                            sp[8] ? 3'd1 : sts ? 3'd2 : (sp[6] || sp[4]) ? 3'd0 :
+                            (sp[3:0] <= SEG_GS) ? sp[2:0] : (sp[3:0] == SEG_TR) ? 3'd6 : 3'd7};
+    end
+endfunction
 function automatic [8:0] seg_pre_predecode(input [36:0] w);
     logic [6:0] dest;
     logic [5:0] buscode;
@@ -495,29 +557,58 @@ initial if ($test$plusargs("p2i_f8sel_break")) f8sel_break_sim = 1'b1;
 // synthesis translate_on
 wire fpu_f8_next = (q_sel_b ^ f8sel_break_sim) ? fpu_f8_b : fpu_f8_a;
 
+// P2i Lab (predsel, timing only, 2026-12-17): the same for every register beside the word. The port's select comes with the issue
+// of the next instruction, the latest signal of the decode stage, and the predecodes stood behind it: each port's word is decoded
+// now, and the select comes last, one LUT in front of each register. Check "P2I PREDSEL" (simulation, below); +p2i_predsel_break
+// (simulation only, a broken version for it): the ports exchanged.
+localparam int PRED_W = 112;
+function automatic [PRED_W-1:0] word_predecode(input [36:0] w);
+    word_predecode = {xd_pre_predecode(w),                                                                         // [111:106] (xdpre)
+                      seg_wc_predecode(w),                                                                         // [105:100] (segcmd)
+                      shift_alu_oh_predecode(w[36:31]),                                                            // [99:88] (shalu)
+                      src_pre_predecode(w[23:18]),                                                                 // [87:80] (srcsel)
+                      ucode_predecode(w),                                                                          // [79:66]
+                      shift_source_predecode(w[23:18]), shift_src_oh_predecode(w[23:18], w[17:11]),                // [65:62] [61:53]
+                      shift2_source_predecode(w[23:18]), w[17:11] == ALUJMP_SHIFT2,                                // [52:51] [50]
+                      (w[17:11] == ALUJMP_SHIFT2) ||
+                          ((w[17:11] == ALUJMP_SHIFT) && (shift_source_predecode(w[23:18]) == 4'd3)),              // [49]
+                      shift_pre_predecode(w[23:18], w[17:11], w[36:31]), shift_uc_carry_predecode(w),              // [48:45] [44]
+                      shift_sigma_predecode(w[17:11]), alu_op_predecode(w[17:11]),                                 // [43:42] [41:35]
+                      dly_source_predecode(w[23:18]), mem_ctrl_predecode(w), ind_ctrl_predecode(w),                // [34:32] [31:23] [22:14]
+                      seg_pre_predecode(w),                                                                        // [13:5]
+                      w[36:31] == ALUSRC_OPR_R, w[36:31] == ALUSRC_DSTREG, w[36:31] == ALUSRC_SRCREG,              // [4:2]
+                      wr_sel_predecode(w)};                                                                        // [1:0]
+endfunction
+`Z486_KEEP_NODE wire [PRED_W-1:0] pred_a = word_predecode(q_mem_a[36:0]);
+`Z486_KEEP_NODE wire [PRED_W-1:0] pred_b = word_predecode(q_mem_b[36:0]);
+logic predsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_predsel_break")) predsel_break_sim = 1'b1;
+// synthesis translate_on
+wire [PRED_W-1:0] pred_n = (q_sel_b ^ predsel_break_sim) ? pred_b : pred_a;
+// synthesis translate_off
+always @(posedge clk)
+    if (q_ce && (^q_mem[36:0] !== 1'bx) && (pred_n !== word_predecode(q_mem[36:0])))
+        $fatal(1, "P2I PREDSEL MISMATCH: %h, the decode of the selected word (port %0d) %h", pred_n, q_sel_b, word_predecode(q_mem[36:0]));
+// synthesis translate_on
+
+`Z486_KEEP_NODE wire [2:0] src_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[20:18] : q_mem_a[20:18];                    // P2i Lab (srccpy)
+`Z486_KEEP_NODE wire [5:0] src_tree_n = (q_sel_b ^ predsel_break_sim) ? q_mem_b[23:18] : q_mem_a[23:18];
 always_ff @(posedge clk) begin
     if (q_ce) begin
-        q_r <= {ucode_predecode(q_mem[36:0]), q_mem[36:0]};
+        q_src_ix_r <= src_ix_n;                 // P2i Lab (srccpy)
+        q_src_tree_r <= src_tree_n;
+        q_r <= {pred_n[79:66], q_mem[36:0]};
         q_shift_source_r <= q_mem[23:18];
-        q_shift_source_class_r <= shift_source_predecode(q_mem[23:18]);
-        q_shift_src_oh_r <= shift_src_oh_predecode(q_mem[23:18], q_mem[17:11]);
-        q_shift2_source_r <= shift2_source_predecode(q_mem[23:18]);
-        q_is_shift2_r <= (q_mem[17:11] == ALUJMP_SHIFT2);
-        q_shift_captured_r <= (q_mem[17:11] == ALUJMP_SHIFT2) ||
-                              ((q_mem[17:11] == ALUJMP_SHIFT) &&
-                               (shift_source_predecode(q_mem[23:18]) == 4'd3));
-        q_shift_pre_r <= shift_pre_predecode(q_mem[23:18], q_mem[17:11], q_mem[36:31]);
-        q_shift_uc_carry_r <= shift_uc_carry_predecode(q_mem[36:0]);
         q_shift_alu_src_r <= q_mem[36:31];
         q_shift_aluop_r <= q_mem[17:11];
-        q_shift_sigma_sel_r <= shift_sigma_predecode(q_mem[17:11]);
-        q_alu_op_sel_r <= alu_op_predecode(q_mem[17:11]);
-        q_dly_source_r <= dly_source_predecode(q_mem[23:18]);
-        q_mem_ctrl_r <= mem_ctrl_predecode(q_mem[36:0]);
-        q_ind_ctrl_r <= ind_ctrl_predecode(q_mem[36:0]);
-        q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]);
-        q_alu_src_pre_r <= {q_mem[36:31] == ALUSRC_OPR_R, q_mem[36:31] == ALUSRC_DSTREG, q_mem[36:31] == ALUSRC_SRCREG};
-        q_wr_sel_r <= wr_sel_predecode(q_mem[36:0]);
+        {q_shift_source_class_r, q_shift_src_oh_r, q_shift2_source_r, q_is_shift2_r, q_shift_captured_r, q_shift_pre_r,
+         q_shift_uc_carry_r, q_shift_sigma_sel_r, q_alu_op_sel_r, q_dly_source_r, q_mem_ctrl_r, q_ind_ctrl_r, q_seg_pre_r,
+         q_alu_src_pre_r, q_wr_sel_r} <= pred_n[65:0];
+        q_src_pre_r <= pred_n[87:80];           // P2i Lab (srcsel)
+        q_shift_alu_oh_r <= pred_n[99:88];      // P2i Lab (shalu)
+        q_seg_wc_r <= pred_n[105:100];          // P2i Lab (segcmd)
+        q_xd_pre_r <= pred_n[111:106];          // P2i Lab (xdpre)
         // synthesis translate_off
         if ((segpre_break_sim == 2'd1) && (q_mem[30:24] == DEST_DES_OS))
             q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h1EF | 9'h003;
@@ -529,11 +620,11 @@ always_ff @(posedge clk) begin
 end
 
 assign q = q_r;
-assign q_early = {ucode_predecode(q_mem[36:0]), q_mem[36:0]};
+assign q_early = {q_sel_b ? pred_b[79:66] : pred_a[79:66], q_mem[36:0]};                 // (predsel)
 // P2i Lab: each port's word with the same predecode, so that a consumer of q_early can decode
 // both ports and select with q_sel_b after the decode: q_early == (q_sel_b ? q_early_b : q_early_a).
-assign q_early_a = {ucode_predecode(q_mem_a[36:0]), q_mem_a[36:0]};
-assign q_early_b = {ucode_predecode(q_mem_b[36:0]), q_mem_b[36:0]};
+assign q_early_a = {pred_a[79:66], q_mem_a[36:0]};
+assign q_early_b = {pred_b[79:66], q_mem_b[36:0]};
 assign q_kind_early = q_mem_a[39:37];
 assign q_kind_b = q_mem_b[39:37];
 
@@ -546,6 +637,7 @@ assign q_shift_captured = q_shift_captured_r;
 assign q_shift_pre = q_shift_pre_r;
 assign q_shift_uc_carry = q_shift_uc_carry_r;
 assign q_shift_alu_src = q_shift_alu_src_r;
+assign q_shift_alu_oh = q_shift_alu_oh_r;
 assign q_shift_aluop = q_shift_aluop_r;
 assign q_shift_sigma_sel = q_shift_sigma_sel_r;
 assign q_alu_op_sel = q_alu_op_sel_r;
@@ -553,7 +645,12 @@ assign q_dly_source = q_dly_source_r;
 assign q_mem_ctrl = q_mem_ctrl_r;
 assign q_ind_ctrl = q_ind_ctrl_r;
 assign q_seg_pre = q_seg_pre_r;
+assign q_seg_wc = q_seg_wc_r;
+assign q_xd_pre = q_xd_pre_r;
 assign q_alu_src_pre = q_alu_src_pre_r;
+assign q_src_pre = q_src_pre_r;
+assign q_src_ix = q_src_ix_r;
+assign q_src_tree = q_src_tree_r;
 assign q_wr_sel = q_wr_sel_r;
 assign q_fpu_f8 = q_fpu_f8_r;
 

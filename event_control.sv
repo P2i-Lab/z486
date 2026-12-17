@@ -102,6 +102,7 @@ module event_control
     output logic recipe_fallback_taken,
     output logic gate_detect_now,
     output logic uc_double_now,      // P2i Lab: a fault raised by the microcode becomes #DF (874)
+    output logic uc_double_ns,       // P2i Lab (seqtgt): the same if the word runs
     output logic gate_detect_cond,
     output logic double_fault_start,
 
@@ -385,6 +386,7 @@ localparam logic [1:0] DCLS_DOUBLE  = 2'd2;   // #DF
 reg  [1:0] deliv_class_r;
 reg        shutdown_r;
 wire       uc_fault_tail = uc_exec && (uc_addr == 12'h874) && !no_fault_flag;
+assign     uc_double_ns = (uc_addr == 12'h874) && !no_fault_flag && (deliv_class_r == DCLS_CONTRIB) && !shutdown_r;      // (seqtgt)
 assign     uc_double_now = uc_fault_tail && (deliv_class_r == DCLS_CONTRIB) && !shutdown_r;
 wire       uc_triple_now = uc_fault_tail && (deliv_class_r == DCLS_DOUBLE) && !shutdown_r;
 always_ff @(posedge clk) begin

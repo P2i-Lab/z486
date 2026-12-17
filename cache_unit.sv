@@ -36,6 +36,10 @@ module cache_unit
     input  logic dcache_req_is_io,
     input  logic dcache_req_is_inta,
     input  logic dcache_req_is_vga_mem,
+    input  logic dcache_req_c,              // P2i Lab (tlbway): a request for the data cache (paging_unit.sv)
+    input  logic dcache_rq_tlb,             //   its frame is the TLB's,
+    input  logic [31:12] dcache_rq_tlb_frame, //   this one,
+    input  logic [31:12] dcache_rq_oth_frame, //   else this one
 
     // Execution core: WR_FAST store and VIPT load/RMW preread
     input  logic fast_store_valid,
@@ -45,6 +49,7 @@ module cache_unit
     input  logic [31:0] fast_store_wdata,
     input  logic fast_store_other,          // P2i Lab (stdat): its data are fast_store_wdata, else store_wdata_live
     input  logic [1:0] fast_store_off,      // P2i Lab (stdat): the byte offset at which they are placed
+    input  logic fast_store_own,            // P2i Lab (stown): the request's address is this port's, whether or not it is taken
     output logic fast_store_accepted,
     input  logic dcache_vipt_probe_valid,
     input  logic dcache_vipt_probe_d2,      // P2i Lab (probesel): it is a direct load's at its issue
@@ -67,6 +72,10 @@ module cache_unit
     output logic dcache_vipt_miss_retry,        // P2i Lab (fillrp): the miss may be tried again
     output logic dcache_vipt_fill_resp_valid,   // its missing dword
     output logic [31:0] dcache_vipt_fill_resp_data,
+    output logic        dcache_fill_now,        // P2i Lab (dinmem): see l1_cache.sv
+    output logic [3:0]  dcache_fill_sq_be,
+    output logic [31:0] dcache_fill_sq_data,
+    output logic [31:0] dcache_fill_dout_r,
 
     // Paging unit: instruction line request (prefetch)
     input  logic icache_req_valid,
@@ -196,13 +205,27 @@ logic       icache_cpu_rd_pending;
 
 // VGA aperture accesses are device transactions. Bypass the posted L1 store
 // queue so an ET4000 bank-register write cannot overtake framebuffer writes.
-assign normal_cache_req = dcache_req_valid && !dcache_req_is_io &&
-                        !dcache_req_is_inta && !dcache_req_is_vga_mem &&
-                        !dcache_req_is_device_mmio &&
-                        !x87_req_selected;
+// P2i Lab (tlbway): the paging unit classes its request itself
+assign normal_cache_req = dcache_req_c && !dcache_req_is_device_mmio;
 wire dcache_cpu_req = fast_store_valid || normal_cache_req;
-wire [31:0] dcache_cpu_addr = fast_store_valid ? fast_store_phys_addr
-                                              : dcache_req_phys_addr;
+// P2i Lab (tlbway, timing only): the TLB's frame comes last. A direct store of this word needs the paging unit idle, so only an
+// RMW's store or a crossing store's second part (fast_store_other, registers) can stand beside a TLB cycle: they go first.
+wire        dcache_ca_tlb = dcache_rq_tlb && !fast_store_other;
+wire [19:0] dcache_a20_m  = a20_enable ? 20'hFFFFF : 20'hFFEFF;
+// P2i Lab (stown): the address, the byte enables and the preread's offset by the port's owner (registers), not by fast_store_valid
+wire [19:0] dcache_ca_oth = fast_store_own ? fast_store_phys_addr[31:12] : (dcache_rq_oth_frame & dcache_a20_m);
+wire [31:0] dcache_cpu_addr = {dcache_ca_tlb ? (dcache_rq_tlb_frame & dcache_a20_m) : dcache_ca_oth,
+                               fast_store_own ? fast_store_phys_addr[11:0] : dcache_req_phys_addr[11:0]};
+// synthesis translate_off
+// (stown) a request of the paging unit that the cache cannot take in this clock has no address: only a crossing store's second part,
+// which waits for the cache too, may stand beside it then
+wire p2i_so_acc = fast_store_valid || (normal_cache_req && (dcache_req_write ? dcache_cpu_wr_ready : dcache_cpu_ready));
+always @(posedge clk)
+    if (reset_n && p2i_so_acc &&
+        (dcache_cpu_addr !== (fast_store_valid ? fast_store_phys_addr : dcache_req_phys_addr)))
+        $fatal(1, "P2I REQCLS MISMATCH: the cache's address %08x, before %08x (TLB %b direct store %b %b)", dcache_cpu_addr,
+               fast_store_valid ? fast_store_phys_addr : dcache_req_phys_addr, dcache_rq_tlb, fast_store_valid, fast_store_other);
+// synthesis translate_on
 // P2i Lab (stdat, timing only, 2026-12-17): the store's data as the L1 registers them, not yet placed. The selects are registers:
 // a direct store of this word and the paging unit's live write both have store_wdata_live (no request of the paging unit's
 // registers stands beside a direct store: it needs the paging unit idle). A live write's offset is the same in both.
@@ -220,12 +243,12 @@ always @(posedge clk) if (reset_n) begin
         $fatal(1, "P2I STDAT MISMATCH: a live write at %08x, offsets %0d and %0d", dcache_req_phys_addr, fast_store_off, dcache_wd_off);
 end
 // synthesis translate_on
-wire [3:0] dcache_cpu_be = fast_store_valid ? fast_store_be : dcache_req_be;
+wire [3:0] dcache_cpu_be = fast_store_own ? fast_store_be : dcache_req_be;       // (stown)
 wire dcache_cpu_write = fast_store_valid || dcache_req_write;
 // WR_FAST already owns a translated physical address.  Its request must also
 // own the synchronous RAM preread; leaving the normal paging preread here
 // makes the following S_LOOKUP compare against an unrelated set.
-wire [11:0] dcache_cpu_preread_offset = fast_store_valid
+wire [11:0] dcache_cpu_preread_offset = fast_store_own                          // (stown)
                                       ? fast_store_phys_addr[11:0]
                                       : dcache_req_preread_offset;
 // P2i Lab (spre): a direct store with the next load's D2 probe beside it (fast_store_yield) lets
@@ -234,6 +257,19 @@ wire [11:0] dcache_cpu_preread_offset = fast_store_valid
 wire dcache_cpu_preread_priority = (fast_store_valid && !fast_store_yield) ||
                                    dcache_req_preread_priority;
 wire dcache_cpu_store_yield = fast_store_valid && fast_store_yield;
+// synthesis translate_off
+longint p2i_so_n = 0, p2i_so_p_n = 0;
+always @(posedge clk) if (reset_n && p2i_so_acc) begin
+    if ((dcache_cpu_be !== (fast_store_valid ? fast_store_be : dcache_req_be)) ||
+        (dcache_cpu_preread_offset[11:2] !== (fast_store_valid ? fast_store_phys_addr[11:2] : dcache_req_preread_offset[11:2])))
+        $fatal(1, "P2I STOWN MISMATCH: bytes %b at %03x, before %b at %03x (direct store %b %b, own %b)", dcache_cpu_be,
+               dcache_cpu_preread_offset, fast_store_valid ? fast_store_be : dcache_req_be,
+               fast_store_valid ? fast_store_phys_addr[11:0] : dcache_req_preread_offset, fast_store_valid, fast_store_other, fast_store_own);
+    if (fast_store_valid) p2i_so_n <= p2i_so_n + 1;
+    else if (fast_store_own) p2i_so_p_n <= p2i_so_p_n + 1;
+end
+final $display("[cache_unit] stown coverage: direct stores %0d, writes of the paging unit at the port's address %0d", p2i_so_n, p2i_so_p_n);
+// synthesis translate_on
 
 wire dcache_read_accept = normal_cache_req && !dcache_req_write && dcache_cpu_ready;
 wire icache_read_accept = icache_req_valid && icache_cpu_ready;
@@ -379,6 +415,7 @@ l1_cache #(
     .vipt_miss_retry(dcache_vipt_miss_retry),
     .vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .vipt_fill_resp_data(dcache_vipt_fill_resp_data),
+    .fill_now(dcache_fill_now), .fill_sq_be(dcache_fill_sq_be), .fill_sq_data(dcache_fill_sq_data), .fill_dout_r(dcache_fill_dout_r),
     .mem_addr(dcache_mem_addr),
     .mem_din(dcache_mem_din),
     .mem_dout(din),

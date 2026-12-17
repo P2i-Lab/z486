@@ -1699,4 +1699,74 @@ function automatic logic is_device_page(input logic [19:0] pfn);
     is_device_page = (pfn[19:5] == 15'h5) || (pfn[19:10] == 10'h03E);
 endfunction
 
+// P2i Lab (d2pre, timing only, 2026-12-17): what the decision to issue asks of the instruction in D2 beside its data. It was
+// decoded again from its opcode, ModR/M and prefixes in front of the latest signals of the core (the issue, the microcode word's
+// source). decoder.sv computes it as D1 hands the instruction over and keeps it in registers beside the skeleton.
+typedef struct packed {
+    logic       x0_mem;                // a direct load by its ModR/M address: MOV r,m, MOVZX / MOVSX to 32 bits, an ALU load
+    logic       x0_moffs;              //   MOV AL/eAX,moffs in DS (with a flat DS)
+    logic       x0_stk32;              //   POP r but ESP, a near RET of 32 bits (on a flat 32-bit stack)
+    logic       y0_stk;                //   POP r but ESP, a near RET (on a 16-bit stack)
+    logic       rmw;                   // a fast read-modify-write
+    logic       slot_none;             // beside an ALU load: a recipe that neither reads nor writes flags
+    logic       slot_sbbs;             //   SBB r,r of one register
+    logic       slot_wr;               //   a flag writer that reads none
+    logic       early_load;            // its first word reads memory
+    logic [7:0] ea_rd;                 // the registers that the issue's address needs
+} iss_class_t;
+// P2i Lab (aluslot2): a register or immediate ALU flag writer that does not read flags
+function automatic logic slot2_writer(input dec_entry_t e);
+    logic rf;
+    rf = (e.modrm[7:6] == 2'b11);
+    slot2_writer = 1'b0;
+    if (!e.has_0f) begin
+        if ((e.opcode[7:6] == 2'b00) && (e.opcode[2:0] <= 3'd5) &&
+            (e.opcode[5:3] != 3'b010) && (e.opcode[5:3] != 3'b011))
+            slot2_writer = (e.opcode[2:1] == 2'b10) || rf;          // AL / eAX,imm or a register r/m
+        else if (((e.opcode == 8'h80) || (e.opcode == 8'h81) || (e.opcode == 8'h83)) && rf &&
+                 (e.modrm[5:3] != 3'b010) && (e.modrm[5:3] != 3'b011))
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1000010) && rf)              // 84 / 85 TEST r/m,r
+            slot2_writer = 1'b1;
+        else if (e.opcode[7:1] == 7'b1010100)                      // A8 / A9 TEST AL / eAX,imm
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1111011) && rf &&            // F6 / F7 /0 TEST, /3 NEG
+                 ((e.modrm[5:3] == 3'b000) || (e.modrm[5:3] == 3'b011)))
+            slot2_writer = 1'b1;
+        else if (e.opcode[7:4] == 4'h4)                            // 40-4F INC / DEC
+            slot2_writer = 1'b1;
+        else if ((e.opcode[7:1] == 7'b1111111) && rf && (e.modrm[5:4] == 2'b00))  // FE / FF /0 /1
+            slot2_writer = 1'b1;
+    end
+endfunction
+function automatic iss_class_t issue_class(input dec_entry_t e);
+    logic norep, memf, pop, ret;
+    iss_class_t c;
+    norep = (e.rep_lock == PREFIX_NOREPLOCK);
+    memf = e.has_modrm && (e.modrm[7:6] != 2'b11) && !e.has_moffs && !e.stack_op;
+    pop = !e.has_0f && (e.opcode[7:3] == 5'b01011) && (e.opcode[2:0] != 3'd4) && e.stack_op;
+    ret = !e.has_0f && (e.opcode[7:1] == 7'b1100001) && e.stack_op;
+    c.x0_mem = norep && memf &&
+               ((!e.has_0f && (e.opcode[7:1] == 7'b1000101)) ||
+                (e.has_0f && e.data32 && (e.opcode[7:4] == 4'hB) && (e.opcode[2:1] == 2'b11)) || e.vipt_alu);
+    c.x0_moffs = norep && !e.has_0f && e.has_moffs && (e.opcode[7:1] == 7'b1010000) && (e.mem_seg == SEG_DS);
+    c.x0_stk32 = norep && (pop || (ret && e.data32));
+    c.y0_stk = norep && (pop || ret);
+    c.rmw = norep && memf && (e.ucode_action == RECIPE_ACTION_RMW_FAST) &&
+            ((e.opcode[7:1] == 7'b1111011) ? (e.modrm[5:4] == 2'b01) :
+             (e.opcode[7:1] == 7'b1111111) ? (e.modrm[5:4] == 2'b00) : 1'b1);
+    c.slot_none = e.recipe.hardwired && !e.recipe.reads_flags && !e.recipe.writes_flags;
+    c.slot_sbbs = e.recipe.hardwired && !e.recipe.multi_ustep && !e.has_0f && (e.opcode[7:2] == 6'b000110) &&
+                  (e.modrm[7:6] == 2'b11) && (e.modrm[5:3] == e.modrm[2:0]);
+    c.slot_wr = e.recipe.hardwired && !e.recipe.multi_ustep && !e.recipe.reads_flags && slot2_writer(e);
+    c.early_load = (e.recipe_early == RECIPE_EARLY_LOAD);
+`ifdef P2I_CORE_FAST
+    c.ea_rd = ((e.recipe.hardwired && !e.recipe.uses_ea) ? 8'h00 : (e.ea_base_onehot | e.ea_index_onehot)) |      // (regform)
+              (e.stack_op ? 8'h10 : 8'h00);
+`else
+    c.ea_rd = e.ea_base_onehot | e.ea_index_onehot | (e.stack_op ? 8'h10 : 8'h00);
+`endif
+    issue_class = c;
+endfunction
+
 endpackage

@@ -38,6 +38,16 @@ module microsequencer
     input  logic        q_flush,              // front-end redirect
     input  logic        stall,
     input  logic        uc_exec,              // the current micro-op takes effect
+    input  logic        uc_exec_ns,           // P2i Lab (seqtgt): the same if nothing stalls
+    input  logic        rom_stall,            //   the stalls in which the ROM moves on (the x87's direct port, INVLPG)
+    input  logic        fault_slot,           //   a fault's suppressed delay slot: the sequencer steps over it
+    input  logic        halted,
+    input  logic        rr_fallback,          //   the one redirect without a word that runs (a late RMW fallback)
+    input  logic        rr_recipe,            //   the redirects below if the word runs: recipe,
+    input  logic        rr_prot,              //     protection test,
+    input  logic        rr_div,               //     division,
+    input  logic        rr_gate,              //     call gate,
+    input  logic        rr_dbl,               //     double fault
     input  logic        repeat_active,        // REP iteration holds the word
     input  logic        macro_active,         // a macro instruction owns EX
     input  logic        instr_eip_written,    // the instruction already wrote EIP
@@ -97,6 +107,7 @@ module microsequencer
     output logic [3:0]  uc_shift_pre,        // P2i Lab (shclass): the shifter's operand terms, registered
     output logic        uc_shift_uc_carry,
     output logic [5:0]  uc_alu_src_shift,
+    output logic [11:0] uc_shift_alu_oh,     // P2i Lab (shalu): the shifter's ALU operand, one bit each
     output logic [6:0]  uc_aluop_shift,
     output logic [1:0]  uc_shift_sigma_sel,
     output logic [6:0]  uc_alu_op_sel,
@@ -104,7 +115,12 @@ module microsequencer
     output logic [8:0]  uc_mem_ctrl,
     output logic [8:0]  uc_ind_ctrl,
     output logic [8:0]  uc_seg_pre,          // P2i Lab (segpre): the word's segment target, predecoded
+    output logic [5:0]  uc_seg_wc,           // P2i Lab (segcmd): the word's descriptor write, predecoded
+    output logic [5:0]  uc_xd_pre,           // P2i Lab (xdpre): the descriptor register that the word reads, predecoded
     output logic [2:0]  uc_alu_src_pre,      // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
+    output logic [7:0]  uc_src_pre,          // P2i Lab (srcsel): what the word's source field is
+    output logic [2:0]  uc_src_ix,           // P2i Lab (srccpy): copies of the source field for the data unit
+    output logic [5:0]  uc_src_tree,
     output logic [1:0]  uc_wr_sel,           // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
@@ -130,6 +146,13 @@ wire reljump_taken = uc_exec && !repeat_active &&
                      reljump_condition(uc_aluop, conditions) &&
                      !prot_redirect_prev &&
                      !jcc_fold_active && !branch_ustep_rni;
+// (seqtgt: the two registers below load only when the word runs, so what they load need not ask it again)
+wire reljump_ns = !repeat_active && reljump_condition(uc_aluop, conditions) && !prot_redirect_prev && !jcc_fold_active && !branch_ustep_rni;
+wire pref_suppress_ns = reljump_ns && ((uc_aluop == ALUJMP_JNcond) || (uc_aluop == ALUJMP_JCNTNZ) || (uc_aluop == ALUJMP_JCNT1) ||
+                                       (uc_aluop == ALUJMP_LOOPnE));
+wire normal_jump_ns = reljump_ns || rr_prot || rr_recipe || rr_fallback || ((uc_aluop == ALUJMP_LJMPP) && pe && !vm) ||
+                      ((uc_aluop == ALUJMP_LJMPNP) && pe && cpl_nonzero) || ((uc_aluop == ALUJMP_LJMP86) && vm) ||
+                      (uc_aluop == ALUJMP_LCALL) || ((uc_aluop == ALUJMP_LJUMP) && !prot_redirect_prev);
 wire pref_suppress_taken = reljump_taken &&
     (uc_aluop == ALUJMP_JNcond || uc_aluop == ALUJMP_JCNTNZ ||
      uc_aluop == ALUJMP_JCNT1 || uc_aluop == ALUJMP_LOOPnE);
@@ -271,7 +294,74 @@ always_comb begin
         uaddr_next = 12'h000;
 end
 
-wire [11:0] rom_addr = uaddr_next;
+// P2i Lab (seqtgt, timing only, 2026-12-17): THE NEXT MICROCODE ADDRESS, the stall last. uaddr_next above (kept as the checks'
+// reference) asks first whether the word runs, the latest signal, then walks through every redirect. Here the target is chosen
+// as if the word ran (rt_tgt, the same priorities) and so is whether there is one (rt_any). The ROM's address register loads only
+// when the ROM moves (rom_addr_ce): the word runs then unless the x87's direct port or INVLPG holds it (rom_stall), so the stall
+// itself does not enter the address. The sequencer's own register (uaddr) has no enable: the stall picks, in its last gate,
+// between the address if the word runs and the one if it waits. Check "P2I SEQTGT" (simulation): uaddr_next.
+// +p2i_seqtgt_break=N (simulation only, broken versions for it): 1, a protection redirect is not seen; 2, a fault's slot is not
+// stepped over; 3, a relative jump goes one word too far.
+logic [1:0] seqtgt_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_seqtgt_break=%d", seqtgt_break_sim)) seqtgt_break_sim = 2'd0;
+// synthesis translate_on
+wire rt_rel  = !repeat_active && reljump_condition(uc_aluop, conditions) && !prot_redirect_prev && !jcc_fold_active && !branch_ustep_rni;
+wire rt_lj   = ((uc_aluop == ALUJMP_LJMP86) && vm) || ((uc_aluop == ALUJMP_LJMPP) && pe && !vm) ||
+               ((uc_aluop == ALUJMP_LJMPNP) && pe && cpl_nonzero) || (uc_aluop == ALUJMP_LCALL) ||
+               ((uc_aluop == ALUJMP_LJUMP) && !prot_redirect_prev);
+wire rt_ret  = (uc_aluop == ALUJMP_RETURN);
+wire rt_prot = rr_prot && (seqtgt_break_sim != 2'd1);
+// the word's own targets, then the units'
+`Z486_KEEP_NODE wire [11:0] rt_own = (rt_ret || ldf_w_ret) ? return_target :
+                                     rt_lj    ? uc_ljump_target :
+                                     fmv_exit ? ((conditions.count_nonzero && conditions.no_interrupt) ? UADDR_REP_MOVS_LOOP : UADDR_REP_MOVS_END) :
+                                     scd_word ? (scd_go ? UADDR_SCD_LOOP : UADDR_SCD_END) :
+                                     fmv_loop ? UADDR_FMV_LOOP :
+                                     fmv_enter ? UADDR_FMV : scd_enter ? UADDR_SCD :
+                                     uc_addr + 12'd1 + {{6{uc_alu_src[5]}}, uc_alu_src} + {11'd0, seqtgt_break_sim == 2'd3};
+`Z486_KEEP_NODE wire        rt_hi  = rr_dbl || rr_gate || rr_div || set_rpl_redirect;
+`Z486_KEEP_NODE wire [11:0] rt_hit = rr_dbl ? UADDR_DOUBLE_FAULT : rr_gate ? UADDR_CALL_GATE_386 : rr_div ? div_redirect_target :
+                                                                                                   UADDR_MORE_PRIVILEGE;
+`Z486_KEEP_NODE wire [11:0] rt_tgt = rr_fallback ? recipe_redirect_target : rt_hi ? rt_hit : rr_recipe ? recipe_redirect_target :
+                                     rt_prot ? (ldf_ret ? return_target : prot_redirect_target) : rt_own;
+`Z486_KEEP_NODE wire        rt_any = rt_rel || rt_lj || rt_ret || ldf_w_ret || fmv_exit || scd_word || fmv_loop || rt_hi || rr_recipe || rt_prot;
+wire        rt_step = !halted && !repeat_active;
+wire [11:0] rt_inc  = uaddr + 12'd1;
+wire        rt_slot = fault_slot && (seqtgt_break_sim != 2'd2);
+// what stands above the word: a boundary, a fault, the instruction issuing from port B
+`Z486_KEEP_NODE wire        rt_top = !reset_n || boundary_redirect.valid || fault_redirect.valid || pb_slot;
+`Z486_KEEP_NODE wire [11:0] rt_tpt = !reset_n ? 12'h000 : boundary_redirect.valid ? boundary_redirect.target :
+                                     fault_redirect.valid ? fault_redirect.target : pb_entry_r + 12'd1;
+// the ROM's address
+`Z486_KEEP_NODE wire        rt_rj  = (uc_exec_ns && rt_any && !rom_stall) || rr_fallback;
+`Z486_KEEP_NODE wire [11:0] rt_rl  = (((uc_exec_ns || rt_slot) && !rom_stall) || load_wb_retire) && rt_step ? rt_inc : uaddr;
+wire [11:0] rom_addr = rt_top ? rt_tpt : rt_rj ? rt_tgt : rt_rl;
+// the sequencer's register: if the word runs (or a fault's slot is stepped over), and if it waits
+`Z486_KEEP_NODE wire [11:0] rt_ux  = ((uc_exec_ns && rt_any) || rr_fallback) ? rt_tgt : rt_step ? rt_inc : uaddr;
+`Z486_KEEP_NODE wire [11:0] rt_uw  = rr_fallback ? recipe_redirect_target : (load_wb_retire && rt_step) ? rt_inc : uaddr;
+`Z486_KEEP_NODE wire        rt_run = uc_exec_ns || rt_slot;
+wire [11:0] uaddr_d  = rt_top ? rt_tpt : (rt_run && !stall) ? rt_ux : rt_uw;
+// synthesis translate_off
+longint p2i_rt_n[3];
+initial for (int k = 0; k < 3; k++) p2i_rt_n[k] = 0;
+always @(posedge clk) if (reset_n) begin
+    if (uaddr_d !== uaddr_next)
+        $fatal(1, "P2I SEQTGT MISMATCH: next %03x, before %03x (word %03x runs %b %b, redirect %b step %b)", uaddr_d, uaddr_next, uc_addr,
+               uc_exec, uc_exec_ns, exec_redirect.valid, seq_advance);
+    if (rom_addr_ce && (rom_addr !== uaddr_next))
+        $fatal(1, "P2I SEQTGT MISMATCH: the ROM's address %03x, before %03x (word %03x runs %b %b, held %b, redirect %b step %b)", rom_addr,
+               uaddr_next, uc_addr, uc_exec, uc_exec_ns, rom_stall, exec_redirect.valid, seq_advance);
+    if (uc_exec_ns && stall && rt_any) p2i_rt_n[0] <= p2i_rt_n[0] + 1;
+    if (rom_addr_ce && rom_stall && rt_any) p2i_rt_n[1] <= p2i_rt_n[1] + 1;
+    if (uc_exec && ({normal_jump_ns, pref_suppress_ns} !== {normal_jump_taken, pref_suppress_taken}))
+        $fatal(1, "P2I SEQTGT MISMATCH: the word %03x jumps %b, before %b (PREF %b %b)", uc_addr, normal_jump_ns, normal_jump_taken,
+               pref_suppress_ns, pref_suppress_taken);
+    if (rr_fallback) p2i_rt_n[2] <= p2i_rt_n[2] + 1;
+end
+final $display("[microsequencer] seqtgt coverage: jumps that wait %0d, with the ROM moving %0d, late fallbacks %0d", p2i_rt_n[0], p2i_rt_n[1],
+               p2i_rt_n[2]);
+// synthesis translate_on
 wire [50:0] rom_q;
 wire [50:0] rom_q_early;
 wire [2:0]  rom_kind_early;
@@ -324,6 +414,7 @@ ucode_rom microcode_rom_inst (
     .q_shift_pre(uc_shift_pre),
     .q_shift_uc_carry(uc_shift_uc_carry),
     .q_shift_alu_src(uc_alu_src_shift),
+    .q_shift_alu_oh(uc_shift_alu_oh),
     .q_shift_aluop(uc_aluop_shift),
     .q_shift_sigma_sel(uc_shift_sigma_sel),
     .q_alu_op_sel(uc_alu_op_sel),
@@ -331,7 +422,12 @@ ucode_rom microcode_rom_inst (
     .q_mem_ctrl(uc_mem_ctrl),
     .q_ind_ctrl(uc_ind_ctrl),
     .q_seg_pre(uc_seg_pre),
+    .q_seg_wc(uc_seg_wc),
+    .q_xd_pre(uc_xd_pre),
     .q_alu_src_pre(uc_alu_src_pre),
+    .q_src_pre(uc_src_pre),
+    .q_src_ix(uc_src_ix),
+    .q_src_tree(uc_src_tree),
     .q_wr_sel(uc_wr_sel),
     .q_fpu_f8(uc_fpu_f8)
 );
@@ -431,7 +527,7 @@ always_ff @(posedge clk) begin
         uc_ctl_pref_opr <= 1'b0;
         uc_force_word <= 1'b0;
     end else begin
-        uaddr <= uaddr_next;
+        uaddr <= uaddr_d;                                          // (seqtgt)
 
         if (rom_addr_ce)
             uc_addr_mem <= rom_addr;
@@ -463,8 +559,8 @@ always_ff @(posedge clk) begin
         end
 
         if (uc_exec) begin
-            jump_taken_prev <= normal_jump_taken;
-            pref_suppress_prev <= pref_suppress_taken;
+            jump_taken_prev <= normal_jump_ns;                     // (seqtgt)
+            pref_suppress_prev <= pref_suppress_ns;
         end
 
         if (flow_call) begin

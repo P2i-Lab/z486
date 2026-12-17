@@ -108,6 +108,20 @@ module tb_memory_order;
         .dcache_req_is_inta(1'b0),
         .dcache_req_is_x87(1'b0),
         .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
+        // P2i Lab (tlbway, acklast): the request by its class, as the paging unit gives it; every request of this bench comes from
+        // registers, with its frame known (no TLB)
+        .dcache_req_c(dcache_req_valid && !dcache_req_is_io && !dcache_req_is_vga_mem),
+        .dcache_req_v(dcache_req_valid && !dcache_req_is_io && dcache_req_is_vga_mem),
+        .dcache_rq_reg_c(dcache_req_valid && !dcache_req_is_io && !dcache_req_is_vga_mem),
+        .dcache_rq_reg_v(dcache_req_valid && !dcache_req_is_io && dcache_req_is_vga_mem),
+        .dcache_rq_reg_wr(dcache_req_write),
+        .dcache_rq_io(dcache_req_valid && dcache_req_is_io),
+        .dcache_rq_x87(1'b0),
+        .dcache_rq_tlb(1'b0),
+        .dcache_rq_tlb_frame(20'd0),
+        .dcache_rq_oth_frame(dcache_req_phys_addr_raw[31:12]),
+        .dcache_rdy_rd(), .dcache_rdy_wr(), .dcache_rdy_x(), .dcache_rdy_xwr(), .dcache_req_mmio(), .dcache_rq_reg_acc(), .dcache_rq_done(),
+        .dcache_fill_now(), .dcache_fill_sq_be(), .dcache_fill_sq_data(), .dcache_fill_dout_r(),    // P2i Lab (dinmem)
         .dcache_req_accepted(dcache_req_accepted),
         .dcache_req_complete(dcache_req_complete),
         .dcache_read_complete(dcache_read_complete),
@@ -124,6 +138,7 @@ module tb_memory_order;
         .fast_store_wdata(32'd0),
         .fast_store_other(1'b0),                    // P2i Lab (stdat): no direct store in this bench
         .fast_store_off(2'd0),
+        .fast_store_own(1'b0),                      // P2i Lab (stown): no direct store in this bench
         .fast_store_accepted(),
 
         .dcache_vipt_probe_valid(1'b0),

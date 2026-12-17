@@ -26,6 +26,7 @@ module mul_div
     output logic [31:0] tmpb_value,
     output logic        counter_early_exit, // DSP completion terminates repeat loop
     output logic        div_overflow,
+    output logic        div_overflow_ns,      // P2i Lab (seqtgt): the same if the word runs
     output logic        div_quotient_zero,
     output logic [5:0]  div_flags,          // {OF,SF,ZF,AF,PF,CF} of the last divide step
     output logic        mul_flag_overflow,
@@ -305,6 +306,46 @@ always_comb begin
               div_iter_flags_next);
 end
 
+// P2i Lab (divov, timing only, 2026-12-17): the overflow of a division: the dividend's high part is not below the divisor. For a signed
+// one both were negated first, then compared: two or three additions one behind the other in front of the microcode's next
+// address. One addition does it: high + not(divisor) + 1 carries when high >= divisor; a negative divisor is its own negation's
+// negation, so high + divisor carries in its place. The high part of a negated dividend is not(high), plus 1 when the low part
+// is 0: that 1 matters only when the sum is just below the carry, all ones (dov_m1, told without a carry: each bit's two
+// operands against the two below). Bits above the operand are 0 and 1, which let the carry through. A divisor of 0 always carries.
+// Check "P2I DIVOV". +p2i_divov_break=N (simulation only, broken versions for it): 1, that 1 is left out; 2, the divisor's sign is not
+// looked at; 3, the largest negative quotient is refused.
+logic [1:0] divov_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_divov_break=%d", divov_break_sim)) divov_break_sim = 2'd0;
+// synthesis translate_on
+wire        dov_pre = (aluop == ALUJMP_PREDIV);
+`Z486_KEEP_NODE wire dov_dn = dov_pre && div_sign_bit(sigma, op_size);
+`Z486_KEEP_NODE wire dov_vn = dov_pre && div_sign_bit(tmpb, op_size) && (divov_break_sim != 2'd2);
+wire [31:0] dov_in  = {{16{op_size[1]}}, {8{op_size != 2'd0}}, 8'hFF};
+wire [31:0] dov_x   = (sigma ^ {32{dov_dn}}) & dov_in;
+wire [31:0] dov_y   = (tmpb ^ {32{!dov_vn}}) | ~dov_in;
+wire [33:0] dov_sum = {1'b0, dov_x, 1'b1} + {1'b0, dov_y, !dov_vn};
+wire        dov_m1  = &(dov_x ^ dov_y ^ {dov_x[30:0] & dov_y[30:0], !dov_vn}) && (divov_break_sim != 2'd1);
+wire        dov_z   = ((divtmp & dov_in) == 32'd0);
+wire        dov_big = div_sign_bit(result_r, op_size) &&                   // IDIV2: the quotient's size, its sign known
+                      (!(idiv_dividend_neg ^ idiv_divisor_neg) || ((result_r & {1'b0, dov_in[31:1]}) != 32'd0) || (divov_break_sim == 2'd3));
+assign div_overflow_ns = (div_first_cycle && ((aluop == ALUJMP_DIV7) || dov_pre) && (dov_sum[33] || (dov_dn && dov_z && dov_m1))) ||
+                         ((aluop == ALUJMP_IDIV2) && dov_big);
+assign div_overflow = exec && div_overflow_ns;                    // (seqtgt)
+// synthesis translate_off
+logic   p2i_dov_ref;
+longint p2i_dov_n = 0, p2i_dov_y_n = 0, p2i_dov_m_n = 0;
+always @(posedge clk) begin
+    if (reset_n && (div_overflow !== p2i_dov_ref))
+        $fatal(1, "P2I DIVOV MISMATCH: overflow %b, by the compares %b (aluop %02x size %0d, %08x:%08x by %08x, quotient %08x)", div_overflow,
+               p2i_dov_ref, aluop, op_size, sigma, divtmp, tmpb, result_r);
+    if (reset_n && exec && div_first_cycle && ((aluop == ALUJMP_DIV7) || dov_pre)) begin
+        p2i_dov_n <= p2i_dov_n + 1;
+        if (div_overflow) p2i_dov_y_n <= p2i_dov_y_n + 1;
+        if (dov_dn && dov_z && dov_m1 && !dov_sum[33]) p2i_dov_m_n <= p2i_dov_m_n + 1;
+    end
+end
+final $display("[mul_div] divov coverage: divisions tested %0d, overflows %0d, by the low part's 1 alone %0d", p2i_dov_n, p2i_dov_y_n, p2i_dov_m_n);
 always_comb begin
     logic [31:0] quotient;
     logic [31:0] signed_max;
@@ -314,7 +355,7 @@ always_comb begin
     signed_max = op_size == 2'd0 ? 32'h0000_0080 :
                  op_size == 2'd1 ? 32'h0000_8000 : 32'h8000_0000;
     signs_differ = idiv_dividend_neg ^ idiv_divisor_neg;
-    div_overflow = exec && (
+    p2i_dov_ref = exec && (
         (div_first_cycle &&
          ((aluop == ALUJMP_DIV7 &&
            (div_divisor_masked == 32'd0 ||
@@ -324,6 +365,7 @@ always_comb begin
         (aluop == ALUJMP_IDIV2 &&
          (signs_differ ? quotient > signed_max : quotient >= signed_max)));
 end
+// synthesis translate_on
 
 always_comb begin
     sigma_write = exec;
