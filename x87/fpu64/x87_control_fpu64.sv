@@ -82,6 +82,7 @@ module x87_control (
     input  logic [31:0] direct_m32_data,        // Operand returned by demand memory.
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
     output logic        direct_m32_free,        // P2i Lab (x87sl): ...seen from registers alone, every exception masked.
+    output logic        direct_m32_free1,       // P2i Lab (cw4): ...its first place (an FLDCW takes no other).
     input  logic        direct_one,             // P2i Lab (xq2): the direct command needs the first place (m64, m80, FLDCW).
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
@@ -480,6 +481,7 @@ assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
 assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
                          !direct_m32_pending && !cmd_valid && cw_masked_r && error_n && !cw_busy;
 `endif
+assign direct_m32_free1 = !direct_m32_pending && !cmd_valid && cw_masked_r && error_n && !cw_busy;        // P2i Lab (cw4)
 `ifdef P2I_CORE_FAST
 // (xq2: the second place, behind a command that waits in the first one)
 assign direct_m32_ready = !cmd_valid && (direct_m32_pending ? (q1_free && !direct_one && q1_safe) :

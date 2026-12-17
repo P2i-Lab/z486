@@ -4711,6 +4711,11 @@ wire m64x_kill = 1'b0;
 `endif
 
 // synthesis translate_off
+// P2i Lab (cw4): the first word of FLDCW and of the m16 integer forms reads its operand when the instruction goes direct, and only then
+localparam [11:0] UADDR_X87_LDCW = 12'hA20, UADDR_X87_M16 = 12'hB50;
+always @(posedge clk)
+    if (reset_n && uc_exec && ((uc_addr == UADDR_X87_LDCW) || (uc_addr == UADDR_X87_M16)) && (x87_direct_taken != uc_data_busreq))
+        $fatal(1, "P2I CW4: the word %03x ran with its read %0d in an instruction that went direct %0d", uc_addr, uc_data_busreq, x87_direct_taken);
 `ifdef P2I_CORE_FAST
 // P2i Lab (st4): the words of a short x87 store as x87_unit follows them, and a write that ran without being made
 always @(posedge clk)

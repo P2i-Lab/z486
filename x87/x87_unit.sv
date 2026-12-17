@@ -151,6 +151,7 @@ logic        br_idle;              // The bridge holds no request: it takes the 
 // a command every two cycles only, the queue one per cycle. Else the bridge takes it, or it is held, as before. From
 // registers alone (direct_free).
 logic        direct_free;
+logic        direct_free1;         // P2i Lab (cw4): its first place
 `ifdef P2I_CORE_FAST
 logic        xq2r_off_sim = 1'b0;
 logic        xq2r_break_sim = 1'b0;
@@ -339,6 +340,27 @@ logic        ldcw_go_r;
 // (P2i Lab, R13: not while the bridge holds a posted write either, as spec_valid)
 wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel && !posted_pending;
 logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
+// P2i Lab (cw4, both cores, 2026-12-17): FLDCW m16 and the m16 integer forms in three words, four clocks (six words and eight clocks
+// before; a 486's FLDCW takes 4). The first word (A20, B50) reads the operand and is the fallback point; the second one (A21, B51), the
+// RNI word, waits for the operand (DLY) and gives the command to x87_control's queue; the third one is the RNI delay slot.
+// The read is void when the instruction falls back (st4_void, a register: known at its issue), so that #NM and #MF come before
+// any fault of the operand; the second word is then that jump's delay slot: its RNI does not act and it gives no command.
+// The second word goes on in the clock in which the queue takes the command when the queue is known to be free then (cw_rel:
+// from registers alone, store_hold is in the CPU's stall), else in the clock after (cw_sent_r).
+// The FLDCW (not the m16 integer forms) also goes direct under a control word that leaves an exception unmasked, once nothing in the FPU
+// can raise one (umx_go: the runtimes of C and Pascal compilers load such a word, 1332h, around every conversion to an integer).
+// +p2i_cw4u_off (simulation): not under such a word. +p2i_cw4_break=N (simulation, broken versions for the checks):
+// 1, the read of an instruction that falls back is made; 2, the second word goes on without looking at the queue.
+logic        cw4u_off_sim = 1'b0;
+logic [1:0]  cw4_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_cw4u_off")) cw4u_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_cw4_break=%d", cw4_break_sim)) cw4_break_sim = 2'd0;
+end
+// synthesis translate_on
+wire         cw_rel = ldcw_go_r && !posted_pending &&
+                      ((direct_m16_r ? direct_free : direct_free1) || (cw4_break_sim == 2'd2));
 // P2i Lab: the second double word of an m64 store: a result read with no command.
 wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE) && !st8_w3_r;      // (st8: B42 has its own, st8_take)
 wire         st_read_req = (st_state == ST_READ);
@@ -678,7 +700,7 @@ assign store_hold = (direct_st_r && (store_word || store2_word) &&
                     (direct_m64_hi && direct_last_word && !direct_release) ||
                     (direct_m80_mid && load2_word && !direct_mid_take) ||
                     (direct_sw_r && status_word && !sw_ready) ||
-                    (direct_cw_r && ldcw_word && !cw_sent_r) ||
+                    (direct_cw_r && ldcw_word && !cw_sent_r && !cw_rel) ||      // (cw4: cw_rel)
                     // (R13: the ROM keeps the overlay's first word, which does nothing; if
                     // the hold ends in a fallback, the RNI word after it is the delay slot
                     // of the redirect to the 80386 routine, as in any fallback; umx: the same
@@ -776,7 +798,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m64(direct_m64_r && !cw_valid),
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
-        .direct_m32_free(direct_free),                          // P2i Lab (x87sl)
+        .direct_m32_free(direct_free), .direct_m32_free1(direct_free1),      // P2i Lab (x87sl, cw4)
         .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
         .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
         .direct_spec(spec_valid || st_iss), .spec_go(spec_go), .spec_drop(spec_drop),
@@ -799,6 +821,7 @@ if (ENABLE_X87) begin : gen_x87
     );
 `ifndef X87_FPU64
     assign direct_free = 1'b0;
+    assign direct_free1 = 1'b0;
     assign queue_safe_iss = queue_safe;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
@@ -825,6 +848,7 @@ if (ENABLE_X87) begin : gen_x87
 `endif
 end else begin : gen_no_x87
     assign direct_free = 1'b0;
+    assign direct_free1 = 1'b0;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
@@ -896,6 +920,13 @@ wire         st_launch = ENABLE_X87 && direct_candidate && direct_store && (!dir
                          direct_allowed && error_n && (direct_st_ok || st_umx_en) &&
                          (behind_ok || (!posted_pending && !dcmd_pending_r)) && st_idle;
 
+// P2i Lab (cw4): the issuing FLDCW or m16 integer form goes direct: every exception masked and no error (the queue then takes its
+// command); R13: behind a posted write too (cw_valid waits for it); an FLDCW also with the FPU free under an unmasked exception
+wire         cw_launch = ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw && direct_allowed && error_n &&
+                         (queue_safe_iss || (umx_en && umx_go && !direct_m16 && !cw4u_off_sim)) &&
+                         (behind_ok || (!posted_pending && !dcmd_pending_r)) && st_idle;
+wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1);      // its first word's read is void: it falls back
+
 // P2i Lab (st4): the words of a short store and whether their bus operation is void (see st_cmd above)
 `ifdef P2I_CORE_FAST
 // (direct_free: registers alone; an m32 load or an FLDCW in execution uses the queue itself: the command then goes in the cycle
@@ -915,7 +946,7 @@ always_ff @(posedge clk) begin
     end else if (direct_launch) begin
         st4_w1_r   <= direct_st4 || direct_st8;
         st4_w2_r   <= 1'b0;
-        st4_void_r <= (direct_st4 || direct_st8) && !(st_launch && direct_st_ok) && (st4_break_sim != 4'd1);
+        st4_void_r <= ((direct_st4 || direct_st8) && !(st_launch && direct_st_ok) && (st4_break_sim != 4'd1)) || cw4_void_n;
         st8_r      <= direct_st8;
         st8_w3_r   <= 1'b0;
         st8_two_r  <= 1'b0;
@@ -940,7 +971,8 @@ always_ff @(posedge clk) begin
         st8_w3_r   <= !st4_exec;
         st8_two_r  <= !st4_exec && (st8_two_r || st8_take);
         if (st4_exec) st4_void_r <= 1'b0;
-    end
+    end else if (st4_exec)
+        st4_void_r <= 1'b0;                     // (cw4: the first word of an FLDCW that falls back is over)
 end
 assign st8_split = st4_w2_r && st8_r && direct_st_r && !st8_fit_r;
 assign st8_take  = st8_w3_r && !st8_two_r;
@@ -998,14 +1030,17 @@ final $display("[z486] st4 coverage: %0d short stores (%0d with their command qu
 assign st_iss     = 1'b0;
 assign st4_w1_r   = 1'b0;
 assign st4_w2_r   = 1'b0;
-assign st4_void_r = 1'b0;
+always_ff @(posedge clk)                        // P2i Lab (cw4): the first word of an FLDCW that falls back
+    if (!reset_n || cancel)  st4_void_r <= 1'b0;
+    else if (direct_launch)  st4_void_r <= cw4_void_n;
+    else if (st4_exec)       st4_void_r <= 1'b0;
 assign st8_r      = 1'b0;
 assign st8_w3_r   = 1'b0;
 assign st8_two_r  = 1'b0;
 assign st8_fit_r  = 1'b1;
 assign st8_take   = 1'b0;
 assign st8_split  = 1'b0;
-assign st4_void   = 1'b0;
+assign st4_void   = st4_void_r;
 assign st4_fwd    = 1'b0;
 assign st4_data   = 32'h0;
 `endif
@@ -1138,12 +1173,7 @@ always_ff @(posedge clk) begin
             st_umx_r            <= !direct_st_ok;
             st_rel_r            <= 1'b0;
             st_gone_r           <= 1'b0;
-            // FLDCW: only with every exception masked and no error (the queue then takes it)
-            // (R13: behind a posted write too: cw_valid waits for it)
-            direct_cw_r         <= ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldcw &&
-                                 direct_allowed && error_n && queue_safe_iss &&
-                                 (behind_ok || (!posted_pending && !dcmd_pending_r)) &&
-                                 st_idle;
+            direct_cw_r         <= cw_launch;       // (cw4: FLDCW, the m16 integer forms)
             direct_m16_r        <= direct_m16;      // P2i Lab (fint)
             cw_sent_r           <= 1'b0;
             // (R13: behind a posted write too, held by reg_hold until the bridge takes it)
@@ -1263,6 +1293,26 @@ end
 // P2i Lab (R13): no register command waits for the bridge at an issue (a register form ends
 // once the bridge has its command), and a hold waits only behind a posted write (no port cycle
 // of the 80386 route can be in the bridge then).
+int p2i_cw4_n = 0, p2i_cw4_late = 0, p2i_cw4_umx = 0, p2i_cw4_fb = 0;
+logic p2i_cw4_umx_r = 1'b0;
+always @(posedge clk) begin
+    // P2i Lab (cw4): the RNI word of a direct FLDCW (or m16 form) runs only with its command in the queue or going there now
+    if (reset_n && direct_cw_r && ldcw_word && st4_exec && !cw_sent_r && !(cw_valid && direct_ready))
+        $fatal(1, "P2I CW4: the instruction went on without its command (operand read %0d, queue ready %0d, cancel %0d)", ldcw_go_r, direct_ready, cancel);
+    if (reset_n && direct_launch && direct_cw_r && !cw_sent_r)
+        $fatal(1, "P2I CW4: an issue while an FLDCW still holds its command");
+    if (reset_n && direct_launch && direct_ldcw) begin
+        p2i_cw4_umx_r <= cw_launch && !queue_safe_iss;
+        if (!cw_launch) p2i_cw4_fb <= p2i_cw4_fb + 1;
+    end
+    if (reset_n && !cancel && direct_cw_r && ldcw_word && st4_exec) begin
+        p2i_cw4_n <= p2i_cw4_n + 1;
+        if (cw_sent_r) p2i_cw4_late <= p2i_cw4_late + 1;
+        if (p2i_cw4_umx_r) p2i_cw4_umx <= p2i_cw4_umx + 1;
+    end
+end
+final $display("[z486] cw4 coverage: %0d direct FLDCW and m16 integer forms (%0d waited for the queue, %0d under an unmasked exception), %0d issues that fell back",
+               p2i_cw4_n, p2i_cw4_late, p2i_cw4_umx, p2i_cw4_fb);
 always @(posedge clk) begin
     // (P2i Lab, x87sl: an issue may come in the cycle in which the bridge takes the command, and in the one in which a
     // load hands over its operand)

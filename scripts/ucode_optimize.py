@@ -779,33 +779,24 @@ PATCHES = [
 
     # P2i Lab: FLDCW m16 (4DF). The word operand is read into OPR_R (517 of the original
     # routine), then hardware posts the command and the operand to the x87 together.
-    Patch(0xA20, "FLDCW overlay: fallback point",
-          copy_from=0x20E),
-    Patch(0xA21, "FLDCW overlay: fallback delay slot",
-          copy_from=0x20E),
-    Patch(0xA22, "FLDCW overlay: read the word operand",
+    # P2i Lab (cw4, 2026-12-17): in three words, four clocks as on a 486 (six words, eight clocks before): A20 reads the operand and is
+    # the fallback point (the read is void when the instruction falls back: x87_unit.sv cw4); A21 waits for the operand
+    # (DLY), gives the command with it and retires; A22 is the RNI delay slot. In a fallback A21 is the jump's delay slot.
+    Patch(0xA20, "FLDCW overlay: fallback point, read the word operand",
           copy_from=0x517),
-    Patch(0xA23, "FLDCW overlay: after the read (DLY), command and operand to the x87",
-          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0)),
-    Patch(0xA24, "FLDCW overlay: retire",
-          copy_from=0x20F),
-    Patch(0xA25, "FLDCW overlay: RNI delay slot",
+    Patch(0xA21, "FLDCW overlay: after the read (DLY), command and operand to the x87, retire",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0, op=0)),
+    Patch(0xA22, "FLDCW overlay: RNI delay slot",
           copy_from=0x20E),
 
     # P2i Lab (fint, 2026-12-16): FILD m16 (DF /0) and the integer arithmetic with an m16 operand (DE /0-7), the routine 4E0:
     # FLDCW's words. The word is read into OPR_R, then hardware posts the command and the operand to the x87 together and
     # records the instruction's pointers (z486.sv x87_load_commit).
-    Patch(0xB50, "x87 m16 integer overlay: fallback point",
-          copy_from=0x20E, fresh=True),
-    Patch(0xB51, "x87 m16 integer overlay: fallback delay slot",
-          copy_from=0x20E, fresh=True),
-    Patch(0xB52, "x87 m16 integer overlay: read the word operand",
+    Patch(0xB50, "x87 m16 integer overlay: fallback point, read the word operand",
           copy_from=0x517, fresh=True),
-    Patch(0xB53, "x87 m16 integer overlay: after the read (DLY), command and operand to the x87",
-          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0), fresh=True),
-    Patch(0xB54, "x87 m16 integer overlay: retire",
-          copy_from=0x20F, fresh=True),
-    Patch(0xB55, "x87 m16 integer overlay: RNI delay slot",
+    Patch(0xB51, "x87 m16 integer overlay: after the read (DLY), command and operand to the x87, retire",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LDCW, sub=0, op=0), fresh=True),
+    Patch(0xB52, "x87 m16 integer overlay: RNI delay slot",
           copy_from=0x20E, fresh=True),
 
     # P2i Lab: FSTP m80 (538). The destination is checked for writing where it will be
@@ -1459,11 +1450,11 @@ OVERLAY_RECIPES = [
                   RecipeAction.X87_OVERLAY, "x87-direct-m80",
                   ("ea", "paging", "x87-order")),
     OverlayRecipe("x87-fldcw", 0x4DF, 0xA20, EarlyKind.SEQ,
-                  (0xA20, 0xA21, 0xA22, 0xA23, 0xA24), OverlayQualifier.X87_FLDCW,
+                  (0xA20, 0xA21), OverlayQualifier.X87_FLDCW,
                   RecipeAction.X87_OVERLAY, "x87-direct-ldcw",
                   ("ea", "paging", "x87-order")),
     OverlayRecipe("x87-m16-int", 0x4E0, 0xB50, EarlyKind.SEQ,
-                  (0xB50, 0xB51, 0xB52, 0xB53, 0xB54), OverlayQualifier.X87_M16_INT,
+                  (0xB50, 0xB51), OverlayQualifier.X87_M16_INT,
                   RecipeAction.X87_OVERLAY, "x87-direct-m16",
                   ("ea", "paging", "x87-order")),
     OverlayRecipe("rmw-m-r-fast", 0x04A, 0x9CB, EarlyKind.RMW,
