@@ -479,598 +479,101 @@ wire [63:0] shpk_input;
 `Z486_KEEP_NODE wire shpk_e36 = (shpk_d && hi_gpr && hi_src && shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e37 = (shpk_ws && lo_gpr && lo_src && !shpk_r2s);
 `Z486_KEEP_NODE wire shpk_e38 = (shpk_d && hi_gpr && hi_src && !shpk_r2s);
-assign shpk_input[0] = (shpk_e0 && gpr_dst_hi[0]) ||
-                        (shpk_e1 && gpr_dst_lo[0]) ||
-                        (shpk_e2 && gpr_dst_lo[8]) ||
-                        (shpk_e3 && pre_lo[0]) ||
-                        (shpk_e4 && gpr_src_hi[0]) ||
-                        (shpk_e5 && gpr_src_lo[0]) ||
-                        (shpk_e6 && gpr_src_lo[8]);
-assign shpk_input[1] = (shpk_e0 && gpr_dst_hi[1]) ||
-                        (shpk_e1 && gpr_dst_lo[1]) ||
-                        (shpk_e2 && gpr_dst_lo[9]) ||
-                        (shpk_e3 && pre_lo[1]) ||
-                        (shpk_e4 && gpr_src_hi[1]) ||
-                        (shpk_e5 && gpr_src_lo[1]) ||
-                        (shpk_e6 && gpr_src_lo[9]);
-assign shpk_input[2] = (shpk_e0 && gpr_dst_hi[2]) ||
-                        (shpk_e1 && gpr_dst_lo[2]) ||
-                        (shpk_e2 && gpr_dst_lo[10]) ||
-                        (shpk_e3 && pre_lo[2]) ||
-                        (shpk_e4 && gpr_src_hi[2]) ||
-                        (shpk_e5 && gpr_src_lo[2]) ||
-                        (shpk_e6 && gpr_src_lo[10]);
-assign shpk_input[3] = (shpk_e0 && gpr_dst_hi[3]) ||
-                        (shpk_e1 && gpr_dst_lo[3]) ||
-                        (shpk_e2 && gpr_dst_lo[11]) ||
-                        (shpk_e3 && pre_lo[3]) ||
-                        (shpk_e4 && gpr_src_hi[3]) ||
-                        (shpk_e5 && gpr_src_lo[3]) ||
-                        (shpk_e6 && gpr_src_lo[11]);
-assign shpk_input[4] = (shpk_e0 && gpr_dst_hi[4]) ||
-                        (shpk_e1 && gpr_dst_lo[4]) ||
-                        (shpk_e2 && gpr_dst_lo[12]) ||
-                        (shpk_e3 && pre_lo[4]) ||
-                        (shpk_e4 && gpr_src_hi[4]) ||
-                        (shpk_e5 && gpr_src_lo[4]) ||
-                        (shpk_e6 && gpr_src_lo[12]);
-assign shpk_input[5] = (shpk_e0 && gpr_dst_hi[5]) ||
-                        (shpk_e1 && gpr_dst_lo[5]) ||
-                        (shpk_e2 && gpr_dst_lo[13]) ||
-                        (shpk_e3 && pre_lo[5]) ||
-                        (shpk_e4 && gpr_src_hi[5]) ||
-                        (shpk_e5 && gpr_src_lo[5]) ||
-                        (shpk_e6 && gpr_src_lo[13]);
-assign shpk_input[6] = (shpk_e0 && gpr_dst_hi[6]) ||
-                        (shpk_e1 && gpr_dst_lo[6]) ||
-                        (shpk_e2 && gpr_dst_lo[14]) ||
-                        (shpk_e3 && pre_lo[6]) ||
-                        (shpk_e4 && gpr_src_hi[6]) ||
-                        (shpk_e5 && gpr_src_lo[6]) ||
-                        (shpk_e6 && gpr_src_lo[14]);
-assign shpk_input[7] = (shpk_e0 && gpr_dst_hi[7]) ||
-                        (shpk_e1 && gpr_dst_lo[7]) ||
-                        (shpk_e2 && gpr_dst_lo[15]) ||
-                        (shpk_e3 && pre_lo[7]) ||
-                        (shpk_e4 && gpr_src_hi[7]) ||
-                        (shpk_e5 && gpr_src_lo[7]) ||
-                        (shpk_e6 && gpr_src_lo[15]);
-assign shpk_input[8] = (shpk_e0 && gpr_dst_hi[8]) ||
-                        (shpk_e7 && gpr_dst_lo[0]) ||
-                        (shpk_e8 && gpr_dst_lo[8]) ||
-                        (shpk_e9 && pre_hi[0]) ||
-                        (shpk_e10 && pre_lo[8]) ||
-                        (shpk_e4 && gpr_src_hi[8]) ||
-                        (shpk_e11 && gpr_src_lo[0]) ||
-                        (shpk_e12 && gpr_src_lo[8]);
-assign shpk_input[9] = (shpk_e0 && gpr_dst_hi[9]) ||
-                        (shpk_e7 && gpr_dst_lo[1]) ||
-                        (shpk_e8 && gpr_dst_lo[9]) ||
-                        (shpk_e9 && pre_hi[1]) ||
-                        (shpk_e10 && pre_lo[9]) ||
-                        (shpk_e4 && gpr_src_hi[9]) ||
-                        (shpk_e11 && gpr_src_lo[1]) ||
-                        (shpk_e12 && gpr_src_lo[9]);
-assign shpk_input[10] = (shpk_e0 && gpr_dst_hi[10]) ||
-                        (shpk_e7 && gpr_dst_lo[2]) ||
-                        (shpk_e8 && gpr_dst_lo[10]) ||
-                        (shpk_e9 && pre_hi[2]) ||
-                        (shpk_e10 && pre_lo[10]) ||
-                        (shpk_e4 && gpr_src_hi[10]) ||
-                        (shpk_e11 && gpr_src_lo[2]) ||
-                        (shpk_e12 && gpr_src_lo[10]);
-assign shpk_input[11] = (shpk_e0 && gpr_dst_hi[11]) ||
-                        (shpk_e7 && gpr_dst_lo[3]) ||
-                        (shpk_e8 && gpr_dst_lo[11]) ||
-                        (shpk_e9 && pre_hi[3]) ||
-                        (shpk_e10 && pre_lo[11]) ||
-                        (shpk_e4 && gpr_src_hi[11]) ||
-                        (shpk_e11 && gpr_src_lo[3]) ||
-                        (shpk_e12 && gpr_src_lo[11]);
-assign shpk_input[12] = (shpk_e0 && gpr_dst_hi[12]) ||
-                        (shpk_e7 && gpr_dst_lo[4]) ||
-                        (shpk_e8 && gpr_dst_lo[12]) ||
-                        (shpk_e9 && pre_hi[4]) ||
-                        (shpk_e10 && pre_lo[12]) ||
-                        (shpk_e4 && gpr_src_hi[12]) ||
-                        (shpk_e11 && gpr_src_lo[4]) ||
-                        (shpk_e12 && gpr_src_lo[12]);
-assign shpk_input[13] = (shpk_e0 && gpr_dst_hi[13]) ||
-                        (shpk_e7 && gpr_dst_lo[5]) ||
-                        (shpk_e8 && gpr_dst_lo[13]) ||
-                        (shpk_e9 && pre_hi[5]) ||
-                        (shpk_e10 && pre_lo[13]) ||
-                        (shpk_e4 && gpr_src_hi[13]) ||
-                        (shpk_e11 && gpr_src_lo[5]) ||
-                        (shpk_e12 && gpr_src_lo[13]);
-assign shpk_input[14] = (shpk_e0 && gpr_dst_hi[14]) ||
-                        (shpk_e7 && gpr_dst_lo[6]) ||
-                        (shpk_e8 && gpr_dst_lo[14]) ||
-                        (shpk_e9 && pre_hi[6]) ||
-                        (shpk_e10 && pre_lo[14]) ||
-                        (shpk_e4 && gpr_src_hi[14]) ||
-                        (shpk_e11 && gpr_src_lo[6]) ||
-                        (shpk_e12 && gpr_src_lo[14]);
-assign shpk_input[15] = (shpk_e0 && gpr_dst_hi[15]) ||
-                        (shpk_e7 && gpr_dst_lo[7]) ||
-                        (shpk_e8 && gpr_dst_lo[15]) ||
-                        (shpk_e9 && pre_hi[7]) ||
-                        (shpk_e10 && pre_lo[15]) ||
-                        (shpk_e4 && gpr_src_hi[15]) ||
-                        (shpk_e11 && gpr_src_lo[7]) ||
-                        (shpk_e12 && gpr_src_lo[15]);
-assign shpk_input[16] = (shpk_e13 && gpr_dst_hi[0]) ||
-                        (shpk_e14 && gpr_dst_hi[16]) ||
-                        (shpk_e15 && gpr_dst_lo[0]) ||
-                        (shpk_e16 && gpr_dst_lo[16]) ||
-                        (shpk_e17 && pre_hi[0]) ||
-                        (shpk_e9 && pre_hi[8]) ||
-                        (shpk_e18 && pre_lo[16]) ||
-                        (shpk_e19 && gpr_src_hi[0]) ||
-                        (shpk_e20 && gpr_src_hi[16]) ||
-                        (shpk_e21 && gpr_src_lo[0]) ||
-                        (shpk_e22 && gpr_src_lo[16]);
-assign shpk_input[17] = (shpk_e13 && gpr_dst_hi[1]) ||
-                        (shpk_e14 && gpr_dst_hi[17]) ||
-                        (shpk_e15 && gpr_dst_lo[1]) ||
-                        (shpk_e16 && gpr_dst_lo[17]) ||
-                        (shpk_e17 && pre_hi[1]) ||
-                        (shpk_e9 && pre_hi[9]) ||
-                        (shpk_e18 && pre_lo[17]) ||
-                        (shpk_e19 && gpr_src_hi[1]) ||
-                        (shpk_e20 && gpr_src_hi[17]) ||
-                        (shpk_e21 && gpr_src_lo[1]) ||
-                        (shpk_e22 && gpr_src_lo[17]);
-assign shpk_input[18] = (shpk_e13 && gpr_dst_hi[2]) ||
-                        (shpk_e14 && gpr_dst_hi[18]) ||
-                        (shpk_e15 && gpr_dst_lo[2]) ||
-                        (shpk_e16 && gpr_dst_lo[18]) ||
-                        (shpk_e17 && pre_hi[2]) ||
-                        (shpk_e9 && pre_hi[10]) ||
-                        (shpk_e18 && pre_lo[18]) ||
-                        (shpk_e19 && gpr_src_hi[2]) ||
-                        (shpk_e20 && gpr_src_hi[18]) ||
-                        (shpk_e21 && gpr_src_lo[2]) ||
-                        (shpk_e22 && gpr_src_lo[18]);
-assign shpk_input[19] = (shpk_e13 && gpr_dst_hi[3]) ||
-                        (shpk_e14 && gpr_dst_hi[19]) ||
-                        (shpk_e15 && gpr_dst_lo[3]) ||
-                        (shpk_e16 && gpr_dst_lo[19]) ||
-                        (shpk_e17 && pre_hi[3]) ||
-                        (shpk_e9 && pre_hi[11]) ||
-                        (shpk_e18 && pre_lo[19]) ||
-                        (shpk_e19 && gpr_src_hi[3]) ||
-                        (shpk_e20 && gpr_src_hi[19]) ||
-                        (shpk_e21 && gpr_src_lo[3]) ||
-                        (shpk_e22 && gpr_src_lo[19]);
-assign shpk_input[20] = (shpk_e13 && gpr_dst_hi[4]) ||
-                        (shpk_e14 && gpr_dst_hi[20]) ||
-                        (shpk_e15 && gpr_dst_lo[4]) ||
-                        (shpk_e16 && gpr_dst_lo[20]) ||
-                        (shpk_e17 && pre_hi[4]) ||
-                        (shpk_e9 && pre_hi[12]) ||
-                        (shpk_e18 && pre_lo[20]) ||
-                        (shpk_e19 && gpr_src_hi[4]) ||
-                        (shpk_e20 && gpr_src_hi[20]) ||
-                        (shpk_e21 && gpr_src_lo[4]) ||
-                        (shpk_e22 && gpr_src_lo[20]);
-assign shpk_input[21] = (shpk_e13 && gpr_dst_hi[5]) ||
-                        (shpk_e14 && gpr_dst_hi[21]) ||
-                        (shpk_e15 && gpr_dst_lo[5]) ||
-                        (shpk_e16 && gpr_dst_lo[21]) ||
-                        (shpk_e17 && pre_hi[5]) ||
-                        (shpk_e9 && pre_hi[13]) ||
-                        (shpk_e18 && pre_lo[21]) ||
-                        (shpk_e19 && gpr_src_hi[5]) ||
-                        (shpk_e20 && gpr_src_hi[21]) ||
-                        (shpk_e21 && gpr_src_lo[5]) ||
-                        (shpk_e22 && gpr_src_lo[21]);
-assign shpk_input[22] = (shpk_e13 && gpr_dst_hi[6]) ||
-                        (shpk_e14 && gpr_dst_hi[22]) ||
-                        (shpk_e15 && gpr_dst_lo[6]) ||
-                        (shpk_e16 && gpr_dst_lo[22]) ||
-                        (shpk_e17 && pre_hi[6]) ||
-                        (shpk_e9 && pre_hi[14]) ||
-                        (shpk_e18 && pre_lo[22]) ||
-                        (shpk_e19 && gpr_src_hi[6]) ||
-                        (shpk_e20 && gpr_src_hi[22]) ||
-                        (shpk_e21 && gpr_src_lo[6]) ||
-                        (shpk_e22 && gpr_src_lo[22]);
-assign shpk_input[23] = (shpk_e13 && gpr_dst_hi[7]) ||
-                        (shpk_e14 && gpr_dst_hi[23]) ||
-                        (shpk_e15 && gpr_dst_lo[7]) ||
-                        (shpk_e16 && gpr_dst_lo[23]) ||
-                        (shpk_e17 && pre_hi[7]) ||
-                        (shpk_e9 && pre_hi[15]) ||
-                        (shpk_e18 && pre_lo[23]) ||
-                        (shpk_e19 && gpr_src_hi[7]) ||
-                        (shpk_e20 && gpr_src_hi[23]) ||
-                        (shpk_e21 && gpr_src_lo[7]) ||
-                        (shpk_e22 && gpr_src_lo[23]);
-assign shpk_input[24] = (shpk_e13 && gpr_dst_hi[8]) ||
-                        (shpk_e14 && gpr_dst_hi[24]) ||
-                        (shpk_e15 && gpr_dst_lo[8]) ||
-                        (shpk_e16 && gpr_dst_lo[24]) ||
-                        (shpk_e17 && pre_hi[8]) ||
-                        (shpk_e9 && pre_hi[16]) ||
-                        (shpk_e18 && pre_lo[24]) ||
-                        (shpk_e19 && gpr_src_hi[8]) ||
-                        (shpk_e20 && gpr_src_hi[24]) ||
-                        (shpk_e21 && gpr_src_lo[8]) ||
-                        (shpk_e22 && gpr_src_lo[24]);
-assign shpk_input[25] = (shpk_e13 && gpr_dst_hi[9]) ||
-                        (shpk_e14 && gpr_dst_hi[25]) ||
-                        (shpk_e15 && gpr_dst_lo[9]) ||
-                        (shpk_e16 && gpr_dst_lo[25]) ||
-                        (shpk_e17 && pre_hi[9]) ||
-                        (shpk_e9 && pre_hi[17]) ||
-                        (shpk_e18 && pre_lo[25]) ||
-                        (shpk_e19 && gpr_src_hi[9]) ||
-                        (shpk_e20 && gpr_src_hi[25]) ||
-                        (shpk_e21 && gpr_src_lo[9]) ||
-                        (shpk_e22 && gpr_src_lo[25]);
-assign shpk_input[26] = (shpk_e13 && gpr_dst_hi[10]) ||
-                        (shpk_e14 && gpr_dst_hi[26]) ||
-                        (shpk_e15 && gpr_dst_lo[10]) ||
-                        (shpk_e16 && gpr_dst_lo[26]) ||
-                        (shpk_e17 && pre_hi[10]) ||
-                        (shpk_e9 && pre_hi[18]) ||
-                        (shpk_e18 && pre_lo[26]) ||
-                        (shpk_e19 && gpr_src_hi[10]) ||
-                        (shpk_e20 && gpr_src_hi[26]) ||
-                        (shpk_e21 && gpr_src_lo[10]) ||
-                        (shpk_e22 && gpr_src_lo[26]);
-assign shpk_input[27] = (shpk_e13 && gpr_dst_hi[11]) ||
-                        (shpk_e14 && gpr_dst_hi[27]) ||
-                        (shpk_e15 && gpr_dst_lo[11]) ||
-                        (shpk_e16 && gpr_dst_lo[27]) ||
-                        (shpk_e17 && pre_hi[11]) ||
-                        (shpk_e9 && pre_hi[19]) ||
-                        (shpk_e18 && pre_lo[27]) ||
-                        (shpk_e19 && gpr_src_hi[11]) ||
-                        (shpk_e20 && gpr_src_hi[27]) ||
-                        (shpk_e21 && gpr_src_lo[11]) ||
-                        (shpk_e22 && gpr_src_lo[27]);
-assign shpk_input[28] = (shpk_e13 && gpr_dst_hi[12]) ||
-                        (shpk_e14 && gpr_dst_hi[28]) ||
-                        (shpk_e15 && gpr_dst_lo[12]) ||
-                        (shpk_e16 && gpr_dst_lo[28]) ||
-                        (shpk_e17 && pre_hi[12]) ||
-                        (shpk_e9 && pre_hi[20]) ||
-                        (shpk_e18 && pre_lo[28]) ||
-                        (shpk_e19 && gpr_src_hi[12]) ||
-                        (shpk_e20 && gpr_src_hi[28]) ||
-                        (shpk_e21 && gpr_src_lo[12]) ||
-                        (shpk_e22 && gpr_src_lo[28]);
-assign shpk_input[29] = (shpk_e13 && gpr_dst_hi[13]) ||
-                        (shpk_e14 && gpr_dst_hi[29]) ||
-                        (shpk_e15 && gpr_dst_lo[13]) ||
-                        (shpk_e16 && gpr_dst_lo[29]) ||
-                        (shpk_e17 && pre_hi[13]) ||
-                        (shpk_e9 && pre_hi[21]) ||
-                        (shpk_e18 && pre_lo[29]) ||
-                        (shpk_e19 && gpr_src_hi[13]) ||
-                        (shpk_e20 && gpr_src_hi[29]) ||
-                        (shpk_e21 && gpr_src_lo[13]) ||
-                        (shpk_e22 && gpr_src_lo[29]);
-assign shpk_input[30] = (shpk_e13 && gpr_dst_hi[14]) ||
-                        (shpk_e14 && gpr_dst_hi[30]) ||
-                        (shpk_e15 && gpr_dst_lo[14]) ||
-                        (shpk_e16 && gpr_dst_lo[30]) ||
-                        (shpk_e17 && pre_hi[14]) ||
-                        (shpk_e9 && pre_hi[22]) ||
-                        (shpk_e18 && pre_lo[30]) ||
-                        (shpk_e19 && gpr_src_hi[14]) ||
-                        (shpk_e20 && gpr_src_hi[30]) ||
-                        (shpk_e21 && gpr_src_lo[14]) ||
-                        (shpk_e22 && gpr_src_lo[30]);
-assign shpk_input[31] = (shpk_e13 && gpr_dst_hi[15]) ||
-                        (shpk_e14 && gpr_dst_hi[31]) ||
-                        (shpk_e15 && gpr_dst_lo[15]) ||
-                        (shpk_e16 && gpr_dst_lo[31]) ||
-                        (shpk_e17 && pre_hi[15]) ||
-                        (shpk_e9 && pre_hi[23]) ||
-                        (shpk_e18 && pre_lo[31]) ||
-                        (shpk_e19 && gpr_src_hi[15]) ||
-                        (shpk_e20 && gpr_src_hi[31]) ||
-                        (shpk_e21 && gpr_src_lo[15]) ||
-                        (shpk_e22 && gpr_src_lo[31]);
-assign shpk_input[32] = (shpk_e23 && gpr_dst_hi[0]) ||
-                        (shpk_e24 && gpr_dst_lo[0]) ||
-                        (shpk_e25 && pre_hi[0]) ||
-                        (shpk_e26 && pre_hi[16]) ||
-                        (shpk_e9 && pre_hi[24]) ||
-                        (shpk_e27 && pre_lo[0]) ||
-                        (shpk_e28 && gpr_src_hi[0]) ||
-                        (shpk_e29 && gpr_src_lo[0]);
-assign shpk_input[33] = (shpk_e23 && gpr_dst_hi[1]) ||
-                        (shpk_e24 && gpr_dst_lo[1]) ||
-                        (shpk_e25 && pre_hi[1]) ||
-                        (shpk_e26 && pre_hi[17]) ||
-                        (shpk_e9 && pre_hi[25]) ||
-                        (shpk_e27 && pre_lo[1]) ||
-                        (shpk_e28 && gpr_src_hi[1]) ||
-                        (shpk_e29 && gpr_src_lo[1]);
-assign shpk_input[34] = (shpk_e23 && gpr_dst_hi[2]) ||
-                        (shpk_e24 && gpr_dst_lo[2]) ||
-                        (shpk_e25 && pre_hi[2]) ||
-                        (shpk_e26 && pre_hi[18]) ||
-                        (shpk_e9 && pre_hi[26]) ||
-                        (shpk_e27 && pre_lo[2]) ||
-                        (shpk_e28 && gpr_src_hi[2]) ||
-                        (shpk_e29 && gpr_src_lo[2]);
-assign shpk_input[35] = (shpk_e23 && gpr_dst_hi[3]) ||
-                        (shpk_e24 && gpr_dst_lo[3]) ||
-                        (shpk_e25 && pre_hi[3]) ||
-                        (shpk_e26 && pre_hi[19]) ||
-                        (shpk_e9 && pre_hi[27]) ||
-                        (shpk_e27 && pre_lo[3]) ||
-                        (shpk_e28 && gpr_src_hi[3]) ||
-                        (shpk_e29 && gpr_src_lo[3]);
-assign shpk_input[36] = (shpk_e23 && gpr_dst_hi[4]) ||
-                        (shpk_e24 && gpr_dst_lo[4]) ||
-                        (shpk_e25 && pre_hi[4]) ||
-                        (shpk_e26 && pre_hi[20]) ||
-                        (shpk_e9 && pre_hi[28]) ||
-                        (shpk_e27 && pre_lo[4]) ||
-                        (shpk_e28 && gpr_src_hi[4]) ||
-                        (shpk_e29 && gpr_src_lo[4]);
-assign shpk_input[37] = (shpk_e23 && gpr_dst_hi[5]) ||
-                        (shpk_e24 && gpr_dst_lo[5]) ||
-                        (shpk_e25 && pre_hi[5]) ||
-                        (shpk_e26 && pre_hi[21]) ||
-                        (shpk_e9 && pre_hi[29]) ||
-                        (shpk_e27 && pre_lo[5]) ||
-                        (shpk_e28 && gpr_src_hi[5]) ||
-                        (shpk_e29 && gpr_src_lo[5]);
-assign shpk_input[38] = (shpk_e23 && gpr_dst_hi[6]) ||
-                        (shpk_e24 && gpr_dst_lo[6]) ||
-                        (shpk_e25 && pre_hi[6]) ||
-                        (shpk_e26 && pre_hi[22]) ||
-                        (shpk_e9 && pre_hi[30]) ||
-                        (shpk_e27 && pre_lo[6]) ||
-                        (shpk_e28 && gpr_src_hi[6]) ||
-                        (shpk_e29 && gpr_src_lo[6]);
-assign shpk_input[39] = (shpk_e23 && gpr_dst_hi[7]) ||
-                        (shpk_e24 && gpr_dst_lo[7]) ||
-                        (shpk_e25 && pre_hi[7]) ||
-                        (shpk_e26 && pre_hi[23]) ||
-                        (shpk_e9 && pre_hi[31]) ||
-                        (shpk_e27 && pre_lo[7]) ||
-                        (shpk_e28 && gpr_src_hi[7]) ||
-                        (shpk_e29 && gpr_src_lo[7]);
-assign shpk_input[40] = (shpk_e23 && gpr_dst_hi[8]) ||
-                        (shpk_e24 && gpr_dst_lo[8]) ||
-                        (shpk_e25 && pre_hi[8]) ||
-                        (shpk_e26 && pre_hi[24]) ||
-                        (shpk_e27 && pre_lo[8]) ||
-                        (shpk_e28 && gpr_src_hi[8]) ||
-                        (shpk_e29 && gpr_src_lo[8]);
-assign shpk_input[41] = (shpk_e23 && gpr_dst_hi[9]) ||
-                        (shpk_e24 && gpr_dst_lo[9]) ||
-                        (shpk_e25 && pre_hi[9]) ||
-                        (shpk_e26 && pre_hi[25]) ||
-                        (shpk_e27 && pre_lo[9]) ||
-                        (shpk_e28 && gpr_src_hi[9]) ||
-                        (shpk_e29 && gpr_src_lo[9]);
-assign shpk_input[42] = (shpk_e23 && gpr_dst_hi[10]) ||
-                        (shpk_e24 && gpr_dst_lo[10]) ||
-                        (shpk_e25 && pre_hi[10]) ||
-                        (shpk_e26 && pre_hi[26]) ||
-                        (shpk_e27 && pre_lo[10]) ||
-                        (shpk_e28 && gpr_src_hi[10]) ||
-                        (shpk_e29 && gpr_src_lo[10]);
-assign shpk_input[43] = (shpk_e23 && gpr_dst_hi[11]) ||
-                        (shpk_e24 && gpr_dst_lo[11]) ||
-                        (shpk_e25 && pre_hi[11]) ||
-                        (shpk_e26 && pre_hi[27]) ||
-                        (shpk_e27 && pre_lo[11]) ||
-                        (shpk_e28 && gpr_src_hi[11]) ||
-                        (shpk_e29 && gpr_src_lo[11]);
-assign shpk_input[44] = (shpk_e23 && gpr_dst_hi[12]) ||
-                        (shpk_e24 && gpr_dst_lo[12]) ||
-                        (shpk_e25 && pre_hi[12]) ||
-                        (shpk_e26 && pre_hi[28]) ||
-                        (shpk_e27 && pre_lo[12]) ||
-                        (shpk_e28 && gpr_src_hi[12]) ||
-                        (shpk_e29 && gpr_src_lo[12]);
-assign shpk_input[45] = (shpk_e23 && gpr_dst_hi[13]) ||
-                        (shpk_e24 && gpr_dst_lo[13]) ||
-                        (shpk_e25 && pre_hi[13]) ||
-                        (shpk_e26 && pre_hi[29]) ||
-                        (shpk_e27 && pre_lo[13]) ||
-                        (shpk_e28 && gpr_src_hi[13]) ||
-                        (shpk_e29 && gpr_src_lo[13]);
-assign shpk_input[46] = (shpk_e23 && gpr_dst_hi[14]) ||
-                        (shpk_e24 && gpr_dst_lo[14]) ||
-                        (shpk_e25 && pre_hi[14]) ||
-                        (shpk_e26 && pre_hi[30]) ||
-                        (shpk_e27 && pre_lo[14]) ||
-                        (shpk_e28 && gpr_src_hi[14]) ||
-                        (shpk_e29 && gpr_src_lo[14]);
-assign shpk_input[47] = (shpk_e23 && gpr_dst_hi[15]) ||
-                        (shpk_e24 && gpr_dst_lo[15]) ||
-                        (shpk_e25 && pre_hi[15]) ||
-                        (shpk_e26 && pre_hi[31]) ||
-                        (shpk_e27 && pre_lo[15]) ||
-                        (shpk_e28 && gpr_src_hi[15]) ||
-                        (shpk_e29 && gpr_src_lo[15]);
-assign shpk_input[48] = (shpk_e30 && gpr_dst_hi[0]) ||
-                        (shpk_e31 && gpr_dst_hi[16]) ||
-                        (shpk_e32 && gpr_dst_lo[0]) ||
-                        (shpk_e33 && gpr_dst_lo[16]) ||
-                        (shpk_e34 && pre_hi[16]) ||
-                        (shpk_e27 && pre_lo[0]) ||
-                        (shpk_e35 && gpr_src_hi[0]) ||
-                        (shpk_e36 && gpr_src_hi[16]) ||
-                        (shpk_e37 && gpr_src_lo[0]) ||
-                        (shpk_e38 && gpr_src_lo[16]);
-assign shpk_input[49] = (shpk_e30 && gpr_dst_hi[1]) ||
-                        (shpk_e31 && gpr_dst_hi[17]) ||
-                        (shpk_e32 && gpr_dst_lo[1]) ||
-                        (shpk_e33 && gpr_dst_lo[17]) ||
-                        (shpk_e34 && pre_hi[17]) ||
-                        (shpk_e27 && pre_lo[1]) ||
-                        (shpk_e35 && gpr_src_hi[1]) ||
-                        (shpk_e36 && gpr_src_hi[17]) ||
-                        (shpk_e37 && gpr_src_lo[1]) ||
-                        (shpk_e38 && gpr_src_lo[17]);
-assign shpk_input[50] = (shpk_e30 && gpr_dst_hi[2]) ||
-                        (shpk_e31 && gpr_dst_hi[18]) ||
-                        (shpk_e32 && gpr_dst_lo[2]) ||
-                        (shpk_e33 && gpr_dst_lo[18]) ||
-                        (shpk_e34 && pre_hi[18]) ||
-                        (shpk_e27 && pre_lo[2]) ||
-                        (shpk_e35 && gpr_src_hi[2]) ||
-                        (shpk_e36 && gpr_src_hi[18]) ||
-                        (shpk_e37 && gpr_src_lo[2]) ||
-                        (shpk_e38 && gpr_src_lo[18]);
-assign shpk_input[51] = (shpk_e30 && gpr_dst_hi[3]) ||
-                        (shpk_e31 && gpr_dst_hi[19]) ||
-                        (shpk_e32 && gpr_dst_lo[3]) ||
-                        (shpk_e33 && gpr_dst_lo[19]) ||
-                        (shpk_e34 && pre_hi[19]) ||
-                        (shpk_e27 && pre_lo[3]) ||
-                        (shpk_e35 && gpr_src_hi[3]) ||
-                        (shpk_e36 && gpr_src_hi[19]) ||
-                        (shpk_e37 && gpr_src_lo[3]) ||
-                        (shpk_e38 && gpr_src_lo[19]);
-assign shpk_input[52] = (shpk_e30 && gpr_dst_hi[4]) ||
-                        (shpk_e31 && gpr_dst_hi[20]) ||
-                        (shpk_e32 && gpr_dst_lo[4]) ||
-                        (shpk_e33 && gpr_dst_lo[20]) ||
-                        (shpk_e34 && pre_hi[20]) ||
-                        (shpk_e27 && pre_lo[4]) ||
-                        (shpk_e35 && gpr_src_hi[4]) ||
-                        (shpk_e36 && gpr_src_hi[20]) ||
-                        (shpk_e37 && gpr_src_lo[4]) ||
-                        (shpk_e38 && gpr_src_lo[20]);
-assign shpk_input[53] = (shpk_e30 && gpr_dst_hi[5]) ||
-                        (shpk_e31 && gpr_dst_hi[21]) ||
-                        (shpk_e32 && gpr_dst_lo[5]) ||
-                        (shpk_e33 && gpr_dst_lo[21]) ||
-                        (shpk_e34 && pre_hi[21]) ||
-                        (shpk_e27 && pre_lo[5]) ||
-                        (shpk_e35 && gpr_src_hi[5]) ||
-                        (shpk_e36 && gpr_src_hi[21]) ||
-                        (shpk_e37 && gpr_src_lo[5]) ||
-                        (shpk_e38 && gpr_src_lo[21]);
-assign shpk_input[54] = (shpk_e30 && gpr_dst_hi[6]) ||
-                        (shpk_e31 && gpr_dst_hi[22]) ||
-                        (shpk_e32 && gpr_dst_lo[6]) ||
-                        (shpk_e33 && gpr_dst_lo[22]) ||
-                        (shpk_e34 && pre_hi[22]) ||
-                        (shpk_e27 && pre_lo[6]) ||
-                        (shpk_e35 && gpr_src_hi[6]) ||
-                        (shpk_e36 && gpr_src_hi[22]) ||
-                        (shpk_e37 && gpr_src_lo[6]) ||
-                        (shpk_e38 && gpr_src_lo[22]);
-assign shpk_input[55] = (shpk_e30 && gpr_dst_hi[7]) ||
-                        (shpk_e31 && gpr_dst_hi[23]) ||
-                        (shpk_e32 && gpr_dst_lo[7]) ||
-                        (shpk_e33 && gpr_dst_lo[23]) ||
-                        (shpk_e34 && pre_hi[23]) ||
-                        (shpk_e27 && pre_lo[7]) ||
-                        (shpk_e35 && gpr_src_hi[7]) ||
-                        (shpk_e36 && gpr_src_hi[23]) ||
-                        (shpk_e37 && gpr_src_lo[7]) ||
-                        (shpk_e38 && gpr_src_lo[23]);
-assign shpk_input[56] = (shpk_e30 && gpr_dst_hi[8]) ||
-                        (shpk_e31 && gpr_dst_hi[24]) ||
-                        (shpk_e32 && gpr_dst_lo[8]) ||
-                        (shpk_e33 && gpr_dst_lo[24]) ||
-                        (shpk_e34 && pre_hi[24]) ||
-                        (shpk_e27 && pre_lo[8]) ||
-                        (shpk_e35 && gpr_src_hi[8]) ||
-                        (shpk_e36 && gpr_src_hi[24]) ||
-                        (shpk_e37 && gpr_src_lo[8]) ||
-                        (shpk_e38 && gpr_src_lo[24]);
-assign shpk_input[57] = (shpk_e30 && gpr_dst_hi[9]) ||
-                        (shpk_e31 && gpr_dst_hi[25]) ||
-                        (shpk_e32 && gpr_dst_lo[9]) ||
-                        (shpk_e33 && gpr_dst_lo[25]) ||
-                        (shpk_e34 && pre_hi[25]) ||
-                        (shpk_e27 && pre_lo[9]) ||
-                        (shpk_e35 && gpr_src_hi[9]) ||
-                        (shpk_e36 && gpr_src_hi[25]) ||
-                        (shpk_e37 && gpr_src_lo[9]) ||
-                        (shpk_e38 && gpr_src_lo[25]);
-assign shpk_input[58] = (shpk_e30 && gpr_dst_hi[10]) ||
-                        (shpk_e31 && gpr_dst_hi[26]) ||
-                        (shpk_e32 && gpr_dst_lo[10]) ||
-                        (shpk_e33 && gpr_dst_lo[26]) ||
-                        (shpk_e34 && pre_hi[26]) ||
-                        (shpk_e27 && pre_lo[10]) ||
-                        (shpk_e35 && gpr_src_hi[10]) ||
-                        (shpk_e36 && gpr_src_hi[26]) ||
-                        (shpk_e37 && gpr_src_lo[10]) ||
-                        (shpk_e38 && gpr_src_lo[26]);
-assign shpk_input[59] = (shpk_e30 && gpr_dst_hi[11]) ||
-                        (shpk_e31 && gpr_dst_hi[27]) ||
-                        (shpk_e32 && gpr_dst_lo[11]) ||
-                        (shpk_e33 && gpr_dst_lo[27]) ||
-                        (shpk_e34 && pre_hi[27]) ||
-                        (shpk_e27 && pre_lo[11]) ||
-                        (shpk_e35 && gpr_src_hi[11]) ||
-                        (shpk_e36 && gpr_src_hi[27]) ||
-                        (shpk_e37 && gpr_src_lo[11]) ||
-                        (shpk_e38 && gpr_src_lo[27]);
-assign shpk_input[60] = (shpk_e30 && gpr_dst_hi[12]) ||
-                        (shpk_e31 && gpr_dst_hi[28]) ||
-                        (shpk_e32 && gpr_dst_lo[12]) ||
-                        (shpk_e33 && gpr_dst_lo[28]) ||
-                        (shpk_e34 && pre_hi[28]) ||
-                        (shpk_e27 && pre_lo[12]) ||
-                        (shpk_e35 && gpr_src_hi[12]) ||
-                        (shpk_e36 && gpr_src_hi[28]) ||
-                        (shpk_e37 && gpr_src_lo[12]) ||
-                        (shpk_e38 && gpr_src_lo[28]);
-assign shpk_input[61] = (shpk_e30 && gpr_dst_hi[13]) ||
-                        (shpk_e31 && gpr_dst_hi[29]) ||
-                        (shpk_e32 && gpr_dst_lo[13]) ||
-                        (shpk_e33 && gpr_dst_lo[29]) ||
-                        (shpk_e34 && pre_hi[29]) ||
-                        (shpk_e27 && pre_lo[13]) ||
-                        (shpk_e35 && gpr_src_hi[13]) ||
-                        (shpk_e36 && gpr_src_hi[29]) ||
-                        (shpk_e37 && gpr_src_lo[13]) ||
-                        (shpk_e38 && gpr_src_lo[29]);
-assign shpk_input[62] = (shpk_e30 && gpr_dst_hi[14]) ||
-                        (shpk_e31 && gpr_dst_hi[30]) ||
-                        (shpk_e32 && gpr_dst_lo[14]) ||
-                        (shpk_e33 && gpr_dst_lo[30]) ||
-                        (shpk_e34 && pre_hi[30]) ||
-                        (shpk_e27 && pre_lo[14]) ||
-                        (shpk_e35 && gpr_src_hi[14]) ||
-                        (shpk_e36 && gpr_src_hi[30]) ||
-                        (shpk_e37 && gpr_src_lo[14]) ||
-                        (shpk_e38 && gpr_src_lo[30]);
-assign shpk_input[63] = (shpk_e30 && gpr_dst_hi[15]) ||
-                        (shpk_e31 && gpr_dst_hi[31]) ||
-                        (shpk_e32 && gpr_dst_lo[15]) ||
-                        (shpk_e33 && gpr_dst_lo[31]) ||
-                        (shpk_e34 && pre_hi[31]) ||
-                        (shpk_e27 && pre_lo[15]) ||
-                        (shpk_e35 && gpr_src_hi[15]) ||
-                        (shpk_e36 && gpr_src_hi[31]) ||
-                        (shpk_e37 && gpr_src_lo[15]) ||
-                        (shpk_e38 && gpr_src_lo[31]);
+// P2i Lab (shpk2, timing only, 2026-12-17): the same AND-OR in two levels. Written as one line per bit (seven to eleven terms)
+// Quartus chained it, three or four LUTs one behind the other, and a one-word SAR's sign took two more in front. Here kept
+// nodes of three terms each (six inputs), and one LUT per bit that ORs them, one more term and the sign fill. Checks: SHPACK
+// (below) and P2I SH1C MISMATCH (input). +p2i_shpk2_break=N (simulation only, broken versions for them): 1, bits 31-16 without
+// the second operand's upper half; 2, a word's sign fill always from the low registers; 3, a byte's sign always from bit 7.
+logic [1:0] shpk2_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_shpk2_break=%d", shpk2_break_sim)) shpk2_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [7:0] shpn_0_a = ({8{shpk_e0}} & gpr_dst_hi[7:0]) |
+                                  ({8{shpk_e2}} & gpr_dst_lo[15:8]) |
+                                  ({8{shpk_e4}} & gpr_src_hi[7:0]);
+`Z486_KEEP_NODE wire [7:0] shpn_0_b = ({8{shpk_e5}} & gpr_src_lo[7:0]) |
+                                  ({8{shpk_e6}} & gpr_src_lo[15:8]) |
+                                  ({8{shpk_e3}} & pre_lo[7:0]);
+`Z486_KEEP_NODE wire [7:0] shpn_8_a = ({8{shpk_e0}} & gpr_dst_hi[15:8]) |
+                                  ({8{shpk_e7}} & gpr_dst_lo[7:0]) |
+                                  ({8{shpk_e4}} & gpr_src_hi[15:8]);
+`Z486_KEEP_NODE wire [7:0] shpn_8_b = ({8{shpk_e11}} & gpr_src_lo[7:0]) |
+                                  ({8{shpk_e12}} & gpr_src_lo[15:8]) |
+                                  ({8{shpk_e9}} & pre_hi[7:0]);
+`Z486_KEEP_NODE wire [7:0] shpn_8_c = ({8{shpk_e8}} & gpr_dst_lo[15:8]) |
+                                  ({8{shpk_e10}} & pre_lo[15:8]);
+`Z486_KEEP_NODE wire [15:0] shpn_16_a = ({16{shpk_e13}} & gpr_dst_hi[15:0]) |
+                                  ({16{shpk_e14}} & gpr_dst_hi[31:16]) |
+                                  ({16{shpk_e15}} & gpr_dst_lo[15:0]);
+`Z486_KEEP_NODE wire [15:0] shpn_16_b = ({16{shpk_e16}} & gpr_dst_lo[31:16]) |
+                                  ({16{shpk_e19}} & gpr_src_hi[15:0]) |
+                                  ({16{shpk_e20}} & gpr_src_hi[31:16]);
+`Z486_KEEP_NODE wire [15:0] shpn_16_c = ({16{shpk_e21}} & gpr_src_lo[15:0]) |
+                                  ({16{shpk_e22}} & gpr_src_lo[31:16]) |
+                                  ({16{shpk_e17}} & pre_hi[15:0]);
+`Z486_KEEP_NODE wire [15:0] shpn_16_d = ({16{shpk_e9}} & pre_hi[23:8]) |
+                                  ({16{shpk_e18 && (shpk2_break_sim != 2'd1)}} & pre_lo[31:16]);
+`Z486_KEEP_NODE wire [7:0] shpn_32_a = ({8{shpk_e23}} & gpr_dst_hi[7:0]) |
+                                  ({8{shpk_e24}} & gpr_dst_lo[7:0]) |
+                                  ({8{shpk_e28}} & gpr_src_hi[7:0]);
+`Z486_KEEP_NODE wire [7:0] shpn_32_b = ({8{shpk_e29}} & gpr_src_lo[7:0]) |
+                                  ({8{shpk_e25}} & pre_hi[7:0]) |
+                                  ({8{shpk_e26}} & pre_hi[23:16]);
+`Z486_KEEP_NODE wire [7:0] shpn_32_c = ({8{shpk_e9}} & pre_hi[31:24]) |
+                                  ({8{shpk_e27}} & pre_lo[7:0]);
+`Z486_KEEP_NODE wire [7:0] shpn_40_a = ({8{shpk_e23}} & gpr_dst_hi[15:8]) |
+                                  ({8{shpk_e28}} & gpr_src_hi[15:8]) |
+                                  ({8{shpk_e29}} & gpr_src_lo[15:8]);
+`Z486_KEEP_NODE wire [7:0] shpn_40_b = ({8{shpk_e25}} & pre_hi[15:8]) |
+                                  ({8{shpk_e26}} & pre_hi[31:24]) |
+                                  ({8{shpk_e27}} & pre_lo[15:8]);
+`Z486_KEEP_NODE wire [15:0] shpn_48_a = ({16{shpk_e30}} & gpr_dst_hi[15:0]) |
+                                  ({16{shpk_e31}} & gpr_dst_hi[31:16]) |
+                                  ({16{shpk_e32}} & gpr_dst_lo[15:0]);
+`Z486_KEEP_NODE wire [15:0] shpn_48_b = ({16{shpk_e34}} & pre_hi[31:16]) |
+                                  ({16{shpk_e27}} & pre_lo[15:0]) |
+                                  ({16{shpk_e35}} & gpr_src_hi[15:0]);
+`Z486_KEEP_NODE wire [15:0] shpn_48_c = ({16{shpk_e36}} & gpr_src_hi[31:16]) |
+                                  ({16{shpk_e37}} & gpr_src_lo[15:0]) |
+                                  ({16{shpk_e38}} & gpr_src_lo[31:16]);
+// The sign fill of a one-word SAR (sh1c: its other half has class 0, where the two-word recipe had SHIFT1's {32{sign}}): the
+// register's sign at the operand size, in bits 39-8 of a byte's input, 47-16 of a word's, 63-32 of a dword's; one node for each
+// group of bits, from the register views. 0 in every other word and in the other cores.
 `ifdef P2I_CORE_FAST
-// P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word SAR has 0 in the high part (class 0) where
-// the two-word recipe had SHIFT1's {32{sign}}: the sign of the register at the operand size
-// (shpk_sgn, a kept node on the register views; the AND-OR above is unchanged, check SHPACK) is
-// ORed into the high part at that size. 0 in every other word.
-`Z486_KEEP_NODE wire shpk_sgn = shpk_b ? (shpk_r2d ? gpr_dst_lo[15] : gpr_dst_lo[7]) :
-                               shpk_w ? (shpk_r2d ? gpr_dst_hi[15] : gpr_dst_lo[15]) :
-                                        (shpk_r2d ? gpr_dst_hi[31] : gpr_dst_lo[31]);
 wire        sh1c_sar = sh1c_fast && (operation == SAR);
-wire [63:0] shpk_sar_rgn = !sh1c_sar ? 64'd0 :
-                           shpk_b ? 64'h0000_00ff_ffff_ff00 :
-                           shpk_w ? 64'h0000_ffff_ffff_0000 : 64'hffff_ffff_0000_0000;
-wire [63:0] shift_input = shpk_input | ({64{shpk_sgn}} & shpk_sar_rgn);
 `else
-wire [63:0] shift_input = shpk_input;
+wire        sh1c_sar = 1'b0;
 `endif
+`Z486_KEEP_NODE wire shpf_eb0 = sh1c_sar && shpk_b && !shpk_r2d;
+`Z486_KEEP_NODE wire shpf_eb1 = sh1c_sar && shpk_b && shpk_r2d;
+`Z486_KEEP_NODE wire shpf_ew0 = sh1c_sar && shpk_w && (!shpk_r2d || (shpk2_break_sim == 2'd2));
+`Z486_KEEP_NODE wire shpf_ew1 = sh1c_sar && shpk_w && shpk_r2d && (shpk2_break_sim != 2'd2);
+`Z486_KEEP_NODE wire shpf_ebw = sh1c_sar && ((shpk_b && shpk_r2d) || (shpk_w && (!shpk_r2d || (shpk2_break_sim == 2'd2))));
+`Z486_KEEP_NODE wire shpf_ed0 = sh1c_sar && shpk_d && !shpk_r2d;
+`Z486_KEEP_NODE wire shpf_ed1 = sh1c_sar && shpk_d && shpk_r2d;
+`Z486_KEEP_NODE wire shpf_b  = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_eb1 && gpr_dst_lo[15]);
+`Z486_KEEP_NODE wire shpf_bw = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_ebw && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
+`Z486_KEEP_NODE wire shpf_w  = (shpf_ew0 && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
+`Z486_KEEP_NODE wire shpf_d  = (shpf_ed0 && gpr_dst_lo[31]) || (shpf_ed1 && gpr_dst_hi[31]);
+wire [63:0] shift_input = {
+    shpn_48_a | shpn_48_b | shpn_48_c | ({16{shpk_e33}} & gpr_dst_lo[31:16]) | {16{shpf_d}},
+    shpn_40_a | shpn_40_b | ({8{shpk_e24}} & gpr_dst_lo[15:8]) | {8{shpf_w}} | {8{shpf_d}},
+    shpn_32_a | shpn_32_b | shpn_32_c | {8{shpf_bw}} | {8{shpf_d}},
+    shpn_16_a | shpn_16_b | shpn_16_c | shpn_16_d | {16{shpf_bw}},
+    shpn_8_a | shpn_8_b | shpn_8_c | {8{shpf_b}},
+    shpn_0_a | shpn_0_b | ({8{shpk_e1}} & gpr_dst_lo[7:0])};
+// synthesis translate_off
+assign shpk_input = {                                          // (without the fill: for the check SHPACK)
+    shpn_48_a | shpn_48_b | shpn_48_c | ({16{shpk_e33}} & gpr_dst_lo[31:16]),
+    shpn_40_a | shpn_40_b | ({8{shpk_e24}} & gpr_dst_lo[15:8]),
+    shpn_32_a | shpn_32_b | shpn_32_c,
+    shpn_16_a | shpn_16_b | shpn_16_c | shpn_16_d,
+    shpn_8_a | shpn_8_b | shpn_8_c,
+    shpn_0_a | shpn_0_b | ({8{shpk_e1}} & gpr_dst_lo[7:0])};
+wire shpk_sgn = shpk_b ? (shpk_r2d ? gpr_dst_lo[15] : gpr_dst_lo[7]) :      // (for the check P2I SH1C MISMATCH (input))
+                shpk_w ? (shpk_r2d ? gpr_dst_hi[15] : gpr_dst_lo[15]) :
+                         (shpk_r2d ? gpr_dst_hi[31] : gpr_dst_lo[31]);
+// synthesis translate_on
 // synthesis translate_off
 // P2i Lab: SHPACK check (shpack), every clock edge out of reset with known controls: the AND-OR is
 // the old barrel input. A combinational identity on the current signals.
@@ -1083,8 +586,33 @@ always @(posedge clk)
 // synthesis translate_on
 wire [63:0] shifted = shift_input >> count;
 wire        is_sar = (shift_operation == SAR) && !instr_is_shxd;
-wire        low_sign = data_size == 2'd0 ? low_word[7] :
-                       data_size == 2'd1 ? low_word[15] : low_word[31];
+// P2i Lab (shpk2): the low word's sign straight from the views, two LUTs behind them as the barrel's input, instead of behind the
+// size format, the low word's select and the size's tap: an overflowing SAR fills SIGMA with it, after the barrel's time.
+wire lsg_d = lo_gpr && !lo_src, lsg_s = lo_gpr && lo_src;
+wire lsg_bh = (shpk2_break_sim != 2'd3);
+`Z486_KEEP_NODE wire lsg_e0 = lsg_d && shpk_b && !(shpk_r2d && lsg_bh);
+`Z486_KEEP_NODE wire lsg_e1 = lsg_d && ((shpk_b && shpk_r2d && lsg_bh) || (shpk_w && !shpk_r2d));
+`Z486_KEEP_NODE wire lsg_e2 = lsg_d && shpk_w && shpk_r2d;
+`Z486_KEEP_NODE wire lsg_e3 = lsg_d && shpk_d && !shpk_r2d;
+`Z486_KEEP_NODE wire lsg_e4 = lsg_d && shpk_d && shpk_r2d;
+`Z486_KEEP_NODE wire lsg_e5 = lsg_s && shpk_b && !shpk_r2s;
+`Z486_KEEP_NODE wire lsg_e6 = lsg_s && ((shpk_b && shpk_r2s) || (shpk_w && !shpk_r2s));
+`Z486_KEEP_NODE wire lsg_e7 = lsg_s && shpk_w && shpk_r2s;
+`Z486_KEEP_NODE wire lsg_e8 = lsg_s && shpk_d && !shpk_r2s;
+`Z486_KEEP_NODE wire lsg_e9 = lsg_s && shpk_d && shpk_r2s;
+`Z486_KEEP_NODE wire lsg_a  = (lsg_e0 && gpr_dst_lo[7]) || (lsg_e1 && gpr_dst_lo[15]) || (lsg_e2 && gpr_dst_hi[15]);
+`Z486_KEEP_NODE wire lsg_b  = (lsg_e3 && gpr_dst_lo[31]) || (lsg_e4 && gpr_dst_hi[31]) || (lsg_e5 && gpr_src_lo[7]);
+`Z486_KEEP_NODE wire lsg_c  = (lsg_e6 && gpr_src_lo[15]) || (lsg_e7 && gpr_src_hi[15]) || (lsg_e8 && gpr_src_lo[31]);
+`Z486_KEEP_NODE wire lsg_p  = !lo_gpr && (shpk_b ? pre_lo[7] : shpk_w ? pre_lo[15] : pre_lo[31]);
+wire        low_sign = lsg_a || lsg_b || lsg_c || (lsg_e9 && gpr_src_hi[31]) || lsg_p;
+// synthesis translate_off
+wire p2i_low_sign_old = data_size == 2'd0 ? low_word[7] :
+                        data_size == 2'd1 ? low_word[15] : low_word[31];
+always @(posedge clk)
+    if (reset_n && (^{data_size, lo_gpr, lo_src, shpk_r2s, shpk_r2d, low_word} !== 1'bx) && (low_sign !== p2i_low_sign_old))
+        $fatal(1, "P2I LOWSIGN MISMATCH: %b, before %b (size %0d lo %b%b r2 %b%b low word %08x)",
+               low_sign, p2i_low_sign_old, data_size, lo_gpr, lo_src, shpk_r2s, shpk_r2d, low_word);
+// synthesis translate_on
 wire [31:0] sar_overflow_result = low_sign ? 32'hffff_ffff : 32'd0;
 wire        last_out_lsb = shift_input[count-1];
 // SHIFT2 width has only three architectural values. Spell out these taps so

@@ -30,6 +30,9 @@ module cache_unit
     input  logic dcache_req_write,
     input  logic [3:0] dcache_req_be,
     input  logic [31:0] dcache_req_wdata,
+    input  logic [31:0] store_wdata_live,   // P2i Lab (stdat): the word's store data, not placed
+    input  logic dcache_wd_live,            // P2i Lab (stdat): the demand request's data are these, at this offset
+    input  logic [1:0] dcache_wd_off,
     input  logic dcache_req_is_io,
     input  logic dcache_req_is_inta,
     input  logic dcache_req_is_vga_mem,
@@ -40,8 +43,11 @@ module cache_unit
     input  logic [31:0] fast_store_phys_addr_raw,
     input  logic [3:0] fast_store_be,
     input  logic [31:0] fast_store_wdata,
+    input  logic fast_store_other,          // P2i Lab (stdat): its data are fast_store_wdata, else store_wdata_live
+    input  logic [1:0] fast_store_off,      // P2i Lab (stdat): the byte offset at which they are placed
     output logic fast_store_accepted,
     input  logic dcache_vipt_probe_valid,
+    input  logic dcache_vipt_probe_d2,      // P2i Lab (probesel): it is a direct load's at its issue
     input  logic [11:0] dcache_vipt_probe_offset,
     output logic dcache_vipt_probe_ready,
     output logic dcache_vipt_probe_accepted,
@@ -197,8 +203,23 @@ assign normal_cache_req = dcache_req_valid && !dcache_req_is_io &&
 wire dcache_cpu_req = fast_store_valid || normal_cache_req;
 wire [31:0] dcache_cpu_addr = fast_store_valid ? fast_store_phys_addr
                                               : dcache_req_phys_addr;
-wire [31:0] dcache_cpu_wdata = fast_store_valid ? fast_store_wdata
-                                               : dcache_req_wdata;
+// P2i Lab (stdat, timing only, 2026-12-17): the store's data as the L1 registers them, not yet placed. The selects are registers:
+// a direct store of this word and the paging unit's live write both have store_wdata_live (no request of the paging unit's
+// registers stands beside a direct store: it needs the paging unit idle). A live write's offset is the same in both.
+wire [31:0] dcache_cpu_wdata = fast_store_other ? fast_store_wdata
+                                                : dcache_req_wdata;
+wire        dcache_cpu_wd_live = !fast_store_other && dcache_wd_live;
+wire  [1:0] dcache_cpu_wd_off = (fast_store_other || dcache_wd_live) ? fast_store_off : 2'd0;
+// synthesis translate_off
+always @(posedge clk) if (reset_n) begin
+    if (fast_store_valid && !fast_store_other && !dcache_wd_live)
+        $fatal(1, "P2I STDAT MISMATCH: a direct store at %08x beside a request of the paging unit's registers", fast_store_phys_addr);
+    if (fast_store_other && !fast_store_valid && normal_cache_req && dcache_req_write)
+        $fatal(1, "P2I STDAT MISMATCH: a write of the paging unit at %08x beside a waiting direct store", dcache_req_phys_addr);
+    if (!fast_store_valid && normal_cache_req && dcache_req_write && dcache_wd_live && (fast_store_off !== dcache_wd_off))
+        $fatal(1, "P2I STDAT MISMATCH: a live write at %08x, offsets %0d and %0d", dcache_req_phys_addr, fast_store_off, dcache_wd_off);
+end
+// synthesis translate_on
 wire [3:0] dcache_cpu_be = fast_store_valid ? fast_store_be : dcache_req_be;
 wire dcache_cpu_write = fast_store_valid || dcache_req_write;
 // WR_FAST already owns a translated physical address.  Its request must also
@@ -314,6 +335,9 @@ l1_cache #(
     .cpu_preread_priority(dcache_cpu_preread_priority),
     .cpu_store_yield(dcache_cpu_store_yield),
     .cpu_din(dcache_cpu_wdata),
+    .cpu_din_live(store_wdata_live),         // P2i Lab (stdat)
+    .cpu_din_sel(dcache_cpu_wd_live),
+    .cpu_din_off(dcache_cpu_wd_off),
     .cpu_dout(dcache_cpu_dout),
     .cpu_be(dcache_cpu_be),
     .cpu_valid(dcache_cpu_req),
@@ -335,6 +359,7 @@ l1_cache #(
     .store_patch_valid(dcache_store_patch_valid),
     .vipt_probe_offset(dcache_vipt_probe_offset),
     .vipt_probe_valid(dcache_vipt_probe_valid),
+    .vipt_probe_d2(dcache_vipt_probe_d2),
     .vipt_probe_ready(dcache_vipt_probe_ready),
     .vipt_probe_accepted(dcache_vipt_probe_accepted),
     .vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),

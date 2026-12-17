@@ -330,7 +330,21 @@ always_comb begin
     end
 end
 
-assign cpu_line = lookup_read_hit_now ? lookup_way_line : line_r;
+// P2i Lab (icline, timing only, 2026-12-17): the line is taken only with cpu_resp_valid, so its select needs no hit:
+// req_valid_r is 1 in S_LOOKUP only, resp_valid_r in S_IDLE only. The tag compares and the store patch's
+// conflict (patch_conflict, from the data cache's request address) stood in front of every bit of the line, then
+// of the queue, the window and the decode ROMs' addresses. They still stand in front of cpu_resp_valid.
+// Check "P2I ICLINE" (simulation). +p2i_icline_break=1 (simulation only, a broken version for it): the line of a
+// fill is given from the cache.
+logic [3:0] icline_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_icline_break=%d", icline_break_sim)) icline_break_sim = 4'd0;
+always @(posedge clk)
+    if (!reset && cpu_resp_valid && (cpu_line !== (lookup_read_hit_now ? lookup_way_line : line_r)))
+        $fatal(1, "P2I ICLINE MISMATCH: line %h, with the hit %h (state %0d valid %b hit %b resp %b)",
+               cpu_line, lookup_read_hit_now ? lookup_way_line : line_r, state, req_valid_r, lookup_read_hit_now, resp_valid_r);
+// synthesis translate_on
+assign cpu_line = (req_valid_r || (icline_break_sim == 4'd1)) ? lookup_way_line : line_r;
 assign cpu_resp_valid = lookup_read_hit_now || resp_valid_r;
 
 wire tag_reset_write = (state == S_RESET_INIT);

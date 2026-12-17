@@ -70,6 +70,9 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         .cpu_preread_priority(cpu_valid),
         .cpu_store_yield(1'b0),
         .cpu_din(cpu_din),
+        .cpu_din_live(32'd0),                       // P2i Lab (stdat): no late data in this bench
+        .cpu_din_sel(1'b0),
+        .cpu_din_off(2'd0),
         .cpu_dout(cpu_dout),
         .cpu_be(cpu_be),
         .cpu_valid(cpu_valid),
@@ -81,6 +84,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         .stores_drained(stores_drained),
         .vipt_probe_offset(vipt_probe_offset),
         .vipt_probe_valid(vipt_probe_valid),
+        .vipt_probe_d2(1'b0),                       // P2i Lab (probesel)
         .vipt_probe_ready(vipt_probe_ready),
         .vipt_probe_accepted(vipt_probe_accepted),
         .vipt_probe_share_cand(),                   // P2i Lab (pshare)

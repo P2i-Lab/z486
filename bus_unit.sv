@@ -18,6 +18,10 @@ module bus_unit
     input  logic dcache_req_write,
     input  logic [3:0] dcache_req_be,
     input  logic [31:0] dcache_direct_wdata,
+    input  logic [31:0] store_wdata_live,    // P2i Lab (stdat): the word's store data, not placed
+    input  logic dcache_wd_live,             // P2i Lab (stdat): the request's data are these: offset, size
+    input  logic [1:0] dcache_wd_off,
+    input  logic [1:0] dcache_wd_size,
     input  logic dcache_req_is_io,
     input  logic dcache_req_is_inta,
     input  logic dcache_req_is_vga_mem,
@@ -28,6 +32,7 @@ module bus_unit
     output logic [31:0] dcache_rdata,
     output logic dcache_rd_sink,             // P2i Lab: x87_sink (dcache_rdata = all ones)
     output logic [31:0] dcache_rdata_normal, // P2i Lab: normal_rdata (cache or external data)
+    output logic dcache_rd_normal_done,      // P2i Lab (walkrd): its valid (no write, no x87 cycle)
 
     // Execution core: WR_FAST store in flight
     input  logic fast_store_valid,
@@ -211,7 +216,21 @@ logic [1:0]  ext_src_r;
 logic [31:2] ext_addr_r;
 logic [3:0]  ext_be_r;
 logic [7:0]  ext_burstcount_r;
-logic [31:0] ext_direct_dout_r;
+// P2i Lab (stdat, timing only, 2026-12-17): the data as they came, their byte offset and size (a double word if they are placed
+// already); ext_direct_dout_r, the same value as before in every bit, is made behind them. The posted writes' queue takes it
+// one clock later, with a bypass for an entry that leaves in that clock.
+// Check "P2I STDAT" (simulation). +p2i_stdat_break=N (simulation only, broken versions for it): 2, the queue's bypass is
+// missing; 3, the size is lost.
+logic [31:0] ext_raw_r;
+logic [1:0]  ext_off_r;
+logic [1:0]  ext_size_r;
+wire  [31:0] ext_direct_dout_r = shift_write_data(ext_raw_r, ext_size_r, ext_off_r);
+logic        vwq_dpush_r;                // the queue's entry vwq_dwr_r gets its data now
+logic [1:0]  vwq_dwr_r;
+logic [3:0]  stdat_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_stdat_break=%d", stdat_break_sim)) stdat_break_sim = 4'd0;
+// synthesis translate_on
 logic [31:0] ext_dcache_dout_r;
 logic        ext_write_r;
 logic        ext_io_r;
@@ -249,7 +268,16 @@ wire normal_req_complete = dcache_cpu_resp_valid ||
                            (ext_cpu_direct_accept && ext_write_r) ||
                            vwq_push;
 wire normal_read_complete = dcache_cpu_resp_valid || direct_rd_resp_now;
-wire [31:0] normal_rdata = dcache_cpu_resp_valid ? dcache_cpu_dout : din;
+// P2i Lab (doutsel, timing only, 2026-12-17): the bus's data are selected by the direct read on its way (registers), no
+// longer by the data cache's late answer: the paging unit waits for one read at a time. Check "P2I DOUTSEL" (simulation).
+wire direct_rd_wait = direct_rd_pending || (ext_valid_r && (ext_src_r == EXT_SRC_DIRECT) && !ext_posted_r && !ext_write_r);
+wire [31:0] normal_rdata = direct_rd_wait ? din : dcache_cpu_dout;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && normal_read_complete && (normal_rdata !== (dcache_cpu_resp_valid ? dcache_cpu_dout : din)))
+        $fatal(1, "P2I DOUTSEL MISMATCH: bus_unit: %08x, by the cache's answer %b: %08x",
+               normal_rdata, dcache_cpu_resp_valid, dcache_cpu_resp_valid ? dcache_cpu_dout : din);
+// synthesis translate_on
 
 assign dcache_req_accepted = x87_sink || (x87_req_selected ? x87_req_accepted : normal_req_accepted);
 assign dcache_req_complete = normal_req_complete || x87_req_complete || x87_sink;
@@ -261,6 +289,7 @@ assign dcache_rdata = x87_sink ? 32'hFFFF_FFFF :
 // each source's bytes first and selects with the late x87_sink / x87_read_complete last.
 assign dcache_rd_sink = x87_sink;
 assign dcache_rdata_normal = normal_rdata;
+assign dcache_rd_normal_done = normal_read_complete;
 
 // (busbyp) with the registers free, the data cache's request if it has one, else the instruction
 // cache's (selected by the request itself: an instruction line is never let through beside it)
@@ -317,7 +346,9 @@ always_ff @(posedge clk) begin
         ext_addr_r <= 30'h0;
         ext_be_r <= 4'h0;
         ext_burstcount_r <= 8'h0;
-        ext_direct_dout_r <= 32'h0;
+        ext_raw_r <= 32'h0;                     // P2i Lab (stdat)
+        ext_off_r <= 2'd0;
+        ext_size_r <= 2'd2;
         ext_dcache_dout_r <= 32'h0;
         ext_write_r <= 1'b0;
         ext_io_r <= 1'b0;
@@ -332,7 +363,9 @@ always_ff @(posedge clk) begin
         // Data is speculative until ext_src_r selects its registered owner.
         // Capturing both sources unconditionally prevents request arbitration
         // and live translation from becoming clock-enable muxes on dout.
-        ext_direct_dout_r <= dcache_direct_wdata;
+        ext_raw_r <= dcache_wd_live ? store_wdata_live : dcache_direct_wdata;       // P2i Lab (stdat)
+        ext_off_r <= dcache_wd_off;
+        ext_size_r <= (dcache_wd_live && (stdat_break_sim != 4'd3)) ? dcache_wd_size : 2'd2;
         ext_dcache_dout_r <= dcache_mem_din;
         direct_wait_r <= ext_direct_req && (ext_valid_r || !ext_direct_go);   // P2i Lab (busbyp)
 
@@ -349,7 +382,8 @@ always_ff @(posedge clk) begin
             ext_posted_r <= 1'b1;
             ext_addr_r <= vwq_addr[vwq_rd];
             ext_be_r <= vwq_be[vwq_rd];
-            ext_posted_dout_r <= vwq_data[vwq_rd];
+            ext_posted_dout_r <= (vwq_dpush_r && (vwq_dwr_r == vwq_rd) && (stdat_break_sim != 4'd2)) ? ext_direct_dout_r
+                                                                                                   : vwq_data[vwq_rd];  // (stdat)
             ext_burstcount_r <= 8'd1;
             ext_write_r <= 1'b1;
             ext_io_r <= 1'b0;
@@ -414,11 +448,16 @@ always_ff @(posedge clk) begin
         vwq_rd <= 2'd0;
         vwq_wr <= 2'd0;
         vwq_cnt <= 3'd0;
+        vwq_dpush_r <= 1'b0;                    // P2i Lab (stdat)
+        vwq_dwr_r <= 2'd0;
     end else begin
+        vwq_dpush_r <= vwq_push;                // P2i Lab (stdat): the data, a clock behind the entry
+        vwq_dwr_r <= vwq_wr;
+        if (vwq_dpush_r)
+            vwq_data[vwq_dwr_r] <= ext_direct_dout_r;
         if (vwq_push) begin
             vwq_addr[vwq_wr] <= dcache_req_phys_addr[31:2];
             vwq_be[vwq_wr] <= dcache_req_be;
-            vwq_data[vwq_wr] <= dcache_direct_wdata;
             vwq_wr <= vwq_wr + 2'd1;
         end
         if (vwq_pop)
@@ -427,6 +466,23 @@ always_ff @(posedge clk) begin
     end
 end
 // synthesis translate_off
+// P2I STDAT: the former register and the former queue beside the new ones.
+wire  [31:0] p2i_sd_old = dcache_wd_live ? shift_write_data(store_wdata_live, dcache_wd_size, dcache_wd_off) : dcache_direct_wdata;
+logic [31:0] p2i_sd_r = 32'd0, p2i_sd_post_r = 32'd0;
+logic [31:0] p2i_sd_q [0:3];
+longint      p2i_sd_byp_n = 0;
+always @(posedge clk) begin
+    if (reset_n && (p2i_sd_r !== ext_direct_dout_r))
+        $fatal(1, "P2I STDAT MISMATCH: the bus's data register %08x, before %08x", ext_direct_dout_r, p2i_sd_r);
+    if (reset_n && ext_valid_r && ext_posted_r && (p2i_sd_post_r !== ext_posted_dout_r))
+        $fatal(1, "P2I STDAT MISMATCH: a posted write's data %08x, before %08x (address %08x)", ext_posted_dout_r, p2i_sd_post_r,
+               {ext_addr_r, 2'b00});
+    p2i_sd_r <= reset_n ? p2i_sd_old : 32'd0;
+    if (reset_n && vwq_pop) p2i_sd_post_r <= p2i_sd_q[vwq_rd];
+    if (reset_n && vwq_pop && vwq_dpush_r && (vwq_dwr_r == vwq_rd)) p2i_sd_byp_n <= p2i_sd_byp_n + 1;
+    if (reset_n && vwq_push) p2i_sd_q[vwq_wr] <= p2i_sd_old;
+end
+final $display("[bus_unit] stdat coverage: posted writes that leave the queue as their data enter it %0d", p2i_sd_byp_n);
 // P2i Lab (busbyp): "P2I BUSBYP MISMATCH". A request on the bus stays there unchanged until it is
 // accepted; a bus acceptance reaches the cache that asked, and no cache without a request; an
 // instruction line is never shown beside a data cache request.

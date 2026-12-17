@@ -232,6 +232,22 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   code, behind a shorter limit, with a breakpoint on the target, in virtual 8086 mode; behind a Jcc whose flags the
   instruction in front makes. Port E4: each part's number, then the number of checks, 11, the number of #PF and of
   traps. `+p2i_dtc_break=1` to `5` must fail. Passes on both cores (about 14 M clocks).
+- `p2i_gprw.asm`, `.json`: two writes of one register, or of its parts, that follow each other at once (loads,
+  deferred shifts, ALU results, POP, LODS): the younger one's bytes win and the older one's others stay (data_unit.sv,
+  gprwr, gprport). Each pair, and the instruction that reads the register behind it, run with NOPs between them, then
+  as they are: the registers, the flags and the memory must be the same. Operands across double words, lines and
+  pages, in the cache or not, in an absent page, under the trap flag. Each `+p2i_gprwr_break=N` fails it. Passes on
+  both cores (about 4 M clocks).
+- `p2i_opfw.asm`, `.json`: a load's data read by the instruction right behind it, where the load runs on microcode
+  words (MOV AL/AX/EAX from a moffs address without a flat data segment, POP near the bottom of a 16-bit stack):
+  OPR_R in every place where an operand, a shift count or a byte half is taken (data_unit.sv, oprlast). 297 cases in
+  real mode, each against the same with the load far ahead. Each `+p2i_oprlast_break=N` is stopped by a check.
+- `p2i_eaterm.asm`, `.json`: the linear address of an instruction's first access in real mode, with segment bases
+  whose low 16 bits are not zero: PUSH and POP of a memory operand, moffs addresses, 16- and 32-bit forms with a
+  base, an index, both, a scale without an index (address_unit.sv, eaterm). `+p2i_eaterm_break=N` fails it.
+- `p2i_bcd.asm`, `.json`: DAA, DAS, AAA and AAS on every value of AL, CF and AF against a model, behind the ADD, SUB,
+  ADC or SBB that gives the value, and in sums of eight packed digits. Build the bench with `ALU_IMPL=alt` to run
+  them through alu_alt.sv, where `+p2i_alufast_break=1` is stopped by a check.
 - `p2i_tline.asm`, `.json`: the branch targets that the prefetch keeps from one branch to another, 60
   cases. A target runs until its lines are kept, something changes, and the next branch goes there at
   once, then again: stores into its first instruction (byte, word, doubleword, read-modify-write,

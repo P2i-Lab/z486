@@ -435,6 +435,15 @@ reg [4:0]  state;
 reg [10:0] i_fop;
 reg        i_o32, i_pm;
 reg        i_spec;                  // the store waits for spec_go before its write-back
+reg  [1:0] wdgo_break_sim = 2'd0;   // P2i Lab (wdgo): +p2i_wdgo_break=1 (simulation), a broken version for the check: a
+                                    // stack fault writes fpu_arith's result; 2, a store sends ST(0) instead of its image
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_wdgo_break=%d", wdgo_break_sim)) wdgo_break_sim = 2'd0;
+// synthesis translate_on
+reg        wbhold_break_sim = 1'b0; // P2i Lab (wbhold): +p2i_wbhold_break (simulation), a broken version for the check: every class waits
+// synthesis translate_off
+initial if ($test$plusargs("p2i_wbhold_break")) wbhold_break_sim = 1'b1;
+// synthesis translate_on
 reg        p3s_r;                   // P2i Lab (umx5): FLD ST(i) / FXCH found safe at its command
 reg [3:0]  d_cls, d_sub;
 reg [2:0]  d_mfmt;
@@ -820,9 +829,9 @@ wire [79:0] b_in = x_rev ? x0 : x1;
 wire [1:0]  kz_a, kz_b;               // P2i Lab (ksel, set below): zero chunks of a_in's and b_in's significands
 
 fpu_arith u_arith (
-    .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .abort(sp_ab), .op(e_start ? e_op : a_op), .a(a_in),
-    .b(b_in), .rc(a_rc), .pc(e_start ? e_pc : a_pc), .om(a_om), .um(a_um),
-    .keep_snan(e_start ? e_keep : a_keep), .de_in(e_start ? e_dein : a_dein),
+    .clk(clk), .rst_n(rst_n), .start(a_start || e_start), .abort(sp_ab), .op(a_start ? a_op : e_op), .a(a_in),    // (x0sel)
+    .b(b_in), .rc(a_rc), .pc(a_start ? a_pc : e_pc), .om(a_om), .um(a_um),
+    .keep_snan(a_start ? a_keep : e_keep), .de_in(a_start ? a_dein : e_dein),
     // R22-R24 (P2i Lab): fpu_arith's shortcuts at Fast only (the 486 core's rate is never 0)
     .fast(t_rate == 17'd0), .kz_a(kz_a), .kz_b(kz_b),
     .busy(a_busy), .done(a_done_r), .z(a_z_r),
@@ -1423,7 +1432,23 @@ wire        acc_rmv    = (state == S_RD0W) && (rmv_ld || rmv_st);
 wire        acc_pre    = !r19_off_sim && (t_rate == 17'd0) && !t_on && !i_spec &&
                          ((acc_masked && (acc_wb || acc_fcvt || acc_fin || cvtw_wb || acc_rmv)) ||
                           (p3_safe_as && (acc_wb || acc_fin || acc_rmv || (acc_fcvt && !umx10_off_sim))));
-assign      acc_ok     = acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && !f_i && f_cv[81]);
+// P2i Lab (xabsr, timing only, 2026-12-17): acc_ok = acc_pre && !(the conversion's denormal), with fpu_arith's done, the last
+// signal of the clock, as the last choice: acc_dn is its value in a clock with a_done, acc_nd without it. Check "P2I XABSR".
+wire        acc_mode   = !r19_off_sim && (t_rate == 17'd0) && !t_on && !i_spec;
+wire        acc_wbs    = (state == S_WB) && acc_cls;
+wire        acc_nd     = acc_mode && ((acc_masked && (acc_wbs || acc_fcvt || acc_fin || acc_rmv)) ||
+                                      (p3_safe_as && (acc_wbs || acc_fin || acc_rmv || (acc_fcvt && !umx10_off_sim)))) &&
+                         !(acc_fcvt && (d_mfmt != MF_F80) && !f_i && f_cv[81]);
+wire        acc_opw    = (state == S_OPW) && acc_cls;
+wire        acc_dn     = acc_nd ||
+                         (acc_mode && ((acc_masked && (acc_opw || ((state == S_CVTW) && (d_cls == CLS_LOAD) && !r21_off_sim))) ||
+                                       (p3_safe_as && acc_opw)));
+assign      acc_ok     = a_done ? acc_dn : acc_nd;
+// synthesis translate_off
+always @(posedge clk)
+    if (rst_n && (acc_ok !== (acc_pre && !(acc_fcvt && (d_mfmt != MF_F80) && !f_i && f_cv[81]))))
+        $fatal(1, "P2I XABSR MISMATCH: state %0d class %0d done %b: the last state %b, by its old terms %b", state, d_cls, a_done, acc_ok, acc_pre);
+// synthesis translate_on
 assign      acc_take   = acc_ok && cmd_valid;
 // the stack after this cycle's write-back (as S_OPW / S_WB and S_FCVT change it, every exception
 // masked)
@@ -1481,11 +1506,13 @@ reg       xabs_r;                    // an FXCH was done beside the instruction 
 reg [2:0] xabs_dst;                  // ...whose destination now has this register number
 reg       xabs_off_sim = 1'b0;
 reg [1:0] xabs_break_sim = 2'd0;
+reg       xabsr_break_sim = 1'b0;    // +p2i_xabsr_break (simulation, a broken version for the check P2I XABSR): an empty ST(i)
 // synthesis translate_off
 integer   xabs_bv;
 initial begin
     if ($test$plusargs("p2i_xabs_off")) xabs_off_sim = 1'b1;
     if ($value$plusargs("p2i_xabs_break=%d", xabs_bv)) xabs_break_sim = xabs_bv[1:0];
+    if ($test$plusargs("p2i_xabsr_break")) xabsr_break_sim = 1'b1;
 end
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
@@ -1494,7 +1521,13 @@ wire       xabs_st  = !xabs_off_sim && !r19_off_sim && (t_rate == 17'd0) && !t_o
 `else
 wire       xabs_st  = 1'b0;
 `endif
-wire       xabs_ok  = xabs_st && !a_done && c_xren;        // (at fpu_arith's done: R19, as before)
+// P2i Lab (xabsr): the test of the two registers on the stack that the arithmetic instruction leaves (top_n, empty_n: from
+// registers), which is c_xren's while xabs_st holds; c_xren itself takes the stack behind acc_pre, hence behind a_done.
+wire [2:0] xabs_top = (xabs_break_sim == 2'd3) ? top : top_n;
+wire [7:0] xabs_emp = (xabs_break_sim == 2'd3) ? empty : empty_n;
+wire [2:0] xabs_px  = xabs_top + cmd_fop[2:0];
+wire       xabs_xr  = (c_cls == CLS_XCH) && !xabs_emp[xabs_top] && (!xabs_emp[xabs_px] || xabsr_break_sim);
+wire       xabs_ok  = xabs_st && !a_done && xabs_xr;       // (at fpu_arith's done: R19, as before)
 wire [2:0] wb_dst   = xabs_r ? xabs_dst : d_dest_sti ? p_sti : top;       // the register of the result to come
 wire [2:0] xabs_nd  = (xabs_break_sim == 2'd1) ? wb_dst :
                       (wb_dst == c_top) ? c_px : (wb_dst == c_px) ? c_top : wb_dst;
@@ -1522,7 +1555,13 @@ final $display("[z486] xabs coverage: %0d FXCH done beside an arithmetic instruc
 
 //------------------------------------------------------------------------------ memory interface
 
-assign cmd_ready = (state == S_IDLE) || acc_ok || xabs_ok;       // (P2i Lab, xabs)
+assign cmd_ready = (state == S_IDLE) || (a_done ? acc_dn : (acc_nd || (xabs_st && xabs_xr)));       // acc_ok || xabs_ok (P2i Lab, xabs, xabsr)
+// synthesis translate_off
+always @(posedge clk)
+    if (rst_n && ((cmd_ready !== ((state == S_IDLE) || acc_ok || xabs_ok)) || (xabs_st && (r19_break_sim != 3'd2) && (c_xren !== xabs_xr))))
+        $fatal(1, "P2I XABSR MISMATCH: ready %b (idle %b, in a last state %b), an exchange beside the arithmetic %b %b", cmd_ready,
+               state == S_IDLE, acc_ok, c_xren, xabs_xr);
+// synthesis translate_on
 assign cmd_idle  = (state == S_IDLE);
 assign busy      = (state != S_IDLE);
 assign es        = (state == S_IDLE) ? es_live : es_hold;
@@ -1932,23 +1971,62 @@ initial if ($test$plusargs("p2i_m3_break")) m3_break_sim = 1'b1;
 // ST(0)'s side. A start in the operand state: the conversion input (a_zx, a_jx are clear from the
 // command on), ST(0) read in this state (S_FCVT, S_RD0W) or before it (S_RDIW: st0). A start from
 // the registers (a_start): the conversion input (a_cvt) or st0.
-assign x0    = (e_start ? e_cvt : a_cvt) ? { 16'd0, cvt_in } :
-               (e_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? ram_q : st0;
+// P2i Lab (x0sel, timing only, 2026-12-17): fpu_arith reads the operands in a start's clock only. Of the two starts, the one
+// from the registers (a_start) is a register itself and never comes with the other: the selects ask for it, and for the
+// state and the form, instead of e_start, which also waits for the class and the stack's empty bits. In a clock without a
+// start they give any value. Check "P2I X0SEL" (simulation: the former selects, in every start's clock);
+// +p2i_x0sel_break=1, 2 (simulation only, broken versions for it): ST(i) of port 2 is not chosen; a conversion's
+// second operand is opb.
+reg  [1:0] x0sel_break_sim = 2'd0;
+wire       e_rr_f = !i_mem && !i_ftst && ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP));   // a register form (S_RD0W)
+wire       e_rv_f = d_rev && ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP));               // a reversed operation
+assign x0    = (a_start ? a_cvt : (state == S_CVT)) ? { 16'd0, cvt_in } :
+               (!a_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? ram_q : st0;
 // the other operand. In the operand state: the converted memory operand (S_FCVT), ST(i) (S_RDIW),
 // 0 (conversion, FTST), opb (S_RD0W: the converted memory operand). From the registers: 0 (a_cvt)
 // or opb.
 `ifdef P2I_CORE_FAST
 // (R26: ST(i) from port 2 for a start in S_RD0W of a register form)
-assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
+assign x1    = a_start ? (a_cvt ? 80'd0 : opb) :
                (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
-               e_rd0w_rr ? ram_q2 : (e_cvt || i_ftst) ? 80'd0 : opb;
+               ((state == S_RD0W) && e_rr_f && (x0sel_break_sim != 2'd1)) ? ram_q2 :
+               (((state == S_CVT) && (x0sel_break_sim != 2'd2)) || i_ftst) ? 80'd0 : opb;
 `else
-assign x1    = !e_start ? (a_cvt ? 80'd0 : opb) :
+assign x1    = a_start ? (a_cvt ? 80'd0 : opb) :
                (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
-               (e_cvt || i_ftst) ? 80'd0 : opb;
+               (((state == S_CVT) && (x0sel_break_sim != 2'd2)) || i_ftst) ? 80'd0 : opb;
 `endif
 // exchanged for a reversed operation (never a conversion: a_in is then its input, b_in 0)
-assign x_rev = e_start ? e_rev : (a_rev && !a_cvt);
+assign x_rev = a_start ? (a_rev && !a_cvt) : ((state != S_CVT) && e_rv_f);
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_x0sel_break=%d", x0sel_break_sim)) x0sel_break_sim = 2'd0;
+always @(posedge clk)
+    if (rst_n && i_spec && ((d_cls != CLS_STORE) || !i_mem) && ((state == S_OPW) || (state == S_WB)))
+        $fatal(1, "P2I WBHOLD MISMATCH: class %0d waits for the CPU's go", d_cls);
+wire [79:0] x0_ref = (e_start ? e_cvt : a_cvt) ? { 16'd0, cvt_in } :
+                     (e_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? ram_q : st0;
+`ifdef P2I_CORE_FAST
+wire [79:0] x1_ref = !e_start ? (a_cvt ? 80'd0 : opb) :
+                     (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
+                     e_rd0w_rr ? ram_q2 : (e_cvt || i_ftst) ? 80'd0 : opb;
+`else
+wire [79:0] x1_ref = !e_start ? (a_cvt ? 80'd0 : opb) :
+                     (state == S_FCVT) ? f_cv[79:0] : ((state == S_RDIW) && !m3_break_sim) ? ram_q :
+                     (e_cvt || i_ftst) ? 80'd0 : opb;
+`endif
+wire       xr_ref = e_start ? e_rev : (a_rev && !a_cvt);
+integer x0sel_e = 0, x0sel_a = 0, x0sel_r = 0;
+always @(posedge clk)
+    if (rst_n && (e_start || a_start)) begin
+        if (e_start) x0sel_e = x0sel_e + 1; else x0sel_a = x0sel_a + 1;
+        if (x_rev) x0sel_r = x0sel_r + 1;
+        if ((e_start && a_start) || (x0 !== x0_ref) || (x1 !== x1_ref) || (x_rev !== xr_ref) || a_busy)
+            $fatal(1, "P2I X0SEL MISMATCH: state %0d starts %b%b busy %b, x0 %h (%h) x1 %h (%h) exchanged %b (%b)",
+                   state, e_start, a_start, a_busy, x0, x0_ref, x1, x1_ref, x_rev, xr_ref);
+    end
+final $display("[z486] x0sel coverage: %0d starts in the operand state, %0d from the registers, %0d exchanged",
+               x0sel_e, x0sel_a, x0sel_r);
+// synthesis translate_on
 `ifdef P2I_CORE_FAST
 // P2i Lab (ksel, the Fast core, 2026-12-16, timing): fpu_arith's start of a multiplication needs the number of
 // zero 16-bit chunks at the low end of both significands (ms_kx, ms_ky). Found on x0 and x1, two 48-bit zero
@@ -1970,10 +2048,10 @@ always @(posedge clk) kz_fd <= kz_wd;
 wire [1:0] kz_q   = fwd2 ? kz_wd : fwd_hit ? kz_fd : kz(ram_rd[47:0]);
 wire [1:0] kz_q2  = ksel_break_sim ? kz_q : fwd2b ? kz_wd : fwd_hit2 ? kz_fd : kz(ram_rd2[47:0]);
 wire [1:0] kz_opb = kz(opb[47:0]);
-wire [1:0] kz_x0  = (e_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? kz_q : kz(st0[47:0]);
-wire [1:0] kz_x1  = !e_start ? kz_opb :
+wire [1:0] kz_x0  = (!a_start && (state != S_RDIW) && !(r14l_break_sim && (state == S_FCVT))) ? kz_q : kz(st0[47:0]);
+wire [1:0] kz_x1  = a_start ? kz_opb :          // (x0sel: the selects of x0 and x1)
                     (state == S_FCVT) ? kz(f_cv[47:0]) : ((state == S_RDIW) && !m3_break_sim) ? kz_q :
-                    e_rd0w_rr ? kz_q2 : kz_opb;
+                    ((state == S_RD0W) && e_rr_f) ? kz_q2 : kz_opb;
 assign     kz_a   = x_rev ? kz_x1 : kz_x0;
 assign     kz_b   = x_rev ? kz_x0 : kz_x1;
 `else
@@ -2016,8 +2094,39 @@ function [1:0] p3c;                  // { a normal number of exponent field 3000
     input [79:0] v;
     p3c = { ((v[78:76] == 3'd3) || (v[78:76] == 3'd4)) && v[63], (v[78:64] == 15'd0) && (v[63:0] == 64'd0) };
 endfunction
-wire [1:0] p3c_ramq  = p3c(ram_q);
-wire [1:0] p3c_ramq2 = p3c(ram_q2);
+// P2i Lab (p3csrc, timing only, 2026-12-17): the class of a value read from the register file is found from each of its
+// three sources (the write that lands, the last write, the RAM), as the zero chunks are (kz_q, kz_q2): the forward's
+// compare of the slots (ram_wa through the map) stood in front of the whole test, and p3_safe_e behind it. The class of
+// the last write is registered with it (p3c_fd). Check "P2I P3CSRC" (simulation).
+// +p2i_p3csrc_break=N (simulation only, broken versions for the check): 1, port 1's last write has the class of the RAM's
+// value; 2, port 2's write that lands.
+reg  [1:0] p3csrc_break_sim = 2'd0;
+// synthesis translate_off
+integer    p3csrc_bv;
+initial if ($value$plusargs("p2i_p3csrc_break=%d", p3csrc_bv)) p3csrc_break_sim = p3csrc_bv[1:0];
+// synthesis translate_on
+wire [1:0] p3c_wd    = p3c(ram_wd);
+reg  [1:0] p3c_fd;
+always @(posedge clk) p3c_fd <= p3c_wd;
+wire [1:0] p3c_rd    = p3c(ram_rd);
+wire [1:0] p3c_rd2   = p3c(ram_rd2);
+wire [1:0] p3c_ramq  = fwd2 ? p3c_wd : (fwd_hit && (p3csrc_break_sim != 2'd1)) ? p3c_fd : p3c_rd;
+wire [1:0] p3c_ramq2 = (fwd2b && (p3csrc_break_sim != 2'd2)) ? p3c_wd : fwd_hit2 ? p3c_fd : p3c_rd2;
+// synthesis translate_off
+integer p3csrc_f2 = 0, p3csrc_f1 = 0, p3csrc_b2 = 0, p3csrc_b1 = 0;
+always @(posedge clk)
+    if (rst_n) begin
+        if ((p3c_ramq !== p3c(ram_q)) || (p3c_ramq2 !== p3c(ram_q2)))
+            $fatal(1, "P2I P3CSRC MISMATCH: port 1 class %b, its value's %b; port 2 class %b, its value's %b (state %0d)",
+                   p3c_ramq, p3c(ram_q), p3c_ramq2, p3c(ram_q2), state);
+        if (e_start && fwd2)               p3csrc_f2 = p3csrc_f2 + 1;
+        if (e_start && !fwd2 && fwd_hit)   p3csrc_f1 = p3csrc_f1 + 1;
+        if (e_start && fwd2b)              p3csrc_b2 = p3csrc_b2 + 1;
+        if (e_start && !fwd2b && fwd_hit2) p3csrc_b1 = p3csrc_b1 + 1;
+    end
+final $display("[z486] p3csrc coverage: starts with port 1 from the landing write %0d, the last write %0d, port 2 %0d and %0d",
+               p3csrc_f2, p3csrc_f1, p3csrc_b2, p3csrc_b1);
+// synthesis translate_on
 wire [1:0] p3c_st0   = p3c(st0);
 wire [1:0] p3c_fcv   = p3c(f_cv[79:0]);
 wire [1:0] p3c_opb   = p3c(opb);
@@ -2208,8 +2317,10 @@ always @(posedge clk) begin : fsm_main
     reg [7:0] wd_b;
     reg       wd_sgn;
     reg [3:0] op_pick, ob_pick;          // M6: the writes of opb and obuf for this cycle
+    reg [3:0] wd_old, ob_old;            // P2i Lab (wdgo): the former picks of S_OPW / S_WB, for the check
     wd_pick = WD_NONE; wd_b = 8'd0; wd_sgn = 1'b0;
     op_pick = OP_NONE; ob_pick = OB_NONE;
+    wd_old = WD_NONE; ob_old = OB_NONE;
     if (!rst_n) begin
         state   <= S_IDLE;
         empty   <= 8'hFF;
@@ -2896,11 +3007,87 @@ always @(posedge clk) begin : fsm_main
         // (st_ex) has its result in obuf and does not wait. A memory store started ahead of its
         // destination check (i_spec) changes nothing before the CPU's go: it waits in S_WB with
         // its result, or is dropped
-        S_OPW, S_WB: if ((state == S_OPW) && !a_done && !st_ex) begin
+        S_OPW, S_WB: begin
+        // P2i Lab (wdgo, timing only, 2026-12-17): what the register file's write data (ram_wd) and a store's output buffer
+        // (obuf) take here is chosen by registers only, in every clock of these states: fpu_arith's done, the CPU's go to a
+        // store (its limit, page and branch checks) and an unmasked exception decide only whether the write is made (ram_we,
+        // the next state). ram_wd is read only in the clock with ram_we, obuf only from S_STOUT or S_BCDST on (which fills it
+        // itself). Check "P2I WDGO": the same source as before in every clock that had one.
+        case (d_cls)
+        CLS_ARITH, CLS_BINARY, CLS_CMP: wd_pick = (fault && (wdgo_break_sim != 2'd1)) ? WD_INDEF : WD_AZ;       // (CLS_CMP writes nothing)
+        CLS_LOAD, CLS_CONST: wd_pick = (!empty[p_m1] || (!i_mem && (d_cls == CLS_LOAD) && empty[p_sti])) ? WD_INDEF :
+                                       (d_cls == CLS_CONST) ? WD_KONST : WD_OPB;
+        CLS_XCH: wd_pick = ei ? WD_INDEF : WD_OPB;
+        CLS_STORE: begin
+            wd_pick = fault ? WD_INDEF : WD_ST0;                    // FST(P) ST(i)
+            if (i_mem) begin
+                if (fault)                   ob_pick = OB_INDM;
+                else if (d_mfmt == MF_F80)   ob_pick = OB_ST0;
+                else if (d_mfmt == MF_BCD) begin                    // FBSTP
+                    ob_pick = OB_INDEF;                             // (for a_ie: else S_BCDST fills it, from opb)
+                    op_pick = OP_AZ;
+                end
+                else if (!st_ex)             ob_pick = (wdgo_break_sim == 2'd2) ? OB_ST0 : OB_AZ;
+            end
+        end
+        default: begin                                              // CLS_UNARY
+            wd_sgn  = (d_sub == 4'd0) ? !st0[79] : 1'b0;
+            wd_pick = fault ? WD_INDEF : ((d_sub == 4'd0) || (d_sub == 4'd1)) ? WD_ST0S :
+                      ((d_sub == 4'd10) && (fxam_c == 3'b100)) ? WD_MINF :
+                      ((d_sub == 4'd10) && (fxam_c == 3'b011)) ? WD_PINF : WD_AZ;
+        end
+        endcase
+        if ((state == S_OPW) && !a_done && !st_ex) begin
             // fpu_arith works
-        end else if (i_spec && !spec_go) begin
-            if (state == S_OPW) state <= S_WB;
-            else if (xfer_cancel) state <= S_IDLE;
+        end else if ((d_cls == CLS_STORE) && i_mem) begin : wb_store
+            reg stop;
+            if (i_spec && !spec_go) begin
+                // P2i Lab (wbhold, timing only, 2026-12-17): only a store to memory is started ahead of its check (cmd_spec),
+                // so only such a store waits here: the CPU's go (its limit, page and branch checks) no longer stands in front
+                // of the results that the other classes write. Check "P2I WBHOLD" (simulation).
+                if (state == S_OPW) state <= S_WB;
+                else if (xfer_cancel) state <= S_IDLE;
+            end else begin
+                m_off <= 7'd0;
+                state <= S_STOUT;
+                if (fault) begin
+                    flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    ob_old = OB_INDM;
+                    st_skip_r <= !im;
+                    abort     <= !im;
+                end else if (d_mfmt == MF_F80) begin
+                    ob_old = OB_ST0;
+                    cc[1] <= 1'b0;
+                end else if (d_mfmt == MF_BCD) begin
+                    // FBSTP: the integer rounded with RC (fpu_arith, as FISTP m64); IE for a
+                    // NaN, an infinity or 2^63 and more, then |x| < 10^18 in S_BCDST
+                    cc[1] <= a_c1;
+                    if (a_ie) begin
+                        flags[0]  <= 1'b1;
+                        ob_old = OB_INDEF;                         // packed decimal indefinite
+                        st_skip_r <= !im;
+                        abort     <= !im;
+                    end else begin
+                        cvt_fl  <= a_flags;                         // PE, once the range is checked
+                        bcd_neg <= st0[79];
+                        bcd_ph  <= 1'b0;
+                        state   <= S_BCDST;
+                    end
+                end else if (st_ex) begin
+                    // FST m32 / m64 of an exact value: the image is in obuf; no flag, C1 = 0
+                    // (as fpu_arith gives it); R29: of a value rounded by fst_r32, its C1 and PE
+                    cc[1] <= st_c1;
+                    if (st_pe) flags[5] <= 1'b1;
+                end else begin
+                    stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
+                           (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
+                    flags <= flags | a_flags;
+                    cc[1] <= a_c1;
+                    ob_old = OB_AZ;
+                    st_skip_r <= stop;
+                    abort     <= stop;
+                end
+            end
         end else begin
             case (d_cls)
             CLS_ARITH: begin : wb_arith
@@ -2910,7 +3097,7 @@ always @(posedge clk) begin : fsm_main
                 if (fault) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= dst; wd_pick = WD_INDEF; empty[dst] <= 1'b0;
+                        ram_we <= 1'b1; ram_wa <= dst; wd_old = WD_INDEF; empty[dst] <= 1'b0;
                         if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                     end
                 end else begin
@@ -2922,7 +3109,7 @@ always @(posedge clk) begin : fsm_main
                     else                  flags <= flags | a_flags;
                     if (stop) cc[1] <= 1'b0;
                     else begin
-                        ram_we <= 1'b1; ram_wa <= dst; wd_pick = WD_AZ; empty[dst] <= 1'b0;
+                        ram_we <= 1'b1; ram_wa <= dst; wd_old = WD_AZ; empty[dst] <= 1'b0;
                         cc[1]  <= a_c1 && (!xabs_r || (xabs_break_sim == 2'd2));       // (xabs: C1 = 0 after an FXCH)
                         if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                     end
@@ -2967,13 +3154,13 @@ always @(posedge clk) begin : fsm_main
                     // x87: C1 = 0 even when the push also overflows)
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_old = WD_INDEF; empty[nt] <= 1'b0;
                     end
                 end else if (!empty[nt]) begin
                     // stack overflow
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b1;
                     if (im) begin
-                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
+                        top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_old = WD_INDEF; empty[nt] <= 1'b0;
                     end
                 end else if ((cvt_fl[0] && !im) || (cvt_fl[1] && !dm)) begin
                     // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0.
@@ -2985,7 +3172,7 @@ always @(posedge clk) begin : fsm_main
                     flags <= flags | cvt_fl;
                     cc[1] <= 1'b0;
                     top <= nt; ram_we <= 1'b1; ram_wa <= nt; empty[nt] <= 1'b0;
-                    wd_pick = (d_cls == CLS_CONST) ? WD_KONST : WD_OPB;
+                    wd_old = (d_cls == CLS_CONST) ? WD_KONST : WD_OPB;
                 end
                 state <= s_fin;
             end
@@ -2995,13 +3182,13 @@ always @(posedge clk) begin : fsm_main
                     if (fault) begin
                         flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                         if (im) begin
-                            ram_we <= 1'b1; ram_wa <= p_sti; wd_pick = WD_INDEF; empty[p_sti] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= p_sti; wd_old = WD_INDEF; empty[p_sti] <= 1'b0;
                             if (d_pops != 2'd0) begin empty[top] <= 1'b1; top <= top + 3'd1; end
                         end
                     end else begin
                         cc[1] <= 1'b0;
                         if (!e0) begin                  // FSTP1 of an empty ST(0): the pop only
-                            ram_we <= 1'b1; ram_wa <= p_sti; wd_pick = WD_ST0; empty[p_sti] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= p_sti; wd_old = WD_ST0; empty[p_sti] <= 1'b0;
                         end
                         if (d_pops != 2'd0) begin
                             // FSTP (FSTP ST(0) empties ST(0) after writing it)
@@ -3010,48 +3197,6 @@ always @(posedge clk) begin : fsm_main
                         end
                     end
                     state <= s_fin;
-                end else begin : wb_store
-                    reg stop;
-                    m_off <= 7'd0;
-                    state <= S_STOUT;
-                    if (fault) begin
-                        flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
-                        ob_pick = OB_INDM;
-                        st_skip_r <= !im;
-                        abort     <= !im;
-                    end else if (d_mfmt == MF_F80) begin
-                        ob_pick = OB_ST0;
-                        cc[1] <= 1'b0;
-                    end else if (d_mfmt == MF_BCD) begin
-                        // FBSTP: the integer rounded with RC (fpu_arith, as FISTP m64); IE for a
-                        // NaN, an infinity or 2^63 and more, then |x| < 10^18 in S_BCDST
-                        cc[1] <= a_c1;
-                        if (a_ie) begin
-                            flags[0]  <= 1'b1;
-                            ob_pick = OB_INDEF;                         // packed decimal indefinite
-                            st_skip_r <= !im;
-                            abort     <= !im;
-                        end else begin
-                            cvt_fl  <= a_flags;                         // PE, once the range is checked
-                            op_pick = OP_AZ;
-                            bcd_neg <= st0[79];
-                            bcd_ph  <= 1'b0;
-                            state   <= S_BCDST;
-                        end
-                    end else if (st_ex) begin
-                        // FST m32 / m64 of an exact value: the image is in obuf; no flag, C1 = 0
-                        // (as fpu_arith gives it); R29: of a value rounded by fst_r32, its C1 and PE
-                        cc[1] <= st_c1;
-                        if (st_pe) flags[5] <= 1'b1;
-                    end else begin
-                        stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
-                               (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
-                        flags <= flags | a_flags;
-                        cc[1] <= a_c1;
-                        ob_pick = OB_AZ;
-                        st_skip_r <= stop;
-                        abort     <= stop;
-                    end
                 end
             end
             CLS_BINARY: begin : wb_bin
@@ -3062,10 +3207,10 @@ always @(posedge clk) begin : fsm_main
                     if (im) begin
                         if (d_sub >= 4'd3) begin
                             // FYL2X, FYL2XP1, FPATAN: ST(1) = the indefinite, pop
-                            ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; wd_pick = WD_INDEF; empty[p_st1] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= { 5'd0, p_st1 }; wd_old = WD_INDEF; empty[p_st1] <= 1'b0;
                             empty[top] <= 1'b1; top <= top + 3'd1;
                         end else begin
-                            ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= top; wd_old = WD_INDEF; empty[top] <= 1'b0;
                         end
                     end
                 end else begin
@@ -3078,7 +3223,7 @@ always @(posedge clk) begin : fsm_main
                         cc[1] <= 1'b0;
                         if (d_sub != 4'd2) cc[2] <= 1'b0;
                     end else begin
-                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_AZ;
+                        ram_we <= 1'b1; ram_wa <= top; wd_old = WD_AZ;
                         if (d_sub == 4'd2) cc[1] <= a_c1;           // FSCALE
                         else if (!a_q[4]) begin
                             // FPREM, FPREM1 of a NaN or an invalid operand: C1 = C2 = 0, C0 and
@@ -3108,13 +3253,13 @@ always @(posedge clk) begin : fsm_main
                 if (e0 || ei) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= top; wd_pick = ei ? WD_INDEF : WD_OPB;
+                        ram_we <= 1'b1; ram_wa <= top; wd_old = ei ? WD_INDEF : WD_OPB;
                         empty[top] <= 1'b0; empty[p_sti] <= 1'b0;
                         state <= S_XCH2;
                     end else state <= s_fin;
                 end else begin
                     cc[1] <= 1'b0;
-                    ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_OPB;
+                    ram_we <= 1'b1; ram_wa <= top; wd_old = WD_OPB;
                     state <= S_XCH2;
                 end
             end
@@ -3131,7 +3276,7 @@ always @(posedge clk) begin : fsm_main
                     // the indefinite (the second one pushed)
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f; cc[2] <= 1'b0;
                     if (im) begin
-                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
+                        ram_we <= 1'b1; ram_wa <= top; wd_old = WD_INDEF; empty[top] <= 1'b0;
                         op_pick = OP_INDEF;
                         state  <= S_XT3;
                     end
@@ -3142,7 +3287,7 @@ always @(posedge clk) begin : fsm_main
                         flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= ovf_f;
                         if (im) begin
                             // both parts are the indefinite
-                            ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0;
+                            ram_we <= 1'b1; ram_wa <= top; wd_old = WD_INDEF; empty[top] <= 1'b0;
                             op_pick = OP_INDEF;
                             state  <= S_XT3;
                         end
@@ -3166,7 +3311,7 @@ always @(posedge clk) begin : fsm_main
                             end else begin
                                 // zero: -inf; infinity: +inf; NaN, unsupported: as the significand part
                                 ram_we <= 1'b1; ram_wa <= top;
-                                wd_pick = (fxam_c == 3'b100) ? WD_MINF : (fxam_c == 3'b011) ? WD_PINF : WD_AZ;
+                                wd_old = (fxam_c == 3'b100) ? WD_MINF : (fxam_c == 3'b011) ? WD_PINF : WD_AZ;
                                 state  <= S_XT3;
                             end
                         end
@@ -3174,12 +3319,12 @@ always @(posedge clk) begin : fsm_main
                 end else if (fault) begin
                     flags[0] <= 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
                     if (d_sub == 4'd6 || d_sub == 4'd7) cc[2] <= 1'b0;     // FSIN, FCOS
-                    if (im) begin ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_INDEF; empty[top] <= 1'b0; end
+                    if (im) begin ram_we <= 1'b1; ram_wa <= top; wd_old = WD_INDEF; empty[top] <= 1'b0; end
                 end else if (d_sub == 4'd0 || d_sub == 4'd1) begin
                     // FCHS, FABS
                     cc[1] <= 1'b0;
                     ram_we <= 1'b1; ram_wa <= top;
-                    wd_sgn = (d_sub == 4'd0) ? !st0[79] : 1'b0; wd_pick = WD_ST0S;
+                    wd_old = WD_ST0S;
                 end else if (d_sub == 4'd3 || d_sub == 4'd4) begin : wb_unary
                     reg stop;
                     stop = (a_ie && !im) || (a_de && !dm);
@@ -3188,13 +3333,19 @@ always @(posedge clk) begin : fsm_main
                     else                  flags <= flags | a_flags;
                     if (stop) cc[1] <= 1'b0;
                     else begin
-                        ram_we <= 1'b1; ram_wa <= top; wd_pick = WD_AZ;
+                        ram_we <= 1'b1; ram_wa <= top; wd_old = WD_AZ;
                         cc[1] <= a_c1;
                     end
                 end
                 // F2XM1, FSIN, FCOS, FSINCOS, FPTAN: not yet done
             end
             endcase
+        end
+        // synthesis translate_off
+        if (((wd_old != WD_NONE) && (wd_old != wd_pick)) || ((ob_old != OB_NONE) && (ob_old != ob_pick)))
+            $fatal(1, "P2I WDGO MISMATCH: class %0d sub %0d: the write data from %0d, before %0d; the output buffer from %0d, before %0d",
+                   d_cls, d_sub, wd_pick, wd_old, ob_pick, ob_old);
+        // synthesis translate_on
         end
 
         S_XCH2: begin
@@ -3408,7 +3559,7 @@ always @(posedge clk) begin : fsm_main
             i_fop      <= cmd_fop;
             i_o32      <= cmd_o32;
             i_pm       <= cmd_pm;
-            i_spec     <= cmd_spec;
+            i_spec     <= cmd_spec || wbhold_break_sim;      // (P2i Lab, wbhold)
             p3s_r      <= p3s_n;
             rmv_ld     <= c_rmv_ld;                          // P2i Lab (regmv)
             rmv_st     <= c_rmv_st;

@@ -101,6 +101,7 @@ module microsequencer
     output logic [2:0]  uc_dly_source,
     output logic [8:0]  uc_mem_ctrl,
     output logic [8:0]  uc_ind_ctrl,
+    output logic [8:0]  uc_seg_pre,          // P2i Lab (segpre): the word's segment target, predecoded
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
     output logic        uc_ctl_pref,
@@ -322,6 +323,7 @@ ucode_rom microcode_rom_inst (
     .q_dly_source(uc_dly_source),
     .q_mem_ctrl(uc_mem_ctrl),
     .q_ind_ctrl(uc_ind_ctrl),
+    .q_seg_pre(uc_seg_pre),
     .q_fpu_f8(uc_fpu_f8)
 );
 

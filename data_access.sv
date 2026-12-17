@@ -27,6 +27,7 @@ module data_access
     input  logic                    fast_store_accepted,
     output logic [11:0]             dcache_vipt_probe_offset,
     output logic                    dcache_vipt_probe_valid,
+    output logic                    dcache_vipt_probe_d2,         // P2i Lab (probesel): it is a direct load's at its issue
     output logic [31:0]             dcache_vipt_resolve_phys_addr,
     output logic [31:0]             dcache_vipt_resolve_phys_a,   // P2i Lab (tlbsel): the sidecar's PFN address
     output logic [31:0]             dcache_vipt_resolve_phys_b,   // P2i Lab (tlbsel): the address without a match
@@ -36,7 +37,10 @@ module data_access
     output logic [3:0]              fast_store_be,
     output logic                    fast_store_valid,
     output logic                    fast_store_yield,   // P2i Lab (spre): the next load's probe is beside it
-    output logic [31:0]             fast_store_wdata,
+    output logic [31:0]             fast_store_wdata,   // P2i Lab (stdat): an RMW's result (SIGMA) or a crossing store's
+                                                        // second part; a direct store's data are mem_wdata
+    output logic                    fast_store_other,   // P2i Lab (stdat): the port takes one of those two (registers)
+    output logic [1:0]              fast_store_off,     // P2i Lab (stdat): the byte offset at which the data are placed
     output logic [31:0]             rmw_fast_phys_r,
     output logic [31:4]             rmw_fast_line_r,    // P2i Lab (rmwkill): its linear line
     output logic [3:0]              rmw_fast_lo_r,      // P2i Lab (xrmw): its in-line offset
@@ -469,7 +473,6 @@ reg [3:0]  rmw_fast_be_r;      // the store's (first part's) byte enables
 reg        sidecar_valid_r;            // the sidecar holds a translation for
 reg [19:0] sidecar_page_r;             //   this linear page
 wire [3:0] st_be;
-wire [31:0] st_wdata;
 wire       rmw_store_valid = rmw_fast_active_r && i_rni_delay;
 wire       rmw_store_accepted = rmw_store_valid && fast_store_accepted;
 // P2i Lab (xrmw): +p2i_xrmw_off (simulation only): crossing operands take the original routine as
@@ -486,7 +489,15 @@ initial if ($test$plusargs("p2i_xrmw_off")) xrmw_off_sim = 1'b1;
 wire       rmw_x_go = rmw_store_accepted && rmw_fast_x_r;
 assign fast_store_valid = rmw_store_valid || st_take;
 assign fast_store_be = st_take ? st_be : rmw_fast_be_r;
-assign fast_store_wdata = st_take ? st_wdata : (SIGMA << {rmw_fast_lane_r, 3'b000});
+// P2i Lab (stdat, timing only, 2026-12-17): the data without the placing of their bytes, and a direct store's not at all: the
+// cache registers mem_wdata, selected by fast_store_other (registers), and places the bytes behind the register. An RMW's store
+// and a crossing store's second part never stand beside another store (P2I XSTORE); a second part that waits for the paging
+// unit (the walk of a code page may write its Accessed bit meanwhile) leaves the cache's data to it.
+// Check "P2I STDAT" (simulation). +p2i_stdat_break=1 (simulation only, a broken version for it): a direct store without its offset.
+logic [3:0] stdat_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_stdat_break=%d", stdat_break_sim)) stdat_break_sim = 4'd0;
+// synthesis translate_on
 // P2i Lab (xstore): part 2 of a crossing direct store is pending (st_x2_r); part 1 holds its word, as
 // does a part 2 the L1 or paging cannot take yet (st_x_stall; see st_route_pre below)
 reg        st_x2_r;
@@ -715,21 +726,36 @@ wire vipt_load_alu_dst_capture_slow = vipt_load_slow_wait_r &&
 assign vipt_load_alu_dst_capture = vipt_load_alu_dst_capture_fast ||
                                  vipt_load_alu_dst_capture_slow ||
                                  vipt_load_fill_done || (vipt_xm_r && (xload_break_sim != 4'd3));
+// P2i Lab (capsel, timing only, 2026-12-17): the fields are those of the token in EX when there is one, whether or not its probe
+// was taken (vipt_load_ex_probed_r, late: the L1's sharing arm): a token without its probe captures nothing, and no older
+// load ends (slow_wait, fill_done, xm) while a token is in EX. Check "P2I CAPSEL" below: in every clock with a capture the
+// same fields and data as with the former select. +p2i_capsel_break=1 (simulation only): always the older load's fields.
+logic      capsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_capsel_break")) capsel_break_sim = 1'b1;
+// synthesis translate_on
+wire vipt_load_cap_ex = vipt_load_ex_r.valid && !capsel_break_sim;
 assign vipt_load_alu_dst_capture_dst =
-    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.dst
-                                   : vipt_load_slow_r.dst;
+    vipt_load_cap_ex ? vipt_load_ex_r.dst
+                     : vipt_load_slow_r.dst;
 assign vipt_load_alu_dst_capture_size =
-    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.write_size
-                                   : vipt_load_slow_r.write_size;
+    vipt_load_cap_ex ? vipt_load_ex_r.write_size
+                     : vipt_load_slow_r.write_size;
 // P2i Lab (cmpd): a CMP / TEST with an immediate captures the immediate as its other operand.
 assign vipt_load_alu_dst_capture_imm =
-    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.use_imm
-                                   : vipt_load_slow_r.use_imm;
+    vipt_load_cap_ex ? vipt_load_ex_r.use_imm
+                     : vipt_load_slow_r.use_imm;
 assign vipt_load_alu_dst_capture_immval =
-    vipt_load_alu_dst_capture_fast ? vipt_load_ex_r.esp_restore
-                                   : vipt_load_slow_r.esp_restore;
+    vipt_load_cap_ex ? vipt_load_ex_r.esp_restore
+                     : vipt_load_slow_r.esp_restore;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && vipt_load_alu_dst_capture && (vipt_load_cap_ex !== vipt_load_alu_dst_capture_fast))
+        $fatal(1, "P2I CAPSEL MISMATCH: a capture with a token in EX %b (its probe taken %b), slow %b, fill %b, crossing %b",
+               vipt_load_ex_r.valid, vipt_load_ex_probed_r, vipt_load_alu_dst_capture_slow, vipt_load_fill_done, vipt_xm_r);
+// synthesis translate_on
 assign vipt_load_alu_dst_capture_data =
-    vipt_load_alu_dst_capture_fast
+    vipt_load_cap_ex
         ? format_hardwired_load(dcache_vipt_resolve_data,
                                vipt_load_ex_r.lane,
                                vipt_load_ex_r.mem_size,
@@ -888,6 +914,7 @@ assign vipt_probe_linear = probe_not_issue ? probe_linear_other : issue_load_lin
 assign dcache_vipt_probe_valid = vipt_issue_load || vipt_issue_rmw || ex_reprobe ||
                                  vipt_replay_try || rmw_replay_try || ucrd_take || ucrd_xprobe ||
                                  x87_iss_take;
+assign dcache_vipt_probe_d2 = vipt_issue_load;       // P2i Lab (probesel)
 assign dcache_vipt_probe_offset = vipt_probe_linear[11:0];
 // The sidecar TLB translates the next access in advance, as the i486 TLB
 // translates in the access's own clock: an EA instruction that does not
@@ -1984,12 +2011,37 @@ assign ucrd_take = ucrd_route_pre && !gp_fault_trigger && (x87_direct_mem_req ||
 // pretranslated address: ucrd_tlbok_r stays 0), resolved in the next cycle: a hit at a dword's address is the operand
 // (x87_unit's mem_read_complete, and OPR_R as for any x87 read); anything else is dropped (no fill, no slow request) and
 // x87_unit's overlay reads the operand again from the cycle after (a cycle later than without the read at the issue).
-assign x87_iss_take = x87_iss_req && (issue_load_low == 2'b00) && !hardwired_off && dcache_vipt_probe_ready && paging_demand_idle &&
+// P2i Lab (ucrd0, timing only, 2026-12-17): x87_iss_take0 is that without the address's two low bits, the end of the EA
+// adder; the token's address, size and level are loaded with it (below): no token is in flight then (ucrd_busy), and the
+// registers say nothing until ucrd_valid_r, which takes the exact acceptance.
+wire   x87_iss_take0 = x87_iss_req && !hardwired_off && dcache_vipt_probe_ready && paging_demand_idle &&
                       !ucrd_busy && !ucrd_route_pre0 && !vipt_load_slow_req_r && !vipt_load_slow_busy &&
                       !vipt_load_ex_r.valid && !vipt_load_replay_r.valid && !vipt_load_replay2_r.valid &&
                       !rmw_fast_active_r && !rd_fast_valid_r && !ex_reprobe && !vipt_replay_try &&
                       !rmw_replay_try && !stall_rmw_probe && !ucrd_xprobe && !spre_c1_r && !d2_vipt_older_store;
+assign x87_iss_take = x87_iss_take0 && (issue_load_low == 2'b00);
 assign x87_iss_taken = x87_iss_take && dcache_vipt_probe_direct_accepted;
+// +p2i_ucrd0_break=1 (simulation only, a broken version for the check): the D2 address is loaded over a read that misses
+logic [3:0] ucrd0_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_ucrd0_break=%d", ucrd0_break_sim)) ucrd0_break_sim = 4'd0;
+// "P2I UCRD0": the registers as the exact acceptance loads them, compared while a token is in flight
+reg  [37:0] p2i_u0_ref;
+longint     p2i_u0_n = 0;
+always @(posedge clk)
+    if (!reset_n) p2i_u0_ref <= 38'd0;
+    else begin
+        if (ucrd_take) p2i_u0_ref <= {ind_linear, ucrd_size_now, pg_cpl, x87_direct_mem_req, i_first || x87_direct_mem_req};
+        if (x87_iss_taken) p2i_u0_ref <= {issue_load_linear[31:2], issue_load_low, 2'd2, pg_cpl, 1'b1, 1'b1};
+        if (ucrd_valid_r && !ucrd_hit_raw && (!ucrd_iss_r || (X87FILL && dcache_vipt_fill_start)) && uc_bus_or_dly)
+            p2i_u0_ref[0] <= 1'b1;
+        if (ucrd_busy && ({ucrd_linear_r, ucrd_size_r, ucrd_cpl_r, ucrd_x87_r, ucrd_strict_r} !== p2i_u0_ref))
+            $fatal(1, "P2I UCRD0 MISMATCH: token %h, the exact acceptance's %h (valid %b held %b)",
+                   {ucrd_linear_r, ucrd_size_r, ucrd_cpl_r, ucrd_x87_r, ucrd_strict_r}, p2i_u0_ref, ucrd_valid_r, ucrd_held_r);
+        if (x87_iss_take0 && !x87_iss_taken) p2i_u0_n <= p2i_u0_n + 1;
+    end
+final $display("[data_access] ucrd0 coverage: x87 addresses loaded without a token %0d", p2i_u0_n);
+// synthesis translate_on
 // P2i Lab (m64y): an m64 load's read at its issue goes on to its high dword (see ucrd_xw_r)
 wire   ucrd_iss_xok = (seg_room8 && ind_linear_valid && (ucrd_linear_r[11:2] != 10'h3FF)) || (m64y_break_sim == 4'd2);
 assign x87_iss_xgo = ucrd_xa_res && ucrd_iss_r && (ucrd_hit_raw || (m64y_break_sim == 4'd1)) && ucrd_iss_xok;
@@ -2151,9 +2203,24 @@ assign st_phys = st_x2_r ? st_x2_phys_r : st_phys1;
 assign st_be = st_x2_r ? st_x2_be_r
              : st_cross ? calc_be_first(mem_eff_size, ind_linear[1:0])
              : calc_be(mem_eff_size, ind_linear[1:0]);
-assign st_wdata = st_x2_r ? st_x2_wdata_r
-                : st_cross ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
-                : shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
+// P2i Lab (stdat): the RMW's result or the crossing store's second part (a direct store's data: mem_wdata)
+assign fast_store_other = rmw_store_valid || (st_x2_r && paging_demand_idle);
+assign fast_store_wdata = st_x2_r ? st_x2_wdata_r : SIGMA;
+assign fast_store_off = st_x2_r ? 2'd0 : rmw_store_valid ? rmw_fast_lane_r :
+                        (stdat_break_sim == 4'd1) ? 2'd0 : ind_linear[1:0];
+// synthesis translate_off
+// P2I STDAT: the data of a store at this port as they were placed before, against those that the cache places now.
+wire [31:0] p2i_sd_old = !st_take ? (SIGMA << {rmw_fast_lane_r, 3'b000})
+                       : st_x2_r ? st_x2_wdata_r
+                       : st_cross ? split_write_first(mem_wdata, ind_linear[1:0], mem_eff_size)
+                       : shift_write_data(mem_wdata, mem_eff_size, ind_linear[1:0]);
+wire [31:0] p2i_sd_new = (fast_store_other ? fast_store_wdata : mem_wdata) << {fast_store_off, 3'b000};
+wire [31:0] p2i_sd_m = {{8{fast_store_be[3]}}, {8{fast_store_be[2]}}, {8{fast_store_be[1]}}, {8{fast_store_be[0]}}};
+always @(posedge clk)
+    if (reset_n && fast_store_valid && ((p2i_sd_old & p2i_sd_m) !== (p2i_sd_new & p2i_sd_m)))
+        $fatal(1, "P2I STDAT MISMATCH: direct store at %03x: %08x bytes %b, before %08x (take %b second part %b RMW %b offset %0d)",
+               uc_addr, p2i_sd_new, fast_store_be, p2i_sd_old, st_take, st_x2_r, rmw_store_valid, fast_store_off);
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || any_fault || interrupt_entry)
         st_x2_r <= 1'b0;
@@ -2360,12 +2427,15 @@ always_ff @(posedge clk) begin
                            : {ind_linear[31:12], ind_linear[11:2] + 10'd1, 2'b00};
         end
         // P2i Lab (xrd1): an x87 operand read at its issue, with the D2 address (its byte lane as a D2 load's)
-        if (x87_iss_taken) begin
+        // (ucrd0: the address, size, level and kind without the late part of the acceptance)
+        if (x87_iss_take0 || ((ucrd0_break_sim == 4'd1) && ucrd_valid_r && !ucrd_hit_raw)) begin
             ucrd_linear_r <= {issue_load_linear[31:2], issue_load_low};
             ucrd_size_r <= 2'd2;
             ucrd_cpl_r <= pg_cpl;
             ucrd_x87_r <= 1'b1;
             ucrd_strict_r <= 1'b1;
+        end
+        if (x87_iss_taken) begin
             ucrd_x_r <= x87_iss_wide;          // P2i Lab (m64y)
             ucrd_xb_r <= 1'b0;
         end
@@ -2743,9 +2813,9 @@ always @(posedge clk) if (reset_n) begin
         $fatal(1, "P2I FMV MISMATCH: read word %03x runs %0d, probes %0d", uc_addr, uc_exec, ucrd_take);
     if (fmv_wr && ((uc_exec !== st_take) || (fmv_wr_take !== st_take)))
         $fatal(1, "P2I FMV MISMATCH: write word %03x runs %0d, stores %0d (%0d)", uc_addr, uc_exec, st_take, fmv_wr_take);
-    if (fmv_wr && uc_exec && ((st_be != 4'hF) || (ind_linear[1:0] != 2'b00) || (fast_store_wdata !== OPR_R)))
+    if (fmv_wr && uc_exec && ((st_be != 4'hF) || (ind_linear[1:0] != 2'b00) || fast_store_other || (mem_wdata !== OPR_R)))
         $fatal(1, "P2I FMV MISMATCH: write word %03x at %08x, bytes %h, data %08x, OPR_R %08x", uc_addr, ind_linear, st_be,
-               fast_store_wdata, OPR_R);
+               mem_wdata, OPR_R);
     if (fmv_wr && (mem_servicing || ucrd_slow_wait_r))
         $fatal(1, "P2I FMV MISMATCH: write word %03x beside a demand access in paging", uc_addr);
     if (fmv_wr && ucrd_valid_r && ucrd_translation_ok && vipt_tlb_is_vga_mem)

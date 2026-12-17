@@ -335,7 +335,8 @@ def run_simulation(test_name, test_config, hex_file, code_phys_base, verbose=Fal
     if verbose:
         print(f"  Running: {' '.join(cmd[:5])}...")
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    # P2i Lab: a long program gets the time that its cycle limit needs (at 10,000 cycles a second)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=max(120, int(cycles) // 10_000))
 
     if verbose:
         print(result.stdout)
@@ -413,8 +414,8 @@ def run_test(test_name, verbose=False, trace=False, keep_files=False, cycles=20_
         else:
             return False, "Unknown result"
 
-    except subprocess.TimeoutExpired:
-        return False, "Simulation timeout (120s)"
+    except subprocess.TimeoutExpired as e:
+        return False, f"Simulation timeout ({e.timeout:.0f}s)"
     except Exception as e:
         if verbose:
             import traceback

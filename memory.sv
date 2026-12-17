@@ -29,6 +29,12 @@ module memory #(
     input       [3:0]  dcache_req_be,
     input      [31:0]  dcache_req_wdata,
     input      [31:0]  dcache_direct_wdata,
+    input      [31:0]  store_wdata_live,     // P2i Lab (stdat): the word's store data, not placed (z486.sv mem_wdata)
+    input              dcache_wd_live,       // P2i Lab (stdat): the demand request's data are these (paging_unit.sv)
+    input       [1:0]  dcache_wd_off,
+    input       [1:0]  dcache_wd_size,
+    input              fast_store_other,     // P2i Lab (stdat): the direct store's data are fast_store_wdata (data_access.sv)
+    input       [1:0]  fast_store_off,
     input              dcache_req_is_io,
     input              dcache_req_is_inta,
     input              dcache_req_is_x87,
@@ -39,6 +45,7 @@ module memory #(
     output     [31:0]  dcache_rdata,
     output             dcache_rd_sink,       // P2i Lab: bus_unit's x87_sink (dcache_rdata = all ones)
     output     [31:0]  dcache_rdata_normal,  // P2i Lab: bus_unit's normal_rdata
+    output             dcache_rd_normal_done, // P2i Lab (walkrd): its valid
 
     // Retained, already-qualified physical store from a microcode fast path.
     // Acceptance transfers irrevocable ownership to the ordinary cache/store
@@ -54,6 +61,7 @@ module memory #(
     // Non-owning hardwired-load preread. A miss is retried through the demand
     // request interface above; this port never starts a fill by itself.
     input              dcache_vipt_probe_valid,
+    input              dcache_vipt_probe_d2,      // P2i Lab (probesel): it is a direct load's at its issue
     input      [11:0]  dcache_vipt_probe_offset,
     output             dcache_vipt_probe_ready,
     output             dcache_vipt_probe_accepted,
@@ -170,6 +178,11 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_req_write(dcache_req_write),
     .dcache_req_be(dcache_req_be),
     .dcache_req_wdata(dcache_req_wdata),
+    .store_wdata_live(store_wdata_live),     // P2i Lab (stdat)
+    .dcache_wd_live(dcache_wd_live),
+    .dcache_wd_off(dcache_wd_off),
+    .fast_store_other(fast_store_other),
+    .fast_store_off(fast_store_off),
     .dcache_req_is_io(dcache_req_is_io),
     .dcache_req_is_inta(dcache_req_is_inta),
     .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
@@ -181,6 +194,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .fast_store_wdata(fast_store_wdata),
     .fast_store_accepted(fast_store_accepted),
     .dcache_vipt_probe_valid(dcache_vipt_probe_valid),
+    .dcache_vipt_probe_d2(dcache_vipt_probe_d2),
     .dcache_vipt_probe_offset(dcache_vipt_probe_offset),
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
@@ -262,6 +276,10 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_req_write(dcache_req_write),
     .dcache_req_be(dcache_req_be),
     .dcache_direct_wdata(dcache_direct_wdata),
+    .store_wdata_live(store_wdata_live),     // P2i Lab (stdat)
+    .dcache_wd_live(dcache_wd_live),
+    .dcache_wd_off(dcache_wd_off),
+    .dcache_wd_size(dcache_wd_size),
     .dcache_req_is_io(dcache_req_is_io),
     .dcache_req_is_inta(dcache_req_is_inta),
     .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
@@ -272,6 +290,7 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_rdata(dcache_rdata),
     .dcache_rd_sink(dcache_rd_sink),
     .dcache_rdata_normal(dcache_rdata_normal),
+    .dcache_rd_normal_done(dcache_rd_normal_done),
     // Execution core: WR_FAST store in flight
     .fast_store_valid(fast_store_valid),
     // FPU: coprocessor data-port cycles

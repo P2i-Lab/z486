@@ -848,9 +848,11 @@ always @(posedge clk) begin
         done  <= 1'b0;
         r_in2 <= 1'b0;
         case (state)
-        S_IDLE: if (start) begin
+        S_IDLE: begin
             // register the operands and their classes
-            busy     <= 1'b1;
+            // P2i Lab (idleload, timing only, 2026-12-17): in every idle clock, so that no operand bit waits for the start
+            // (the last thing to be known: the instruction's class, the stack's empty bits): nothing reads these registers
+            // while the unit is idle, and the start's clock loads what it always did. busy and the state wait for it.
             r_op     <= op;
             r_rc     <= rc;
             r_pc     <= pc;
@@ -900,7 +902,10 @@ always @(posedge clk) begin
                 Y        <= 68'h6487ED5110B4611A6;
                 { cb_nan, cb_inf, cb_snan, cb_zero, cb_den, cb_unsup } <= 6'd0;
             end
-            state    <= S_SETUP;
+            if (start) begin
+                busy  <= 1'b1;
+                state <= S_SETUP;
+            end
         end
 
         S_SETUP: begin
@@ -1933,17 +1938,54 @@ wire [14:0] d_ab  = a[38:24] - b[38:24];
 wire [14:0] d_ba  = b[38:24] - a[38:24];
 wire [14:0] d     = lt ? d_ba : d_ab;
 wire [23:0] sml   = lt ? a[23:0] : b[23:0];
+// P2i Lab (sp24al, timing only, 2026-12-17): the alignment in two parts: by 4, 8 ... 28 places here, by 0 to 3 in the result
+// state (ss below). This state is full (the registers' bypasses, the compare of the two numbers, the shift), the result
+// state had two nanoseconds left. The bits that the first part loses: those of sh0's digits below the shift (none of its
+// two low bits), each digit's OR taken from both operands before their compare is known.
 wire [25:0] sh0   = { sml, 2'b00 };
+wire [25:0] sh4a  = (d[3:2] == 2'd3) ? { 12'd0, sh0[25:12] } : (d[3:2] == 2'd2) ? { 8'd0, sh0[25:8] } :
+                    (d[3:2] == 2'd1) ? { 4'd0, sh0[25:4] } : sh0;
+wire [25:0] sh4b  = d[4] ? { 16'd0, sh4a[25:16] } : sh4a;
+wire [6:0]  nza   = { |a[23:22], |a[21:18], |a[17:14], |a[13:10], |a[9:6], |a[5:2], |a[1:0] };
+wire [6:0]  nzb   = { |b[23:22], |b[21:18], |b[17:14], |b[13:10], |b[9:6], |b[5:2], |b[1:0] };
+wire [6:0]  nz4   = lt ? nza : nzb;
+wire        lost4 = |(nz4 & ~(7'h7F << d[4:2]));
+wire        far   = (d[14:5] != 10'd0);
+
+reg  [23:0] bs;                     // the larger significand
+reg  [25:0] sh4;                    // the smaller one, aligned but for the last 0 to 3 places (dl)
+reg  [1:0]  dl;
+reg         sk4;                    // bits lost so far
+reg         al_brk_sim = 1'b0;
+reg  [26:0] ss;                     // the smaller one, aligned: 24 bits, guard, round, sticky
+always @(*) begin
+    if (dl == 2'd3)      ss = { 3'd0, sh4[25:3], sk4 || ((sh4[2:0] != 3'd0) && (brk != 3'd1) && !al_brk_sim) };
+    else if (dl == 2'd2) ss = { 2'd0, sh4[25:2], sk4 || ((sh4[1:0] != 2'd0) && (brk != 3'd1) && !al_brk_sim) };
+    else if (dl == 2'd1) ss = { 1'd0, sh4[25:1], sk4 || (sh4[0] && (brk != 3'd1) && !al_brk_sim) };
+    else                 ss = { sh4, sk4 };
+end
+// synthesis translate_off
+// P2I SP24AL: the former register, loaded with the whole alignment. +p2i_sp24al_break (simulation only, a broken version
+// for this check): the bits lost by the second part are forgotten
+initial if ($test$plusargs("p2i_sp24al_break")) al_brk_sim = 1'b1;
 wire [25:0] sh1   = (d[4:3] == 2'd3) ? { 24'd0, sh0[25:24] } : (d[4:3] == 2'd2) ? { 16'd0, sh0[25:16] } :
                     (d[4:3] == 2'd1) ? { 8'd0, sh0[25:8] } : sh0;
 wire        sk1   = (d[4:3] == 2'd3) ? (sh0[23:2] != 22'd0) : (d[4:3] == 2'd2) ? (sh0[15:2] != 14'd0) :
                     (d[4:3] == 2'd1) ? (sh0[7:2] != 6'd0) : 1'b0;
 wire [25:0] sh2   = sh1 >> d[2:0];
 wire        sk2   = |(sh1[6:0] & ~(7'h7F << d[2:0]));
-wire        far   = (d[14:5] != 10'd0);
-
-reg  [23:0] bs;                     // the larger significand
-reg  [26:0] ss;                     // the smaller one, aligned: 24 bits, guard, round, sticky
+reg  [26:0] ss_ref;
+reg         ss_on = 1'b0;
+always @(posedge clk) begin
+    if (en) begin
+        ss_ref <= far ? { 26'd0, sml[23] } : { sh2, (sk1 || sk2) && (brk != 3'd1) };
+        ss_on  <= 1'b1;
+    end
+    if (rst_n && ss_on && (ss !== ss_ref)) begin
+        $fatal(1, "P2I SP24AL MISMATCH: %h, the former register %h (sh4 %h dl %0d sk4 %b)", ss, ss_ref, sh4, dl, sk4);
+    end
+end
+// synthesis translate_on
 reg  [14:0] be;                     // the larger exponent
 reg         sg;                     // the sign of the larger operand
 reg         es;                     // the magnitudes are subtracted
@@ -2031,7 +2073,9 @@ wire [14:0] mes   = mex + mey + { 14'd0, !o_div };      // + 4000h below: ea + e
 
 always @(posedge clk) if (en) begin
     bs  <= lt ? b[23:0] : a[23:0];
-    ss  <= far ? { 26'd0, sml[23] } : { sh2, (sk1 || sk2) && (brk != 3'd1) };
+    sh4 <= far ? 26'd0 : sh4b;
+    sk4 <= far ? sml[23] : (lost4 && (brk != 3'd1));
+    dl  <= d[1:0];
     be  <= lt ? b[38:24] : a[38:24];
     sg  <= lt ? sb : sa;
     es  <= sa ^ sb;

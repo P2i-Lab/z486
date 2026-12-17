@@ -42,6 +42,7 @@ module ucode_rom
     output      [2:0]  q_dly_source,
     output      [8:0]  q_mem_ctrl,
     output      [8:0]  q_ind_ctrl,
+    output      [8:0]  q_seg_pre,         // P2i Lab (segpre): the word's segment target, see seg_pre_predecode
     output             q_fpu_f8
 );
 
@@ -61,6 +62,8 @@ module ucode_rom
 reg [2:0] q_dly_source_r;
 `Z486_KEEP reg [8:0] q_mem_ctrl_r;
 reg [8:0] q_ind_ctrl_r;
+// Powers up as the predecode of the all-zero word (no target, no command).
+`Z486_KEEP reg [8:0] q_seg_pre_r = 9'h00F;
 reg q_fpu_f8_r;
 
 // ALU source 1e is the historical 0x800000f8 coprocessor command port. z486
@@ -419,6 +422,34 @@ always_ff @(posedge clk) begin
 end
 `endif
 
+// P2i Lab (segpre, timing only, 2026-12-17): the segment that the word selects, and the two segment commands that read a
+// descriptor, decoded from the memory's output beside the word: {DESCSW, UPDATE_SEG, the register named by COUNTR (DEST_IRF), by
+// the instruction's segment field, by its address, the target itself (zero when one of those three gives it)}. z486.sv took them
+// from the word's bus code and destination: five LUTs in front of the descriptor registers' read, the limit and IND.
+function automatic [8:0] seg_pre_predecode(input [36:0] w);
+    logic [6:0] dest;
+    logic [5:0] buscode;
+    logic       upd, mrm, sr, irf;
+    logic [3:0] tgt;
+    begin
+        dest    = w[30:24];
+        buscode = w[5:0];
+        upd = (buscode == BUSOP_IND_PLUS_ALU) || (buscode == BUSOP_IND_ALU2) || (buscode == BUSOP_IND_SRC) ||
+              (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV) || (buscode == BUSOP_IND_FMV);
+        mrm = upd && ((dest == DEST_DES_OS) || (dest == DEST_DES_SR));
+        sr  = !mrm && ((dest == DEST_SEGREG) || (dest == DEST_DES_SR));
+        irf = (dest == DEST_IRF);
+        tgt = (mrm || sr || irf) ? 4'd0 : resolve_seg_target(dest, 3'd0, 6'd0);
+        seg_pre_predecode = {dest == DEST_DESCSW, upd && (dest != DEST_DESCSW), irf, sr, mrm, tgt};
+    end
+endfunction
+// +p2i_segpre_break=N (simulation only, broken versions for the check "P2I SEGPRE" in z486.sv): 1, a word whose target is the
+// address's segment takes DS; 2, no UPDATE_SEG for the words of REP MOVS's short loop.
+logic [1:0] segpre_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_segpre_break=%d", segpre_break_sim)) segpre_break_sim = 2'd0;
+// synthesis translate_on
+
 // The executing word comes from port A, or from port B when the issuing
 // instruction's first word was read ahead there. The select is registered, so
 // the mux adds no late control to the ROM-output registers.
@@ -427,7 +458,14 @@ reg  [50:0] q_r;
 // P2i Lab (timing study 8, ucpre): the x87 F8 predecode as a kept node, so that the late q_ce (the
 // microsequencer's advance, through the dead-slot select) reaches q_fpu_f8_r through its enable or
 // one LUT instead of being folded into the predecode's LUTs. Check UCPRE below.
-`Z486_KEEP_NODE wire fpu_f8_next = fpu_f8_predecode(q_mem[36:0]);
+// P2i Lab (f8sel, timing only, 2026-12-17): each port's word decoded, the port's select last: it comes with the issue.
+`Z486_KEEP_NODE wire fpu_f8_a = fpu_f8_predecode(q_mem_a[36:0]);
+`Z486_KEEP_NODE wire fpu_f8_b = fpu_f8_predecode(q_mem_b[36:0]);
+logic f8sel_break_sim = 1'b0;            // +p2i_f8sel_break (simulation only, a broken version for the check UCPRE): the ports exchanged
+// synthesis translate_off
+initial if ($test$plusargs("p2i_f8sel_break")) f8sel_break_sim = 1'b1;
+// synthesis translate_on
+wire fpu_f8_next = (q_sel_b ^ f8sel_break_sim) ? fpu_f8_b : fpu_f8_a;
 
 always_ff @(posedge clk) begin
     if (q_ce) begin
@@ -448,6 +486,13 @@ always_ff @(posedge clk) begin
         q_dly_source_r <= dly_source_predecode(q_mem[23:18]);
         q_mem_ctrl_r <= mem_ctrl_predecode(q_mem[36:0]);
         q_ind_ctrl_r <= ind_ctrl_predecode(q_mem[36:0]);
+        q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]);
+        // synthesis translate_off
+        if ((segpre_break_sim == 2'd1) && (q_mem[30:24] == DEST_DES_OS))
+            q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h1EF | 9'h003;
+        if ((segpre_break_sim == 2'd2) && (q_mem[5:0] == BUSOP_WR_FMV))
+            q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h17F;
+        // synthesis translate_on
         q_fpu_f8_r <= fpu_f8_next;              // P2i Lab (ucpre)
     end
 end
@@ -475,6 +520,7 @@ assign q_alu_op_sel = q_alu_op_sel_r;
 assign q_dly_source = q_dly_source_r;
 assign q_mem_ctrl = q_mem_ctrl_r;
 assign q_ind_ctrl = q_ind_ctrl_r;
+assign q_seg_pre = q_seg_pre_r;
 assign q_fpu_f8 = q_fpu_f8_r;
 
 // synthesis translate_off

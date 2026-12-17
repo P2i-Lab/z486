@@ -17,6 +17,8 @@ module segmentation_unit
     input      [3:0]   seg_cmd,            // SEG_CMD_* command (computed stall-independently)
     input      [3:0]   seg_target,         // Target segment (SEG_ES..SEG_GDT, SEG_NONE)
     input      [3:0]   exec_seg_cmd,       // Microcode command, independent of issue INIT_SEG
+    input              exec_seg_upd,       // P2i Lab (segpre): it is UPDATE_SEG (a register beside the word)
+    input              exec_seg_dsw,       //   or DESCSW
     input      [3:0]   exec_seg_target,    // Microcode target, independent of issue INIT_SEG
     // P2i Lab: the microcode word's own payload and STSSAF / CTSSAF (exact under uc_exec), and
     // the INIT_SEG target of an issuing instruction, so that i_issue selects at the last level.
@@ -89,6 +91,7 @@ module segmentation_unit
     input  logic au_split_ea_use,
     input  logic [2:0] au_split_ea_adjust,
     input  logic [31:0] au_displacement,
+    input  logic [31:0] au_moffs_lit,            // P2i Lab (mofflit)
     input  logic au_branch_relative,
     input  logic [31:0] au_branch_target_eip,
     input  logic [31:0] au_issue_seg_base,
@@ -251,8 +254,8 @@ initial if (!$value$plusargs("p2i_segsel_break=%d", segsel_break_sim)) segsel_br
 wire        rb_lar  = (au_ind_ctrl[3:0] == 4'd6);       // the readbacks' codes (ucode_rom.sv, ind_ctrl)
 wire        rb_llim = (au_ind_ctrl[3:0] == 4'd7);
 wire        rb_lbas = (au_ind_ctrl[3:0] == 4'd8);
-wire        xs_upd  = (exec_seg_cmd == SEG_CMD_UPDATE_SEG);
-wire        xs_dsw  = (exec_seg_cmd == SEG_CMD_DESCSW);
+wire        xs_upd  = exec_seg_upd;                     // (exec_seg_cmd == SEG_CMD_UPDATE_SEG: check SEGPRE in z486.sv)
+wire        xs_dsw  = exec_seg_dsw;
 wire        xs_sts  = exec_stssaf && (seg_sel == SEG_SS) && !xs_upd && !xs_dsw && (segsel_break_sim != 2'd2);
 wire        xt_arch = (exec_seg_target <= SEG_GS);      // ES, CS, SS, DS, FS, GS
 wire        xt_tr   = (exec_seg_target == SEG_TR);
@@ -311,14 +314,36 @@ wire start_out_of_bounds = base_diff[32];
 wire [31:0] diff_res = base_diff[31:0];
 // P2i Lab (timing study 8, limcmp): diff_res < access_size (diff_res[31:3] == 0 && diff_res[2:0] <
 // access_size) is (diff == 0 && s > 0) || (diff == 1 && s > 1) || (diff == 2 && s > 2), and diff == k
-// is eff_offset == seg_limit_r - k (mod 2^32): three equality compares, the limit's two decrements
-// being carry chains from its register (ready before the offset), so the fault no longer waits for
+// is eff_offset == seg_limit_r - k (mod 2^32): three equality compares, so the fault no longer waits for
 // the subtractor's sum bits; the subtractor stays for start_out_of_bounds. Check LIMCMP below.
-wire [31:0] lim_m1 = seg_limit_r - 32'd1;
-wire [31:0] lim_m2 = seg_limit_r - 32'd2;
+// P2i Lab (limeq, timing only, 2026-12-17): offset + k == limit needs no carry chain: each bit of the sum is the limit's
+// when its carry in is offset ^ k ^ limit there, and it then gives the carry (offset & k) | ((offset ^ k) & ~limit) to the
+// next one; the sum is the limit when every carry given is the one needed. Two bits ask for one 6-input function, where the
+// limit's two decrements were carry chains in front of the compares. +p2i_limeq_break=1 (simulation only, a broken version
+// for the check LIMCMP): the two lowest bits of offset + 1 are not looked at.
+logic        limeq_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_limeq_break")) limeq_break_sim = 1'b1;
+// synthesis translate_on
+function automatic logic [31:0] plus_meets(input logic [31:0] a, input logic [31:0] k, input logic [31:0] l);
+    logic [31:0] given;
+    given = (a & k) | ((a ^ k) & ~l);
+    plus_meets = ~(a ^ k ^ l ^ {given[30:0], 1'b0});
+endfunction
+wire [31:0] lq_o1 = plus_meets(eff_offset, 32'd1, seg_limit_r);
+wire [31:0] lq_o2 = plus_meets(eff_offset, 32'd2, seg_limit_r);
+`Z486_KEEP_NODE wire [15:0] lq_p1;
+`Z486_KEEP_NODE wire [15:0] lq_p2;
+genvar lqc;
+generate
+for (lqc = 0; lqc < 16; lqc = lqc + 1) begin : limeq_pair
+    assign lq_p1[lqc] = (&lq_o1[2*lqc +: 2]) || (limeq_break_sim && (lqc == 0));
+    assign lq_p2[lqc] = &lq_o2[2*lqc +: 2];
+end
+endgenerate
 wire size_fault = ((access_size != 2'd0) && (eff_offset == seg_limit_r)) ||
-                  ((access_size[1]) && (eff_offset == lim_m1)) ||
-                    ((access_size == 2'd3) && (eff_offset == lim_m2));
+                  ((access_size[1]) && (&lq_p1)) ||
+                    ((access_size == 2'd3) && (&lq_p2));
 // synthesis translate_off
 wire p2i_size_fault_old = (diff_res[31:3] == 29'd0) && (diff_res[2:0] < access_size);
 always @(posedge clk)
@@ -749,11 +774,6 @@ wire         ssr_w_slim = (exec_seg_cmd == SEG_CMD_SLIM) && ssr_tgt_ss;
 wire         ssr_w_dv2  = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ss;
 wire         ssr_w_sdel = (exec_seg_cmd == SEG_CMD_SDEL) && (desc_write_seg == SEG_SS);
 wire         ssr_w_desc = (exec_seg_cmd == SEG_CMD_DESC) && ssr_tgt_ss;
-wire  [16:0] ssr_v_slim = ss_room_thr(desc_cache[2].G, exec_seg_dval[19:0]);
-wire  [16:0] ssr_v_dv2  = (exec_seg_cmd == SEG_CMD_SAR)
-                        ? ss_room_thr(exec_seg_dval[7], desc_cache[2].limit)
-                        : ss_room_thr(exec_seg_dval[23],
-                                      {exec_seg_dval[19:16], desc_cache[2].limit[15:0]});
 wire  [16:0] ssr_v_sdel = (slctr[15:2] == 14'b0)
                         ? ss_room_thr(1'b0, 20'hFFFFF)
                         : ss_room_thr(desc_cache[2].G,
@@ -761,8 +781,19 @@ wire  [16:0] ssr_v_sdel = (slctr[15:2] == 14'b0)
 wire  [16:0] ssr_v_desc = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
 `Z486_KEEP_NODE wire [16:0] ssr_rest = (ssr_exec && ssr_w_sdel) ? ssr_v_sdel
                                      : (ssr_exec && ssr_w_desc) ? ssr_v_desc : ss_room_hold;
-wire  [16:0] ssr_next   = (ssr_exec && ssr_w_slim) ? ssr_v_slim
-                        : (ssr_exec && ssr_w_dv2)  ? ssr_v_dv2 : ssr_rest;
+// P2i Lab (ssrlate, timing only, 2026-12-17): SAR, SLIM and SDEH carry dest_value, the last value of the clock, and the
+// threshold's subtraction stood behind it. Behind such a write the flags say "no" for one clock (no room, not flat: the
+// microcode's own path, with its check) and take the entry's new value on the next edge, as they do whenever nothing is
+// written. No instruction can issue in that clock: of the 57 words with these commands only three end an instruction, and
+// those write ES (65A, AE1) or the LDT (6DE). Checks: "P2I SSRLATE" here and in z486.sv (nothing that reads the flags
+// issues then).
+// +p2i_ssrlate_break=1 (simulation only): the flags keep the old entry's value in that clock.
+logic        ssrlate_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ssrlate_break")) ssrlate_break_sim = 1'b1;
+// synthesis translate_on
+wire         ssr_w_dval = ssr_exec && (ssr_w_slim || ssr_w_dv2) && !ssrlate_break_sim;
+wire  [16:0] ssr_next   = {ssr_rest[16] && !ssr_w_dval, ssr_rest[15:0]};
 // synthesis translate_off
 // The old block on exec_seg_data: the reference of the "P2I SSRT MISMATCH" check below.
 logic        ss_room_wr;                // the microcode word writes desc_cache[2].G / .limit
@@ -843,15 +874,6 @@ wire         dsf_hold = flat_ds_f(desc_cache[3].G, desc_cache[3].limit, desc_cac
 // (exec_seg_dval, last), SDES / SDEL on alu_src_data (exec_seg_aval), DESC on the descriptor.
 wire         ssf_w_dv = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SLIM) ||
                          (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ss;
-wire         ssf_dv   = (exec_seg_cmd == SEG_CMD_SAR)
-                      ? flat_ss_f(exec_seg_dval[7], exec_seg_dval[6], desc_cache[2].limit,
-                                  exec_seg_dval[11:8])
-                      : (exec_seg_cmd == SEG_CMD_SLIM)
-                      ? flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, exec_seg_dval[19:0],
-                                  desc_cache[2].seg_type)
-                      : flat_ss_f(exec_seg_dval[23], exec_seg_dval[22],
-                                  {exec_seg_dval[19:16], desc_cache[2].limit[15:0]},
-                                  desc_cache[2].seg_type);
 wire         ssf_w_av = ((exec_seg_cmd == SEG_CMD_SDES) || (exec_seg_cmd == SEG_CMD_SDEL)) &&
                         (desc_write_seg == SEG_SS);
 wire         ssf_av   = (exec_seg_cmd == SEG_CMD_SDES)
@@ -867,16 +889,9 @@ wire         ssf_rg   = flat_ss_f(ss_room_desc.G, ss_room_desc.D_B, ss_room_desc
                                   ss_room_desc.seg_type);
 `Z486_KEEP_NODE wire ssf_rest = (ssr_exec && ssf_w_av) ? ssf_av
                               : (ssr_exec && ssf_w_rg) ? ssf_rg : ssf_hold;
-wire         ssf_next = (ssr_exec && ssf_w_dv) ? ssf_dv : ssf_rest;
+wire         ssf_next = ssf_rest && !(ssr_exec && ssf_w_dv && !ssrlate_break_sim);     // (ssrlate)
 wire         dsf_w_dv = ((exec_seg_cmd == SEG_CMD_SAR) || (exec_seg_cmd == SEG_CMD_SLIM) ||
                          (exec_seg_cmd == SEG_CMD_SDEH)) && ssr_tgt_ds;
-wire         dsf_dv   = (exec_seg_cmd == SEG_CMD_SAR)
-                      ? flat_ds_f(exec_seg_dval[7], desc_cache[3].limit, exec_seg_dval[11:8])
-                      : (exec_seg_cmd == SEG_CMD_SLIM)
-                      ? flat_ds_f(desc_cache[3].G, exec_seg_dval[19:0], desc_cache[3].seg_type)
-                      : flat_ds_f(exec_seg_dval[23],
-                                  {exec_seg_dval[19:16], desc_cache[3].limit[15:0]},
-                                  desc_cache[3].seg_type);
 wire         dsf_w_av = ((exec_seg_cmd == SEG_CMD_SDES) || (exec_seg_cmd == SEG_CMD_SDEL)) &&
                         (desc_write_seg == SEG_DS);
 wire         dsf_av   = (exec_seg_cmd == SEG_CMD_SDES)
@@ -890,7 +905,20 @@ wire         dsf_w_rg = (exec_seg_cmd == SEG_CMD_DESC) && ssr_tgt_ds;
 wire         dsf_rg   = flat_ds_f(ss_room_desc.G, ss_room_desc.limit, ss_room_desc.seg_type);
 `Z486_KEEP_NODE wire dsf_rest = (ssr_exec && dsf_w_av) ? dsf_av
                               : (ssr_exec && dsf_w_rg) ? dsf_rg : dsf_hold;
-wire         dsf_next = (ssr_exec && dsf_w_dv) ? dsf_dv : dsf_rest;
+wire         dsf_next = dsf_rest && !(ssr_exec && dsf_w_dv && !ssrlate_break_sim);     // (ssrlate)
+// synthesis translate_off
+// P2i Lab (ssrlate): the clock behind such a write, for z486.sv's checks of the flags
+logic ssr_late_s = 1'b0, ssr_late_d = 1'b0;
+longint p2i_ssl_n = 0;
+always @(posedge clk) begin
+    ssr_late_s <= reset_n && ssr_exec && (ssr_w_slim || ssr_w_dv2);
+    ssr_late_d <= reset_n && ssr_exec && dsf_w_dv;
+    if (reset_n && ssr_exec && (ssr_w_slim || ssr_w_dv2 || dsf_w_dv)) p2i_ssl_n <= p2i_ssl_n + 1;
+    if (reset_n && ((ssr_late_s && (ss_room_tv || ss_flat32)) || (ssr_late_d && ds_flat)))
+        $fatal(1, "P2I SSRLATE MISMATCH: room %0d, flat %0d %0d behind a limit write", ss_room_tv, ss_flat32, ds_flat);
+end
+final $display("[segmentation_unit] ssrlate coverage: %0d writes", p2i_ssl_n);
+// synthesis translate_on
 // synthesis translate_off
 // The old block on exec_seg_data: the reference of the "P2I SSRT MISMATCH" check below.
 logic        ssf_wr, dsf_wr;            // the microcode word writes those fields of [2] / [3]
@@ -992,13 +1020,14 @@ always @(posedge clk) begin
             !$isunknown(exec_seg_data) && exec_seg_data !== exec_seg_aval)
             $fatal(1, "P2I SSRT MISMATCH (premise aval): cmd %0d data %08h aval %08h",
                    exec_seg_cmd, exec_seg_data, exec_seg_aval);
-        if (ssr_next !== ((ssr_exec && ss_room_wr) ? ss_room_wr_thr : ss_room_hold))
+        if (!(ssr_exec && (ssr_w_slim || ssr_w_dv2)) &&                                                        // (ssrlate)
+            (ssr_next !== ((ssr_exec && ss_room_wr) ? ss_room_wr_thr : ss_room_hold)))
             $fatal(1, "P2I SSRT MISMATCH (ss_room): cmd %0d new %05h old %05h", exec_seg_cmd,
                    ssr_next, (ssr_exec && ss_room_wr) ? ss_room_wr_thr : ss_room_hold);
-        if (ssf_next !== ((ssr_exec && ssf_wr) ? ssf_val : ssf_hold))
+        if (!(ssr_exec && ssf_w_dv) && (ssf_next !== ((ssr_exec && ssf_wr) ? ssf_val : ssf_hold)))
             $fatal(1, "P2I SSRT MISMATCH (ss_flat): cmd %0d new %0d old %0d", exec_seg_cmd,
                    ssf_next, (ssr_exec && ssf_wr) ? ssf_val : ssf_hold);
-        if (dsf_next !== ((ssr_exec && dsf_wr) ? dsf_val : dsf_hold))
+        if (!(ssr_exec && dsf_w_dv) && (dsf_next !== ((ssr_exec && dsf_wr) ? dsf_val : dsf_hold)))
             $fatal(1, "P2I SSRT MISMATCH (ds_flat): cmd %0d new %0d old %0d", exec_seg_cmd,
                    dsf_next, (ssr_exec && dsf_wr) ? dsf_val : dsf_hold);
     end
@@ -1503,6 +1532,7 @@ address_unit address_unit_inst (
     .split_ea_use(au_split_ea_use),
     .split_ea_adjust(au_split_ea_adjust),
     .displacement(au_displacement),
+    .moffs_lit(au_moffs_lit),
     .ea_base(au_ea_base),
     .ea_index(au_ea_index),
     .ea_base_value(au_ea_base_value),

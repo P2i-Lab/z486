@@ -30,6 +30,8 @@ module prefetch
     input             k1p_pre_one,
     input             k1p_pre_hand,
     input      [3:0]  k1p_pre_hadv,
+    input      [2:0]  k1p_pre_ha,     // P2i Lab (advsum): k1p_pre_hadv's two terms (k1p_pre_ha + k1p_pre_hb)
+    input      [2:0]  k1p_pre_hb,
     input             i_issue,        // P2i Lab: D2 issues: the last select of the D1 window
     output     [31:0] k2q,       // 4 bytes at pop_cursor + k2p_off
     output     [5:0]  k2q_avail,     // bytes fetched beyond that point
@@ -708,7 +710,31 @@ wire [3:0] fl_wptr  = 4'd4;
 // An unaligned seed starts from an empty queue; this delta moves every cursor
 // onto the seed word's slot.
 wire [3:0] seed_delta = {pf_wptr[3:2], pf_fetch_addr[3:2]} - pf_wptr;
+`ifdef P2I_CORE_FAST
+// P2i Lab (hitline, timing only, 2026-12-17): the line is read only by a flush that hits it without a kept one (spec_flush_hit,
+// !tl_hit_t): it has landed before (tl_land: spec_valid set) or comes in now (spec_data_now: its request is still out, when
+// spec_valid is 0: the landing sets the one as it clears the other, and a new request clears both). spec_data_now also holds
+// what decides that the line may be taken (its fault, a store to it, the cache's hit): none of it has to stand in front of
+// the queue, the window and the decode ROMs' addresses. Check "P2I HITLINE" (simulation). +p2i_winsh_break=3 (simulation
+// only, a broken version for it): always the landed line.
+logic [3:0] winsh_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_winsh_break=%d", winsh_break_sim)) winsh_break_sim = 4'd0;
+// synthesis translate_on
+wire [127:0] spec_hit_line = (spec_valid || (winsh_break_sim == 4'd3)) ? spec_line : pf_rdata;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && spec_flush_hit && !tl_hit_t && (spec_hit_line !== (spec_data_now ? pf_rdata : spec_line)))
+        $fatal(1, "P2I HITLINE MISMATCH: line %h, before %h (valid %b land %b now %b)", spec_hit_line,
+               spec_data_now ? pf_rdata : spec_line, spec_valid, tl_land, spec_data_now);
+// synthesis translate_on
+`else
+logic [3:0] winsh_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_winsh_break=%d", winsh_break_sim)) winsh_break_sim = 4'd0;
+// synthesis translate_on
 wire [127:0] spec_hit_line = spec_data_now ? pf_rdata : spec_line;
+`endif
 
 function automatic [31:0] line_word(input [127:0] line, input [1:0] word);
     begin
@@ -900,9 +926,16 @@ wire [63:0] k1q_flush_next = d1_window(queue_fl, fl_hpos, fl_hboff);
 // (k1q_avail >= 1) and no structure is ready (k1q_avail >= struct_len, 1 or 2), so the advance
 // is 0 and the seed position is k1p_word + seed_delta. Check PRESEL below (the old adder form).
 wire [3:0] pre_sum1  = {2'b00, k1p_boff} + 4'd1;
-wire [3:0] pre_sumh  = {2'b00, k1p_boff} + k1p_pre_hadv;
+// P2i Lab (advsum, timing only, 2026-12-17): the handoff's position as one sum of three terms: the cursor (word and byte) and
+// the two lengths that k1p_pre_hadv adds. +p2i_advsum_break (simulation only, a broken version for the check PRESEL): the
+// ModR/M side's length without its upper bit.
+logic advsum_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_advsum_break")) advsum_break_sim = 1'b1;
+// synthesis translate_on
+wire [5:0] pre_ph    = {k1p_word, k1p_boff} + {3'd0, k1p_pre_ha} + {3'd0, k1p_pre_hb[2] && !advsum_break_sim, k1p_pre_hb[1:0]};
 wire [3:0] pre_word1 = k1p_word + {2'b00, pre_sum1[3:2]};
-wire [3:0] pre_wordh = k1p_word + {2'b00, pre_sumh[3:2]};
+wire [3:0] pre_wordh = pre_ph[5:2];
 wire [3:0] pre_words = k1p_word + seed_delta;
 // P2i Lab (timing study 8, posdup): two kept copies of the position's final select: the main
 // one for the 64-bit windows, a private one (rom_pre_*) for the ROM-byte selects of grpsrc (q0,
@@ -912,12 +945,12 @@ wire [3:0] pre_words = k1p_word + seed_delta;
                                               k1p_pre_hand ? pre_wordh : k1p_word;
 `Z486_KEEP_NODE wire [1:0] k1p_preread_boff = seed_now ? pf_fetch_addr[1:0] :
                                               k1p_pre_one ? pre_sum1[1:0] :
-                                              k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+                                              k1p_pre_hand ? pre_ph[1:0] : k1p_boff;
 `Z486_KEEP_NODE wire [3:0] rom_pre_word = seed_now ? pre_words : k1p_pre_one ? pre_word1 :
                                           k1p_pre_hand ? pre_wordh : k1p_word;
 `Z486_KEEP_NODE wire [1:0] rom_pre_boff = seed_now ? pf_fetch_addr[1:0] :
                                           k1p_pre_one ? pre_sum1[1:0] :
-                                          k1p_pre_hand ? pre_sumh[1:0] : k1p_boff;
+                                          k1p_pre_hand ? pre_ph[1:0] : k1p_boff;
 // P2i Lab (k1cur, 2026-12-06): the D1 cursor's next position (k1p_word, k1p_boff) with the D1
 // window's K1QEQ select. It added k1p_adv to the cursor, and k1p_adv carries i_issue through
 // d1_handoff (pb_load): the slim build zj-s1's -5.861 ns paths ran from the fast read's valid
@@ -1019,16 +1052,42 @@ always @(posedge clk)
 // group ROM reads the two sources of byte 0 at two addresses (decoder.sv, group_rom_fill_r).
 // Bytes 2-7 keep the window over queue_nf. The check GRPSRC (below) compares bytes 0-1 and the
 // ModR/M bits with the old window on every edge.
+// P2i Lab (winsh, timing and area, 2026-12-17): the bytes by rows and columns. Byte k of a window at p used to be a 32:1 select of
+// its own at p + k, so that an adder stood behind the position, which comes late (the instruction's length), and no byte shared
+// anything with its neighbours. Row a holds the fifteen bytes from 8a on (mod 32): a 4:1 select at p[4:3], common to the eight
+// bytes; byte k is the row's byte p[2:0] + k, an 8:1 select at p[2:0] with k in the wiring. The same for the fill's line: rows of
+// eleven bytes from 4a on (mod 16) at p[3:2], columns at p[1:0]. And "the fill writes the byte's slot" is made for the window's
+// three words (fill_slot: six signals each), p[1:0] then names the word of byte k. The checks GRPSRC, M8 and D1 WINDOW below hold
+// every byte to the old windows. +p2i_winsh_break=N (simulation only, broken versions for them): 1, the last row does not wrap;
+// 2, byte 1's fill test is always the first word's.
+function automatic logic [119:0] q_rows(input logic [255:0] q, input logic [1:0] a, input logic brk);
+    q_rows = a[1] ? (a[0] ? {brk ? q[255:200] : q[55:0], q[255:192]} : q[247:128])
+                  : (a[0] ? q[183:64] : q[119:0]);
+endfunction
+function automatic logic [87:0] l_rows(input logic [127:0] l, input logic [1:0] a);
+    l_rows = a[1] ? (a[0] ? {l[55:0], l[127:96]} : {l[23:0], l[127:64]})
+                  : (a[0] ? l[119:32] : l[87:0]);
+endfunction
+function automatic logic fill_slot(input logic [2:0] w, input logic half, input logic [1:0] start);
+    fill_slot = (w[2] == half) && (w[1:0] >= start);
+endfunction
 wire [4:0] pre_p0 = {rom_pre_word[2:0], rom_pre_boff};   // P2i Lab (posdup): the private copy
-wire [4:0] pre_p1 = pre_p0 + 5'd1;
 logic [255:0] pq_flat;
 always_comb for (int k = 0; k < 8; k++) pq_flat[32*k +: 32] = prefetch_queue[k];
-`Z486_KEEP_NODE wire [7:0] pre_b0_q = pq_flat[{pre_p0, 3'b000} +: 8];
-`Z486_KEEP_NODE wire [7:0] pre_b0_r = pf_rdata[{pre_p0[3:0], 3'b000} +: 8];
-`Z486_KEEP_NODE wire [7:0] pre_b1_q = pq_flat[{pre_p1, 3'b000} +: 8];
-`Z486_KEEP_NODE wire [7:0] pre_b1_r = pf_rdata[{pre_p1[3:0], 3'b000} +: 8];
-wire pre_b0_f = good_ack && (pre_p0[4] == pf_wptr[2]) && (pre_p0[3:2] >= pf_fetch_word_start);
-wire pre_b1_f = good_ack && (pre_p1[4] == pf_wptr[2]) && (pre_p1[3:2] >= pf_fetch_word_start);
+wire [119:0] pre_ra_w = q_rows(pq_flat, pre_p0[4:3], winsh_break_sim == 4'd1);
+wire [87:0]  pre_la_w = l_rows(pf_rdata, pre_p0[3:2]);
+`Z486_KEEP_NODE wire [71:0] pre_ra = pre_ra_w[71:0];     // bytes 0-8 of the row: what bytes 0 and 1 may need
+`Z486_KEEP_NODE wire [39:0] pre_la = pre_la_w[39:0];
+wire [15:0] pre_b10_q = pre_ra[{pre_p0[2:0], 3'b000} +: 16];
+wire [15:0] pre_b10_r = pre_la[{pre_p0[1:0], 3'b000} +: 16];
+`Z486_KEEP_NODE wire [7:0] pre_b0_q = pre_b10_q[7:0];
+`Z486_KEEP_NODE wire [7:0] pre_b0_r = pre_b10_r[7:0];
+wire [7:0] pre_b1_q = pre_b10_q[15:8];
+wire [7:0] pre_b1_r = pre_b10_r[15:8];
+wire pre_fa0  = fill_slot(rom_pre_word[2:0], pf_wptr[2], pf_fetch_word_start);
+wire pre_fa1  = fill_slot(rom_pre_word[2:0] + 3'd1, pf_wptr[2], pf_fetch_word_start);
+wire pre_b0_f = good_ack && pre_fa0;
+wire pre_b1_f = good_ack && (((rom_pre_boff == 2'd3) && (winsh_break_sim != 4'd2)) ? pre_fa1 : pre_fa0);
 wire [63:0] k1q_preread_win = d1_window(queue_nf, k1p_preread_word, k1p_preread_boff);
 // P2i Lab (M7, 2026-12-04): bytes 2-7 by source too, as bytes 0-1 above: byte k is the fill byte
 // pf_rdata[8 (p+k)[3:0] +: 8] when the fill writes its slot, else the registered queue byte. The
@@ -1045,15 +1104,27 @@ integer m7_pa;
 initial if ($value$plusargs("p2i_m7_break=%d", m7_pa)) m7_break_sim = m7_pa[2:0];
 // synthesis translate_on
 wire [4:0] pre_pm = {k1p_preread_word[2:0], k1p_preread_boff};
+// P2i Lab (winsh): by rows and columns, as bytes 0 and 1 above
+wire [119:0] pre_rm_w = q_rows(pq_flat, pre_pm[4:3], winsh_break_sim == 4'd1);
+wire [87:0]  pre_lm_w = l_rows(pf_rdata, pre_pm[3:2]);
+`Z486_KEEP_NODE wire [103:0] pre_rm = pre_rm_w[119:16];  // bytes 2-14 of the row
+`Z486_KEEP_NODE wire [71:0]  pre_lm = pre_lm_w[87:16];   // bytes 2-10
+wire [47:0] pre_hi_q = pre_rm[{pre_pm[2:0], 3'b000} +: 48];
+wire [47:0] pre_hi_r = pre_lm[{pre_pm[1:0], 3'b000} +: 48];
+wire pre_fm0 = fill_slot(k1p_preread_word[2:0], pf_wptr[2], pf_fetch_word_start);
+wire pre_fm1 = fill_slot(k1p_preread_word[2:0] + 3'd1, pf_wptr[2], pf_fetch_word_start);
+wire pre_fm2 = fill_slot(k1p_preread_word[2:0] + 3'd2, pf_wptr[2], pf_fetch_word_start);
+wire [7:2] pre_fm = {(k1p_preread_boff == 2'd0) ? pre_fm1 : pre_fm2,    // byte 7
+                     k1p_preread_boff[1]        ? pre_fm2 : pre_fm1,
+                     (k1p_preread_boff == 2'd3) ? pre_fm2 : pre_fm1,
+                     pre_fm1,
+                     (k1p_preread_boff == 2'd0) ? pre_fm0 : pre_fm1,
+                     k1p_preread_boff[1]        ? pre_fm1 : pre_fm0};   // byte 2
 wire [47:0] pre_hi_nf;
 genvar gk;
 generate for (gk = 2; gk < 8; gk++) begin : g_pre_hi
-    wire [4:0] pk = pre_pm + 5'(gk);
-    `Z486_KEEP_NODE wire [7:0] bq = pq_flat[{pk, 3'b000} +: 8];
-    `Z486_KEEP_NODE wire [7:0] br = pf_rdata[{pk[3:0], 3'b000} +: 8];
-    wire bf = good_ack && (pk[4] == pf_wptr[2]) && (pk[3:2] >= pf_fetch_word_start) &&
-              (m7_break_sim != 3'(gk));
-    assign pre_hi_nf[8*(gk-2) +: 8] = bf ? br : bq;
+    wire bf = good_ack && pre_fm[gk] && (m7_break_sim != 3'(gk));
+    assign pre_hi_nf[8*(gk-2) +: 8] = bf ? pre_hi_r[8*(gk-2) +: 8] : pre_hi_q[8*(gk-2) +: 8];
 end endgenerate
 wire [63:0] k1q_preread_nf = {pre_hi_nf,
                               pre_b1_f ? pre_b1_r : pre_b1_q,
@@ -1067,7 +1138,33 @@ wire [63:0] k1q_preread_next = q_flush ? k1q_flush_next : k1q_preread_nf;
 assign k1q_early = k1q_preread_next;
 // P2i Lab: the flush view before the q_flush select, for the decoder's group ROM port B
 // (opcode and ModR/M bytes only).
+`ifdef P2I_CORE_FAST
+// P2i Lab (flsel, timing only, 2026-12-17): the same two bytes, taken from the kept lines (at the target, or behind the
+// instruction that comes decoded) and from the fetched line (at the target) apart, the kept lines' hit choosing last. The hit
+// compares the tag that comes out of the RAM, and the stores of the last two clocks, with the target: it stood in front of the
+// queue's view, the window and the ROMs' addresses. Check "P2I FLSEL" (simulation); +p2i_flsel_break (simulation only, a broken
+// version for it): the kept lines always at the target.
+logic flsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_flsel_break")) flsel_break_sim = 1'b1;
+// synthesis translate_on
+wire [4:0]   flk_p  = (dtc_sel && (dtc_break_sim != 4'd4) && !flsel_break_sim) ? {tl_t_r[4] ^ dtc_end[4], dtc_end[3:0]} : tl_t_r[4:0];
+wire [119:0] flk_w  = q_rows({tl_q1[127:0], tl_q0[127:0]}, flk_p[4:3], 1'b0);
+wire [87:0]  flf_w  = l_rows(spec_hit_line, tl_t_r[3:2]);
+`Z486_KEEP_NODE wire [71:0] flk_ra = flk_w[71:0];         // the row's bytes 0-8, 0-4: what two bytes may need
+`Z486_KEEP_NODE wire [39:0] flf_ra = flf_w[39:0];
+`Z486_KEEP_NODE wire [15:0] flk_b  = flk_ra[{flk_p[2:0], 3'b000} +: 16];
+`Z486_KEEP_NODE wire [15:0] flf_b  = flf_ra[{tl_t_r[1:0], 3'b000} +: 16];
+assign k1q_early_fl = tl_hit_t ? flk_b : flf_b;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && (^{tl_hit_t, dtc_sel, tl_t_r[4:0], k1q_flush_next[15:0]} !== 1'bx) && (k1q_early_fl !== k1q_flush_next[15:0]))
+        $fatal(1, "P2I FLSEL MISMATCH: bytes %04x, the window's %04x (hit %b decoded %b target %08x end %0d)",
+               k1q_early_fl, k1q_flush_next[15:0], tl_hit_t, dtc_sel, tl_t_r, dtc_end);
+// synthesis translate_on
+`else
 assign k1q_early_fl = k1q_flush_next[15:0];
+`endif
 
 // P2i Lab (M8, 2026-12-06): the hold window by source. Byte k of the hold window d1_window(queue_nf,
 // k1p_word, k1p_boff) is queue_nf's byte at position p + k (p = {k1p_word[2:0], k1p_boff}, mod 32):
@@ -1092,14 +1189,26 @@ integer m8_pa;
 initial if ($value$plusargs("p2i_m8_break=%d", m8_pa)) m8_break_sim = m8_pa[3:0];
 // synthesis translate_on
 wire [4:0] hld_p = {k1p_word[2:0], k1p_boff};
+// P2i Lab (winsh): the fill's bytes by rows and columns, its tests by words, as above
+wire [87:0] hld_l_w = l_rows(pf_rdata, hld_p[3:2]);
+`Z486_KEEP_NODE wire [87:0] hld_l = hld_l_w;
+wire [63:0] hld_r = hld_l[{hld_p[1:0], 3'b000} +: 64];
+wire hld_f0 = fill_slot(k1p_word[2:0], pf_wptr[2], pf_fetch_word_start);
+wire hld_f1 = fill_slot(k1p_word[2:0] + 3'd1, pf_wptr[2], pf_fetch_word_start);
+wire hld_f2 = fill_slot(k1p_word[2:0] + 3'd2, pf_wptr[2], pf_fetch_word_start);
+wire [7:0] hld_f = {(k1p_boff == 2'd0) ? hld_f1 : hld_f2,               // byte 7
+                    k1p_boff[1]        ? hld_f2 : hld_f1,
+                    (k1p_boff == 2'd3) ? hld_f2 : hld_f1,
+                    hld_f1,
+                    (k1p_boff == 2'd0) ? hld_f0 : hld_f1,
+                    k1p_boff[1]        ? hld_f1 : hld_f0,
+                    (k1p_boff == 2'd3) ? hld_f1 : hld_f0,
+                    hld_f0};                                            // byte 0
 wire [63:0] k1q_hold_nf;
 genvar gh;
 generate for (gh = 0; gh < 8; gh++) begin : g_hold
-    wire [4:0] pk = hld_p + 5'(gh);
-    `Z486_KEEP_NODE wire [7:0] br = pf_rdata[{pk[3:0], 3'b000} +: 8];
-    wire bf = good_ack && (pk[4] == pf_wptr[2]) && (pk[3:2] >= pf_fetch_word_start) &&
-              (m8_break_sim != 4'(gh));
-    assign k1q_hold_nf[8*gh +: 8] = bf ? br : k1q[8*gh +: 8];
+    wire bf = good_ack && hld_f[gh] && (m8_break_sim != 4'(gh));
+    assign k1q_hold_nf[8*gh +: 8] = bf ? hld_r[8*gh +: 8] : k1q[8*gh +: 8];
 end endgenerate
 
 // q_flush gives both cursor views the same redirected origin. Otherwise the

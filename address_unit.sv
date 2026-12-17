@@ -16,6 +16,7 @@ module address_unit
     input  logic        split_ea_use,         // Finish a three-term EA in D2b
     input  logic [2:0]  split_ea_adjust,      // Post-POP ESP correction in D2a
     input  logic [31:0] displacement,
+    input  logic [31:0] moffs_lit,           // P2i Lab (mofflit): the address of a moffs operand (instr.immediate), not extended
     output gpr_ref_t    ea_base,             // GPR read request to data unit
     output gpr_ref_t    ea_index,            // Second GPR read request to data unit
     input  logic [31:0] ea_base_value,
@@ -66,9 +67,10 @@ module address_unit
     output logic [31:0] issue_mem_linear       // The issuing instruction's memory address (stack, moffs or ModR/M)
 );
 
-logic [1:0] ea_scale_r;
+// P2i Lab (eaterm, timing only, 2026-12-17): the scale of each register's term, 0 for a base unless the SIB byte has no index
+logic [1:0] ea_scale_a_r;
+logic [1:0] ea_scale_b_r;
 logic       ea_is_16bit_r;
-logic       ea_scale_to_base_r;
 logic [31:0] ea_partial_r;
 logic [31:0] issue_ind_r;
 logic [31:0] exec_ind_r;
@@ -116,18 +118,29 @@ function automatic logic [2:0] onehot_idx(input logic [7:0] onehot);
                  onehot[7] ? 3'd7 : 3'd0;
 endfunction
 
-wire [63:0] ea_terms = ea_scale_operands(
-    ea_base_value, ea_index_value, ea_scale_r, ea_scale_to_base_r);
-wire [31:0] ea_term_a_live = ea_terms[63:32];
-wire [31:0] ea_term_b_live = ea_terms[31:0];
 // A simple EA has at most two live terms. Select them before the adder so the
 // split does not leave a base+index+displacement cone in the normal D2 path.
-wire        ea_simple_two_regs = ea_base.valid && ea_index.valid &&
-                                 !ea_scale_to_base_r;
-wire [31:0] ea_simple_a = ea_base.valid ? ea_term_a_live : ea_term_b_live;
-wire [31:0] ea_simple_b = ea_simple_two_regs ? ea_term_b_live : displacement;
-wire [31:0] ea_add_a = split_ea_use ? ea_partial_r : ea_simple_a;
-wire [31:0] ea_add_b = split_ea_use ? displacement : ea_simple_b;
+// P2i Lab (eaterm, timing only, 2026-12-17): the base's term only enters the first operand and the index's only the second;
+// the displacement takes the place that is free, the first one for an index without a base. The registers' values come last
+// (their forwarding) and pass their scale (a 4:1) and one gate; an index used to pass the base's scale select, its own and a
+// select of three terms. A register that the address does not have reads as zero (data_unit.sv read_ea_gpr), so its term needs
+// no gate of its own. The sum is the same. Check "P2I EATERM" (simulation, below).
+// +p2i_eaterm_break=N (simulation only, broken versions for it): 1, an index without a base loses the displacement; 2, the
+// carry into bits 16-31 also reaches a stack address; 3, a base with an index takes its scale.
+logic [3:0] eaterm_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_eaterm_break=%d", eaterm_break_sim)) eaterm_break_sim = 4'd0;
+// synthesis translate_on
+function automatic logic [31:0] ea_scaled(input logic [31:0] v, input logic [1:0] s);
+    ea_scaled = s[1] ? (s[0] ? {v[28:0], 3'b000} : {v[29:0], 2'b00}) : (s[0] ? {v[30:0], 1'b0} : v);
+endfunction
+wire [31:0] ea_term_a_live = ea_scaled(ea_base_value, ea_scale_a_r);
+wire [31:0] ea_term_b_live = ea_scaled(ea_index_value, ea_scale_b_r);
+wire [31:0] ea_early_a = split_ea_use ? ea_partial_r :
+                         (!ea_base.valid && ea_index.valid && (eaterm_break_sim != 4'd1)) ? displacement : 32'd0;
+wire [31:0] ea_early_b = (split_ea_use || !ea_index.valid) ? displacement : 32'd0;
+wire [31:0] ea_add_a = ea_early_a | ({32{!split_ea_use}} & ea_term_a_live);
+wire [31:0] ea_add_b = ea_early_b | ({32{!split_ea_use}} & ea_term_b_live);
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
 wire [31:0] effective_addr = ea_is_16bit_r
                            ? {16'd0, ea_offset_full[15:0]} : ea_offset_full;
@@ -208,9 +221,9 @@ always_ff @(posedge clk) begin
         ea_base.index <= onehot_idx(d2_ea.base_sel);
         ea_index.valid <= |d2_ea.index_sel;
         ea_index.index <= onehot_idx(d2_ea.index_sel);
-        ea_scale_r <= d2_ea.scale;
+        ea_scale_a_r <= (d2_ea.s2b || (eaterm_break_sim == 4'd3)) ? d2_ea.scale : 2'd0;     // P2i Lab (eaterm)
+        ea_scale_b_r <= d2_ea.scale;
         ea_is_16bit_r <= d2_ea.is16;
-        ea_scale_to_base_r <= d2_ea.s2b;
     end
 end
 
@@ -529,9 +542,60 @@ wire [31:0] issue_stack_offset = instr.stack_dir
     ? (ss_stack32 ? forwarded_esp : {16'd0, forwarded_esp[15:0]})
     : (ss_stack32 ? forwarded_esp - (instr.data32 ? 32'd4 : 32'd2)
                   : {16'd0, forwarded_esp[15:0] - (instr.data32 ? 16'd4 : 16'd2)});
-assign issue_mem_linear = instr.stack_op ? relocate_issue(issue_stack_offset)
-                        : instr.has_moffs ? relocate_issue(instr.immediate)
-                        : effective_linear;
+// P2i Lab (eaterm): the three addresses' select and effective_linear's in one, behind the adder and its carry: bits 31:16 are
+// the 32-bit form's sum, or one of two values that wait for the 16-bit form's carry (the same value twice for the others).
+wire [31:0] issue_off_linear = instr.stack_op ? relocate_issue(issue_stack_offset)
+                                              : relocate_issue(moffs_lit);      // (mofflit)
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && instr_issue && instr.has_moffs && (relocate_issue(moffs_lit) !== relocate_issue(instr.immediate)))
+        $fatal(1, "P2I MOFFLIT MISMATCH: opcode %02x, the literal %08x, the immediate %08x", instr.opcode, moffs_lit, instr.immediate);
+// synthesis translate_on
+wire        issue_is_off  = instr.stack_op || instr.has_moffs;
+wire        issue_is_ea32 = !issue_is_off && !ea_is_16bit_r && issue_eff_mask;
+wire [15:0] issue_hi_c0 = issue_is_off ? issue_off_linear[31:16] : issue_seg_base[31:16];
+wire [15:0] issue_hi_c1 = (issue_is_off && (eaterm_break_sim != 4'd2)) ? issue_off_linear[31:16] : lin_hi1;
+assign issue_mem_linear = {issue_is_ea32 ? linear32[31:16] : lin_cy16 ? issue_hi_c1 : issue_hi_c0,
+                           issue_is_off ? issue_off_linear[15:0] : linear32[15:0]};
+
+// synthesis translate_off
+// P2I EATERM: the former terms and the former select of the address, on the same inputs.
+logic [1:0]  p2i_et_scale_r;
+logic        p2i_et_s2b_r;
+always @(posedge clk) if (d2_start) begin
+    p2i_et_scale_r <= d2_ea.scale;
+    p2i_et_s2b_r <= d2_ea.s2b;
+end
+wire [63:0] p2i_et_terms = ea_scale_operands(ea_base_value, ea_index_value, p2i_et_scale_r, p2i_et_s2b_r);
+wire [31:0] p2i_et_a = split_ea_use ? ea_partial_r : ea_base.valid ? p2i_et_terms[63:32] : p2i_et_terms[31:0];
+wire [31:0] p2i_et_b = split_ea_use ? displacement :
+                       (ea_base.valid && ea_index.valid && !p2i_et_s2b_r) ? p2i_et_terms[31:0] : displacement;
+wire [31:0] p2i_et_sum = p2i_et_a + p2i_et_b;
+wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(issue_stack_offset)
+                       : instr.has_moffs ? relocate_issue(instr.immediate)
+                       : effective_linear;
+longint p2i_et_n = 0, p2i_et_x_n = 0, p2i_et_s_n = 0;
+always @(posedge clk)
+    if (reset_n && !$isunknown({p2i_et_sum, p2i_et_lin, ea_add_a, ea_add_b, issue_mem_linear})) begin
+        if (p2i_et_sum !== ea_offset_full)
+            $fatal(1, "P2I EATERM MISMATCH: offset %08x, before %08x (base %b %08x index %b %08x scale %0d to the base %b disp %08x split %b)",
+                   ea_offset_full, p2i_et_sum, ea_base.valid, ea_base_value, ea_index.valid, ea_index_value, p2i_et_scale_r,
+                   p2i_et_s2b_r, displacement, split_ea_use);
+        if (split_ea_prepare && ((p2i_et_terms[63:32] + p2i_et_terms[31:0]) !== (ea_term_a_live + ea_term_b_live)))
+            $fatal(1, "P2I EATERM MISMATCH: base and index %08x, before %08x", ea_term_a_live + ea_term_b_live,
+                   p2i_et_terms[63:32] + p2i_et_terms[31:0]);
+        if (p2i_et_lin !== issue_mem_linear)
+            $fatal(1, "P2I EATERM MISMATCH: linear address %08x, before %08x (stack %b moffs %b 16-bit %b)", issue_mem_linear,
+                   p2i_et_lin, instr.stack_op, instr.has_moffs, ea_is_16bit_r || !issue_eff_mask);
+        if (instr_issue && instr.has_modrm && !instr.has_moffs && !instr.stack_op) begin
+            p2i_et_n <= p2i_et_n + 1;
+            if (!ea_base.valid && ea_index.valid) p2i_et_x_n <= p2i_et_x_n + 1;
+            if (p2i_et_s2b_r && (p2i_et_scale_r != 2'd0)) p2i_et_s_n <= p2i_et_s_n + 1;
+        end
+    end
+final $display("[address_unit] eaterm coverage: ModR/M issues %0d, with an index and no base %0d, with a scaled base %0d",
+               p2i_et_n, p2i_et_x_n, p2i_et_s_n);
+// synthesis translate_on
 
 // P2i Lab: v is +4 or -4 (0x00000004 or 0xFFFFFFFC).
 function automatic logic is_pm4(input logic [31:0] v);

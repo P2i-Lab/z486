@@ -48,7 +48,8 @@ module paging_walker
     output reg   [31:0] mem_addr,
     output reg   [31:0] mem_wdata,
     input        [31:0] mem_data,
-    input               mem_ready,
+    input               mem_ready,      // a write has ended
+    input               mem_rd_ready,   // P2i Lab (walkrd): a read's data are here
     input               mem_pending,    // P2i Lab (walkq): a request of the walker is on its way
     output              chain_wait,     // P2i Lab (walkq): the directory entry is on its way; the table
                                         // entry is asked for with it
@@ -161,12 +162,12 @@ always_ff @(posedge clk or negedge reset_n) begin
         end
 
         // Latch PDE when memory returns
-        if (state == PW_WAIT_PDE && mem_ready) begin
+        if (state == PW_WAIT_PDE && mem_rd_ready) begin
             pde <= mem_data;
         end
 
         // Latch PTE when memory returns
-        if (state == PW_WAIT_PTE && mem_ready) begin
+        if (state == PW_WAIT_PTE && mem_rd_ready) begin
             pte <= mem_data;
         end
     end
@@ -187,7 +188,7 @@ always_comb begin
         end
 
         PW_WAIT_PDE: begin
-            if (mem_ready) begin
+            if (mem_rd_ready) begin
                 if (!mem_data[PTE_P])
                     next_state = PW_FAULT;      // PDE not present
                 else if (walkq)
@@ -202,7 +203,7 @@ always_comb begin
         end
 
         PW_WAIT_PTE: begin
-            if (mem_ready) begin
+            if (mem_rd_ready) begin
                 if (!mem_data[PTE_P])
                     next_state = PW_FAULT;      // PTE not present
                 else

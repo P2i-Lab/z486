@@ -1,12 +1,23 @@
 //
-// 80386 ALU variant written to encourage Intel/Altera carry-chain inference.
+// 80386 ALU variant written for Intel/Altera carry chains.
 //
+// P2i Lab (alufast, 2026-12-17): three stages of one LUT for a late operand. The adder's two
+// operands are functions of one operand bit and three early controls, which the arithmetic cells
+// hold themselves (no LUT in front of the chain); everything that is not a sum is one LUT (other);
+// one LUT per bit chooses between the sum, the other result, a sign and zero. Before, an operand
+// passed two LUTs to the adder and three or four behind it. The carries out of bits 7 and 15 are read
+// back from the sum (sum ^ operands, one bit further) instead of two more adders.
+// The decimal and ASCII adjusts take their decision from adj, the low byte of the register that
+// their microcode words read, so it does not stand behind the operand selection.
+//
+`include "z486_platform.svh"
 module alu_alt
     import z486_pkg::*;
 (
     input  [4:0]  op,           // ALUOPC
     input  [31:0] src,
     input  [31:0] dst,
+    input  [7:0]  adj,          // dst[7:0] for DAA, DAS, AAA and AAS
     input  [1:0]  op_size,      // 0=byte, 1=word, 2=dword
     input  [31:0] flags,
     input         update_carry, // gate CF updates
@@ -24,201 +35,104 @@ wire is_dword = (op_size == 2'd2);
 wire is_logic  = (op == ALU_AND) || (op == ALU_OR) || (op == ALU_XOR) || (op == ALU_ANDN);
 wire is_extend = (op == ALU_ZEXT) || (op == ALU_SEXT);
 wire is_not    = (op == ALU_NOT);
-assign zsp_update = !(is_extend || is_not || op == ALU_AAA || op == ALU_AAS);
+wire is_neg    = (op == ALU_NEG);
+wire ext_b     = (op == ALU_ZEXT_B) || (op == ALU_SEXT_B);
 wire is_addfam = (op == ALU_ADD) || (op == ALU_ADC) || (op == ALU_INC) || (op == ALU_INC2);
 wire is_subfam = (op == ALU_SUBT) || (op == ALU_SBB) || (op == ALU_CMP) ||
                  (op == ALU_DEC) || (op == ALU_DEC2) || (op == ALU_NEG);
-wire is_adjust = (op == ALU_DAA) || (op == ALU_DAS) || (op == ALU_AAA) || (op == ALU_AAS);
+wire is_decimal = (op == ALU_DAA) || (op == ALU_DAS);   // packed: the low byte only
+wire is_ascii   = (op == ALU_AAA) || (op == ALU_AAS);   // unpacked: AX, the high digit cleared
+wire is_adjust  = is_decimal || is_ascii;
+wire adj_sub    = (op == ALU_DAS) || (op == ALU_AAS);
+wire arith_op   = is_addfam || is_subfam || is_adjust;
+assign zsp_update = !(is_extend || is_not || is_ascii);
 
-// Decimal/ASCII adjust helper signals.
-wire daa_low_adj    = (dst[3:0] > 4'd9) || flags[4];
-wire daa_high_adj   = (dst[7:0] > 8'h99) || flags[0];
-wire daa_low_carry  = daa_low_adj && (dst[7:0] > 8'hF9);
-wire das_low_borrow = daa_low_adj && (dst[7:0] < 8'h06);
-wire [7:0] daa_adj8 = ({8{daa_low_adj}}  & 8'h06) |
-                      ({8{daa_high_adj}} & 8'h60);
-wire aaa_cond = (dst[3:0] > 4'd9) || flags[4];
-wire [31:0] aaa_adj = aaa_cond ? 32'h0000_0106 : 32'h0;
+// Decimal/ASCII adjust decisions.
+wire adj_low        = (adj[3:0] > 4'd9) || flags[4];
+wire adj_high       = (adj[7:0] > 8'h99) || flags[0];
+wire daa_low_carry  = adj_low && (adj[7:0] > 8'hF9);
+wire das_low_borrow = adj_low && (adj[7:0] < 8'h06);
 
-reg [31:0] add_a;
-reg [31:0] add_b;
-reg        add_cin;
-reg [31:0] logic_result;
-reg [31:0] override_result;
-reg [31:0] af_operand;
-reg [31:0] of_operand;
-reg        of_is_sub;
-reg        use_override;
+// The second operand of the adder is src ? bp : bq, bit by bit: src (1 0), its complement (0 1), or
+// a constant (both equal): zeros for INC, NEG, DAA and AAA, ones for DEC, DAS and AAS, with the
+// bits of INC2, DEC2 (2 = 1 and the carry, -2 = FFFFFFFE) and of the adjusts (06, 60, 106) apart.
+wire b_ones = (op == ALU_DEC) || (op == ALU_DEC2) || adj_sub;
+`Z486_KEEP_NODE wire bp = (op == ALU_ADD) || (op == ALU_ADC) || b_ones;
+`Z486_KEEP_NODE wire bq = (op == ALU_SUBT) || (op == ALU_CMP) || (op == ALU_SBB) || b_ones;
+wire b_two0 = (op == ALU_INC2);
+wire b_two1 = (op == ALU_DEC2);
+`Z486_KEEP_NODE wire bp0 = (bp || b_two0) && !b_two1;                     // bit 0
+`Z486_KEEP_NODE wire bq0 = (bq || b_two0) && !b_two1;
+`Z486_KEEP_NODE wire bp1 = is_adjust  ? (adj_low  ^ adj_sub) : bp;        // bits 1 and 2
+`Z486_KEEP_NODE wire bq1 = is_adjust  ? (adj_low  ^ adj_sub) : bq;
+`Z486_KEEP_NODE wire bp5 = is_decimal ? (adj_high ^ adj_sub) : bp;        // bits 5 and 6
+`Z486_KEEP_NODE wire bq5 = is_decimal ? (adj_high ^ adj_sub) : bq;
+`Z486_KEEP_NODE wire bp8 = is_ascii   ? (adj_low  ^ adj_sub) : bp;        // bit 8
+`Z486_KEEP_NODE wire bq8 = is_ascii   ? (adj_low  ^ adj_sub) : bq;
+wire [31:0] bp_v = {{23{bp}}, bp8, bp, {2{bp5}}, {2{bp}}, {2{bp1}}, bp0};
+wire [31:0] bq_v = {{23{bq}}, bq8, bq, {2{bq5}}, {2{bq}}, {2{bq1}}, bq0};
 
-always_comb begin
-    add_a           = src;
-    add_b           = dst;
-    add_cin         = 1'b0;
-    logic_result    = dst;
-    override_result = dst;
-    af_operand      = src;
-    of_operand      = src;
-    of_is_sub       = 1'b0;
-    use_override    = 1'b0;
+`Z486_KEEP_NODE wire a_inv = is_neg;                                      // NEG: ~dst + 1
+wire [31:0] add_a = dst ^ {32{a_inv}};
+wire [31:0] add_b = (src & bp_v) | (~src & bq_v);
+// Carry in: 1 for SUB, CMP, INC, INC2, NEG, DAS, AAS; CF for ADC, its complement for SBB.
+wire cin_cf  = (op == ALU_ADC) || (op == ALU_SBB);
+wire cin_one = (op == ALU_SUBT) || (op == ALU_CMP) || (op == ALU_SBB) || (op == ALU_INC) ||
+               (op == ALU_INC2) || is_neg || adj_sub;
+wire add_cin = cin_cf ? (flags[0] ^ cin_one) : cin_one;
 
-    case (op)
-        ALU_ADD: begin
-            add_a = src;
-            add_b = dst;
-            af_operand = dst;
-            of_operand = dst;
-        end
-        ALU_ADC: begin
-            add_a   = src;
-            add_b   = dst;
-            add_cin = flags[0];
-            af_operand = dst;
-            of_operand = dst;
-        end
-        ALU_SUBT, ALU_CMP: begin
-            add_a   = dst;
-            add_b   = ~src;
-            add_cin = 1'b1;
-            of_is_sub = 1'b1;
-        end
-        ALU_SBB: begin
-            add_a   = dst;
-            add_b   = ~src;
-            add_cin = ~flags[0];
-            of_is_sub = 1'b1;
-        end
-        ALU_INC: begin
-            add_a   = dst;
-            add_b   = 32'h0;
-            add_cin = 1'b1;
-            af_operand = 32'h1;
-            of_operand = 32'h1;
-        end
-        ALU_DEC: begin
-            add_a   = dst;
-            add_b   = ~32'h1;
-            add_cin = 1'b1;
-            af_operand = 32'h1;
-            of_operand = 32'h1;
-            of_is_sub = 1'b1;
-        end
-        ALU_INC2: begin
-            add_a = dst;
-            add_b = 32'h2;
-            af_operand = 32'h2;
-            of_operand = 32'h2;
-        end
-        ALU_DEC2: begin
-            add_a   = dst;
-            add_b   = ~32'h2;
-            add_cin = 1'b1;
-            af_operand = 32'h2;
-            of_operand = 32'h2;
-            of_is_sub = 1'b1;
-        end
-        ALU_NEG: begin
-            add_a   = 32'h0;
-            add_b   = ~dst;
-            add_cin = 1'b1;
-            af_operand = dst;
-            of_operand = dst;
-            of_is_sub = 1'b1;
-        end
-        ALU_DAA: begin
-            add_a = dst;
-            add_b = {24'h0, daa_adj8};
-            af_operand = {24'h0, daa_adj8};
-            of_operand = {24'h0, daa_adj8};
-        end
-        ALU_DAS: begin
-            add_a   = dst;
-            add_b   = ~{24'h0, daa_adj8};
-            add_cin = 1'b1;
-            af_operand = {24'h0, daa_adj8};
-            of_operand = {24'h0, daa_adj8};
-            of_is_sub = 1'b1;
-        end
-        ALU_AAA: begin
-            add_a = dst;
-            add_b = aaa_adj;
-            af_operand = aaa_adj;
-            of_operand = aaa_adj;
-        end
-        ALU_AAS: begin
-            add_a   = dst;
-            add_b   = ~aaa_adj;
-            add_cin = 1'b1;
-            af_operand = aaa_adj;
-            of_operand = aaa_adj;
-            of_is_sub = 1'b1;
-        end
-
-        ALU_AND:  logic_result = src & dst;
-        ALU_OR:   logic_result = src | dst;
-        ALU_XOR:  logic_result = src ^ dst;
-        ALU_ANDN: logic_result = dst & ~src;
-        ALU_PASS: logic_result = dst;
-        default:  logic_result = src; // ALU_PASS2 and default slice behavior
-    endcase
-
-    case (op)
-        ALU_NOT: begin
-            use_override    = 1'b1;
-            override_result = ~dst;
-        end
-        ALU_ZEXT: begin
-            use_override    = 1'b1;
-            override_result = is_word ? {24'h0, dst[7:0]} :
-                              is_dword ? {16'h0, dst[15:0]} : dst;
-        end
-        ALU_SEXT: begin
-            use_override    = 1'b1;
-            override_result = is_word ? {{24{dst[7]}}, dst[7:0]} :
-                              is_dword ? {{16{dst[15]}}, dst[15:0]} : dst;
-        end
-        ALU_ZEXT_B: begin
-            use_override    = 1'b1;
-            override_result = {24'h0, dst[7:0]};
-        end
-        ALU_SEXT_B: begin
-            use_override    = 1'b1;
-            override_result = {{24{dst[7]}}, dst[7:0]};
-        end
-        ALU_SEXTD: begin
-            use_override    = 1'b1;
-            override_result = is_dword ? (dst[31] ? 32'hFFFF_FFFF : 32'h0) :
-                                         (dst[15] ? 32'h0000_FFFF : 32'h0);
-        end
-        ALU_SIGN: begin
-            use_override    = 1'b1;
-            override_result = is_byte ? {32{dst[7]}} :
-                              is_word ? {32{dst[15]}} :
-                                        {32{dst[31]}};
-        end
-        default: ;
-    endcase
-end
-
+// One chain of 33 cells. (A cell that adds constants inside the chain, to show the carry there, makes Quartus split it into
+// adders one behind the other: three more times out of a chain and into the next.)
 wire [32:0] add_sum33 = {1'b0, add_a} + {1'b0, add_b} + {32'd0, add_cin};
-wire [31:0] arith_result = add_sum33[31:0];
-wire arith_op = is_addfam || is_subfam || is_adjust;
+wire [31:0] add_sum = add_sum33[31:0];
+`Z486_KEEP_NODE wire add_hs8  = add_a[8]  ^ add_b[8];
+`Z486_KEEP_NODE wire add_hs16 = add_a[16] ^ add_b[16];
+wire carry7  = add_sum33[8]  ^ add_hs8;
+wire carry15 = add_sum33[16] ^ add_hs16;
+wire carry31 = add_sum33[32];
 
-wire [31:0] raw_result = arith_op ? arith_result : logic_result;
-wire [31:0] alu_raw = use_override ? override_result : raw_result;
-wire [31:0] alu_post = (op == ALU_AAA || op == ALU_AAS) ? {alu_raw[31:8], 4'h0, alu_raw[3:0]} :
-                       (op == ALU_DAA || op == ALU_DAS) ? {dst[31:8], alu_raw[7:0]} :
-                       alu_raw;
+// Everything else: one function of the two operands for all bits. PASS2 and the unused codes give
+// src; the extensions, SIGN and the adjusts' upper bits give dst.
+`Z486_KEEP_NODE wire [2:0] oth = (op == ALU_AND)  ? 3'd3 :
+                                 (op == ALU_OR)   ? 3'd4 :
+                                 (op == ALU_XOR)  ? 3'd5 :
+                                 (op == ALU_ANDN) ? 3'd6 :
+                                 is_not           ? 3'd2 :
+                                 (is_extend || ext_b || is_decimal || (op == ALU_PASS)) ? 3'd0 : 3'd1;
+`Z486_KEEP_NODE wire [31:0] other = (oth == 3'd0) ? dst :
+                                    (oth == 3'd1) ? src :
+                                    (oth == 3'd2) ? ~dst :
+                                    (oth == 3'd3) ? (src & dst) :
+                                    (oth == 3'd4) ? (src | dst) :
+                                    (oth == 3'd5) ? (src ^ dst) :
+                                                    (dst & ~src);
 
-assign result = alu_post;
+// The sign of the operand, for the sign extensions and SIGN.
+wire ext_word  = is_extend && is_word;          // byte to word or dword: bits 31:8 are the extension
+wire ext_dword = is_extend && is_dword;         // word to dword: bits 31:16
+wire is_signed = (op == ALU_SEXT) || (op == ALU_SEXT_B);
+wire is_sign   = (op == ALU_SIGN);
+wire is_sextd  = (op == ALU_SEXTD);
+`Z486_KEEP_NODE wire fill_7  = ext_b || ext_word || (is_sign && is_byte);
+`Z486_KEEP_NODE wire fill_15 = ext_dword || (is_sign && is_word) || (is_sextd && !is_dword);
+wire fill = fill_7 ? dst[7] : fill_15 ? dst[15] : dst[31];
 
-wire [8:0]  add_sum8  = {1'b0, add_a[7:0]}   + {1'b0, add_b[7:0]}   + {8'd0, add_cin};
-wire [16:0] add_sum16 = {1'b0, add_a[15:0]}  + {1'b0, add_b[15:0]}  + {16'd0, add_cin};
+// The result: 0 other, 1 the sum, 2 the sign, 3 zero; per group of bits.
+`Z486_KEEP_NODE wire [1:0] sel_0  = arith_op ? 2'd1 : (is_sign || is_sextd) ? 2'd2 : 2'd0;       // 3:0
+`Z486_KEEP_NODE wire [1:0] sel_4  = is_ascii ? 2'd3 : sel_0;                                     // 7:4
+`Z486_KEEP_NODE wire [1:0] sel_8  = is_decimal ? 2'd0 :                                          // 15:8
+                                    (ext_word || ext_b) ? {1'b1, !is_signed} : sel_0;
+`Z486_KEEP_NODE wire [1:0] sel_16 = is_decimal ? 2'd0 :                                          // 31:16
+                                    (ext_word || ext_b || ext_dword) ? {1'b1, !is_signed} :
+                                    (is_sextd && !is_dword) ? 2'd3 : sel_0;
+wire [31:0] sel1 = {{16{sel_16[1]}}, {8{sel_8[1]}}, {4{sel_4[1]}}, {4{sel_0[1]}}};
+wire [31:0] sel0 = {{16{sel_16[0]}}, {8{sel_8[0]}}, {4{sel_4[0]}}, {4{sel_0[0]}}};
+assign result = (~sel1 & ~sel0 & other) | (~sel1 & sel0 & add_sum) | (sel1 & ~sel0 & {32{fill}});
 
-wire carry7  = arith_op ? add_sum8[8]   : 1'b0;
-wire carry15 = arith_op ? add_sum16[16] : 1'b0;
-wire carry31 = arith_op ? add_sum33[32] : 1'b0;
-
+// Flags.
 wire flag_byte_mode = is_byte || is_adjust;
+wire [31:0] raw_result = arith_op ? add_sum :
+                         ((oth == 3'd0) && (op != ALU_PASS)) || is_not ? src : other;
 wire r_msb = flag_byte_mode ? raw_result[7] : (is_word ? raw_result[15] : raw_result[31]);
 wire zf_byte  = raw_result[7:0] == 8'h00;
 wire zf_word  = raw_result[15:0] == 16'h0000;
@@ -226,68 +140,43 @@ wire zf_dword = raw_result == 32'h0000_0000;
 wire zf_result = is_dword ? zf_dword : (is_word ? zf_word : zf_byte);
 wire pf_result = ~^raw_result[7:0];
 
-wire add_a_sign = flag_byte_mode ? add_a[7] : (is_word ? add_a[15] : add_a[31]);
-wire of_b_sign = flag_byte_mode ? of_operand[7] : (is_word ? of_operand[15] : of_operand[31]);
-wire result_sign = r_msb;
-wire of_arith = arith_op && (of_is_sub ? ((add_a_sign ^ of_b_sign) & (add_a_sign ^ result_sign)) :
-                                        (~(add_a_sign ^ of_b_sign) & (add_a_sign ^ result_sign)));
-wire af_arith = arith_op && (add_a[4] ^ af_operand[4] ^ raw_result[4]);
+// Overflow: the sum's sign differs from the signs of both operands of the adder.
+wire ov7  = (add_a[7]  ^ add_sum[7])  & (add_b[7]  ^ add_sum[7]);
+wire ov15 = (add_a[15] ^ add_sum[15]) & (add_b[15] ^ add_sum[15]);
+wire ov31 = (add_a[31] ^ add_sum[31]) & (add_b[31] ^ add_sum[31]);
+`Z486_KEEP_NODE wire [1:0] of_sel = !arith_op ? 2'd3 : flag_byte_mode ? 2'd0 : is_word ? 2'd1 : 2'd2;
+wire of_arith = (of_sel == 2'd0) ? ov7 : (of_sel == 2'd1) ? ov15 : (of_sel == 2'd2) ? ov31 : 1'b0;
 
-wire cf_byte  = carry7;
-wire cf_word  = carry15;
-wire cf_dword = carry31;
-wire cout_msb = flag_byte_mode ? cf_byte : (is_word ? cf_word : cf_dword);
+// Auxiliary carry: the sum's bit 4 against the two operands' (src only where the adder takes it:
+// bp and bq differ).
+wire af_arith = dst[4] ^ (src[4] & (bp ^ bq)) ^ add_sum[4];
+
+// Carry: NEG's is that of the whole operand (dst not 0) at every size.
+`Z486_KEEP_NODE wire [1:0] cf_sel = !((is_addfam || is_subfam) && update_carry) ? 2'd3 :
+                                    is_neg ? 2'd2 : is_byte ? 2'd0 : is_word ? 2'd1 : 2'd2;
+`Z486_KEEP_NODE wire cf_x = (cf_sel != 2'd3) ? is_subfam :
+                            (is_extend || is_not)  ? flags[0] :
+                            (op == ALU_DAA)        ? (adj_high || daa_low_carry) :
+                            (op == ALU_DAS)        ? (adj_high || das_low_borrow) :
+                            is_ascii               ? adj_low :
+                            (is_logic && update_carry) ? 1'b0 : flags[0];
+wire cf_result = ((cf_sel == 2'd0) ? carry7  : (cf_sel == 2'd1) ? carry15 :
+                  (cf_sel == 2'd2) ? carry31 : 1'b0) ^ cf_x;
 
 reg [31:0] f2;
 always_comb begin
-    logic cf_cand;
-
     f2 = flags;
-    cf_cand = flags[0];
-
-    if (is_extend || is_not) begin
-        f2 = flags;
-    end else begin
-        if (!(op == ALU_AAA || op == ALU_AAS)) begin
+    f2[0] = cf_result;
+    if (!(is_extend || is_not)) begin
+        if (!is_ascii) begin
             f2[7] = r_msb;
             f2[6] = zf_result;
             f2[2] = pf_result;
         end
-
-        f2[11] = of_arith;
-
-        if (is_addfam) begin
-            f2[4] = af_arith;
-        end else if (is_subfam) begin
-            f2[4] = af_arith;
-        end else if (op == ALU_NOT || op == ALU_PASS || op == ALU_PASS2) begin
-            f2[4] = flags[4];
-        end else begin
-            f2[4] = 1'b0;
-        end
-
-        if (is_logic) begin
-            cf_cand = 1'b0;
-        end else if (is_addfam) begin
-            cf_cand = cout_msb;
-        end else if (is_subfam) begin
-            if (op == ALU_NEG) cf_cand = (dst != 32'h0000_0000);
-            else               cf_cand = ~cout_msb;
-        end
-        f2[0] = update_carry ? cf_cand : flags[0];
-
-        if (op == ALU_DAA) begin
-            f2[4]  = daa_low_adj;
-            f2[0]  = daa_high_adj || daa_low_carry;
-            f2[11] = 1'b0;
-        end else if (op == ALU_DAS) begin
-            f2[4]  = daa_low_adj;
-            f2[0]  = daa_high_adj || das_low_borrow;
-            f2[11] = 1'b0;
-        end else if (op == ALU_AAA || op == ALU_AAS) begin
-            f2[4] = aaa_cond;
-            f2[0] = aaa_cond;
-        end
+        f2[11] = is_decimal ? 1'b0 : of_arith;
+        f2[4]  = (is_addfam || is_subfam) ? af_arith :
+                 is_adjust ? adj_low :
+                 ((op == ALU_PASS) || (op == ALU_PASS2)) ? flags[4] : 1'b0;
     end
 end
 

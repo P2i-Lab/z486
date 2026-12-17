@@ -32,9 +32,12 @@ module decoder
     output              k1p_pre_one,
     output              k1p_pre_hand,
     output       [3:0]  k1p_pre_hadv,
+    output       [2:0]  k1p_pre_ha,     // P2i Lab (advsum): k1p_pre_hadv's two terms: the opcode side's length,
+    output       [2:0]  k1p_pre_hb,     //   the ModR/M side's (SIB byte and displacement)
     input        [31:0] k2q,            // 4 bytes at pop_cursor + k2p_off
     input        [5:0]  k2q_avail,      // bytes fetched beyond that point
     output       [4:0]  k2p_off,        // literal offset from the pop cursor
+    output       [31:0] moffs_lit,      // P2i Lab (mofflit): a moffs instruction's address, not extended (its only literal)
     output              pop_now,        // instruction completed D2: pop its bytes
     output       [4:0]  pop_len,        //   (registered length from the skeleton)
 
@@ -563,6 +566,12 @@ assign k1p_preread_adv = (consume_prefix || consume_0f) ? 4'd1 :
 assign k1p_pre_one = consume_prefix || consume_0f;
 assign k1p_pre_hand = d1_preread_handoff;
 assign k1p_pre_hadv = handoff_adv[3:0];
+// P2i Lab (advsum, timing only, 2026-12-17): the two table lookups that adv_len adds (build_struct_work), not added: the
+// prefetch adds both to its cursor in one step. The position of the next instruction waited for two additions, one behind
+// the other, on the way from the D1 window to the decode ROMs' addresses. Check: PRESEL (prefetch.sv).
+wire [3:0] advsum_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]);
+assign k1p_pre_ha = advsum_opc[2:0];
+assign k1p_pre_hb = d1_modrm_length_lookup(addr32, modrm, sib_b[2:0]) & {3{advsum_opc[3]}};
 // P2i Lab: D1 hands off structurally (no prefix or 0F byte, struct ready) while D2 is
 // occupied, with a non-zero advance. Then k1p_preread_adv = handoff_adv[3:0], and k1p_adv is
 // that only if D2 issues (d1_slot_ready = !skel_v || i_issue), else 0. In every other case the
@@ -907,6 +916,14 @@ wire [31:0] skel_raw_lit_win =
     skel_raw_lit_off_r == 2'd2 ? {skel_raw_hi_r[15:0], skel_lit_r[31:16]} :
                                  {skel_raw_hi_r[23:0], skel_lit_r[31:24]};
 wire [31:0] skel_lit_win = skel_window_raw_r ? skel_raw_lit_win : skel_lit_r;
+// P2i Lab (mofflit, timing only, 2026-12-17): a MOV between the accumulator and a moffs address has that address as its only
+// literal, the first one: the address adder takes it here instead of behind the selection of the entry's immediate.
+// Check "P2I MOFFLIT" in address_unit.sv. +p2i_mofflit_break=1 (simulation only): the window is not moved to the literal.
+logic       mofflit_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_mofflit_break")) mofflit_break_sim = 1'b1;
+// synthesis translate_on
+assign      moffs_lit = mofflit_break_sim ? skel_lit_r : skel_lit_win;
 wire [31:0] winB = (sizeA == 3'd1) ? { 8'h00, skel_lit_win[31:8]}  :
                    (sizeA == 3'd2) ? {16'h0,  skel_lit_win[31:16]} :
                    (sizeA == 3'd3) ? {24'h0,  skel_lit_win[31:24]} : 32'h0;

@@ -100,6 +100,10 @@ module tb_memory_order;
         .dcache_req_be(dcache_req_be),
         .dcache_req_wdata(dcache_req_wdata),
         .dcache_direct_wdata(dcache_req_wdata),
+        .store_wdata_live(32'd0),                   // P2i Lab (stdat): no late data in this bench
+        .dcache_wd_live(1'b0),
+        .dcache_wd_off(2'd0),
+        .dcache_wd_size(2'd0),
         .dcache_req_is_io(dcache_req_is_io),
         .dcache_req_is_inta(1'b0),
         .dcache_req_is_x87(1'b0),
@@ -107,6 +111,7 @@ module tb_memory_order;
         .dcache_req_accepted(dcache_req_accepted),
         .dcache_req_complete(dcache_req_complete),
         .dcache_read_complete(dcache_read_complete),
+        .dcache_rd_normal_done(),                   // P2i Lab (walkrd)
         .dcache_rdata(dcache_rdata),
 
         .fast_store_valid(1'b0),
@@ -114,9 +119,12 @@ module tb_memory_order;
         .fast_store_phys_addr_raw(32'd0),
         .fast_store_be(4'd0),
         .fast_store_wdata(32'd0),
+        .fast_store_other(1'b0),                    // P2i Lab (stdat): no direct store in this bench
+        .fast_store_off(2'd0),
         .fast_store_accepted(),
 
         .dcache_vipt_probe_valid(1'b0),
+        .dcache_vipt_probe_d2(1'b0),                // P2i Lab (probesel)
         .dcache_vipt_probe_offset(12'h000),
         .dcache_vipt_probe_ready(),
         .dcache_vipt_probe_accepted(),

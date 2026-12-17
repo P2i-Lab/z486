@@ -50,6 +50,16 @@ X87_RTL := $(X87_DIR)/x87_pkg.sv \
 X87_IMPL_FLAGS := -I$(X87_DIR)/fpu64 +define+X87_FPU64
 endif
 
+# P2i Lab: ALU_IMPL=alt builds the benches with alu_alt.sv, the arithmetic unit of the Cyclone V build, in
+# place of alu.sv (test-alu-alt compares the two).
+ALU_IMPL ?= sim
+ALU_SRC := $(Z486_DIR)/alu.sv
+ALU_FLAGS :=
+ifeq ($(ALU_IMPL),alt)
+ALU_SRC := $(Z486_DIR)/alu_alt.sv
+ALU_FLAGS := +define+Z486_ALTERA_ALU=1
+endif
+
 RTL_SRCS := $(Z486_DIR)/z486_pkg.sv $(X87_DIR)/x87_pkg.sv \
 			$(X87_DIR)/x87_ucode_pkg.sv $(Z486_DIR)/z486.sv \
 			$(Z486_DIR)/cpu_throttle.sv $(Z486_DIR)/pace486.sv $(Z486_DIR)/bus486.sv $(Z486_DIR)/interrupt_controller.sv \
@@ -57,7 +67,7 @@ RTL_SRCS := $(Z486_DIR)/z486_pkg.sv $(X87_DIR)/x87_pkg.sv \
 			$(Z486_DIR)/data_unit.sv $(Z486_DIR)/address_unit.sv \
 			$(Z486_DIR)/shifter.sv $(Z486_DIR)/mul_div.sv \
 			$(Z486_DIR)/decoder.sv \
-			$(Z486_DIR)/alu.sv $(Z486_DIR)/prefetch.sv \
+			$(ALU_SRC) $(Z486_DIR)/prefetch.sv \
 			$(Z486_DIR)/paging_unit.sv $(Z486_DIR)/paging_tlb.sv $(Z486_DIR)/paging_walker.sv \
 			$(Z486_DIR)/memory.sv $(Z486_DIR)/bus_unit.sv $(Z486_DIR)/cache_unit.sv $(Z486_DIR)/l1_cache.sv $(Z486_DIR)/l1_icache.sv \
 			$(filter-out $(X87_DIR)/x87_pkg.sv $(X87_DIR)/x87_ucode_pkg.sv,$(X87_RTL)) \
@@ -80,7 +90,7 @@ VFLAGS_BASE += -I$(Z486_DIR)
 VFLAGS_BASE += -I$(X87_DIR)
 VFLAGS_BASE += -I$(X87_REF_DIR)
 VFLAGS_BASE += -CFLAGS "-std=c++14 -O3"
-VFLAGS_BASE += $(X87_IMPL_FLAGS)
+VFLAGS_BASE += $(X87_IMPL_FLAGS) $(ALU_FLAGS)
 
 # With VCD trace support (singlestep tests — short runs, need waveforms)
 VFLAGS := $(VFLAGS_BASE) --trace --trace-structs
@@ -329,6 +339,14 @@ test-memory-order: obj_dir/Vtb_memory_order
 test-shared-mailbox: obj_dir_l1_shared/Vtb_l1_cache obj_dir_l1i_shared/Vtb_l1_icache
 	./obj_dir_l1_shared/Vtb_l1_cache
 	./obj_dir_l1i_shared/Vtb_l1_icache
+
+# P2i Lab: alu_alt.sv against alu.sv
+.PHONY: test-alu-alt
+test-alu-alt: obj_dir_alu/Vtb_alu_alt
+	./obj_dir_alu/Vtb_alu_alt
+
+obj_dir_alu/Vtb_alu_alt: tb_alu_alt.sv ../alu.sv ../alu_alt.sv sim_main_alu_alt.cpp
+	$(VERILATOR) $(VFLAGS_NOTRACE) --Mdir obj_dir_alu --top-module tb_alu_alt ../z486_pkg.sv $^
 
 obj_dir_l1_shared/Vtb_l1_cache: tb_l1_cache.sv ../l1_cache.sv sim_main_l1_cache.cpp
 	$(VERILATOR) $(VFLAGS_NOTRACE) --Mdir obj_dir_l1_shared \

@@ -112,6 +112,9 @@ module paging_unit
     output logic [3:0]  dcache_req_be,        // Byte enables (pre-computed)
     output logic [31:0] dcache_req_wdata,     // Write data (pre-positioned on bus)
     output logic [31:0] dcache_direct_wdata,  // Direct/VGA data without live-TLB qualification
+    output logic        dcache_wd_live,       // P2i Lab (stdat): neither holds the data: they are mem_wdata, placed at
+    output logic [1:0]  dcache_wd_off,        //   this byte offset (by size in dcache_direct_wdata's place)
+    output logic [1:0]  dcache_wd_size,
     output logic [31:0] x87_req_wdata,        // Registered pseudo-I/O write data
     output logic        dcache_req_is_io,     // Request is IO space
     output logic        dcache_req_is_inta,   // Request is INTA cycle
@@ -129,6 +132,7 @@ module paging_unit
     input               dcache_rd_x87,        // x87 port read completes (x87_read_complete)
     input        [31:0] dcache_rdata_x87,     // x87 port read data
     input        [31:0] dcache_rdata_normal,  // cache / external read data
+    input               dcache_rd_normal_done, // P2i Lab (walkrd): they are here (no write, no x87 cycle)
 
     //=========================================================================
     // PA bus to the cache unit: prefetch side
@@ -317,6 +321,17 @@ reg [31:0] icache_req_phys_addr_r;
 reg walk_biu_pending;
 assign invlpg_ack = s_idle && !walk_biu_pending;
 wire walker_feed_ready = dcache_req_complete && walk_biu_pending;
+// P2i Lab (walkrd, timing only, 2026-12-17): a page entry's read ends with the cache's or the bus's own answer.
+// dcache_req_complete also holds the ends of writes and x87 cycles, taken from the request that the paging unit
+// shows now, which comes from the TLB in PG_MEM_TLB: that cone stood in front of the walker's pde and pte
+// registers and of the table entry's request, though a walk never overlaps it. The entry's data leave out the x87
+// port and the sink for the same reason. Check "P2I WALKRD" (simulation, below). +p2i_walkrd_break=1 (simulation
+// only, a broken version for it): a read ends a clock too soon, with its request's acceptance.
+logic [3:0] walkrd_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_walkrd_break=%d", walkrd_break_sim)) walkrd_break_sim = 4'd0;
+// synthesis translate_on
+wire walker_rd_ready = (dcache_rd_normal_done || ((walkrd_break_sim == 4'd1) && dcache_req_accepted)) && walk_biu_pending;
 // Walker states are mutually exclusive with the PG_IDLE/PG_MEM_TLB
 // combinational request paths. Only a retained registered request can block
 // walker issue; consulting dcache_req_valid needlessly feeds live TLB results
@@ -351,7 +366,7 @@ wire        walkq = WALKQ && !walkq_off_sim;
 wire        walker_chain_wait;
 wire [9:0]  walker_chain_index;
 wire        walker_ahead = walker_chain_wait && !dcache_req_valid_r;
-wire        walker_chain = walker_chain_wait && dcache_req_complete && dcache_rdata_normal[PTE_P];
+wire        walker_chain = walker_chain_wait && dcache_rd_normal_done && dcache_rdata_normal[PTE_P];   // (walkrd)
 wire [31:0] walkq_pde_addr = {(walkq_break_sim == 4'd4) ? 20'd0 : cr3[31:12], tlb_lookup_addr_r[31:22], 2'b00};
 
 paging_walker #(.WALKQ(WALKQ)) walker_inst (
@@ -374,12 +389,24 @@ paging_walker #(.WALKQ(WALKQ)) walker_inst (
     .mem_wr         (walker_mem_wr),
     .mem_addr       (walker_mem_addr),
     .mem_wdata      (walker_mem_wdata),
-    .mem_data       (dcache_rdata),
+    .mem_data       (dcache_rdata_normal),         // P2i Lab (walkrd)
     .mem_ready      (walker_feed_ready),
+    .mem_rd_ready   (walker_rd_ready),
     .mem_pending    (walk_biu_pending),
     .chain_wait     (walker_chain_wait),
     .chain_index    (walker_chain_index)
 );
+
+// synthesis translate_off
+// P2i Lab (walkrd): while a page entry's read is on its way (opr_is_walk_r, not a write), every end is a read's end
+// and the data are the cache's or the bus's.
+always @(posedge clk)
+    if (reset_n && walk_biu_pending && !walker_mem_wr &&
+        ((walker_rd_ready !== walker_feed_ready) ||
+         (walker_feed_ready && (dcache_rdata !== dcache_rdata_normal))))
+        $fatal(1, "P2I WALKRD MISMATCH: read end %b, request end %b, data %08x / %08x (write %b x87 %b sink %b)",
+               walker_rd_ready, walker_feed_ready, dcache_rdata_normal, dcache_rdata, dcache_req_write, dcache_rd_x87, dcache_rd_sink);
+// synthesis translate_on
 
 // Permission Checking
 wire slow_is_user_mode = (req_cpl == 2'd3);
@@ -512,7 +539,13 @@ wire        early_wr_present   = early_wr_idx_drive && !idle_mem_crossing &&
 // Only a write that can actually post owns the live write-data input. Keeping
 // mere request intent out of this select prevents a faulting/missing live
 // translation from coupling into an older registered direct request.
-wire        early_wr_data_drive = early_wr_present && !dcache_req_valid_r;
+// P2i Lab (stdat, timing only, 2026-12-17): the live write data no longer pass here: dcache_wd_live tells the request registers
+// of the data cache and of the bus to take mem_wdata itself, and they place its bytes behind them. It needs registers only: a
+// live write needs the idle state with no request in service, in which no request register is in use and no translation runs.
+// Check "P2I STDAT" (simulation, below).
+assign dcache_wd_live = !dcache_req_valid_r && !req_mem_present;
+assign dcache_wd_off  = linear_addr[1:0];
+assign dcache_wd_size = mem_op_size;
 wire        early_idx_drive    = early_wr_idx_drive;
 // An early write needs paging off, so its physical address is its linear
 // address; a pretranslated read carries its own registered physical address.
@@ -573,9 +606,7 @@ assign dcache_req_be = early_present ? mem_be :
                        (req_crossing ? calc_be_first(req_op_size, req_offset) :
                                        calc_be(req_op_size, req_offset)) :
                        dcache_req_be_r;
-assign dcache_req_wdata = early_wr_data_drive ?
-                          shift_write_data(mem_wdata, mem_op_size, linear_addr[1:0]) :
-                          req_mem_present ?
+assign dcache_req_wdata = req_mem_present ?
                           (req_crossing ? split_write_first(req_wdata, req_offset, req_op_size) :
                                           shift_write_data(req_wdata, req_op_size, req_offset)) :
                           dcache_io_wdata_valid_r ? dcache_io_wdata_r :
@@ -586,14 +617,23 @@ assign dcache_req_wdata = early_wr_data_drive ?
 assign dcache_direct_wdata = dcache_req_valid_r
                            ? (dcache_io_wdata_valid_r ? dcache_io_wdata_r
                                                      : dcache_req_wdata_r)
-                           : req_mem_present
-                           ? (req_crossing
+                           : (req_crossing
                                ? split_write_first(req_wdata, req_offset,
                                                    req_op_size)
                                : shift_write_data(req_wdata, req_op_size,
-                                                  req_offset))
-                           : shift_write_data(mem_wdata, mem_op_size,
-                                              linear_addr[1:0]);
+                                                  req_offset));      // (stdat: the live write's data: dcache_wd_live)
+// synthesis translate_off
+// P2I STDAT: a write's data as they were selected and placed before, against those that the cache places now.
+wire [31:0] p2i_sd_old = (early_wr_present && !dcache_req_valid_r) ? shift_write_data(mem_wdata, mem_op_size, linear_addr[1:0])
+                                                                  : dcache_req_wdata;
+wire [31:0] p2i_sd_new = dcache_wd_live ? (mem_wdata << {dcache_wd_off, 3'b000}) : dcache_req_wdata;
+wire [31:0] p2i_sd_m = {{8{dcache_req_be[3]}}, {8{dcache_req_be[2]}}, {8{dcache_req_be[1]}}, {8{dcache_req_be[0]}}};
+always @(posedge clk)
+    if (reset_n && dcache_req_valid && dcache_req_write && !dcache_req_is_io &&
+        ((p2i_sd_old & p2i_sd_m) !== (p2i_sd_new & p2i_sd_m)))
+        $fatal(1, "P2I STDAT MISMATCH: paging request at %08x: %08x bytes %b, before %08x (live %b early %b)",
+               dcache_req_phys_addr, p2i_sd_new, dcache_req_be, p2i_sd_old, dcache_wd_live, early_wr_present);
+// synthesis translate_on
 assign x87_req_wdata = dcache_io_wdata_r;
 assign dcache_req_is_io = (early_present || req_mem_present) ? 1'b0 : dcache_req_is_io_r;
 assign dcache_req_is_inta = (early_present || req_mem_present) ? 1'b0 : dcache_req_is_inta_r;
@@ -758,7 +798,14 @@ wire [31:0] opr_pl_ones = opr_r_placed(32'h0, 32'hFFFF_FFFF,
 // passes them unchanged), formed here so that the late early_present (through dcache_req_valid /
 // dcache_req_is_x87) no longer makes the round trip through the memory unit before the OPR_R
 // write-back. Check SINKLOC below.
-wire opr_sink = x87_sink_en && dcache_req_valid && dcache_req_is_x87;
+// P2i Lab (sinkreg, timing only, 2026-12-17): early_present, whose mem_req waits for the segment limit check, is not asked any
+// more: it needs the idle state with no request in service, so it never meets a registered request. The same check compares
+// with bus_unit's x87_sink on every edge. +p2i_sinkreg_break=1 (simulation only): also taken with the x87 switched on.
+logic sinkreg_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sinkreg_break")) sinkreg_break_sim = 1'b1;
+// synthesis translate_on
+wire opr_sink = (x87_sink_en || sinkreg_break_sim) && dcache_req_valid_r && dcache_req_is_x87_r && !req_mem_present;
 // synthesis translate_off
 always @(posedge clk)
     if ((^{opr_sink, dcache_rd_sink} !== 1'bx) && (opr_sink !== dcache_rd_sink))
