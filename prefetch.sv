@@ -1448,7 +1448,6 @@ always_ff @(posedge clk or negedge reset_n) begin
         pf_drop_inflight <= 1'b0;
         pf_fetch_addr <= 32'hFFFF_FFF0;  // Reset vector, cache-line aligned
         pf_req_toggle <= 1'b0;
-        pf_linear_addr <= 32'h0;
         pf_redirect_queued <= 1'b0;
         pf_ack_prev <= 1'b0;
         k1q_r <= 64'h0;
@@ -1484,10 +1483,6 @@ always_ff @(posedge clk or negedge reset_n) begin
         if (q_flush) begin
             pf_fetch_addr <= {spec_flush_hit ? tl_next_line : pf_flush_addr[31:4], 4'b0000};
             pf_fetch_word_start <= spec_flush_hit ? 2'd0 : pf_flush_addr[3:2];
-            // (with two seeded lines no fetch leaves now, and the paging unit may still read the
-            // address of the one on its way)
-            if (!fl_two)
-                pf_linear_addr <= {spec_flush_hit ? tl_next_line : pf_flush_addr[31:4], 4'b0000};
             pf_suspended <= 1'b0;
             pf_fault_reported <= 1'b0;
             spec_pend <= 1'b0;
@@ -1562,17 +1557,13 @@ always_ff @(posedge clk or negedge reset_n) begin
 
         if (spec_launch) begin
             pf_req_toggle <= ~pf_req_toggle;
-            pf_linear_addr <= {spec_req ? spec_linear[31:4] : tl_t_r[31:4], 4'b0000};
             spec_inflight <= 1'b1;
             spec_mine <= 1'b1;
             spec_pend <= 1'b0;
         end else if (pf_can_fetch_after_flush || pf_can_fetch) begin
             pf_req_toggle <= ~pf_req_toggle;
             if (!pf_can_fetch_after_flush) begin         // at a flush: the address set above
-                if (good_ack) begin
-                    pf_linear_addr <= pf_fetch_addr + 32'd16;
-                end else begin
-                    pf_linear_addr <= {pf_fetch_addr[31:4], 4'b0000};
+                if (!good_ack) begin
                     if (q_empty && pf_fetch_addr[3:0] != 4'h0) begin
                         pf_fetch_word_start <= pf_fetch_addr[3:2];
                         pf_fetch_addr <= {pf_fetch_addr[31:4], 4'b0000};
@@ -1582,6 +1573,66 @@ always_ff @(posedge clk or negedge reset_n) begin
         end
     end
 end
+
+// P2i Lab (pfnext, timing only, 2026-12-18): the address of the line that is asked for. It was written when a fetch left: whether one
+// may leave (room, suspend, halt, a fetch on its way) stood in front of it, behind the instruction cache's hit. It counts only
+// while a request is on its way, or waits behind a line to drop (the paging unit reads it then, and the stores and the target
+// lines compare with it). So it now moves in every clock without one on its way, and with one only when the answer comes: that
+// answer, the hit, just lets the register load. What it takes comes from registers: the line behind the one that comes, or the
+// same line again when that one is dropped, faults, finds no room or was a target's; a target's line when one is wanted (it
+// leaves in this very clock then); at a flush the line to go to (with two seeded lines none leaves, and the paging unit may still
+// read the address of the one on its way). Check "P2I PFNEXT MISMATCH" against the former register. +p2i_pfnext_break (simulation
+// only, a broken version for it): the line behind also when the one that comes finds no room.
+logic       pfnext_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_pfnext_break")) pfnext_break_sim = 1'b1;
+// synthesis translate_on
+wire        pf_out_r   = (pf_req_toggle != pf_ack_prev);             // a request was on its way when this clock began
+wire        pf_spec_w  = !pf_suspend && !pf_redirect_queued && !pf_drop_inflight &&
+                         (spec_ask_now || (spec_pend && !spec_req && !tl_hit_t));      // spec_launch without !pf_inflight
+wire        pf_seq_inc = pf_out_r && !pf_drop_inflight && !pf_fault && !spec_inflight && (nl_room || pfnext_break_sim);
+wire [27:0] pf_line_inc = pf_fetch_addr[31:4] + 28'd1;
+`Z486_KEEP_NODE wire [27:0] pf_line_seq = pf_spec_w ? (spec_req ? spec_linear[31:4] : tl_t_r[31:4]) :
+                                          pf_seq_inc ? pf_line_inc : pf_fetch_addr[31:4];
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n)
+        pf_linear_addr <= 32'h0;
+    else if (q_flush ? !fl_two : (!pf_out_r || pf_ack_edge))
+        pf_linear_addr <= {q_flush ? (spec_flush_hit ? tl_next_line : pf_flush_addr[31:4]) : pf_line_seq, 4'b0000};
+end
+// synthesis translate_off
+reg  [31:0] p2i_pfn_old;
+logic       p2i_pfn_on = 1'b0;      // p2i_pfn_old is followed from its first load after a reset on: a state just restored
+initial p2i_pfn_on = 1'b0;          // from a build without it does not hold it
+longint     p2i_pfn_n = 0, p2i_pfn_q = 0, p2i_pfn_free = 0;
+always @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        p2i_pfn_old <= 32'h0;
+        p2i_pfn_on <= 1'b0;
+    end else begin
+        if ((q_flush && !fl_two) || spec_launch || pf_can_fetch)
+            p2i_pfn_on <= 1'b1;
+        if (q_flush && !fl_two)
+            p2i_pfn_old <= {spec_flush_hit ? tl_next_line : pf_flush_addr[31:4], 4'b0000};
+        if (spec_launch)
+            p2i_pfn_old <= {spec_req ? spec_linear[31:4] : tl_t_r[31:4], 4'b0000};
+        else if (pf_can_fetch)
+            p2i_pfn_old <= good_ack ? pf_fetch_addr + 32'd16 : {pf_fetch_addr[31:4], 4'b0000};
+    end
+end
+always @(posedge clk) if (reset_n && p2i_pfn_on) begin
+    if (pf_out_r || pf_redirect_queued || pf_drop_inflight) begin
+        if (pf_ack_edge) p2i_pfn_n <= p2i_pfn_n + 1;
+        if (!pf_out_r && pf_ack_edge) p2i_pfn_q <= p2i_pfn_q + 1;
+        if (pf_linear_addr !== p2i_pfn_old)
+            $fatal(1, "P2I PFNEXT MISMATCH: the line asked for %08x, as it was asked for before %08x (on its way %b, queued %b, to drop %b)",
+                   pf_linear_addr, p2i_pfn_old, pf_out_r, pf_redirect_queued, pf_drop_inflight);
+    end else if (pf_linear_addr !== p2i_pfn_old)
+        p2i_pfn_free <= p2i_pfn_free + 1;
+end
+final $display("[prefetch] pfnext coverage: answers %0d (behind a queued redirect %0d), clocks with another address and no request %0d",
+               p2i_pfn_n, p2i_pfn_q, p2i_pfn_free);
+// synthesis translate_on
 
 // P2i Lab (tline): the RAMs, the stores, the marks.
 wire        tl_on     = tl_sw[7];

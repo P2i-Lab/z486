@@ -600,18 +600,12 @@ wire [3:0] vipt_hit_vec_b = ~fill_probe_mask_r & {
     rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_b)
 };
 wire [3:0] vipt_hit_vec = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
-wire [1:0] vipt_hit_way = way_encode(vipt_hit_vec);
-wire [31:0] vipt_way_ram_data = way_data_mux(
-    vipt_hit_way, rd_data0_r, rd_data1_r, rd_data2_r, rd_data3_r);
 // A probe may preread in the cycle a store patches the same dword (the probe
 // shares the read port with a store's S_LOOKUP). Take the registered patch
 // value over the RAM read that raced it; set/word bits are page-offset bits.
 // P2i Lab (tlbsel): those bits are taken from B, whose page offset is the resolve address's (A
 // takes it from vipt_linear_r, and so does B when paging is on).
 wire vipt_patch_addr_eq = (patch_fwd_addr_r == vipt_resolve_phys_b[SET_MSB:BYTE_OFFSET_BITS]);
-wire vipt_patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == vipt_hit_way) &&
-    vipt_patch_addr_eq;
-wire [31:0] vipt_way_data = vipt_patch_fwd_hit ? patch_fwd_data_r : vipt_way_ram_data;
 // A younger VIPT lookup may share the preread used to capture an older store
 // to the same word. The store reaches S_LOOKUP while that younger request
 // finalizes, so forward its registered bytes over the RAM's old data.
@@ -631,9 +625,59 @@ wire vipt_store_addr_eq = (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
 wire vipt_lookup_store_match = ((state == S_LOOKUP) ||
                                 ((state == S_SPRE) && (spre_break_sim != 4'd1))) &&
     req_valid_r && req_write_r && !req_protect_write_r && vipt_store_addr_eq;
-assign vipt_resolve_data = vipt_lookup_store_match
-                         ? merge32(vipt_way_data, req_din_r, req_be_r)
-                         : vipt_way_data;
+// P2i Lab (vwsel, timing only, 2026-12-18): the way that hits was encoded first (two gates), then chose the word, and the dword of a
+// store that raced the probe, then the bytes of the store in S_LOOKUP, were put over it: four gates behind the tags' compare, on
+// the longest way of every direct load. The hit vector now gates the four words itself, two by two, and one gate per bit takes
+// the rest: the two halves; the patched dword when it is for the way that hits (that way's own bit of each vector, read beside the
+// vectors); the store's bytes when it is for the same dword (the page number's two compares, beside the tags'). Without a hit the
+// word is 0 (it was way 0's): nothing takes it. Check "P2I VWSEL MISMATCH" in every hit. +p2i_vwsel_break=N (simulation only,
+// broken versions for it): 1, no patched dword; 2, no bytes of the store; 3, way 3 is not read.
+logic [1:0] vwsel_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_vwsel_break=%d", vwsel_break_sim)) vwsel_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [3:0]  vw_hv  = {(vipt_sel_a ? vipt_hit_vec_a[3] : vipt_hit_vec_b[3]) && (vwsel_break_sim != 2'd3),
+                                      vipt_sel_a ? vipt_hit_vec_a[2:0] : vipt_hit_vec_b[2:0]};
+`Z486_KEEP_NODE wire [31:0] vw_01  = ({32{vw_hv[0]}} & rd_data0_r) | ({32{vw_hv[1]}} & rd_data1_r);
+`Z486_KEEP_NODE wire [31:0] vw_23  = ({32{vw_hv[2]}} & rd_data2_r) | ({32{vw_hv[3]}} & rd_data3_r);
+`Z486_KEEP_NODE wire        vw_pok = patch_fwd_valid_r && vipt_patch_addr_eq && (vwsel_break_sim != 2'd1);
+`Z486_KEEP_NODE wire        vw_pa  = vipt_hit_vec_a[patch_fwd_way_r];
+`Z486_KEEP_NODE wire        vw_pb  = vipt_hit_vec_b[patch_fwd_way_r];
+`Z486_KEEP_NODE wire        vw_pf  = vw_pok && (vipt_sel_a ? vw_pa : vw_pb);
+`Z486_KEEP_NODE wire [3:0]  vw_ste = {4{((state == S_LOOKUP) || ((state == S_SPRE) && (spre_break_sim != 4'd1))) && req_valid_r &&
+                                        req_write_r && !req_protect_write_r && (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
+                                        (vwsel_break_sim != 2'd2)}} & req_be_r;
+`Z486_KEEP_NODE wire        vw_ea  = (req_addr_r[31:12] == vipt_resolve_phys_a[31:12]);
+`Z486_KEEP_NODE wire        vw_eb  = (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]);
+`Z486_KEEP_NODE wire [3:0]  vw_sb  = vw_ste & {4{vipt_sel_a ? vw_ea : vw_eb}};
+genvar vw_g;
+generate
+for (vw_g = 0; vw_g < 4; vw_g = vw_g + 1) begin : g_vwsel
+    assign vipt_resolve_data[8*vw_g +: 8] = vw_sb[vw_g] ? req_din_r[8*vw_g +: 8] :
+                                            vw_pf       ? patch_fwd_data_r[8*vw_g +: 8] : (vw_01[8*vw_g +: 8] | vw_23[8*vw_g +: 8]);
+end
+endgenerate
+// synthesis translate_off
+wire [1:0]  vipt_hit_way = way_encode(vipt_hit_vec);
+wire [31:0] vipt_way_ram_data = way_data_mux(
+    vipt_hit_way, rd_data0_r, rd_data1_r, rd_data2_r, rd_data3_r);
+wire        vipt_patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == vipt_hit_way) &&
+    vipt_patch_addr_eq;
+wire [31:0] vipt_way_data = vipt_patch_fwd_hit ? patch_fwd_data_r : vipt_way_ram_data;
+wire [31:0] p2i_vw_old = vipt_lookup_store_match ? merge32(vipt_way_data, req_din_r, req_be_r) : vipt_way_data;
+longint     p2i_vw_n = 0, p2i_vw_p = 0, p2i_vw_s = 0;
+always @(posedge clk)
+    if (!reset && vipt_resolve_hit) begin
+        p2i_vw_n <= p2i_vw_n + 1;
+        if (vipt_patch_fwd_hit) p2i_vw_p <= p2i_vw_p + 1;
+        if (vipt_lookup_store_match) p2i_vw_s <= p2i_vw_s + 1;
+        if ((vipt_resolve_data !== p2i_vw_old) || ((vipt_hit_vec & (vipt_hit_vec - 4'd1)) != 4'd0))
+            $fatal(1, "P2I VWSEL MISMATCH: a direct load's word %08x, by the way's number %08x (ways %b, patched %b way %0d, store %b bytes %b)",
+                   vipt_resolve_data, p2i_vw_old, vipt_hit_vec, vipt_patch_fwd_hit, patch_fwd_way_r, vipt_lookup_store_match, req_be_r);
+    end
+final $display("[l1_cache] vwsel coverage: direct hits %0d, with a racing store's dword %0d, with the bytes of a store in look-up %0d", p2i_vw_n,
+               p2i_vw_p, p2i_vw_s);
+// synthesis translate_on
 // P2i Lab: the hit without vipt_resolve_valid (vipt_resolve_hit_core), for the direct load's EX
 // hit in data_access, whose own terms already hold the EX part of resolve_valid (the segment
 // fault cone then stays off that hit). vipt_resolve_hit is the same AND, regrouped.

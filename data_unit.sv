@@ -105,6 +105,12 @@ module data_unit
     input  logic [2:0]  load_alu_dst_capture_dst,
     input  logic [1:0]  load_alu_dst_capture_size,
     input  logic [31:0] load_alu_dst_capture_data,
+    input  logic        load_cap_ex,             // P2i Lab (wbcap): the capture is of the load in EX, its dword is load_cap_raw
+    input  logic [31:0] load_cap_raw,            //   the L1's dword
+    input  logic [1:0]  load_cap_lane,           //   the operand's first byte in it
+    input  logic [1:0]  load_cap_msize,          //   the operand's size
+    input  logic        load_cap_sx,             //   sign-extended (MOVSX)
+    input  logic [31:0] load_cap_slow,           //   else the operand, formatted
     input  logic        load_alu_dst_capture_imm,    // P2i Lab (cmpd): capture this immediate
     input  logic [31:0] load_alu_dst_capture_immval, //   instead of the destination GPR
 
@@ -966,6 +972,58 @@ wire [2:0] load_capture_widx = (load_alu_dst_capture_size == 2'd0)
                              : load_alu_dst_capture_dst;
 wire [31:0] load_capture_base = read_gpr_commits(load_capture_widx,                                      // P2i Lab (rshare, oprlast)
                                                  opr_put(gpr_ld(load_capture_widx), opr_lanes(load_capture_widx, 2'd2)));
+// P2i Lab (wbcap, timing only, 2026-12-18): THE LOAD'S VALUE IN ITS REGISTER'S VIEW. A direct load's dword came from the L1, was
+// shifted to its first byte, extended, chosen among four sources, then put into the register's other bytes: five gates on the
+// longest way of the clock. For the load in EX each byte is now one gate behind its byte of the L1's dword (the first byte, the
+// second one, the high half: the operand's sizes and the register's, all registers), the sign one more; the other sources and the
+// register's own bytes enter that gate as one input. Check "P2I WBCAP MISMATCH" against the former value in every capture (not for
+// a load that crosses its dword in EX: it captures again when it is whole). +p2i_wbcap_break=N (simulation only, broken versions for
+// it): 1, no sign; 2, AH..BH keep their old byte; 3, a byte load through memory keeps not the register's high bytes.
+logic [1:0] wbcap_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_wbcap_break=%d", wbcap_break_sim)) wbcap_break_sim = 2'd0;
+// synthesis translate_on
+wire        lc_b   = (load_cap_msize == 2'd0);
+wire        lc_w   = (load_cap_msize == 2'd1);
+wire        lc_ob  = (load_alu_dst_capture_size == 2'd0);
+wire        lc_od  = load_alu_dst_capture_size[1];
+wire        lc_hi  = load_alu_dst_capture_dst[2];
+wire        lc_sx  = load_cap_sx && (wbcap_break_sim != 2'd1);
+`Z486_KEEP_NODE wire [7:0]  lc_b0  = load_cap_raw[8*load_cap_lane +: 8];
+`Z486_KEEP_NODE wire [7:0]  lc_b1  = (load_cap_lane == 2'd0) ? load_cap_raw[15:8] : (load_cap_lane == 2'd1) ? load_cap_raw[23:16] :
+                                                                                     load_cap_raw[31:24];
+`Z486_KEEP_NODE wire        lc_g0  = load_cap_ex && !(lc_ob && lc_hi);
+`Z486_KEEP_NODE wire        lc_gb1 = load_cap_ex && !lc_ob && !lc_b;
+`Z486_KEEP_NODE wire        lc_gah = load_cap_ex && lc_ob && lc_hi && (wbcap_break_sim != 2'd2);
+`Z486_KEEP_NODE wire        lc_gd  = load_cap_ex && lc_od && !lc_b && !lc_w;
+`Z486_KEEP_NODE wire        lc_x1  = load_cap_ex && !lc_ob && lc_b && lc_sx;
+`Z486_KEEP_NODE wire        lc_x2b = load_cap_ex && lc_od && lc_b && lc_sx;
+`Z486_KEEP_NODE wire        lc_x2w = load_cap_ex && lc_od && lc_w && lc_sx;
+`Z486_KEEP_NODE wire        lc_sg1 = lc_x1 && lc_b0[7];
+`Z486_KEEP_NODE wire        lc_sg2 = (lc_x2b && lc_b0[7]) || (lc_x2w && lc_b1[7]);
+wire [31:0] lc_slow = merge_load_forward(load_capture_base, load_cap_slow, load_alu_dst_capture_dst, load_alu_dst_capture_size);
+`Z486_KEEP_NODE wire [31:0] lc_rest = load_cap_ex ? {lc_od ? 16'd0 : load_capture_base[31:16],
+                                                     (lc_ob && (!lc_hi || (wbcap_break_sim == 2'd2))) ? load_capture_base[15:8] : 8'd0,
+                                                     (lc_ob && lc_hi) ? load_capture_base[7:0] : 8'd0}
+                                                  : (((wbcap_break_sim == 2'd3) && lc_ob) ? {24'd0, lc_slow[7:0]} : lc_slow);
+wire [31:0] lc_d = {({16{lc_gd}} & load_cap_raw[31:16]) | {16{lc_sg2}} | lc_rest[31:16],
+                    ({8{lc_gb1}} & lc_b1) | ({8{lc_gah}} & lc_b0) | {8{lc_sg1}} | lc_rest[15:8],
+                    ({8{lc_g0}} & lc_b0) | lc_rest[7:0]};
+// synthesis translate_off
+longint p2i_wbc_n = 0, p2i_wbc_s = 0, p2i_wbc_x = 0;
+wire    p2i_wbc_cross = load_cap_ex && ((load_cap_msize[1] && (load_cap_lane != 2'd0)) || (lc_w && (load_cap_lane == 2'd3)));
+always @(posedge clk)
+    if (reset_n && load_alu_dst_capture && !load_alu_dst_capture_imm) begin
+        if (load_cap_ex) p2i_wbc_n <= p2i_wbc_n + 1; else p2i_wbc_s <= p2i_wbc_s + 1;
+        if (p2i_wbc_cross) p2i_wbc_x <= p2i_wbc_x + 1;
+        else if (lc_d !== merge_load_forward(load_capture_base, load_alu_dst_capture_data, load_alu_dst_capture_dst, load_alu_dst_capture_size))
+            $fatal(1, "P2I WBCAP MISMATCH: the load's value %08x, before %08x (in EX %b, dword %08x lane %0d size %0d sign %b, register %0d size %0d)",
+                   lc_d, merge_load_forward(load_capture_base, load_alu_dst_capture_data, load_alu_dst_capture_dst, load_alu_dst_capture_size),
+                   load_cap_ex, load_cap_raw, load_cap_lane, load_cap_msize, load_cap_sx, load_alu_dst_capture_dst, load_alu_dst_capture_size);
+    end
+final $display("[data_unit] wbcap coverage: captures of a load in EX %0d, of another %0d, crossing ones in EX %0d", p2i_wbc_n, p2i_wbc_s,
+               p2i_wbc_x);
+// synthesis translate_on
 
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -975,9 +1033,7 @@ always_ff @(posedge clk) begin
         // P2i Lab (cmpd): a CMP / TEST with an immediate takes it as its other operand
         load_wb_dst_base_r <= load_alu_dst_capture_imm ? load_alu_dst_capture_immval
                                                        : load_capture_base;
-        load_wb_forward_data_r <= merge_load_forward(
-            load_capture_base, load_alu_dst_capture_data,
-            load_alu_dst_capture_dst, load_alu_dst_capture_size);
+        load_wb_forward_data_r <= lc_d;                                       // P2i Lab (wbcap)
     end
 end
 // synthesis translate_off
@@ -1346,6 +1402,42 @@ always_comb begin
     protection_source_low16_nonzero = |protection_source_value[15:0];
     cs_source_value = read_cs_source(source_live, source_value_live);
 end
+// P2i Lab (shset, timing only, 2026-12-18): the shifter's operand for a SHIFT1 word (its setup: the sign, RCL, RCR, SHLD, SHRD). It
+// took the word's first operand whole, behind the choice among all sources; the register that COUNTR names came last, though no
+// SHIFT1 word names it: these words read DSTREG (0ED 0F9 0FC 0FF 102 105), OPR_R (110 120 126), all ones (0F3 117) or SIGMA
+// (0F6 11A). The shifter uses this operand in no other word. Check "P2I SHSET MISMATCH". +p2i_shset_break=N (simulation only, broken
+// versions for it): 1, a register's bytes not taken from a load that has just ended; 2, no all ones; 3, no SIGMA.
+logic [1:0] shset_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_shset_break=%d", shset_break_sim)) shset_break_sim = 2'd0;
+// synthesis translate_on
+wire [4:0]  sd_lanes = src_pre[7] ? 5'b11001 : (src_pre[6] && (shset_break_sim != 2'd1)) ? rl_src_dst : 5'd0;
+`Z486_KEEP_NODE wire        sd_ones = (source_live == SRC_NEG1)  && (shset_break_sim != 2'd2);
+`Z486_KEEP_NODE wire        sd_sig  = (source_live == SRC_SIGMA) && (shset_break_sim != 2'd3);
+`Z486_KEEP_NODE wire [31:0] sd_reg  = (src_pre[6] ? rs_src_dst : 32'd0) | ({32{sd_sig}} & sigma) | {32{sd_ones}};
+`Z486_KEEP_NODE wire [15:0] sd_opr  = {(sd_lanes[2] ? opr_r[7:0] : 8'd0) | (sd_lanes[3] ? opr_r[15:8] : 8'd0),
+                                       (sd_lanes[0] ? opr_r[7:0] : 8'd0) | (sd_lanes[1] ? opr_r[15:8] : 8'd0)};
+`Z486_KEEP_NODE wire [1:0]  sd_own  = {!sd_lanes[2] && !sd_lanes[3], !sd_lanes[0] && !sd_lanes[1]};
+wire [31:0] sh_dst = {sd_lanes[4] ? opr_r[31:16] : sd_reg[31:16],
+                      sd_opr[15:8] | ({8{sd_own[1]}} & sd_reg[15:8]),
+                      sd_opr[7:0]  | ({8{sd_own[0]}} & sd_reg[7:0])};
+// synthesis translate_off
+longint p2i_shset_n [0:4];
+longint p2i_shset_ld = 0;                // (brkcov) first words with a register's bytes from a load that has just ended
+initial for (int k = 0; k < 5; k++) p2i_shset_n[k] = 0;
+wire [2:0] p2i_shset_k = (source_live == SRC_DSTREG) ? 3'd0 : (source_live == SRC_OPR_R) ? 3'd1 : (source_live == SRC_NEG1) ? 3'd2 :
+                         (source_live == SRC_SIGMA) ? 3'd3 : 3'd4;
+always @(posedge clk)
+    if (reset_n && exec && ((aluop == ALUJMP_SHIFT1) || (shift_sigma_sel == 2'd1))) begin
+        p2i_shset_n[p2i_shset_k] = p2i_shset_n[p2i_shset_k] + 1;
+        if (!src_pre[7] && src_pre[6] && (rl_src_dst != 5'd0)) p2i_shset_ld = p2i_shset_ld + 1;
+        if (sh_dst !== alu_dst)
+            $fatal(1, "P2I SHSET MISMATCH: a shift's first operand %08x, by the choice among all sources %08x (source %02x lanes %b)",
+                   sh_dst, alu_dst, source_live, sd_lanes);
+    end
+final $display("[data_unit] shset coverage: first words of shifts with DSTREG %0d, OPR_R %0d, all ones %0d, SIGMA %0d, another %0d; with a register's bytes from a load that has just ended %0d",
+               p2i_shset_n[0], p2i_shset_n[1], p2i_shset_n[2], p2i_shset_n[3], p2i_shset_n[4], p2i_shset_ld);
+// synthesis translate_on
 // synthesis translate_off
 // P2I SRCSEL: the source field's early decode, the first operand as it was selected before, and nothing from the former selection for
 // what is put in beside it
@@ -3137,7 +3229,7 @@ shifter shifter_inst (
     .shift_right(instr.shift_right),
     .shift_operation(instr.shift_operation),
     .op_size(op_size_sh),               // P2i Lab: op_size's copy for the shifter
-    .alu_dst(alu_dst),
+    .alu_dst(sh_dst),                   // P2i Lab (shset)
     .alu_src(alu_src),
     .gpr_src_op_size(rs_op_src),         // P2i Lab (rshare)
     .gpr_dst_shift_size(shvw_dst),       // P2i Lab (shvw)

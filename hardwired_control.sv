@@ -25,6 +25,8 @@ module hardwired_control
     output logic        branch_redirect_be,  // P2i Lab (flushtwo): the same, for the units behind D2
     input  logic        i_rni,
     input  logic        i_rni_delay,
+    input  logic        rni_own,             // P2i Lab (rnidk): the executing word's own RNI, without the x87's rni_kill
+    input  logic        rmw_fallback_delay,  //   a direct RMW that falls back: the word in execution ends nothing
     input  logic        uc_next_rni,
     input  logic [6:0]  uc_aluop,
     input  logic        alu_write_flags,
@@ -693,11 +695,46 @@ wire pb_b1_ok = pb_b1_ok_r || (ldh_ok_r && load_wb_retire);
 // Legality (predecessor shape, hazards) is the registered pb_b1_ok_r. With
 // the RNI delay slot (B2) and an idle sequencer (B3) these decide, from
 // registered terms only, when the ROM output and port A switch to port B.
-wire pb_dead_slot = (recipe_rni && !recipe_state.jcc && !branch_ustep_rni &&
+// P2i Lab (rnidk, timing only, 2026-12-18): written flat, from registers. It took the end of the instruction (i_rni) with every way
+// to void or to add one behind it: an x87 word that falls back (rni_kill, from x87_unit's direct path) stood six gates in front of
+// the issue, but such a word is never a hardwired recipe's, nor one of the two x87 words that give their last clock. The folded Jcc
+// and the branch's own step are excluded here, so what ends is the word's own RNI or a direct load's retire word.
+// Check "P2I RNIDK MISMATCH". +p2i_rnidk_break=N (simulation only, broken versions for it): 1, a branch's own step counts as an end;
+// 2, the x87 word's slot without its end.
+logic [1:0] rnidk_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_rnidk_break=%d", rnidk_break_sim)) rnidk_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire dsl_rni = rni_own && !rmw_fallback_delay;
+`Z486_KEEP_NODE wire dsl_own = recipe_state.hardwired && uc_active && !recipe_state.jcc && !jcc_fold_r &&
+                               (!(i_first && branch_ustep_r) || (rnidk_break_sim == 2'd1));
+`Z486_KEEP_NODE wire dsl_jcc = recipe_state.jcc && jcc_issue_valid_r && i_first && (jcc_fold_r || branch_ustep_r);
+`Z486_KEEP_NODE wire dsl_x87 = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) || x87_mem_go || (x87sl_break_sim == 4'd2));
+wire pb_dead_slot = (dsl_rni && (dsl_own || dsl_x87)) || (load_wb_retire && dsl_own) || dsl_jcc || pb_load_slot_r ||
+                    (dsl_x87 && (rnidk_break_sim == 2'd2));
+// synthesis translate_off
+wire p2i_dead_old = (recipe_rni && !recipe_state.jcc && !branch_ustep_rni &&
                      !jcc_fold_r) ||
                     (recipe_state.jcc && jcc_issue_valid_r && i_first &&
-                     (jcc_fold_r || branch_ustep_rni)) ||
+                     (jcc_fold_r || branch_ustep_rni) && (rnidk_break_sim != 2'd3)) ||
                     pb_load_slot_r || x87sl_slot;        // P2i Lab (x87sl)
+// P2i Lab (brkcov, simulation only, 2026-12-18): +p2i_rnidk_break=3 is a broken version on the reference's side (the folded Jcc's end
+// left out of it; the circuit is untouched). Coverage of what versions 1 and 2 change: a branch's own step with an end or a retire
+// word in a clock without a dead slot (1); an x87 slot in a clock without one (2).
+wire    p2i_dsl_own1 = recipe_state.hardwired && uc_active && !recipe_state.jcc && !jcc_fold_r;
+longint p2i_rnidk_c1 = 0, p2i_rnidk_c2 = 0, p2i_rnidk_c3 = 0;
+always @(posedge clk) if (reset_n) begin
+    if (p2i_dsl_own1 && i_first && branch_ustep_r && (dsl_rni || load_wb_retire) && !pb_dead_slot) p2i_rnidk_c1 <= p2i_rnidk_c1 + 1;
+    if (dsl_x87 && !pb_dead_slot) p2i_rnidk_c2 <= p2i_rnidk_c2 + 1;
+    if (dsl_jcc) p2i_rnidk_c3 <= p2i_rnidk_c3 + 1;
+end
+final $display("[hardwired_control] rnidk coverage: cases of version 1 %0d, of version 2 %0d, folded Jcc ends %0d", p2i_rnidk_c1,
+               p2i_rnidk_c2, p2i_rnidk_c3);
+always @(posedge clk)
+    if (reset_n && (pb_dead_slot !== p2i_dead_old))
+        $fatal(1, "P2I RNIDK MISMATCH: dead slot %b, by the instruction's end %b (own %b %b x87 %b retire %b jcc %b)", pb_dead_slot, p2i_dead_old,
+               dsl_rni, dsl_own, dsl_x87, load_wb_retire, dsl_jcc);
+// synthesis translate_on
 // The dead slot takes port B's word only when the issue is already known: the
 // registered eligibility, a complete payload, and no pending interrupt, trap
 // or throttle. A stall freezes the ROM output; a fault suppresses the slot.

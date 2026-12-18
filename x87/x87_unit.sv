@@ -302,6 +302,7 @@ initial if ($test$plusargs("p2i_st4q_off")) st4q_off_sim = 1'b1;
 // synthesis translate_on
 wire         st_iss;               // the issuing short store writes its command into the queue now
 wire         st_iss_c;             // P2i Lab (x87canc): ...if no flush comes
+wire         st_iss_s;             // P2i Lab (fopsel): a short store in D2 would write it if it issued now
 wire         st4_chk_over = st4_w2_r && !mem_servicing;
 wire         st_cmd = direct_st_r && (st4_w2_r ? (st4_chk_over && st8_fit_r) : store_go) && !cancel &&      // (st8: st8_fit_r)
                       (st_state == ST_IDLE || st_state == ST_CMD);
@@ -798,7 +799,7 @@ if (ENABLE_X87) begin : gen_x87
 `ifdef X87_FPU64
         // (umx: a waiting load hands its operand over with its release only)
         .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq),
-        .direct_m32_fop(st_iss_c ? iss_fop : direct_fop),      // P2i Lab (st4, x87canc)
+        .direct_m32_fop(st_iss_s ? iss_fop : direct_fop),      // P2i Lab (st4, x87canc, fopsel)
         .direct_m32_data(cw_valid ? ((direct_m16_r && (fint_break_sim != 2'd1)) ? {split_rdata[15:0], 16'h0} :
                                                                                  {16'h0, split_rdata[15:0]}) :      // (fint)
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
@@ -808,7 +809,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m32_free(direct_free), .direct_m32_free1(direct_free1),      // P2i Lab (x87sl, cw4)
         .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
         .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
-        .direct_spec((ST_SPEC && spec_pending_r) || st_iss_c), .spec_go(spec_go), .spec_drop(spec_drop),      // (x87canc)
+        .direct_spec((ST_SPEC && spec_pending_r) || st_iss_s), .spec_go(spec_go), .spec_drop(spec_drop),      // (x87canc, fopsel)
         .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
         .quiet(sw_quiet), .cw_quiet(cw_quiet), .sw_now(sw_now), .queue_safe_iss(queue_safe_iss),
@@ -940,8 +941,32 @@ wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1); 
 // after, as a register form's command that the bridge takes or holds goes first)
 // (x87canc: what the queue is given is chosen without the flush, st_iss_c: no other command can come in such a clock, nothing being
 // in progress; whether it is given waits for it)
-assign       st_iss_c = direct_launch && st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
+// P2i Lab (fopsel, timing only, 2026-12-18): the FOP and the kind of the command stood behind the issue itself (466 loads, one of
+// the last signals of the clock), though the queue's place is written in every clock in which it is free and counts only with the
+// command's valid. They are now chosen by "a short store in D2 could give its command": true in other clocks too, but never in one
+// in which the queue takes another command (an operand: direct_active; an FLDCW's: direct_cw_r; a register form's: dcmd_pending_r;
+// the command of a store that waited: spec_pending_r). Check "P2I FOPSEL MISMATCH". +p2i_fopsel_break (simulation only, a broken
+// version for it): without the last of these.
+logic        fopsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fopsel_break")) fopsel_break_sim = 1'b1;
+// synthesis translate_on
+wire         st_iss_e = st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
                         ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !st4q_off_sim;
+assign       st_iss_s = st_iss_e && (!spec_pending_r || fopsel_break_sim);
+assign       st_iss_c = direct_launch && st_iss_e;
+// synthesis translate_off
+longint p2i_fopsel_n = 0, p2i_fopsel_s = 0;
+wire    p2i_fopsel_take = direct_ready && ((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq);
+always @(posedge clk) begin
+    if (reset_n && p2i_fopsel_take) p2i_fopsel_n <= p2i_fopsel_n + 1;
+    if (reset_n && st_iss_s && !direct_launch) p2i_fopsel_s <= p2i_fopsel_s + 1;
+    if (reset_n && p2i_fopsel_take && (st_iss_s !== st_iss_c))
+        $fatal(1, "P2I FOPSEL MISMATCH: a command for the queue, of the store that issues %b, by the issue %b (waiting %b word %b operand %b register %b)",
+               st_iss_s, st_iss_c, spec_valid, cw_valid, direct_valid_x, reg_dq);
+end
+final $display("[x87_unit] fopsel coverage: commands %0d, a short store ready in D2 without its issue %0d", p2i_fopsel_n, p2i_fopsel_s);
+// synthesis translate_on
 assign       st_iss = st_iss_c && !cancel;
 wire         st4_look = st_pre && (st_gone_r || st4_chk_over);      // the double word is at x87_control in the next cycle
 always_ff @(posedge clk) begin
@@ -1039,6 +1064,7 @@ final $display("[z486] st4 coverage: %0d short stores (%0d with their command qu
 `else
 assign st_iss     = 1'b0;
 assign st_iss_c   = 1'b0;
+assign st_iss_s   = 1'b0;                       // (fopsel)
 assign st4_w1_r   = 1'b0;
 assign st4_w2_r   = 1'b0;
 always_ff @(posedge clk)                        // P2i Lab (cw4): the first word of an FLDCW that falls back

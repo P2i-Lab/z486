@@ -87,6 +87,7 @@ module microsequencer
     input  logic        rni_kill,             // P2i Lab (x87rf1): the executing word's RNI is void
     output logic        i_rni,                // the executing word ends the instruction
     output logic        i_rni_nk,             // P2i Lab (rniesp): the same without rni_kill
+    output logic        rni_own,              // P2i Lab (rnidk): the resident word's own RNI, without rni_kill
     output logic        i_rni_delay,          // the RNI delay slot is executing
     output logic        i_rni_delay_ea,       // low-fanout copy for the D2 EA bypass
     output logic        jump_taken_prev,      // micro-jump delay-slot state
@@ -173,6 +174,7 @@ wire rni_base = rni_base_nk && !rni_kill;
 assign i_rni = rni_base || jcc_fold_active || branch_ustep_rni ||
                load_wb_retire;
 assign i_rni_nk = rni_base_nk || jcc_fold_active || branch_ustep_rni || load_wb_retire;    // P2i Lab (rniesp)
+assign rni_own  = rni_base_nk;                                                              // P2i Lab (rnidk)
 
 seq_redirect_t exec_redirect;
 

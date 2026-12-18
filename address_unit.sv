@@ -493,13 +493,22 @@ end
 wire        ind_op_pa   = (ind_op == INDOP_PLUS_ALU);
 wire        ind_op_plus = (ind_op == INDOP_PLUS);
 wire        ind_op_ipd  = (ind_op == INDOP_IN_PLUS_D);
-wire        ind_add_sel = ind_op_pa || ind_op_plus || ind_op_ipd;
-wire [31:0] ind_add_a   = (ind_op_pa && !ind_source_irf2) ? source_value : ind;
+// P2i Lab (indsrc, timing only, 2026-12-18): and IN= (SRC): the word's source, the last of IND's values to be known, went through
+// the choice among the other operations, with its 16-bit mask in front of it. It now takes the adder's place for it, plus 0.
+// Check: "P2I EXEC_IND_ADD MISMATCH" below. +p2i_indsrc_break (simulation only, a broken version for it): no 16-bit mask.
+logic       indsrc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_indsrc_break")) indsrc_break_sim = 1'b1;
+// synthesis translate_on
+wire        ind_op_src  = (ind_op == INDOP_SRC);
+wire        ind_add_sel = ind_op_pa || ind_op_plus || ind_op_ipd || ind_op_src;
+`Z486_KEEP_NODE wire ind_a_src = (ind_op_pa && !ind_source_irf2) || ind_op_src;
+wire [31:0] ind_add_a   = ind_a_src ? source_value : ind;
 // P2i Lab: operand b = IN+D ? ind_delta : (IN=+ && Jcc) ? alu_value_hold : alu_value, with the
 // late alu_value at the last 2:1 so each operand bit stays {select, alu_value[k], early[k]}
 // (fits the adder's LUT); the selects and the early arm come from registers.
-wire        ind_add_b_alu   = !ind_op_ipd && !(ind_op_pa && jcc_word);
-wire [31:0] ind_add_b_early = ind_op_ipd ? ind_delta : alu_value_hold;
+wire        ind_add_b_alu   = !ind_op_ipd && !(ind_op_pa && jcc_word) && !ind_op_src;
+wire [31:0] ind_add_b_early = ind_op_src ? 32'd0 : ind_op_ipd ? ind_delta : alu_value_hold;
 wire [31:0] ind_add_b       = ind_add_b_alu ? alu_value : ind_add_b_early;
 wire [31:0] ind_add_sum = ind_add_a + ind_add_b;
 // P2i Lab: IN=+ masks only for the stack, code and segment destination classes (the old
@@ -511,7 +520,9 @@ wire        ind_pa_m16   = (ind_dest_class == INDDEST_DESSTK) ? (!pe || !ss_stac
                          : 1'b0;
 wire        ind_plus_m16 = !pe && !exec_addr32;
 wire        ind_ipd_m16  = !pe ? !exec_addr32 : !(descsw_mode ? cs_stack32 : ss_stack32);
-wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_ipd_m16;
+wire        ind_src_m16  = ((ind_dest_class == INDDEST_DESSTK) ? (!pe || !ss_stack32)
+                         : (ind_dest_class == INDDEST_DESCOD) ? !is_dword : 1'b0) && !indsrc_break_sim;
+wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_op_src ? ind_src_m16 : ind_ipd_m16;
 
 // P2i Lab: every other operation (the old right-hand sides), and the held value when the
 // word writes nothing (LPCR with another class, no IND operation).
@@ -520,13 +531,6 @@ always_comb begin
     ind_other = exec_ind_r;
     case (ind_op)
         INDOP_ALU2: ind_other = alu_value;
-        INDOP_SRC: begin
-            ind_other = source_value;
-            if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
-                ind_other = {16'd0, source_value[15:0]};
-            else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
-                ind_other = {16'd0, source_value[15:0]};
-        end
         // P2i Lab: the microcode word's readbacks (LAR, LLIM, LBAS): rb_val below (rblast)
         INDOP_LPCR: begin
             case (ind_dest_class)

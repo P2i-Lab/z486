@@ -128,6 +128,8 @@ module data_access
     output logic [31:0]             fast_opr_data,
     output logic                    vipt_load_alu_dst_capture,
     output logic [31:0]             vipt_load_alu_dst_capture_data,
+    output logic                    vipt_load_capx,          // P2i Lab (wbcap): the capture is the EX token's (its dword: the L1's)
+    output logic [31:0]             vipt_load_caps_data,     //   else this dword, formatted
     output logic [2:0]              vipt_load_alu_dst_capture_dst,
     output logic [1:0]              vipt_load_alu_dst_capture_size,
     output logic                    vipt_load_alu_dst_capture_imm,    // P2i Lab (cmpd): an immediate
@@ -848,6 +850,18 @@ always @(posedge clk)
                    dcache_vipt_fill_resp_data, dcache_fill_now, dcache_fill_sq_be);
     end
 final $display("[data_access] dinmem coverage: missing dwords %0d, kept ones %0d, with the store queue's bytes %0d", p2i_dinm_n, p2i_dinm_k, p2i_dinm_s);
+// synthesis translate_on
+// P2i Lab (wbcap, timing only, 2026-12-18): the EX token's capture is formatted and merged in data_unit straight from the L1's
+// dword (see there); the other three come from here, chosen by registers (the fill's dword when no other one is there).
+assign vipt_load_capx = vipt_load_cap_ex;
+wire [31:0] caps_raw = vipt_load_fill_done ? fill_cap_data : vipt_xm_r ? vipt_xm_data : OPR_R;
+assign vipt_load_caps_data = format_hardwired_load(caps_raw, vipt_load_fill_done ? vipt_load_slow_r.lane : 2'd0,
+                                                   vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && vipt_load_alu_dst_capture && !vipt_load_cap_ex && (vipt_load_caps_data !== vipt_load_alu_dst_capture_data))
+        $fatal(1, "P2I WBCAP MISMATCH: a slow load's dword %08x, before %08x (fill %b crossing %b waiting %b)", vipt_load_caps_data,
+               vipt_load_alu_dst_capture_data, vipt_load_fill_done, vipt_xm_r, vipt_load_slow_wait_r);
 // synthesis translate_on
 assign vipt_load_alu_dst_capture_data =
     vipt_load_cap_ex
@@ -2377,12 +2391,19 @@ wire        st_cw_word = uc_is_check_write && !uc_buscode[2] && !cwfast_off_sim;
 `else
 wire        st_cw_word = 1'b0;
 `endif
-wire        st_route_pre = !hardwired_off && mem_op_eligible && uc_data_busreq && uc_is_mem_busop &&
+// P2i Lab (x1last, timing only, 2026-12-18): the page compares (st_pg_iss, st_pg_exe: the sidecar's page, which is
+// paging_tlb's vipt_linear_r, against the store's) came four LUTs before st_x1, which stalls the whole processor for a
+// crossing store's first part: 100 MHz missed by 0.4 ns there. They now choose last in st_x1 between its two answers
+// (st_x1_pg, st_x1_npg); st_route_pre is the same as before. Check "P2I X1LAST". +p2i_x1last_break=1 (simulation only, a
+// broken version for it): a crossing store taken on the page compares gives no stall.
+wire        st_pg_any = st_pg_iss || st_pg_exe || wsc_trust;
+wire        st_rp_rest = !hardwired_off && mem_op_eligible && uc_data_busreq && uc_is_mem_busop &&
     (st_wr_word || st_cw_word) && !mem_is_io &&
-    sidecar_valid_r && (st_pg_iss || st_pg_exe || wsc_trust) && ind_linear_valid &&
+    sidecar_valid_r && ind_linear_valid &&
     (!st_cross || st_xok) &&
     paging_demand_idle && !ucrd_busy && !vipt_load_slow_req_r &&
     !rmw_store_valid && dcache_wr_ready;
+wire        st_route_pre = st_rp_rest && st_pg_any;
 wire        st_user = (pg_cpl == 2'd3);
 wire        st_postable = vipt_page_enabled
     ? (vipt_tlb_hit && !vipt_tlb_is_vga_mem && (!st_user || vipt_tlb_user) &&
@@ -2397,7 +2418,28 @@ wire        st_take1 = ((st_route_pre && st_postable && st_wr_word) || fmv_wr_ta
                        !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
 wire        st_x2_take = st_x2_r && dcache_wr_ready && paging_demand_idle;
 assign st_take = st_x2_r ? st_x2_take : st_take1;
-wire        st_x1 = st_take1 && st_cross && !st_x2_r;       // part 1 taken (st_route_pre: the L1 takes it)
+wire        st_x1_base = st_cross && !st_x2_r && !gp_fault_trigger &&
+                         !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
+`Z486_KEEP_NODE wire st_x1_pg  = st_x1_base && ((st_rp_rest && st_postable && st_wr_word) || fmv_wr_take);   // (x1last)
+`Z486_KEEP_NODE wire st_x1_npg = st_x1_base && fmv_wr_take;
+logic [1:0] x1last_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_x1last_break=%d", x1last_break_sim)) x1last_break_sim = 2'd0;
+// synthesis translate_on
+wire        st_x1 = (st_pg_any && (x1last_break_sim != 2'd1)) ? st_x1_pg : st_x1_npg;  // part 1 taken (st_route_pre: the L1 takes it)
+// synthesis translate_off
+// P2I X1LAST (2026-12-18): st_x1 is what it was written as before, every clock.
+wire        p2i_x1l_old = st_take1 && st_cross && !st_x2_r;
+int         p2i_x1l_n = 0;
+always @(posedge clk)
+    if (reset_n && (^{st_x1, p2i_x1l_old} !== 1'bx)) begin
+        if (st_x1_pg && st_pg_any) p2i_x1l_n <= p2i_x1l_n + 1;
+        if (st_x1 !== p2i_x1l_old)
+            $fatal(1, "P2I X1LAST MISMATCH: st_x1 %b, before %b (pages %b%b, sidecar trusted %b, REP MOVS write %b)", st_x1,
+                   p2i_x1l_old, st_pg_iss, st_pg_exe, wsc_trust, fmv_wr_take);
+    end
+final $display("[data_access] x1last coverage: crossing stores taken on the page compares %0d", p2i_x1l_n);
+// synthesis translate_on
 assign st_x_stall = (st_x1 && (xstore_break_sim != 4'd3)) || (st_x2_r && !st_x2_take);
 // The pacer's misaligned-access clocks for a crossing store that paging did not split
 assign xstore_cross_event = st_x2_take;

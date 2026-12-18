@@ -248,6 +248,8 @@ wire         fast_opr_commit;
 wire [31:0]  fast_opr_data;
 wire         vipt_load_alu_dst_capture;
 wire [31:0]  vipt_load_alu_dst_capture_data;
+wire         vipt_load_capx;                     // P2i Lab (wbcap)
+wire [31:0]  vipt_load_caps_data;
 wire [2:0]   vipt_load_alu_dst_capture_dst;
 wire [1:0]   vipt_load_alu_dst_capture_size;
 wire [4:0]   vipt_load_wb_alu_op_r;
@@ -696,6 +698,8 @@ wire [31:0] issue_start;            // Offset of the first byte of the instructi
 wire       i_rni_raw;               // Raw RNI decode from the resident ROM word
 wire       i_rni = i_rni_raw && !rmw_fallback_delay_r;
 wire       i_rni_nk_raw;                     // P2i Lab (rniesp): i_rni_raw without the x87's rni_kill
+wire       i_rni_own;                        // P2i Lab (rnidk): the resident word's own RNI, without it
+reg [11:0] i_fb_entry_r;                     // P2i Lab (uctgt): the routine that the instruction's recipe falls back to
 wire       i_rni_delay;             // RNI delay slot - RNI has been executed. this is last instruction cycle
 wire       i_rni_delay_ea;          // Physically local copy for EA forwarding
 
@@ -933,8 +937,13 @@ wire       i_issue_reference = (pb_issue_b23 || pb_issue) && d2_ready;
                                    (!d2_vipt_rmw_candidate || d2_vipt_rmw) &&
                                    (!vipt_load_ex_r.valid || d2_overlap_ok);
 // (stallast) decided as if nothing stalled; the stall, a fault and a taken branch last
-wire       iss_pre = d2_payload_ready && (!throttle_hold || throttle_atomic_chain || throttle_release_cycle) &&
-                     !(i_rni && tf_trap_pending && !single_step) && !interrupt_at_boundary && dbg_issue_ok && !d2_vipt_ea_hazard &&
+// P2i Lab (rnidk, timing only, 2026-12-18): an RNI that an x87 word voids (rni_kill: it falls back) ends nothing, and no
+// instruction issues in that clock: here it may count as an end.
+wire       i_rni_iss = i_rni_nk_raw && !rmw_fallback_delay_r;
+wire       iss_atomic = recipe_state.hardwired && uc_active && i_rni_iss &&
+    ((recipe_state.commit_sel == RECIPE_COMMIT_MEM) || ((recipe_state.commit_sel == RECIPE_COMMIT_ESP) && recipe_state.slot_has_work));
+wire       iss_pre = d2_payload_ready && (!throttle_hold || iss_atomic || throttle_release_cycle) &&
+                     !(i_rni_iss && tf_trap_pending && !single_step) && !interrupt_at_boundary && dbg_issue_ok && !d2_vipt_ea_hazard &&
                      !flush_hs && !ret_early && (!flush_wd || (stallast_break_sim == 2'd2)) &&
                      (d2_vipt_candidate ? d2_go_cand : d2_go_other);
 wire       iss_b23 = pb_valid && (i_rni_delay || ~uc_active) && ~halted && !fault_suppress_delay_slot && !interrupt_entry;
@@ -2302,6 +2311,8 @@ hardwired_control hardwired_control_inst (
     .disabled(hardwired_off),
     .x87sl_reg(x87sl_reg),                  // P2i Lab (x87sl)
     .x87sl_mem(x87sl_mem),
+    .rni_own(i_rni_own),                    // P2i Lab (rnidk)
+    .rmw_fallback_delay(rmw_fallback_delay_r),
     .x87_reg_go(x87_reg_go),
     .x87_mem_go(x87_mem_go),
     .x87_reg_dq(x87_reg_dq),                // P2i Lab (xrr)
@@ -4158,6 +4169,8 @@ data_access data_access_inst (
     .fast_opr_data(fast_opr_data),
     .vipt_load_alu_dst_capture(vipt_load_alu_dst_capture),
     .vipt_load_alu_dst_capture_data(vipt_load_alu_dst_capture_data),
+    .vipt_load_capx(vipt_load_capx),                        // P2i Lab (wbcap)
+    .vipt_load_caps_data(vipt_load_caps_data),
     .vipt_load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
     .vipt_load_alu_dst_capture_size(vipt_load_alu_dst_capture_size),
     .vipt_load_wb_alu_op_r(vipt_load_wb_alu_op_r),
@@ -5282,7 +5295,7 @@ microsequencer microsequencer_inst (
     .ldf_w_ret(ldf_w_ret),
     .recipe_redirect_valid(recipe_fallback_taken || m64x_split_taken || st8_split_taken || wait1_fb),     // P2i Lab (m64x, st8, wait1)
     .recipe_redirect_target(m64x_split_sel ? UADDR_X87_M64_SPLIT : x87_st8_split ? UADDR_X87_ST8_SPLIT : wait1_r ? UADDR_WAIT :
-                            recipe_fallback_entry(i.entry_point)),
+                            i_fb_entry_r),                                              // (uctgt)
     .set_rpl_redirect(prot_transition.set_rpl_redirect),
     .div_redirect_valid(div_overflow),
     .div_redirect_target(double_fault_start ? UADDR_DOUBLE_FAULT : UADDR_DIVIDE_ERROR),
@@ -5315,6 +5328,7 @@ microsequencer microsequencer_inst (
     .rni_kill(x87rf1_kill || m64x_kill || wait1_kill),       // P2i Lab (m64x, wait1)
     .i_rni(i_rni_raw),
     .i_rni_nk(i_rni_nk_raw),
+    .rni_own(i_rni_own),                                     // P2i Lab (rnidk)
     .i_rni_delay(i_rni_delay),
     .i_rni_delay_ea(i_rni_delay_ea),
     .jump_taken_prev(uc_jump_taken_prev),
@@ -5503,6 +5517,30 @@ always_ff @(posedge clk) begin
     if (interrupt_entry)
         i.rel_branch_kind <= REL_BRANCH_NONE;
 end
+
+// P2i Lab (uctgt, timing only, 2026-12-18): the 80386 routine that a recipe falls back to, from the instruction's entry: a table of
+// three gates in front of the microcode ROM's address. It is now decoded at the issue, beside the entry itself. Check "P2I UCTGT
+// MISMATCH". +p2i_uctgt_break (simulation only, a broken version for it): the next entry's.
+logic       uctgt_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_uctgt_break")) uctgt_break_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        i_fb_entry_r <= 12'd0;
+    else if (i_issue)
+        i_fb_entry_r <= recipe_fallback_entry(issue_entry) ^ {11'd0, uctgt_break_sim};
+end
+// synthesis translate_off
+longint p2i_uct_n = 0;
+always @(posedge clk) if (reset_n && uc_active && (recipe_fallback_taken || rmw_fallback_delay_r)) begin
+    p2i_uct_n <= p2i_uct_n + 1;
+    if (i_fb_entry_r !== recipe_fallback_entry(i.entry_point))
+        $fatal(1, "P2I UCTGT MISMATCH: a recipe of entry %03x falls back to %03x, by the table %03x", i.entry_point, i_fb_entry_r,
+               recipe_fallback_entry(i.entry_point));
+end
+final $display("[z486] uctgt coverage: clocks in which a recipe falls back %0d", p2i_uct_n);
+// synthesis translate_on
 
 
 
@@ -6235,6 +6273,12 @@ data_unit data_unit_inst (
     .load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
     .load_alu_dst_capture_size(vipt_load_alu_dst_capture_size),
     .load_alu_dst_capture_data(vipt_load_alu_dst_capture_data),
+    .load_cap_ex(vipt_load_capx),                           // P2i Lab (wbcap)
+    .load_cap_raw(dcache_vipt_resolve_data),
+    .load_cap_lane(vipt_load_ex_r.lane),
+    .load_cap_msize(vipt_load_ex_r.mem_size),
+    .load_cap_sx(vipt_load_ex_r.result_kind == LOAD_RESULT_SIGN_EXTEND),
+    .load_cap_slow(vipt_load_caps_data),
     .load_alu_dst_capture_imm(vipt_load_alu_dst_capture_imm),
     .load_alu_dst_capture_immval(vipt_load_alu_dst_capture_immval),
     // Shorters (US5142635): bypasses around the register file

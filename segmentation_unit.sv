@@ -898,7 +898,25 @@ wire  [16:0] ss_room_hold = ss_room_thr(desc_cache[2].G, desc_cache[2].limit);
 // dest_value (exec_seg_dval), SDEL alu_src_data (exec_seg_aval), DESC the descriptor; the
 // commands are mutually exclusive and each write condition is the old case arm's. The dest_value
 // arms come last (the late operand), the rest is a kept node; with no write, the hold.
-wire         ssr_exec   = au_exec && !au_instr_issue;
+// P2i Lab (ssroom, timing only, 2026-12-18): the issue stood in front of these thresholds and flags, one of the last signals of the
+// clock. No word that writes a descriptor runs in the clock of an issue: the words that end an instruction and hold such a command
+// are the microcode's own, behind which an instruction issues in the delay slot at the earliest, and the one slot word with a
+// segment command (71C, LDSG) writes none. Check "P2I SSROOM"; the values: "P2I SSRT MISMATCH" below.
+wire         ssr_exec   = au_exec;
+// synthesis translate_off
+longint p2i_ssroom_n = 0, p2i_ssroom_i = 0;
+always @(posedge clk) if (reset_n) begin
+    if (au_exec && (wc_slim || wc_sar || wc_sdeh || wc_sdel || wc_desc)) begin
+        p2i_ssroom_n <= p2i_ssroom_n + 1;
+        if (au_instr_issue)
+            $fatal(1, "P2I SSROOM: a word that writes a descriptor (%b%b%b%b%b) runs in the clock of an issue", wc_slim, wc_sar, wc_sdeh,
+                   wc_sdel, wc_desc);
+    end
+    if (au_exec && au_instr_issue) p2i_ssroom_i <= p2i_ssroom_i + 1;
+end
+final $display("[segmentation] ssroom coverage: words that write a descriptor %0d, words in the clock of an issue %0d", p2i_ssroom_n,
+               p2i_ssroom_i);
+// synthesis translate_on
 wire         ssr_tgt_ss = (effective_target(exec_seg_target) == SEG_SS);
 wire         ssr_tgt_ds = (effective_target(exec_seg_target) == SEG_DS);
 wire         ssr_w_slim = wc_slim && ssr_tgt_ss;                                   // (segcmd)
