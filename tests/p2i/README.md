@@ -257,6 +257,17 @@ Both run from `tests/` on the x87 build of the protected-mode bench
 - `p2i_ldint.asm`, `.json`: an interrupt right behind a load that keeps its microcode words (an absolute address in a
   segment that does not start at 0, a POP at the end of a 16-bit stack), at 400 different moments: the sum of all loads
   stays the same and each interrupt is taken once.
+- `p2i_arpl.asm`, `.json`: ARPL as the last bytes of a 16-byte line, behind an instruction that may leave a count in the
+  microcode's counter (a segment register load, shifts by CL, MUL, IMUL, DIV, REP MOVSB, ENTER, BSF) and in front of the
+  next line's first instruction, which comes late from a slow memory (mem_latency 30 and +mem_beat_gap=2 in the `.json`),
+  then from the caches; with a register and a memory operand, for the sixteen pairs of privilege levels. Port E4: the
+  number of cases. With +p2i_rptidle_break the check "P2I RPTIDLE" (z486.sv) stops it.
+- `gen_p2i_pairs.py BITS SEED CASES OUT.asm SEENFILE`: programs like `p2i_lduse` out of more forms (212 for 32 bits, 211
+  for 16), each one choosing first the pairs of forms that the programs made before it (listed in SEENFILE) did not have:
+  `gen_p2i_pairs.py 32 N 650 p2i_pairs_N.asm seen32.json` for N = 1 to 11 has 40610 of the 44944 pairs follow one
+  another, `gen_p2i_pairs.py 16 N 150 p2i_pairs16_N.asm seen16.json` for N = 1 to 42 40520 of the 44521. Each program
+  takes the `.json` of `p2i_lduse` or `p2i_lduse16`, with "cycles": 6000000. With a slow memory (+mem_latency=30) one of
+  them stood still behind an ARPL (see `p2i_arpl`).
 - `p2i_stkfwd.asm`, `.json`: stack operations right behind every kind of write of ESP or SP (a move, a load, a shift, an
   addition, another stack operation), on 16-bit and 32-bit stacks whose base is not a multiple of 64 KB, with pointers
   around 0 and 64 KB: 16-bit and 32-bit protected mode code, then real mode with each kind of stack descriptor left in SS.

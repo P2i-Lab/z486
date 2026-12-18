@@ -992,7 +992,17 @@ assign stall = stall_k;
 
 // Repeat
 wire       prot_result_now;
-wire       repeat_active = uc_is_rpt && (COUNTR[4:0] != 0 || prot_test_inflight) && !prot_result_now
+// P2i Lab (rptidle, a correction, 2026-12-18): only a word that runs repeats. Behind the end of an instruction the microcode ROM
+// goes on for two words, and the second one stays in the output register until the next instruction issues. Behind ARPL (end at
+// 6B4) that word is 6B7, which repeats: with a count left in COUNTR[4:0] by an older instruction (a segment register load leaves
+// the register's number there) it held the ROM, so when the next instruction came two clocks late or more (its bytes still on
+// their way from the memory) its first word was never read, and the processor stood still for ever on the left word. No other end
+// of an instruction has such a word behind it. Check "P2I RPTIDLE". +p2i_rptidle_break (simulation only): as before.
+logic rptidle_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rptidle_break")) rptidle_break_sim = 1'b1;
+// synthesis translate_on
+wire       repeat_active = uc_is_rpt && (uc_active || rptidle_break_sim) && (COUNTR[4:0] != 0 || prot_test_inflight) && !prot_result_now
                            && !(uc_is_wio && interrupt_pending);
 
 // uc_exec: master enable for microcode execution
@@ -1189,6 +1199,19 @@ wire        rom_q_hold = interrupt_at_boundary || any_fault || any_fault_issue;
 wire        microcode_rom_base_ce = !stall_mem && !stall_wio && !repeat_active &&
                                     !stall_rmw_probe && !x87_store_hold &&
                                     !stall_fast_store && !stall_pace;
+// synthesis translate_off
+// P2I RPTIDLE (2026-12-18): an instruction that issues always finds the microcode ROM free to give its first word.
+int p2i_rpti_c = 0, p2i_rpti_i = 0;
+always @(posedge clk)
+    if (reset_n) begin
+        if (uc_is_rpt && !uc_active && (COUNTR[4:0] != 0)) p2i_rpti_c <= p2i_rpti_c + 1;
+        if (uc_is_rpt && !uc_active && (COUNTR[4:0] != 0) && i_issue) p2i_rpti_i <= p2i_rpti_i + 1;
+        if (i_issue && (!microcode_rom_base_ce || rom_q_hold))
+            $fatal(1, "P2I RPTIDLE: an instruction issues (EIP %08x) while the microcode ROM is held at %03x: repeat word %b, active %b, COUNTR %08x, held %b",
+                   EIP, uc_addr, uc_is_rpt, uc_active, COUNTR, rom_q_hold);
+    end
+final $display("[z486] rptidle coverage: clocks with a repeat word left and a count %0d, issues there %0d", p2i_rpti_c, p2i_rpti_i);
+// synthesis translate_on
 `Z486_NO_PRUNE reg [2:0] early_kind_probe_r;
 wire [5:0]  uc_source_shift;
 wire [3:0]  uc_shift_source_class;

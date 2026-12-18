@@ -1,0 +1,19 @@
+{
+  "asm": "p2i_arpl.asm",
+  "start_mode": "real",
+  "cr0": "0x00000010",
+  "cr3": 0,
+  "eip": 0,
+  "initial_selectors": {
+    "DS": 0,
+    "SS": 0,
+    "ES": 0,
+    "FS": 0,
+    "GS": 0
+  },
+  "d_init": 0,
+  "cycles": 1000000,
+  "mem_latency": 30,
+  "sim_plusargs": ["+mem_beat_gap=2"],
+  "page_tables": []
+}
