@@ -849,11 +849,11 @@ wire        pf_spec_store;
 wire [31:0] pf_spec_store_linear;
 wire        pf_spec_global_kill;
 wire        invlpg_active;             // P2i Lab (spkill): an INVLPG's word runs (assigned further down)
+wire        spec_owner_release;        // (tline) declared here for the prefetch's ports (assigned for both cores)
+wire        paging_store_now;
 `ifdef P2I_CORE_FAST
 wire        pf_tl_rd;                  // P2i Lab (tline): a branch in D2 reads the target lines
 wire        pf_tl_kill_all;            //   every target line ends (prefetch.sv "TARGET LINES")
-wire        spec_owner_release;        // (tline) declared here for the prefetch's ports
-wire        paging_store_now;
 wire        paging_walk_wr;            //   the page walker writes a table entry
 wire [5:0]  pf_bjh_ridx;               // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
 wire [7:0]  dec_skel_bjh;              //   the D2 Jcc's {index, counter} as read in D1 (decoder.sv)
