@@ -20,6 +20,7 @@ module hardwired_control
     input  logic        uc_exec_ns,          // P2i Lab (stallast): uc_exec if nothing stalls
     input  logic        uc_slot_ns,          //   the same without a direct load's own hold
     output logic        pb_issue_ns,         //   pb_issue if nothing stalls, faults, jumps or flushes
+    output logic        pb_issue_np,         // P2i Lab (issel): the same without pb_load_ready
     output logic        branch_redirect_ns,  //   branch_redirect if nothing stalls
     output logic        branch_first,        // P2i Lab (brsel): a branch's first word is in EX
     output logic        branch_redirect_be,  // P2i Lab (flushtwo): the same, for the units behind D2
@@ -49,6 +50,16 @@ module hardwired_control
     input  logic        load_pipe_issue,     // Direct load bypasses its ROM recipe
     input  logic        load_pipe_pop,       //   and it is a POP (writes ESP in its first cycle)
     input  logic        load_pipe_ret,       //   and it is a RET (no fall-through successor)
+    input  logic        iss_ns,              // P2i Lab (pbok): i_issue if nothing stalls or faults
+    input  logic        d2_direct,           //   D2 holds a direct load that may go (d2_vipt_load), a POP, a RET
+    input  logic        d2_pop,
+    input  logic        d2_ret,
+    input  logic        d2_x87m,             //   an x87 m32 form (dl)
+    input  logic        flush_ns,            //   a flush by the executing word or its branch, if nothing stalls
+    input  logic        flush_st,            //   a flush that does not ask for the stall
+    input  logic        pb_load_ns,          //   pb_load if D2 issues
+    input  logic        load_pipe_x87,       // P2i Lab (dl): and it is the operand of an x87 m32 form
+    input  logic        issue_dl,            //   D2 holds such a form, which goes as a direct load if it issues
     input  logic        load_wb_retire,      // Registered VIPT hit retires in WB
     input  logic        load_probe_wait,     // D2 direct load is waiting to issue
     input  logic        pb_valid,            // ROM port B holds the skeleton's first word
@@ -71,6 +82,7 @@ module hardwired_control
     input  logic        loop_go,          // P2i Lab (loop1): the LOOP / JCXZ in D2 jumps (its count register, z486.sv)
     output logic        pb_issue,         // Issue the skeleton into a dead RNI slot (B1)
     output logic        pb_slot,          // ROM port B supplies the next executing word
+    output logic        pb_dead_ok,       // P2i Lab (sgsup): a dead slot that D2's instruction has the right to take
     output logic        recipe_rni,       // Current recipe uStep contains RNI
     output recipe_state_t recipe_state,  // Latched execution recipe
     output logic        slot_stale,       // Suppress the reclaimed RNI slot
@@ -192,7 +204,23 @@ wire loaduse_conflict =
         op_size == 2'd0, issue_instr.src_reg_sel, issue_recipe.op_byte)) ||
     (issue_recipe.reads_ecx && gpr_overlap(exec_instr.dst_reg_sel,
         op_size == 2'd0, 3'd1, 1'b0));
-wire head_issue_safe = !decq_empty && d2_push && issue_recipe.hardwired &&
+// P2i Lab (oprsh, the Fast core, 2026-12-20): a load that goes through its routine (one that the direct loads cannot take) leaves its
+// data in OPR_R, and the next instruction, issued in the routine's last word, read them from there. For a shift that was one of the
+// longest ways of the core: OPR_R, the byte's place, the register's halves, the packing, the barrel, SIGMA. Such a shift now
+// waits for the delay slot, one clock later, and finds its register written: four of the shifter's inputs lose a gate each. Direct
+// loads, nearly all of them, have their own way. Check "P2I SHVW" (data_unit.sv): a shift reads what the former selection gave.
+// +p2i_oprsh_break (simulation only, a broken version for it): the shift takes the slot.
+`ifdef P2I_CORE_FAST
+logic oprsh_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_oprsh_break")) oprsh_break_sim = 1'b1;
+// synthesis translate_on
+wire oprsh_wait = (recipe_state.commit_sel == RECIPE_COMMIT_MEM) && (issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) && loaduse_conflict &&
+                  !oprsh_break_sim;
+`else
+wire oprsh_wait = 1'b0;
+`endif
+wire head_issue_safe = !decq_empty && d2_push && issue_recipe.hardwired && !oprsh_wait &&
     (!issue_recipe.reads_flags || !recipe_state.writes_flags || issue_recipe.jcc) &&
     (!issue_recipe.uses_ea || !ea2_conflict) &&
     // Loads forward their deferred OPR_R value to all GPR data readers.  EA
@@ -216,9 +244,32 @@ logic fmul_race_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_fmul_race")) fmul_race_sim = 1'b1;
 // synthesis translate_on
-wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
-                              (uc_aluop == ALUJMP_SEZF) ||
-                              ((uc_aluop == ALUJMP_USTEP_IMUL_FLAGS) && !fmul_race_sim));
+// P2i Lab (shj, the Fast core, 2026-12-20): a Jcc that issues in the word of a shift (SHIFT2) ran its microcode: 3 clocks, 5 when it
+// jumps, against 1 and 2 behind an ADD. The shift's flags come one clock behind that word (sh_flags_commit), in the very clock of
+// the branch's own step, whose condition already takes them (branch_condition_true, data_unit.sv: the microcode's jump used it in
+// that clock). In Quake 12000 of 160000 conditional jumps stand there (SHR / SAR, then JZ or JNC).
+// +p2i_shj_off (simulation): as before; +p2i_shj_break=1 (simulation, a broken version for the checks): the flags before the shift
+// decide, at the issue.
+logic shj_off_sim = 1'b0;
+logic shj_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_shj_off")) shj_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_shj_break=1")) shj_break_sim = 1'b1;
+// synthesis translate_on
+wire jcc_shift  = uc_exec && (uc_aluop == ALUJMP_SHIFT2);
+wire jcc_unsafe = (jcc_shift && shj_off_sim) ||
+                  (uc_exec && ((uc_aluop == ALUJMP_SEZF) ||
+                               ((uc_aluop == ALUJMP_USTEP_IMUL_FLAGS) && !fmul_race_sim)));
+// synthesis translate_off
+longint p2i_shj_n = 0, p2i_shj_t = 0;
+logic   p2i_shj_r = 1'b0;
+always @(posedge clk) if (reset_n) begin
+    p2i_shj_r <= i_issue && issue_hardwired && issue_recipe.jcc && !issue_instr.loop1 && jcc_shift && !jcc_unsafe;
+    if (p2i_shj_r) p2i_shj_n <= p2i_shj_n + 1;
+    if (p2i_shj_r && branch_redirect) p2i_shj_t <= p2i_shj_t + 1;
+end
+final $display("[hardwired] shj coverage: conditional jumps in a shift's word %0d, jumps taken in the first clock of their step %0d", p2i_shj_n, p2i_shj_t);
+// synthesis translate_on
 `else
 wire jcc_unsafe = uc_exec && ((uc_aluop == ALUJMP_SHIFT2) ||
                               (uc_aluop == ALUJMP_SEZF));
@@ -228,10 +279,18 @@ logic [3:0] loop1_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_loop1_break=%d", loop1_break_sim)) loop1_break_sim = 4'd0;
 // synthesis translate_on
-wire fold_now = i_issue && issue_hardwired && issue_recipe.jcc &&
+wire fold_old = i_issue && issue_hardwired && issue_recipe.jcc &&
                 !issue_instr.loop1 &&                  // (P2i Lab, loop1: no flag)
                 !(alu_write_flags || jcc_unsafe) &&
                 !condition_true(issue_instr.branch_condition, flags_live);
+`ifdef P2I_CORE_FAST
+// P2i Lab (nofold, timing only, 2026-12-20): every Jcc that folded (its condition false on the flags at its issue) has its own branch
+// uStep too (branch_ustep_d), which ends it in the same clock: the fold gave the same RNI a second time, for the sixteen conditions on
+// the forwarded flags in the clock of the issue. Check "P2I NOFOLD" (simulation): a Jcc that would fold has its step.
+wire fold_now = 1'b0;
+`else
+wire fold_now = fold_old;
+`endif
 assign fold_active = jcc_fold_r && i_first;
 // A non-folded Jcc already owns a branch uStep. Evaluate it there, after the
 // predecessor's flags have reached the registered flag-forwarding boundary,
@@ -528,7 +587,20 @@ endfunction
 // of a register or an immediate (early kind STACK, commit ESP; a direct POP or RET is a
 // load). Its ESP is committed by the edge that ends its word; a stack successor's D2
 // address takes the forwarded ESP, as a hardwired one does.
-wire pred_store = !b1m_st_off_sim && !load_pipe_issue &&
+// P2i Lab (pbok, timing only, 2026-12-20): the registers below load only when nothing stalls and nothing faults, but their data went
+// through the issue itself, with the stall and the faults in it: 15 ns, the slowest path of three compiles of five. The data now
+// ask for the issue as if nothing stalled (iss_ns, which is the issue in every clock that loads them), for the instruction that
+// enters D2 as if D2 issued (pb_load_ns), and the stall is their enable alone. A flush by the word or its branch, which waits for the
+// stall too, is in the data (iss_ns has it already); the other flushes and the faults clear them, as before.
+// Check "P2I PBOK" (simulation): the former registers, every clock. +p2i_pbok_break=N (simulation only, broken versions for it): 1, a
+// flush by the word is not looked at; 2, a taken branch does not hold the issue; 3, any issue counts as a direct load's.
+logic [1:0] pbok_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pbok_break=%d", pbok_break_sim)) pbok_break_sim = 2'd0;
+// synthesis translate_on
+wire iss_b  = iss_ns;
+wire ld_iss = iss_ns && (d2_direct || (pbok_break_sim == 2'd3));
+wire pred_store = !b1m_st_off_sim && !d2_direct &&
     !issue_recipe.writes_flags && !issue_recipe.writes_srcreg &&
     (((issue_instr.recipe_early == RECIPE_EARLY_STORE) &&
       (issue_recipe.commit_sel == RECIPE_COMMIT_NONE)) ||
@@ -537,7 +609,7 @@ wire pred_store = !b1m_st_off_sim && !load_pipe_issue &&
 // x87ds: a direct x87 successor never behind a store or push (pred_store, +p2i_b1m_st_on), except
 // in the broken version 1 (x87ds_brk_st); behind a flag writer it may (its first word leaves
 // EFLAGS alone).
-wire x87ds_brk_st = pbn_x87d && (x87ds_break_sim == 4'd1) && !load_pipe_issue &&
+wire x87ds_brk_st = pbn_x87d && (x87ds_break_sim == 4'd1) && !d2_direct &&
     ((issue_instr.recipe_early == RECIPE_EARLY_STORE) ||
      (issue_instr.recipe_early == RECIPE_EARLY_STACK));
 wire pbn_safe_m = (pred_regonly || (pred_store && !pbn_x87d) || x87ds_brk_st) &&
@@ -545,12 +617,12 @@ wire pbn_safe_m = (pred_regonly || (pred_store && !pbn_x87d) || x87ds_brk_st) &&
     !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                  issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
     (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d);
-wire pb_b1_from_issue = i_issue && issue_hardwired &&
+wire pb_b1_from_issue = iss_b && issue_hardwired &&
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
     !tf_issue &&
-    pb_load && ((pbn_type && pbn_safe) || (pbn_type_m && pbn_safe_m));
+    pb_load_ns && ((pbn_type && pbn_safe) || (pbn_type_m && pbn_safe_m));
 wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
-    uc_exec && uc_next_rni && !i_issue && !i_rni_delay && !q_flush &&
+    uc_exec_ns && uc_next_rni && !iss_b && !i_rni_delay &&                        // (pbok: the flush is in the register's data)
     pb_valid && skel_type && head_issue_safe;
 // A direct load completes in the data pipeline, so its first word is already
 // a dead slot. Its successor may not read the load's M3 ALU result (no WB
@@ -560,20 +632,24 @@ wire pbn_load_alu_conf = issue_recipe.writes_flags &&
     (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx] || (pbn_cfrd && !pbn_sbbs));
 // A direct POP writes ESP in its first cycle; a stack successor takes the
 // forwarded value, but an ESP base or index waits for the register.
-wire pb_b1_from_load = load_pipe_issue && !tf_issue &&
-    pb_load && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) &&
-    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
-    !load_pipe_ret;
+wire pb_b1_from_load = ld_iss && !tf_issue &&
+    pb_load_ns && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) &&
+    !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
+    !d2_ret;
 // P2i Lab (B1m, stage 2a): a microcode successor behind a plain direct load or POP. It
 // issued at the load's delay slot, two dead cycles after the load. It may issue at the
 // retire word, like a hardwired successor that waited out its EA interlock: the load's
 // register is written by the edge that ends the retire word, before the successor's first
 // word. Never at the load's first word: a microcode word's reads and writes are not known.
-wire pb_b1m_from_load = load_pipe_issue && !tf_issue && pb_load && pbn_type_m &&
+wire pb_b1m_from_load = ld_iss && !tf_issue && pb_load_ns && pbn_type_m &&
     !b1m_ld_off_sim &&
-    (issue_recipe.commit_sel == RECIPE_COMMIT_MEM) && !issue_recipe.writes_flags &&
-    !mem_hazard && !shift_hazard && !load_pipe_ret &&
-    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
+    ((issue_recipe.commit_sel == RECIPE_COMMIT_MEM) || d2_x87m) && !issue_recipe.writes_flags &&      // (dl: an x87 form)
+    !mem_hazard && !shift_hazard && !d2_ret &&
+    !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
+// P2i Lab (dl, the Fast core): behind an x87 m32 form that goes as a direct load (data_access.sv "P2i Lab (dl"), a direct x87 instruction
+// may take the load's first word: the load names no register, and nothing issues behind it before it hits; its limit's fault
+// comes in the clock after, in which the successor's word does not run and gives no command (x87_unit.sv dl_flt).
+wire pb_b1_from_dl = ld_iss && d2_x87m && !tf_issue && pb_load_ns && pbn_type_m && pbn_x87d && !mem_hazard && !shift_hazard;
 // P2i Lab (B1a): a hardwired successor that reads the destination of a direct ALU load (ADD
 // r,[m] and the like: pbn_load_alu_conf) may not take the load's first word, whose slot would
 // read the register a clock before the M3 result is written; it waited for the clock after the
@@ -583,15 +659,15 @@ wire pb_b1m_from_load = load_pipe_issue && !tf_issue && pb_load && pbn_type_m &&
 // or its direct-load capture takes the destination. The same eligibility as B1 behind a load
 // (pbn_safe: no flag reader but a Jcc or the Fast core's ADC / SBB, no EA conflict; a D2 address on the ALU load's
 // destination is held by d2_vipt_ea_hazard), carried to the retire word by b1m_ld_r as for B1m.
-wire pb_b1a_from_load = load_pipe_issue && !tf_issue && !b1a_off_sim &&
-    pb_load && pbn_type && pbn_safe && pbn_load_alu_conf &&
-    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
-    !load_pipe_ret;
+wire pb_b1a_from_load = ld_iss && !tf_issue && !b1a_off_sim &&
+    pb_load_ns && pbn_type && pbn_safe && pbn_load_alu_conf &&
+    !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
+    !d2_ret;
 // x87ds, broken version 2 (+p2i_x87ds_break=2, simulation only): a direct x87 instruction takes a
 // direct load's first word, where the load may still miss and fault.
-wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && load_pipe_issue && !tf_issue &&
-    pb_load && !load_pipe_ret &&
-    !(load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
+wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && ld_iss && !tf_issue &&
+    pb_load_ns && !d2_ret &&
+    !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
 // P2i Lab (x87sl, the Fast core, the Fast setting only): the successor of a one-word x87 register overlay (B30) or of a
 // direct m32 load or arithmetic form (9C5, 9C6) takes the last word's cycle instead of the RNI delay slot behind it, a
 // word that writes nothing. Neither overlay writes a GPR, a flag or ESP, so a hardwired successor follows the B1 rules
@@ -627,11 +703,11 @@ logic       xrr_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_xrr_off")) xrr_off_sim = 1'b1;
 // synthesis translate_on
-wire x87sl_elig = x87sl_on && (x87sl_mem || (x87sl_reg && (!pbn_x87r || !xrr_off_sim))) && !tf_issue && pb_load &&
+wire x87sl_elig = x87sl_on && !issue_dl && (x87sl_mem || (x87sl_reg && (!pbn_x87r || !xrr_off_sim))) && !tf_issue && pb_load_ns &&
     ((pbn_type && pbn_safe) ||
      (pbn_type_m && !mem_hazard && !shift_hazard &&
       (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
-wire pb_b1_from_x87 = i_issue && x87sl_elig;
+wire pb_b1_from_x87 = iss_b && x87sl_elig;
 logic x87sl_ok_r;       // the x87 instruction in execution may give its last cycle to the skeleton
 logic x87sl_rr_r;       // ...and both are register forms (xrr)
 wire  x87sl_slot = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) || x87_mem_go ||
@@ -639,8 +715,11 @@ wire  x87sl_slot = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) ||
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
 logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
+// (pbok) the next states of the first two in the clocks that load them
+wire pbok_keep = ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !(pb_issue_ns && !branch_redirect_ns)) || pb_b1_from_multi;
+wire pbok_fl   = flush_ns && (pbok_break_sim != 2'd1);
 always_ff @(posedge clk) begin
-    if (!reset_n || q_flush || any_fault) begin
+    if (!reset_n || flush_st || any_fault) begin
         pb_b1_ok_r <= 1'b0;
         pb_load_slot_r <= 1'b0;
         b1m_ld_r <= 1'b0;
@@ -649,14 +728,59 @@ always_ff @(posedge clk) begin
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
-        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_multi || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 ||
-                      ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !pb_issue);
-        pb_load_slot_r <= load_pipe_issue;
+        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 || pb_b1_from_dl || (pbok_keep && !pbok_fl);
+        pb_load_slot_r <= ld_iss;
         b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
         x87sl_ok_r <= pb_b1_from_x87;
-        x87sl_rr_r <= x87sl_reg && pbn_x87r;
+        x87sl_rr_r <= x87sl_reg && pbn_x87r && !flush_ns;
     end
 end
+// synthesis translate_off
+// "P2I PBOK": the registers as they were written before, beside the new ones
+wire p2i_pbk_sm  = (pred_regonly || (!b1m_st_off_sim && !load_pipe_issue && !issue_recipe.writes_flags && !issue_recipe.writes_srcreg &&
+                                     (((issue_instr.recipe_early == RECIPE_EARLY_STORE) && (issue_recipe.commit_sel == RECIPE_COMMIT_NONE)) ||
+                                      ((issue_instr.recipe_early == RECIPE_EARLY_STACK) && (issue_recipe.commit_sel == RECIPE_COMMIT_ESP))) && !pbn_x87d) ||
+                    (pbn_x87d && (x87ds_break_sim == 4'd1) && !load_pipe_issue &&
+                     ((issue_instr.recipe_early == RECIPE_EARLY_STORE) || (issue_instr.recipe_early == RECIPE_EARLY_STACK)))) &&
+    !mem_hazard && !shift_hazard &&
+    !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr, issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
+    (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d);
+wire p2i_pbk_pop = load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]);
+wire p2i_pbk_i   = i_issue && issue_hardwired && ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
+                   !tf_issue && pb_load && ((pbn_type && pbn_safe) || (pbn_type_m && p2i_pbk_sm));
+wire p2i_pbk_m   = recipe_state.hardwired && recipe_state.multi_ustep && uc_exec && uc_next_rni && !i_issue && !i_rni_delay && !q_flush &&
+                   pb_valid && skel_type && head_issue_safe;
+wire p2i_pbk_l   = load_pipe_issue && !tf_issue && pb_load && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) && !p2i_pbk_pop &&
+                   !load_pipe_ret;
+wire p2i_pbk_bl  = pbn_x87d && (x87ds_break_sim == 4'd2) && load_pipe_issue && !tf_issue && pb_load && !load_pipe_ret && !p2i_pbk_pop;
+wire p2i_pbk_dl  = load_pipe_x87 && !tf_issue && pb_load && pbn_type_m && pbn_x87d && !mem_hazard && !shift_hazard;
+wire p2i_pbk_lm  = load_pipe_issue && !tf_issue && pb_load && pbn_type_m && !b1m_ld_off_sim &&
+                   ((issue_recipe.commit_sel == RECIPE_COMMIT_MEM) || load_pipe_x87) &&
+                   !issue_recipe.writes_flags && !mem_hazard && !shift_hazard && !load_pipe_ret && !p2i_pbk_pop;
+wire p2i_pbk_la  = load_pipe_issue && !tf_issue && !b1a_off_sim && pb_load && pbn_type && pbn_safe && pbn_load_alu_conf && !p2i_pbk_pop &&
+                   !load_pipe_ret;
+wire p2i_pbk_x   = i_issue && x87sl_on && !issue_dl && (x87sl_mem || (x87sl_reg && (!pbn_x87r || !xrr_off_sim))) && !tf_issue && pb_load &&
+                   ((pbn_type && pbn_safe) || (pbn_type_m && !mem_hazard && !shift_hazard &&
+                                               (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
+logic [4:0] p2i_pbk_r;                  // {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}
+longint     p2i_pbk_n[3];
+initial for (int k = 0; k < 3; k++) p2i_pbk_n[k] = 0;
+always_ff @(posedge clk) begin
+    if (!reset_n || q_flush || any_fault) p2i_pbk_r <= 5'd0;
+    else if (!stall)
+        p2i_pbk_r <= {p2i_pbk_i || p2i_pbk_m || p2i_pbk_l || p2i_pbk_bl || p2i_pbk_x || p2i_pbk_dl || ((p2i_pbk_r[4] || p2i_pbk_r[2]) && p2i_pbk_r[3] && !pb_issue),
+                      load_pipe_issue, p2i_pbk_lm || p2i_pbk_la, p2i_pbk_x, x87sl_reg && pbn_x87r};
+    if (reset_n && (p2i_pbk_r !== {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}))
+        $fatal(1, "P2I PBOK MISMATCH: slot registers %b, before %b", {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}, p2i_pbk_r);
+    if (reset_n && !stall && !any_fault && !flush_st && (iss_ns !== i_issue))
+        $fatal(1, "P2I PBOK MISMATCH: the issue as if nothing stalled %b, the issue %b", iss_ns, i_issue);
+    if (reset_n && stall && iss_ns) p2i_pbk_n[0] <= p2i_pbk_n[0] + 1;
+    if (reset_n && !stall && flush_ns && pbok_keep) p2i_pbk_n[1] <= p2i_pbk_n[1] + 1;
+    if (reset_n && !stall && any_fault && iss_ns) p2i_pbk_n[2] <= p2i_pbk_n[2] + 1;
+end
+final $display("[hardwired_control] pbok coverage: stalled issues %0d, flushes beside a slot to keep %0d, faults beside an issue %0d",
+               p2i_pbk_n[0], p2i_pbk_n[1], p2i_pbk_n[2]);
+// synthesis translate_on
 
 // P2i Lab (ldhold, the Fast core only, 2026-12-15): the eligibility for a direct load's retire word
 // used to last one clock, the retire word of a hit. A load that misses (or waits in the replay slot)
@@ -679,13 +803,20 @@ initial if ($test$plusargs("p2i_ldhold_off")) ldhold_off_sim = 1'b1;
 initial if (!$value$plusargs("p2i_ldhold_break=%d", ldhold_break_sim)) ldhold_break_sim = 4'd0;
 // synthesis translate_on
 logic ldh_ok_r;
-always_ff @(posedge clk) begin
-    if (!reset_n || q_flush || any_fault || i_issue || load_wb_retire)
+always_ff @(posedge clk) begin                                  // (pbok: the stall is the enable alone here too)
+    if (!reset_n || flush_st || any_fault || load_wb_retire)
         ldh_ok_r <= 1'b0;
-    else if (!stall && pb_load_slot_r &&
-             (pb_b1_ok_r || b1m_ld_r || (ldhold_break_sim != 4'd0)))
-        ldh_ok_r <= LDHOLD && !ldhold_off_sim;
+    else if (!stall && (iss_ns || flush_ns || (pb_load_slot_r && (pb_b1_ok_r || b1m_ld_r || (ldhold_break_sim != 4'd0)))))
+        ldh_ok_r <= LDHOLD && !ldhold_off_sim && !iss_ns && !flush_ns;
 end
+// synthesis translate_off
+logic p2i_ldh_r;
+always_ff @(posedge clk) begin
+    if (!reset_n || q_flush || any_fault || i_issue || load_wb_retire) p2i_ldh_r <= 1'b0;
+    else if (!stall && pb_load_slot_r && (pb_b1_ok_r || b1m_ld_r || (ldhold_break_sim != 4'd0))) p2i_ldh_r <= LDHOLD && !ldhold_off_sim;
+    if (reset_n && (p2i_ldh_r !== ldh_ok_r)) $fatal(1, "P2I PBOK MISMATCH: the kept eligibility %b, before %b", ldh_ok_r, p2i_ldh_r);
+end
+// synthesis translate_on
 wire pb_b1_ok = pb_b1_ok_r || (ldh_ok_r && load_wb_retire);
 
 // A dead slot: the instruction's work is done, so its successor may take the
@@ -741,11 +872,14 @@ always @(posedge clk)
 // So a word that is loaded but not issued never runs its bus operation.
 wire pb_b1_ready = pb_b1_ok && d2_push && pb_load_ready && !throttle_hold &&
                    !interrupt_pending && !trap_active && !single_step && !disabled;
+assign pb_dead_ok = pb_dead_slot && pb_b1_ok;                                        // P2i Lab (sgsup)
 assign pb_slot = pb_valid &&
                  ((pb_dead_slot && pb_b1_ready) || i_rni_delay || !uc_active);
 
 // (stallast: the stall, a fault, the flush and the branch join behind it, in z486.sv's issue)
-assign pb_issue_ns = pb_dead_slot && pb_b1_ready && (pb_load_slot_r || load_wb_retire ? uc_slot_ns : uc_exec_ns) && pb_valid;
+assign pb_issue_np = pb_dead_slot && pb_b1_ok && d2_push && !throttle_hold && !interrupt_pending && !trap_active && !single_step && !disabled &&
+                     (pb_load_slot_r || load_wb_retire ? uc_slot_ns : uc_exec_ns) && pb_valid;      // P2i Lab (issel)
+assign pb_issue_ns = pb_issue_np && pb_load_ready;
 assign pb_issue = pb_issue_ns && !branch_redirect && !any_fault_issue && !q_flush && !stall;
 
 
@@ -777,6 +911,13 @@ wire branch_ustep_d = issue_hardwired &&
                  (issue_instr.rel_branch_kind == REL_BRANCH_CALL)) &&
                 (!issue_recipe.jcc || !jcc_unsafe || issue_instr.loop1);       // (P2i Lab, loop1: no flag)
 
+`ifdef P2I_CORE_FAST
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && fold_old && !branch_ustep_d)
+        $fatal(1, "P2I NOFOLD MISMATCH: a conditional jump would fold without its own step (opcode %02x)", issue_instr.opcode);
+// synthesis translate_on
+`endif
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         recipe_state <= '0;
@@ -797,15 +938,19 @@ always_ff @(posedge clk) begin
         end
 
         if (i_issue) begin
-            recipe_state.hardwired <= issue_hardwired;
+            recipe_state.hardwired <= issue_hardwired || issue_dl;                                        // (dl) as MOV r,m
             recipe_state.multi_ustep <= issue_hardwired && issue_recipe.multi_ustep;
             recipe_state.jcc <= issue_hardwired && issue_recipe.jcc;
             recipe_state.writes_flags <= issue_recipe.writes_flags;
-            recipe_state.commit_sel <= issue_recipe.commit_sel;
+            recipe_state.commit_sel <= issue_dl ? RECIPE_COMMIT_NONE : issue_recipe.commit_sel;            // (dl)
             recipe_state.slot_has_work <= issue_recipe.slot_has_work;
             branch_ustep_r <= branch_ustep_d;
             // P2i Lab (loop1): +p2i_loop1_break=2 (a broken version for the checks): it always jumps
-            branch_ustep_go_r <= branch_ustep_d && (!issue_instr.loop1 || loop_go || (loop1_break_sim == 4'd2));
+            branch_ustep_go_r <= branch_ustep_d && (!issue_instr.loop1 || loop_go || (loop1_break_sim == 4'd2))
+`ifdef P2I_CORE_FAST
+                                 && !(shj_break_sim && jcc_shift && !condition_true(issue_instr.branch_condition, flags_live))      // (shj)
+`endif
+                                 ;
             branch_ustep_jcc_r <= (issue_instr.rel_branch_kind == REL_BRANCH_JCC) && !issue_instr.loop1;
         end
         if (load_wb_retire && !i_issue) begin
@@ -926,6 +1071,22 @@ final if (ds_total > 0)
 // agrees with D2's), and outside the broken versions it is never at a load's first word nor
 // behind a store or push; the count shows the rule is used (0 with +p2i_x87ds_off).
 longint x87ds_n = 0;
+longint p2i_dl_sx = 0, p2i_dl_sh = 0, p2i_dl_sr = 0;
+logic   p2i_dl_slot_r = 1'b0, p2i_dl_tok_r = 1'b0;      // (dl) the executing word is the first one of an x87 m32 form gone as a direct load; one was the last to issue
+always_ff @(posedge clk) begin
+    if (!reset_n || q_flush || any_fault) p2i_dl_slot_r <= 1'b0;
+    else if (!stall) p2i_dl_slot_r <= load_pipe_x87;
+    if (reset_n && i_issue) begin
+        p2i_dl_tok_r <= load_pipe_x87;
+        if (pb_issue && p2i_dl_slot_r) begin
+            if (pbn_is_x87_iss) p2i_dl_sx <= p2i_dl_sx + 1;
+            else p2i_dl_sh <= p2i_dl_sh + 1;
+        end else if (pb_issue && p2i_dl_tok_r && load_wb_retire) p2i_dl_sr <= p2i_dl_sr + 1;
+    end
+end
+wire    pbn_is_x87_iss = !issue_instr.has_0f && (issue_instr.opcode[7:3] == 5'b11011);
+final $display("[hardwired] dl coverage: successors in the first word of an x87 operand's load %0d x87, %0d others; in its retire word %0d",
+               p2i_dl_sx, p2i_dl_sh, p2i_dl_sr);
 always @(posedge clk)
     if (reset_n && pb_issue && !issue_instr.has_0f && (issue_instr.opcode[7:3] == 5'b11011)) begin
         x87ds_n <= x87ds_n + 1;
@@ -933,7 +1094,7 @@ always @(posedge clk)
             $fatal(1, "P2I X87DS: dead-slot issue of an ESC without a direct overlay: opcode %02x modrm %02x",
                    issue_instr.opcode, issue_instr.modrm);
         if ((x87ds_break_sim == 4'd0) &&
-            (pb_load_slot_r ||
+            ((pb_load_slot_r && !p2i_dl_slot_r) ||                            // (dl)
              (!load_wb_retire && ((exec_instr.recipe_early == RECIPE_EARLY_STORE) ||
                                   (exec_instr.recipe_early == RECIPE_EARLY_STACK)))))
             $fatal(1, "P2I X87DS: a direct x87 instruction took a load's first word or a store's slot: opcode %02x after %02x",

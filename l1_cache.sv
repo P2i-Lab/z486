@@ -898,6 +898,20 @@ always_ff @(posedge clk)
     for (int i = 0; i < STOREQ_DEPTH; i++)
         sqf_fl_r[i] <= (storeq_addr[i][29:2] == fill_line);              // (fillown)
 wire [STOREQ_DEPTH-1:0] sqf_fl = (sqfill_break_sim == 4'd1) ? sqf_fl_rr : sqf_fl_r;
+// P2i Lab (sqfreg, timing only, 2026-12-20): the whole compare, the dword's number in the line too, for the dword that comes next: the
+// count of the dwords moves only with a dword that memory gives, and the compare follows it in the same clock. It stood in front of
+// the missing dword's way to the load that waits for it: the longest one of two compiles out of six. The same check.
+// +p2i_sqfreg_break (simulation only, a broken version for it): the compare does not follow the count.
+logic sqfreg_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sqfreg_break")) sqfreg_break_sim = 1'b1;
+// synthesis translate_on
+wire                         fill_adv = (state == S_FILL) && (wide_fill_install || (!mem_line_resp_valid && mem_resp_valid)) && !sqfreg_break_sim;
+wire  [WORD_OFFSET_BITS-1:0] fill_cnt_n = fill_adv ? fill_count + 1'b1 : fill_count;
+logic [STOREQ_DEPTH-1:0]     sqf_mw_r;
+always_ff @(posedge clk)
+    for (int i = 0; i < STOREQ_DEPTH; i++)
+        sqf_mw_r[i] <= (storeq_addr[i][29:2] == fill_line) && (storeq_addr[i][1:0] == fill_cnt_n);
 // P2i Lab (sqfcmp, timing only, 2026-12-17): the compares of the request with every store of the queue, in the shape that the
 // FPGA needs: three address bits in one LUT, six of these in the next, the two halves and the byte's mask in the third.
 // Written as one 30-bit compare, Quartus made a chain of five LUTs of it, the start of the slowest path into OPR_R.
@@ -930,7 +944,8 @@ always_comb begin : sqf_forward
     for (int i = 0; i < STOREQ_DEPTH; i++) begin
         // P2i Lab (sqfcopy): the line part of the three compares from req_addr_r's copy
         sqf_m_req[i]  = sqf_hi[i] && sqf_lo[i];                                                // (sqfcmp)
-        sqf_m_fill[i] = storeq_valid[i] && sqf_fl[i] && (storeq_addr[i][1:0] == fill_count);   // (sqfill)
+        sqf_m_fill[i] = storeq_valid[i] && ((sqfill_break_sim == 4'd1) ? (sqf_fl[i] && (storeq_addr[i][1:0] == fill_count))   // (sqfill)
+                                                                       : sqf_mw_r[i]);                                        // (sqfreg)
         sqf_m_line[i] = storeq_valid[i] && sqf_fl[i];       // (fillown) the fill's line, as sqf_m_fill: from the fill's second clock
     end
     lookup_forward_data = 32'd0;

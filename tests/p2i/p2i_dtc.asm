@@ -13,8 +13,8 @@
 ;   7 a target beyond the code segment's limit, or an instruction that crosses it, kept in a longer segment of the same base
 ;   8 an instruction breakpoint on the target
 ;   9 the same bytes in protected mode and in virtual 8086 mode (ARPL: #UD there)
-;  10 part 1's instructions again, behind a Jcc whose flags the instruction just in front makes (49 of them: behind a shift the Jcc
-;     runs its microcode, its redirection comes later), or behind JECXZ; one time out of four under the trap flag
+;  10 part 1's instructions again, behind a Jcc whose flags the instruction just in front makes (49 of them, shifts among them: on the
+;     486 core the Jcc runs its microcode there, its redirection comes later), or behind JECXZ; one time out of four under the trap flag
 ; Port E4: each part's number as it begins; part 7's faults; at the end the number of checks, 11, the number of #PF and of
 ; traps; after a failure: the part, the case (form, place, kind, turn), the word's number, the word found, the one expected.
 ; Status port E0: 01 pass, FF fail. +p2i_dtc_off must give the same words; +p2i_dtc_break=1 to 5 must fail.

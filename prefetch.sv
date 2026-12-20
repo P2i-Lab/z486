@@ -104,6 +104,9 @@ module prefetch
     output     [7:0]  dtc_clr_i,     //   at this index
     input             dtc_sel,       // the answer is the decoded instruction at the target
     input      [4:0]  dtc_end,       //   bits 3:0 of the target + its length
+    input             dtx_x,         // P2i Lab (dtx): the entry read is of an instruction that goes on in the next line
+    input             dtx_kw,        //   an entry ended in the clock of the read, or this one since
+    output            dtx_two,       //   this flush seeds both lines
 `endif
     input             spec_global_kill
 );
@@ -510,7 +513,18 @@ wire tl_h0     = tl_q0[TL_W-1] && (tl_q0[147:128] == tl_t_r[31:12]) &&
                  ((tl_q0[TL_W-2] == tl_user) || (tl_break_sim == 4'd4));
 wire tl_h1     = tl_q1[TL_W-1] && (tl_q1[147:128] == tl_t_r[31:12]) &&
                  ((tl_q1[TL_W-2] == tl_user) || (tl_break_sim == 4'd4));
-wire tl_hit_t  = !tl_k_now && !tl_off_sim && (tl_t_r[4] ? tl_h1 : tl_h0);
+// P2i Lab (dtx, the Fast core, 2026-12-20): the decoded instruction of a target may lie across two lines (decoder.sv, DECODED TARGETS):
+// with such an entry (dtx_x) the target counts as kept only with both lines, and not when an entry ended in the clock of the read
+// (dtx_kw): the line behind comes in a clock before the entry ends, below. +p2i_dtx_break=2 (simulation, a broken version for the
+// checks): the second line is not looked at; 3: the clock of the end neither.
+logic       dtx_off_sim = 1'b0;
+logic [2:0] dtx_break_sim = 3'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dtx_off")) dtx_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_dtx_break=%d", dtx_break_sim)) dtx_break_sim = 3'd0;
+// synthesis translate_on
+wire tl_hit_t  = !tl_k_now && !tl_off_sim &&
+                 ((dtx_x && (dtx_break_sim != 3'd2)) ? (tl_h0 && tl_h1 && (!dtx_kw || (dtx_break_sim == 3'd3))) : (tl_t_r[4] ? tl_h1 : tl_h0));
 wire tl_hit_n  = tl_hit_t && (tl_t_r[4] ? tl_h0 : tl_h1) &&
                  ((tl_t_r[11:4] != 8'hFF) || (tl_break_sim == 4'd6));
 wire tl_land   = spec_valid && !tl_kall_r && !tl_k_st1;
@@ -529,6 +543,7 @@ wire spec_adopt      = tl_own && !tl_hit_t && !tl_land && spec_inflight && spec_
                        !pf_ack_edge && !tl_fp_now;
 wire spec_flush_hit  = q_flush && (spec_line_match || spec_data_now);
 assign fl_two        = tl_own && tl_hit_n;
+assign dtx_two       = fl_two;                  // P2i Lab (dtx)
 // synthesis translate_off
 // P2i Lab (tluser, timing only, 2026-12-17): the level comes from a register, a clock late (z486.sv: it came from CR0, EFLAGS and
 // CS, in front of the kept lines' hit). It changes in a far transfer's microcode, and no branch that owns a request is there.
@@ -1683,8 +1698,22 @@ always_ff @(posedge clk)
     tl_onq_r <= tl_on;
 wire [20:0] tl_tq     = pf_linear_addr[4] ? tl_tq1 : tl_tq0;
 wire        tl_same   = tl_tq[20] && (tl_tq[19:0] == pf_linear_addr[31:12]) && !tl_fq1_r && tl_onq_r;
-assign      dtc_clr   = tl_fill && !tl_same;
-assign      dtc_clr_i = pf_linear_addr[11:4];
+// P2i Lab (dtx): the instruction kept for the line in front may end in this one: that entry ends too, in the next clock. No line
+// comes in then: one is asked for at the earliest in the clock of the answer before, and takes a clock or more. Check "P2I DTX (a)".
+// +p2i_dtx_break=1 (simulation, a broken version for the checks): it does not end.
+wire        dtx_clr1  = tl_fill && !tl_same;
+reg         dtx_c2_r;
+reg  [7:0]  dtx_i2_r;
+always_ff @(posedge clk) begin
+    dtx_c2_r <= reset_n && dtx_clr1 && !dtx_off_sim && (dtx_break_sim != 3'd1);
+    dtx_i2_r <= pf_linear_addr[11:4] - 8'd1;
+end
+assign      dtc_clr   = dtx_clr1 || dtx_c2_r;
+assign      dtc_clr_i = dtx_c2_r ? dtx_i2_r : pf_linear_addr[11:4];
+// synthesis translate_off
+always @(posedge clk) if (reset_n && dtx_clr1 && dtx_c2_r)
+    $fatal(1, "P2I DTX (a): a line comes in at index %02x while the entry %02x of the one before ends", pf_linear_addr[11:4], dtx_i2_r);
+// synthesis translate_on
 // synthesis translate_off
 longint p2i_dtc_same_n = 0;
 wire [TL_W-1:0] p2i_dtc_kept = pf_linear_addr[4] ? tl_ram1[pf_linear_addr[11:5]] : tl_ram0[pf_linear_addr[11:5]];

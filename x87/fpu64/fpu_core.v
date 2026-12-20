@@ -1543,15 +1543,15 @@ reg  [7:0]  empty_n;
 always @(*) begin
     top_n   = top;
     empty_n = empty;
-    if ((state == S_FCVT) || ((state == S_CVTW) && (r21_break_sim != 3'd1)) ||
+    if (((state == S_FCVT) && (d_cls != CLS_ARITH)) || ((state == S_CVTW) && (r21_break_sim != 3'd1)) ||
         ((state == S_RD0W) && rmv_ld && (regmv_break_sim != 2'd1))) begin
         top_n = top - 3'd1;
         empty_n[top - 3'd1] = 1'b0;
     end else if ((state == S_RD0W) && rmv_st && (regmv_break_sim != 2'd1)) begin      // P2i Lab (regmv)
         empty_n[p_sti] = 1'b0;
         if (d_pops != 2'd0) begin empty_n[top] = 1'b1; top_n = top + 3'd1; end
-    end else if ((state == S_OPW) || (state == S_WB)) begin
-        case (d_cls)
+    end else if ((state == S_OPW) || (state == S_WB) || (state == S_FCVT) || ((state == S_RD0W) && (d_cls == CLS_ARITH))) begin
+        case (d_cls)                         // (S_FCVT, S_RD0W: an arithmetic instruction only, for xabs0 below)
         CLS_ARITH: begin
             empty_n[d_dest_sti ? p_sti : top] = 1'b0;
             if (d_pops != 2'd0) begin empty_n[top] = 1'b1; top_n = top + 3'd1; end
@@ -1607,13 +1607,41 @@ wire       xabs_st  = !xabs_off_sim && !r19_off_sim && (t_rate == 17'd0) && !t_o
 `else
 wire       xabs_st  = 1'b0;
 `endif
+// P2i Lab (xabs0, the Fast core, 2026-12-20): ...and already in the operand state of that instruction (S_RD0W of a register form,
+// S_FCVT of an m32 / m64 form), the clock before S_OPW. A short FADD / FMUL has only these two clocks, the second of them its last:
+// an FXCH right behind it (Quake has one behind most of them) waited in the operand state, was taken at fpu_arith's done and took
+// S_FIN, a clock of its own. Nothing reads a register through the map after the operand state, so the exchange is as harmless there:
+// both operands are read (ram_q, ram_q2, obuf) and valid, the instruction goes on to S_OPW. Not for a denormal operand (S_CVT: ST(0)
+// is read again later), nor under a control word that leaves an exception unmasked. xabs0_b: the state and the class alone, from
+// registers, which choose the stack that the FXCH sees (top_n, empty_n); in these states no other command is taken.
+// +p2i_xabs0_off (simulation): as before; +p2i_xabs0_break=N (broken versions for the checks): 1 a denormal operand is not looked at,
+// 2 the stack before the pops of the arithmetic instruction, 3 ST(i) valid or not.
+reg       xabs0_off_sim = 1'b0;
+reg [1:0] xabs0_break_sim = 2'd0;
+// synthesis translate_off
+integer   xabs0_bv;
+initial begin
+    if ($test$plusargs("p2i_xabs0_off")) xabs0_off_sim = 1'b1;
+    if ($value$plusargs("p2i_xabs0_break=%d", xabs0_bv)) xabs0_break_sim = xabs0_bv[1:0];
+    if ($test$plusargs("p2i_r14l_off")) xabs0_off_sim = 1'b1;         // (the operands are read in another state then)
+end
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire       xabs0_b  = !xabs0_off_sim && !xabs_off_sim && !r19_off_sim && !rd2_off_sim && (t_rate == 17'd0) && (d_cls == CLS_ARITH) &&
+                      ((state == S_FCVT) || (state == S_RD0W));
+wire       xabs0_st = xabs0_b && !t_on && !i_spec && acc_masked && !empty[top] &&
+                      ((state == S_FCVT) ? (!f_cv[81] || (xabs0_break_sim == 2'd1)) : (!i_mem && !empty[p_sti]));
+`else
+wire       xabs0_b  = 1'b0;
+wire       xabs0_st = 1'b0;
+`endif
 // P2i Lab (xabsr): the test of the two registers on the stack that the arithmetic instruction leaves (top_n, empty_n: from
 // registers), which is c_xren's while xabs_st holds; c_xren itself takes the stack behind acc_pre, hence behind a_done.
-wire [2:0] xabs_top = (xabs_break_sim == 2'd3) ? top : top_n;
-wire [7:0] xabs_emp = (xabs_break_sim == 2'd3) ? empty : empty_n;
+wire [2:0] xabs_top = ((xabs_break_sim == 2'd3) || (xabs0_b && (xabs0_break_sim == 2'd2))) ? top : top_n;
+wire [7:0] xabs_emp = ((xabs_break_sim == 2'd3) || (xabs0_b && (xabs0_break_sim == 2'd2))) ? empty : empty_n;
 wire [2:0] xabs_px  = xabs_top + cmd_fop[2:0];
-wire       xabs_xr  = (c_cls == CLS_XCH) && !xabs_emp[xabs_top] && (!xabs_emp[xabs_px] || xabsr_break_sim);
-wire       xabs_ok  = xabs_st && !a_done && xabs_xr;       // (at fpu_arith's done: R19, as before)
+wire       xabs_xr  = (c_cls == CLS_XCH) && !xabs_emp[xabs_top] && (!xabs_emp[xabs_px] || xabsr_break_sim || (xabs0_b && (xabs0_break_sim == 2'd3)));
+wire       xabs_ok  = (xabs_st || xabs0_st) && !a_done && xabs_xr;       // (at fpu_arith's done: R19, as before)
 wire [2:0] wb_dst   = xabs_r ? xabs_dst : d_dest_sti ? p_sti : top;       // the register of the result to come
 wire [2:0] xabs_nd  = (xabs_break_sim == 2'd1) ? wb_dst :
                       (wb_dst == xabs_top) ? xabs_px : (wb_dst == xabs_px) ? xabs_top : wb_dst;      // (umxtwo: c_top, c_px then)
@@ -1664,7 +1692,7 @@ wire       u2_pre_dn = u2_pre_nd ||
 wire       u2_abs  = xabs_st && (xabs_break_sim != 2'd3);
 wire       u2_off  = (r19_break_sim == 3'd2) || (xchtwo_break_sim == 2'd1);
 wire       u2_on   = (xchtwo_break_sim == 2'd2) || (umxtwo_break_sim == 2'd1);
-(* keep *) wire xb_nd = ((u2_pre_nd || u2_abs) && !u2_off) || u2_on;
+(* keep *) wire xb_nd = ((u2_pre_nd || u2_abs || (xabs0_b && (xabs0_break_sim != 2'd2))) && !u2_off) || u2_on;      // (xabs0)
 (* keep *) wire xb_dn = ((u2_pre_dn || u2_abs) && !u2_off) || u2_on;
 wire       x_behind = (a_done && (umxtwo_break_sim != 2'd2)) ? xb_dn : xb_nd;
 wire       ct_ldr  = (c_cls == CLS_LOAD) && !c_mem;
@@ -1700,7 +1728,7 @@ assign     c_rmv_st = regmv_on && ct_str && ((x_behind ? xn_st0 : xt_st0) || ct_
 // synthesis translate_off
 integer    p2i_umxtwo_n = 0, p2i_umxtwo_b = 0;
 always @(posedge clk)
-    if (rst_n && cmd_valid && ((^{ c_top, c_px, c_emp, a_done }) !== 1'bx)) begin
+    if (rst_n && cmd_valid && !xabs0_b && ((^{ c_top, c_px, c_emp, a_done }) !== 1'bx)) begin       // (xabs0_b: top_c is not the stack there)
         if ({ p3s_n, c_rmv_ld, c_rmv_st } !== { p3s_old, c_rmv_ld_old, c_rmv_st_old })
             $fatal(1, "P2I UMXTWO MISMATCH: fop %03x top %0d empty %b: safe %b moves %b%b, before %b %b%b (done %b)", cmd_fop, c_top, c_emp,
                    p3s_n, c_rmv_ld, c_rmv_st, p3s_old, c_rmv_ld_old, c_rmv_st_old, a_done);
@@ -1717,7 +1745,7 @@ wire [23:0] xch_new = x_behind ? xn_map : xt_map;
 integer    p2i_xchtwo_n = 0, p2i_xchtwo_b = 0;
 wire       p2i_xr_old = (c_cls == CLS_XCH) && (t_rate == 17'd0) && !c_emp[c_top] && !c_emp[c_px];
 always @(posedge clk)
-    if (rst_n && cmd_valid && ((^{ c_top, c_px, c_emp, rmap }) !== 1'bx)) begin
+    if (rst_n && cmd_valid && !xabs0_b && ((^{ c_top, c_px, c_emp, rmap }) !== 1'bx)) begin
         if ((c_xren !== p2i_xr_old) || (c_xren && (xch_new !== xch_map(rmap, c_top, c_px))))
             $fatal(1, "P2I XCHTWO MISMATCH: FXCH ST(%0d) top %0d: renamed %b map %o, before %b map %o", cmd_fop[2:0], c_top, c_xren, xch_new,
                    p2i_xr_old, xch_map(rmap, c_top, c_px));
@@ -1743,11 +1771,45 @@ always @(posedge clk) begin
     end
 end
 final $display("[z486] xabs coverage: %0d FXCH done beside an arithmetic instruction (%0d of them moved its result's register)", xabs_n, xabs_dn);
+// P2I XABS0 (simulation): an FXCH done in the operand state. The two slots that it exchanges are worked out on their own: the slots of
+// ST(0) and ST(i) on the stack that the arithmetic instruction leaves (its pops alone, both registers valid then). When that
+// instruction ends, the numbers of the two registers must name the exchanged slots, unless more FXCH came meanwhile; the
+// instruction goes from its operand state to S_OPW, with no done of fpu_arith in the operand state.
+integer    p2i_xa0_n = 0, p2i_xa0_p = 0;
+reg        p2i_xa0_v = 1'b0, p2i_xa0_d = 1'b0;
+reg  [2:0] p2i_xa0_t, p2i_xa0_x;
+reg  [2:0] p2i_xa0_s0, p2i_xa0_s1;
+wire [2:0] p2i_xa0_top = top + ((d_pops != 2'd0) ? 3'd1 : 3'd0);
+wire [2:0] p2i_xa0_px  = p2i_xa0_top + cmd_fop[2:0];
+wire [7:0] p2i_xa0_emp = (d_pops != 2'd0) ? (empty | (8'd1 << top)) : empty;
+always @(posedge clk) begin
+    p2i_xa0_d <= rst_n && cmd_valid && cmd_ready && xabs0_b;
+    if (rst_n && cmd_valid && cmd_ready && xabs0_b) begin
+        p2i_xa0_n <= p2i_xa0_n + 1;
+        if (d_pops != 2'd0) p2i_xa0_p <= p2i_xa0_p + 1;
+        p2i_xa0_v  <= 1'b1;
+        p2i_xa0_t  <= p2i_xa0_top;
+        p2i_xa0_x  <= p2i_xa0_px;
+        p2i_xa0_s0 <= rmap[3*p2i_xa0_top +: 3];
+        p2i_xa0_s1 <= rmap[3*p2i_xa0_px +: 3];
+        if (a_done || (c_cls != CLS_XCH) || p2i_xa0_emp[p2i_xa0_top] || p2i_xa0_emp[p2i_xa0_px])
+            $fatal(1, "P2I XABS0 MISMATCH: command %03x taken in the operand state of %03x: done %b, class %0d, top %0d after it, empty %b", cmd_fop, i_fop,
+                   a_done, c_cls, p2i_xa0_top, p2i_xa0_emp);
+    end else if (!rst_n || (cmd_valid && cmd_ready)) p2i_xa0_v <= 1'b0;
+    if (rst_n && p2i_xa0_d && (state != S_OPW))
+        $fatal(1, "P2I XABS0 MISMATCH: %03x with an FXCH done beside it goes to state %0d", i_fop, state);
+    if (rst_n && p2i_xa0_v && ((rmap[3*p2i_xa0_t +: 3] !== p2i_xa0_s1) || (rmap[3*p2i_xa0_x +: 3] !== p2i_xa0_s0)))
+        $fatal(1, "P2I XABS0 MISMATCH: registers %0d and %0d have the slots %0d and %0d, %0d and %0d before the exchange", p2i_xa0_t, p2i_xa0_x,
+               rmap[3*p2i_xa0_t +: 3], rmap[3*p2i_xa0_x +: 3], p2i_xa0_s0, p2i_xa0_s1);
+    if (rst_n && p2i_xa0_v && (state == S_OPW) && a_done && (top + ((d_pops != 2'd0) ? 3'd1 : 3'd0) != p2i_xa0_t))
+        $fatal(1, "P2I XABS0 MISMATCH: the top is %0d when %03x ends, %0d expected", top, i_fop, p2i_xa0_t);
+end
+final $display("[z486] xabs0 coverage: %0d FXCH done in the operand state (%0d of them behind a pop)", p2i_xa0_n, p2i_xa0_p);
 // synthesis translate_on
 
 //------------------------------------------------------------------------------ memory interface
 
-assign cmd_ready = (state == S_IDLE) || (a_done ? acc_dn : (acc_nd || (xabs_st && xabs_xr)));       // acc_ok || xabs_ok (P2i Lab, xabs, xabsr)
+assign cmd_ready = (state == S_IDLE) || (a_done ? acc_dn : (acc_nd || ((xabs_st || xabs0_st) && xabs_xr)));       // acc_ok || xabs_ok (P2i Lab, xabs, xabsr, xabs0)
 // synthesis translate_off
 always @(posedge clk)
     if (rst_n && ((cmd_ready !== ((state == S_IDLE) || acc_ok || xabs_ok)) || (xabs_st && (r19_break_sim != 3'd2) && (c_xren !== xabs_xr))))
@@ -1786,6 +1848,28 @@ assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
 assign st_data   = (state == S_EOUT) ? e_buf : obuf[31:0];
 assign st_skip   = st_skip_r;
 wire   st_take   = (state == S_STOUT) && st_ack && (m_off < m_bytes);
+
+// P2i Lab (moff, timing only, 2026-12-20): m_off written here alone. A command starts the count (an operand that comes with it is
+// transferred already); every unit moves it, and nothing else before a store's first unit: the writes of 0 on the ways into S_STOUT
+// and S_EOUT are gone. The CPU's st_ack (behind its stall) stands last, in the enable. In the clock of a cancel the count may move:
+// the FPU is idle behind it, and only a command looks at the count again. Check "P2I MOFF" (simulation): 0 when a store begins;
+// +p2i_moff_break=1 (a broken version for it): a command without an operand leaves the count alone.
+reg        moff_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_moff_break")) moff_break_sim = 1'b1;
+reg        p2i_mo_st = 1'b0;
+always @(posedge clk) begin
+    p2i_mo_st <= (state == S_STOUT) || (state == S_EOUT);
+    if (rst_n && !p2i_mo_st && ((state == S_STOUT) || (state == S_EOUT)) && (m_off != 7'd0))
+        $fatal(1, "P2I MOFF MISMATCH: a store begins with %0d bytes sent (fop %03x)", m_off, i_fop);
+end
+// synthesis translate_on
+wire       m_cmd = cmd_valid && ((state == S_IDLE) || acc_ok) && !(moff_break_sim && !c_opnd);
+wire       m_stu = st_valid && !m_cmd;
+wire       m_any = m_cmd || ld_take;
+always @(posedge clk)
+    if (m_any || (m_stu && st_ack))
+        m_off <= m_cmd ? (c_opnd ? c_bytes : 7'd0) : m_off + { 4'd0, unit_bytes };
 
 //------------------------------------------------------------------------------ control
 
@@ -2720,8 +2804,7 @@ always @(posedge clk) begin : fsm_main
 
         S_LDIN: if (xfer_cancel) state <= S_IDLE;
         else if (ld_take) begin
-            // the unit was shifted into obuf above
-            m_off <= m_off + { 4'd0, unit_bytes };
+            // the unit was shifted into obuf above (m_off: below)
             if (m_off + { 4'd0, unit_bytes } >= m_bytes)
                 state <= (d_cls == CLS_CTRL) ? S_FIN :              // FLDCW: in S_FIN
                          (d_mfmt == MF_F32 || d_mfmt == MF_F64 || d_mfmt == MF_F80) ? S_FCVT : S_CVT;
@@ -2968,7 +3051,6 @@ always @(posedge clk) begin : fsm_main
                             // R21: the exact image goes out from the next cycle on (S_OPW's
                             // write-back of st_ex: no flag, C1 = 0), once the destination is
                             // checked (R29: a rounded one with its C1 and PE, PE masked)
-                            m_off <= 7'd0;
                             cc[1] <= (st_r_ok && st_r[33]) || (st_i_ok && st_i[33]);
                             if ((st_r_ok && st_r[32]) || (st_i_ok && st_i[32])) flags_n[5] = 1'b1;
                             state <= S_STOUT;
@@ -3288,7 +3370,6 @@ always @(posedge clk) begin : fsm_main
                 if (state == S_OPW) state <= S_WB;
                 else if (xfer_cancel) state <= S_IDLE;
             end else begin
-                m_off <= 7'd0;
                 state <= S_STOUT;
                 if (fault) begin
                     flags_n[0] = 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
@@ -3621,7 +3702,6 @@ always @(posedge clk) begin : fsm_main
                     ob_pick = OB_INDEF;
                     st_skip_r <= !im;
                     abort     <= !im;
-                    m_off     <= 7'd0;
                     state     <= S_STOUT;
                 end else begin
                     flags_n = flags | cvt_fl;
@@ -3634,7 +3714,6 @@ always @(posedge clk) begin : fsm_main
                 bcd_k      <= bcd_k - 6'd1;
                 if (bcd_k == 6'd1) begin
                     ob_pick = OB_BCDL;
-                    m_off       <= 7'd0;
                     state       <= S_STOUT;
                 end
             end
@@ -3647,15 +3726,12 @@ always @(posedge clk) begin : fsm_main
                 st_skip_r <= 1'b0;
                 state <= S_IDLE;
             end else if ((m_off >= m_bytes) || (st_ack && (m_off + { 4'd0, unit_bytes } >= m_bytes))) begin
-                if (m_off < m_bytes) m_off <= m_off + { 4'd0, unit_bytes };     // the last unit
                 if (!abort && (d_cls == CLS_STORE) && (d_pops != 2'd0)) begin
                     empty[top] <= 1'b1;
                     top <= top + 3'd1;
                 end
                 st_skip_r <= 1'b0;
                 state <= s_fin;
-            end else if (st_ack) begin
-                m_off <= m_off + { 4'd0, unit_bytes };
             end
         end
 
@@ -3670,7 +3746,6 @@ always @(posedge clk) begin : fsm_main
                 e_j <= 4'd0;
                 e_have  <= 1'b0;
                 e_fetch <= 1'b0;
-                m_off   <= 7'd0;
                 state <= S_EOUT;
             end
         end
@@ -3686,7 +3761,6 @@ always @(posedge clk) begin : fsm_main
             if (st_ack && st_valid) begin
                 e_buf <= e_buf >> { unit_bytes, 3'b000 };
                 e_n   <= e_n - unit_bytes;
-                m_off <= m_off + { 4'd0, unit_bytes };
             end else if ((e_n < 3'd4) && (e_k < m_bytes)) begin
                 if (e_k < env_size) begin
                     e_buf[e_n * 8 +: 8] <= env_byte(e_k, i_o32, i_pm);
@@ -3725,7 +3799,6 @@ always @(posedge clk) begin : fsm_main
             if (ld_take) begin
                 e_buf <= ld_data;
                 e_n   <= unit_bytes;
-                m_off <= m_off + { 4'd0, unit_bytes };
             end else if (e_n != 3'd0) begin
                 b = e_buf[7:0];
                 e_buf <= e_buf >> 8;
@@ -3818,7 +3891,6 @@ always @(posedge clk) begin : fsm_main
             e_rv_r     <= c_rev && ((c_cls == CLS_ARITH) || (c_cls == CLS_CMP));
             d_pops     <= c_pops;
             m_bytes    <= c_bytes;
-            m_off      <= c_opnd ? c_bytes : 7'd0;
             cvt_fl     <= 6'd0;
             fault      <= 1'b0;
             abort      <= 1'b0;

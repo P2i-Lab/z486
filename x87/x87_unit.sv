@@ -18,7 +18,15 @@ module x87_unit #(
     output logic        req_read_complete,
     output logic [31:0] req_rdata,
 
+    // P2i Lab (dl, the Fast core; data_access.sv "P2i Lab (dl"): an m32 form that goes through the integer loads' pipeline
+    input  logic        dl_go,              // Its double word comes in this clock: the queue takes its command,
+    input  logic        dl_any,             // ...it is on its way (issued, not over),
+    input  logic [31:0] dl_data,            // ...the double word, in the clock after dl_go.
+    input  logic        dl_flt,             // The load before is past its segment's limit: its fault is raised in this clock.
+    output logic        dl_mode,            // An m32 form issuing now may go so,
+    output logic        dl_room,            // ...and the queue has a place for it.
     input  logic        direct_launch,      // Instruction issue checks the m32 overlay.
+    input  logic        first_lim,          // P2i Lab (xlim): the first word of an instruction that ends beyond the code segment's limit
     input  logic        direct_candidate,   // Recipe is an eligible m32 x87 form.
     input  logic        direct_allowed,     // CR0 and runtime policy permit x87 use.
     input  logic [10:0] direct_fop,         // FOP of the executing instruction.
@@ -90,6 +98,7 @@ module x87_unit #(
     input  logic [31:0] mem_rdata,
     input  logic [31:0] split_rdata,
     input  logic        cancel,             // Fault, interrupt, or frontend squash.
+    input  logic        cancel_x,           // P2i Lab (xcanc): the same without the flush by the word in EX itself (z486.sv)
     input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
                                             // execution is abandoned (used by the fpu64 x87).
     input  logic        int_pending,        // P2i Lab: an interrupt (INTR with IF, NMI) is pending.
@@ -170,11 +179,29 @@ end
 logic        xq2r_on_r;            // the Fast setting, from a register
 always_ff @(posedge clk)
     xq2r_on_r <= reset_n && (t_rate == 17'd0) && !xq2r_off_sim;
-wire         reg_dq   = dcmd_pending_r && direct_free && xq2r_on_r && (!posted_pending || xq2r_break_sim);
+// P2i Lab (dl): reg_dq0 without dl_flt, the fault of the m32 form before it (that one went as a direct load, and the register form behind it
+// issued in the clock in which the operand hit): the command does not go then, and the flush of that fault drops it.
+logic [2:0]  dl_break_sim = 3'd0;
+logic        dl_off_sim = 1'b0;
+// synthesis translate_off
+initial begin
+    if (!$value$plusargs("p2i_dl_break=%d", dl_break_sim)) dl_break_sim = 3'd0;
+    if ($test$plusargs("p2i_dl_off")) dl_off_sim = 1'b1;
+end
+// synthesis translate_on
+wire         dl_fltq  = dl_flt && (dl_break_sim != 3'd2);
+wire         reg_dq0  = dcmd_pending_r && !first_lim && direct_free && xq2r_on_r && (!posted_pending || xq2r_break_sim);
+wire         reg_dq   = reg_dq0 && !dl_fltq;
 `else
+wire         dl_fltq  = 1'b0;
+wire         reg_dq0  = 1'b0;
 wire         reg_dq   = 1'b0;
 `endif
-wire         reg_hold = dcmd_pending_r && !br_idle && !reg_dq;
+// P2i Lab (xlim, 2026-12-20): a register form's command goes in its first word. The fault of an instruction whose bytes end beyond the code
+// segment's limit comes in that same word: the command of such a one stays here, and the fault drops it (it used to change the stack
+// all the same: an FADD at CS:FFFFh in real mode added before its #GP); its pointers (FIP, FCS, FOP) are not recorded either (z486.sv).
+// Test: tests/p2i/p2i_x87_cslim.
+wire         reg_hold = dcmd_pending_r && !first_lim && !br_idle && !reg_dq0;
 // P2i Lab (umx, 2026-12-10): the direct paths under a control word that leaves an exception
 // unmasked. A 486 starts an x87 instruction once the one before it is over, and raises the
 // exception that one left pending before it starts (#MF, or the wait for FERR#'s interrupt),
@@ -304,7 +331,7 @@ wire         st_iss;               // the issuing short store writes its command
 wire         st_iss_c;             // P2i Lab (x87canc): ...if no flush comes
 wire         st_iss_s;             // P2i Lab (fopsel): a short store in D2 would write it if it issued now
 wire         st4_chk_over = st4_w2_r && !mem_servicing;
-wire         st_cmd = direct_st_r && (st4_w2_r ? (st4_chk_over && st8_fit_r) : store_go) && !cancel &&      // (st8: st8_fit_r)
+wire         st_cmd = direct_st_r && (st4_w2_r ? (st4_chk_over && st8_fit_r) : store_go) && !cancel_x &&      // (st8: st8_fit_r)
                       (st_state == ST_IDLE || st_state == ST_CMD);
 // P2i Lab, fpu64: the store command goes to x87_control through its direct queue at the issue
 // of the instruction, ahead of the destination check (the conversion runs meanwhile; nothing
@@ -322,7 +349,7 @@ logic        st_gone_r;            // The store word was reached: the destinatio
 // x87_control, and a queued command would there drop an operand still expected. The store is
 // taken at its issue with a posted write too; its command waits here, its store word waits.
 // (umx2: nor in the cycle a waiting store falls back, which drops it)
-wire         spec_valid = ST_SPEC && spec_pending_r && !cancel && !posted_pending && !st_abandon;
+wire         spec_valid = ST_SPEC && spec_pending_r && !cancel_x && !posted_pending && !st_abandon;
 wire         spec_go    = ST_SPEC && direct_st_r && (st_gone_r || st_cmd);
 wire         spec_drop  = ST_SPEC && direct_st_r && (cancel || st_abandon);
 logic        st_unit_valid;        // x87_control: a result double word is ready.
@@ -346,7 +373,7 @@ logic        cw_sent_r;            // ...and its command is in the direct queue.
 // OPR_R holds the operand from the cycle after.
 logic        ldcw_go_r;
 // (P2i Lab, R13: not while the bridge holds a posted write either, as spec_valid)
-wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel && !posted_pending;
+wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel_x && !posted_pending;
 logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
 // P2i Lab (cw4, both cores, 2026-12-17): FLDCW m16 and the m16 integer forms in three words, four clocks (six words and eight clocks
 // before; a 486's FLDCW takes 4). The first word (A20, B50) reads the operand and is the fallback point; the second one (A21, B51), the
@@ -370,11 +397,20 @@ end
 wire         cw_rel = ldcw_go_r && !posted_pending &&
                       ((direct_m16_r ? direct_free : direct_free1) || (cw4_break_sim == 2'd2));
 // P2i Lab: the second double word of an m64 store: a result read with no command.
-wire         st_read2 = direct_st_r && store2_go && !cancel && (st_state == ST_IDLE) && !st8_w3_r;      // (st8: B42 has its own, st8_take)
+// P2i Lab (xcanc, timing only, 2026-12-20): a taken branch and a word that flushes (cancel) stood in front of everything that a store or
+// an FLDCW does in its own words: the double word taken from x87_control (its output register, OPR_R) and the command. But it is the
+// word in EX that flushes, and in these clocks that word is the x87 instruction's: only a fault, an interrupt or a debug flush can end
+// it (cancel_x). Nor does an instruction issue in a clock with a cancel (st_iss). Check "P2I XCANC" (simulation).
+// +p2i_xcanc_break (simulation only, a broken version for it): nothing ends it.
+logic        xcanc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xcanc_break")) xcanc_break_sim = 1'b1;
+// synthesis translate_on
+wire         st_read2 = direct_st_r && store2_go && !(cancel_x && !xcanc_break_sim) && (st_state == ST_IDLE) && !st8_w3_r;      // (st8: B42 has its own, st8_take)
 wire         st_read_req = (st_state == ST_READ);
 logic        st_read_issued_r;     // The bridge accepted the result read.
 wire         dcmd_sel = dcmd_pending_r || st_cmd || st_read_req;
-wire         own_cmd = (dcmd_pending_r && !reg_dq) || (st_cmd && !ST_SPEC);     // a command write (F8)  (xq2: reg_dq)
+wire         own_cmd = (dcmd_pending_r && !first_lim && !reg_dq0 && !dl_fltq) || (st_cmd && !ST_SPEC);     // a command write (F8)  (xq2: reg_dq; dl)
 wire         own_read = st_read_req && !st_read_issued_r && !ST_SPEC;
 // The double word is taken in the read state, or at once in the second read word.
 wire         st_take = ST_SPEC && st_unit_valid && (st_read_req || st_read2 || st8_take);      // (st8)
@@ -807,6 +843,7 @@ if (ENABLE_X87) begin : gen_x87
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
         .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
         .direct_m32_free(direct_free), .direct_m32_free1(direct_free1),      // P2i Lab (x87sl, cw4)
+        .dl_go(dl_go), .dl_any(dl_any), .dl_data(dl_data), .dl_infl(dl_infl), .dl_ok(dl_ok), .dl_room(dl_room),      // P2i Lab (dl)
         .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
         .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
         .direct_spec((ST_SPEC && spec_pending_r) || st_iss_s), .spec_go(spec_go), .spec_drop(spec_drop),      // (x87canc, fopsel)
@@ -830,6 +867,8 @@ if (ENABLE_X87) begin : gen_x87
 `ifndef X87_FPU64
     assign direct_free = 1'b0;
     assign direct_free1 = 1'b0;
+    assign dl_ok = 1'b0;                // P2i Lab (dl)
+    assign dl_room = 1'b0;
     assign queue_safe_iss = queue_safe;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
@@ -857,6 +896,8 @@ if (ENABLE_X87) begin : gen_x87
 end else begin : gen_no_x87
     assign direct_free = 1'b0;
     assign direct_free1 = 1'b0;
+    assign dl_ok = 1'b0;                // P2i Lab (dl)
+    assign dl_room = 1'b0;
     assign cw_now = 16'h0;
     assign st_unit_valid = 1'b0;
     assign st_unit_data = 32'h0;
@@ -935,6 +976,36 @@ wire         cw_launch = ST_SPEC && ENABLE_X87 && direct_candidate && direct_ldc
                          (behind_ok || (!posted_pending && !dcmd_pending_r)) && st_idle;
 wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1);      // its first word's read is void: it falls back
 
+// P2i Lab (dl, the Fast core): an m32 form that issues now may go as a direct load (its command then goes to the queue in the clock in
+// which its operand comes, whatever else happens): the Fast setting, CR0 allows the x87, every exception masked, no error, no
+// change of the control word queued or under way and no operand word expected (dl_ok, x87_control), nothing in the bridge or on its way
+// to it. dl_infl: what may still be on its way to the queue at that issue, one command at most: the register form's before it (reg_dq0), the
+// m32 form's of the overlay (direct_active) or another such load's (dl_any). (An FLDCW's and a waiting store's go before their last word.)
+logic        dl_ok;                // x87_control
+wire         dl_infl = dcmd_pending_r || direct_active || dl_any;
+`ifdef P2I_CORE_FAST
+assign       dl_mode = xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_valid &&
+                       !(dcmd_pending_r && !reg_dq0) && dl_ok;
+// synthesis translate_off
+logic        p2i_dl_early_r = 1'b0;
+always @(posedge clk) begin
+    if (reset_n && dl_go && (!dl_any || direct_valid_x || direct_active || spec_pending_r || cw_valid || direct_cw_r || direct_st_r || st_iss_s ||
+                             dcmd_pending_r || reg_umx_r || posted_pending || req_valid || cancel))
+        $fatal(1, "P2I DL MISMATCH: the command of an m32 form gone as a direct load meets another operation (load %b %b store %b %b word %b %b register %b %b bridge %b %b cancel %b)",
+               direct_valid_x, direct_active, spec_pending_r, direct_st_r, cw_valid, direct_cw_r, dcmd_pending_r, reg_umx_r, posted_pending, req_valid, cancel);
+    if (reset_n && dl_flt && dcmd_pending_r && (own_cmd || reg_dq))
+        $fatal(1, "P2I DL MISMATCH: a register form's command goes in the clock of the fault of the load before it");
+    // an x87 instruction behind such a load issues when the operand is there, or in the clock in which it is found past its
+    // segment's limit: the fault comes a clock later
+    p2i_dl_early_r <= reset_n && direct_launch && dl_any && !dl_go;
+    if (reset_n && p2i_dl_early_r && !dl_flt)
+        $fatal(1, "P2I DL MISMATCH: an issue behind an m32 form's load that is not over");
+end
+// synthesis translate_on
+`else
+assign       dl_mode = 1'b0;
+`endif
+
 // P2i Lab (st4): the words of a short store and whether their bus operation is void (see st_cmd above)
 `ifdef P2I_CORE_FAST
 // (direct_free: registers alone; an m32 load or an FLDCW in execution uses the queue itself: the command then goes in the cycle
@@ -951,7 +1022,7 @@ logic        fopsel_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_fopsel_break")) fopsel_break_sim = 1'b1;
 // synthesis translate_on
-wire         st_iss_e = st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r &&
+wire         st_iss_e = st_launch && (direct_st4 || direct_st8) && direct_st_ok && direct_free && !direct_active && !direct_cw_r && !dl_any &&      // (dl)
                         ((!posted_pending && !dcmd_pending_r) || (st4_break_sim == 4'd5)) && !st4q_off_sim;
 assign       st_iss_s = st_iss_e && (!spec_pending_r || fopsel_break_sim);
 assign       st_iss_c = direct_launch && st_iss_e;
@@ -967,7 +1038,20 @@ always @(posedge clk) begin
 end
 final $display("[x87_unit] fopsel coverage: commands %0d, a short store ready in D2 without its issue %0d", p2i_fopsel_n, p2i_fopsel_s);
 // synthesis translate_on
-assign       st_iss = st_iss_c && !cancel;
+assign       st_iss = st_iss_c;                                             // (xcanc: no instruction issues in a clock with a cancel)
+// synthesis translate_off
+longint p2i_xcc_n = 0, p2i_xcc_w = 0;
+always @(posedge clk) begin
+    if (reset_n && cancel && !cancel_x) p2i_xcc_n <= p2i_xcc_n + 1;
+    if (reset_n && cancel && (spec_pending_r || direct_st_r || direct_cw_r)) p2i_xcc_w <= p2i_xcc_w + 1;
+    if (reset_n && cancel_x && !cancel) $fatal(1, "P2I XCANC MISMATCH: a fault or an interrupt without a cancel");
+    if (reset_n && cancel && (!cancel_x || xcanc_break_sim) &&
+        (spec_pending_r || (direct_st_r && (st4_w2_r || store_go || store2_go || st8_w3_r)) || (direct_cw_r && ldcw_go) || st_iss_c))
+        $fatal(1, "P2I XCANC MISMATCH: the word in EX flushes in a clock of a store or an FLDCW (command waiting %b store %b words %b%b go %b %b FLDCW %b %b issue %b)",
+               spec_pending_r, direct_st_r, st4_w2_r, st8_w3_r, store_go, store2_go, direct_cw_r, ldcw_go, st_iss_c);
+end
+final $display("[x87_unit] xcanc coverage: flushes by the word in EX %0d, cancels with a store or an FLDCW in progress %0d", p2i_xcc_n, p2i_xcc_w);
+// synthesis translate_on
 wire         st4_look = st_pre && (st_gone_r || st4_chk_over);      // the double word is at x87_control in the next cycle
 always_ff @(posedge clk) begin
     if (!reset_n || cancel) begin

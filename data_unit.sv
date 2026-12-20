@@ -153,6 +153,7 @@ module data_unit
     input  logic        x87_reg_commit,           // a direct register-form x87 op records FIP/FCS/FOP
     input  logic        x87_store_commit,         // a direct m32 store records FIP/FCS:FOP/operand
     input  logic        x87_load_commit,          // P2i Lab: a direct m32 load does the same
+    input  logic        x87_dl_commit,            // P2i Lab (dl): ...one that goes as a direct load, in the clock its operand comes
     input  logic [31:0] ind,
     input  logic [31:0] ea,
 
@@ -420,7 +421,7 @@ wire [7:0] pend_load_mask  = load_wb_fwd_mask;
 // synthesis translate_off
 always_ff @(posedge clk)
     if (reset_n && (load_wb_fwd_mask !==
-                    ((load_wb_valid && !load_wb_is_alu) ? (8'h01 << load_wb_widx) : 8'h00)))
+                    ((load_wb_valid && !load_wb_is_alu && !load_wb_noreg) ? (8'h01 << load_wb_widx) : 8'h00)))      // (dl: noreg)
         $fatal(1, "LOAD WB FORWARD MASK MISMATCH: %b", load_wb_fwd_mask);
 // synthesis translate_on
 // P2i Lab (timing study 8, memfwd): recipe_memory_write.valid ? recipe_memory_dst_onehot : 0,
@@ -509,10 +510,12 @@ logic [1:0] shreg_break_sim = 2'd0;       // (its values: below)
 `Z486_KEEP_NODE wire pl_src_hi = pend_load_mask[{1'b1, src_reg_sel_r[1:0]}];
 // (shnpl, timing only, 2026-12-17: the shifter's halves take the inverse of pl_*, kept; with pl_* itself synthesis made them
 // through rsb_*, one gate and one wire more. +p2i_shreg_break=3: the upper half of DSTREG misses the plain load's data)
+`ifndef P2I_CORE_FAST                                      // (oprsh: the Fast core's shifter takes rsb_*)
 `Z486_KEEP_NODE wire npl_dst_lo = !pend_load_mask[{1'b0, dst_reg_sel_r[1:0]}];
 `Z486_KEEP_NODE wire npl_dst_hi = !pend_load_mask[{1'b1, dst_reg_sel_r[1:0]}] || (shreg_break_sim == 2'd3);
 `Z486_KEEP_NODE wire npl_src_lo = !pend_load_mask[{1'b0, src_reg_sel_r[1:0]}];
 `Z486_KEEP_NODE wire npl_src_hi = !pend_load_mask[{1'b1, src_reg_sel_r[1:0]}];
+`endif
 `Z486_KEEP_NODE wire [31:0] rsb_dst_lo = pl_dst_lo ? load_wb_forward_data : rg_dst_lo;
 `Z486_KEEP_NODE wire [31:0] rsb_dst_hi = pl_dst_hi ? load_wb_forward_data : rg_dst_hi;
 `Z486_KEEP_NODE wire [31:0] rsb_src_lo = pl_src_lo ? load_wb_forward_data : rg_src_lo;
@@ -529,6 +532,7 @@ wire [4:0]  rsl_src_hi = opr_lanes({1'b1, src_reg_sel_r[1:0]}, 2'd2) & rsl_brk;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_shreg_break=%d", shreg_break_sim)) shreg_break_sim = 2'd0;
 // synthesis translate_on
+`ifndef P2I_CORE_FAST
 `Z486_KEEP reg [2:0] pmr_dst_lo, pmr_dst_hi, pmr_src_lo, pmr_src_hi;
 wire        pmn_set = recipe_rni && (recipe_state.commit_sel == RECIPE_COMMIT_MEM);
 wire        pmn_bhi = (op_size == 2'd0) && dst_reg_sel_r[2] && (shreg_break_sim != 2'd1);
@@ -551,10 +555,21 @@ function automatic logic [31:0] sh_put(input logic [2:0] by, input logic [31:0] 
     sh_put = {by[2] ? opr[31:16] : npl ? rg[31:16] : ld[31:16], by[1] ? ob1 : npl ? rg[15:8] : ld[15:8],
               by[0] ? opr[7:0] : npl ? rg[7:0] : ld[7:0]};
 endfunction
+`endif
+`ifdef P2I_CORE_FAST
+// P2i Lab (oprsh, 2026-12-20): without OPR_R (hardwired_control.sv oprsh_wait: no shift executes beside a routine load's data); the same
+// halves as the operand trees' (rsb_*)
+wire [31:0] shvw_dst_lo = rsb_dst_lo;
+wire [31:0] shvw_dst_hi = (shreg_break_sim == 2'd3) ? rg_dst_hi : rsb_dst_hi;
+wire [31:0] shvw_src_lo = rsb_src_lo;
+wire [31:0] shvw_src_hi = rsb_src_hi;
+`else
 `Z486_KEEP_NODE wire [31:0] shvw_dst_lo = sh_put(pmr_dst_lo & pmr_brk, opr_r, opr_b1, npl_dst_lo, load_wb_forward_data, rg_dst_lo);
 `Z486_KEEP_NODE wire [31:0] shvw_dst_hi = sh_put(pmr_dst_hi & pmr_brk, opr_r, opr_b1, npl_dst_hi, load_wb_forward_data, rg_dst_hi);
 `Z486_KEEP_NODE wire [31:0] shvw_src_lo = sh_put(pmr_src_lo & pmr_brk, opr_r, opr_b1, npl_src_lo, load_wb_forward_data, rg_src_lo);
 `Z486_KEEP_NODE wire [31:0] shvw_src_hi = sh_put(pmr_src_hi & pmr_brk, opr_r, opr_b1, npl_src_hi, load_wb_forward_data, rg_src_hi);
+`endif
+`ifndef P2I_CORE_FAST
 // synthesis translate_off
 function automatic logic [2:0] p2i_lan3(input logic [4:0] l);           // {bytes 3-2, byte 1 (from either byte), byte 0}
     p2i_lan3 = {l[4], l[3] || l[2], l[0]};
@@ -573,6 +588,7 @@ end
 final $display("[data_unit] shreg coverage: clocks in which the instruction reads the register of the load just ahead %0d, AH..BH %0d",
                p2i_shreg_n, p2i_shreg_b);
 // synthesis translate_on
+`endif
 function automatic logic [31:0] shvw_format(input logic [31:0] lo, input logic [31:0] hi,
                                             input logic r2, input logic [1:0] s);
     if (s == 2'd0)
@@ -741,7 +757,7 @@ assign pend_write_mask = pend_dly_mask | pend_shift_mask |
                          ({8{load_wb_valid}} & load_wb_woh);           // (splitw)
 // synthesis translate_off
 always @(posedge clk)
-    if (reset_n && load_wb_valid && (load_wb_woh !== (8'h01 << load_wb_widx)))
+    if (reset_n && load_wb_valid && (load_wb_woh !== ((load_wb_noreg && !load_wb_is_alu) ? 8'h00 : (8'h01 << load_wb_widx))))      // (dl)
         $fatal(1, "P2I SPLITW MISMATCH: %02x for register %0d, size %0d", load_wb_woh, load_wb_dst, load_wb_size);
 // synthesis translate_on
 
@@ -1044,7 +1060,7 @@ end
 // POP's or RET's stack update writes ESP with the popped value captured (its ESP reads go through
 // z486.sv's forwarded_esp, vipt_esp_fwd).
 always @(posedge clk)
-    if (reset_n && load_wb_valid && !load_wb_is_alu && !recipe_commit_cancel && (load_wb_widx != 3'd4) &&
+    if (reset_n && load_wb_valid && !load_wb_is_alu && !load_wb_noreg && !recipe_commit_cancel && (load_wb_widx != 3'd4) &&      // (dl)
         (load_wb_forward_data_r !== merge_load_forward(read_gpr_value(load_wb_widx, 2'd2), load_wb_data,
                                                        load_wb_dst, load_wb_size)))
         $fatal(1, "P2I LDFWD MISMATCH: forwarded %08X, register %08X, data %08X, dst %0d size %0d",
@@ -1609,7 +1625,22 @@ always_ff @(posedge clk) begin
         if (ldf_commit)
             tmpc <= opr_r;
     end
+    // P2i Lab (dl, the Fast core): an x87 m32 form that goes as a direct load: the moves above (x87_load_commit), in the clock in which
+    // its operand comes (data_access.sv vipt_x87_go). No microcode word runs then.
+    if (reset_n && x87_dl_commit) begin
+        fsveip  <= tmpeip;
+        csopcd  <= {x87_mem_sel, cs};
+        oproff  <= ind;
+        x87_fop <= instr.fop;
+        tmpf    <= {21'd0, instr.fop};
+    end
 end
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && x87_dl_commit && (exec || x87_reg_commit || x87_store_commit || x87_load_commit))
+        $fatal(1, "P2I DL MISMATCH: the pointers of an x87 operand's load beside a microcode word (%b %b %b %b)", exec, x87_reg_commit,
+               x87_store_commit, x87_load_commit);
+// synthesis translate_on
 
 // Deferred recipe commits are Data Unit writeback state. Chain control observes
 // the compact pending descriptors for dependency checks and D2 forwarding.
@@ -3074,11 +3105,22 @@ alu alu_inst (
 wire [31:0] shvw_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], shift_data_size);
 wire [31:0] shvw_src = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], shift_data_size);
 // synthesis translate_off
+`ifdef P2I_CORE_FAST
+// (oprsh) the words that take the shifter's halves: those that use its result or its state, and BSWAP
+wire    p2i_shvw_use = exec && ((shift_sigma_sel != 2'd0) || shift_is_shift2 || (aluop == ALUJMP_SHIFT1) || (dest == DEST_USTEP_BSWAP) ||
+                                (aluop == ALUJMP_BITTST));
+longint p2i_oprsh_n = 0;
+always @(posedge clk) if (reset_n && exec && (pend_mem_mask_r[dst_reg_sel_r] || pend_mem_mask_r[src_reg_sel_r])) p2i_oprsh_n <= p2i_oprsh_n + 1;
+final $display("[data_unit] oprsh coverage: words beside the data of a routine's load to one of their registers %0d", p2i_oprsh_n);
+`else
+wire    p2i_shvw_use = 1'b1;
+`endif
 longint p2i_shvw_n = 0, p2i_shvw_byte_hi = 0;
 always @(posedge clk)
     if (reset_n) begin
-        if ((shvw_dst !== read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size)) ||
-            (shvw_src !== read_gpr_load_forwarded(src_reg_sel_r, shift_data_size)))
+        if (p2i_shvw_use &&
+            ((shvw_dst !== read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size)) ||
+             (shvw_src !== read_gpr_load_forwarded(src_reg_sel_r, shift_data_size))))
             $fatal(1, "P2I SHVW MISMATCH: dst r%0d %08x old %08x, src r%0d %08x old %08x, size %0d",
                    dst_reg_sel_r, shvw_dst, read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size),
                    src_reg_sel_r, shvw_src, read_gpr_load_forwarded(src_reg_sel_r, shift_data_size),
@@ -3149,8 +3191,11 @@ always @(posedge clk)
     if (reset_n) begin
         if ((source_value_live !== p2i_ol_src(source_live)) || (alu_source_value_live !== p2i_ol_alu(alu_source_live)) ||
             ((source_live == SRC_IRF) && (memory_write_source_value !== p2i_ol_src(SRC_IRF))) ||
-            (shvw_dst_lo !== gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}]) || (shvw_dst_hi !== gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}]) ||
-            (shvw_src_lo !== gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}]) || (shvw_src_hi !== gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}]))
+            (p2i_shvw_use &&
+             ((shvw_dst !== shvw_format(gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}], dst_reg_sel_r[2],
+                                        shift_data_size)) ||
+              (shvw_src !== shvw_format(gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}], src_reg_sel_r[2],
+                                        shift_data_size)))))
             $fatal(1, "P2I OPRLAST MISMATCH: source %02x %08x (%08x), ALU source %02x %08x (%08x), pending %b mode %0d OPR_R %08x",
                    source_live, source_value_live, p2i_ol_src(source_live), alu_source_live, alu_source_value_live,
                    p2i_ol_alu(alu_source_live), pend_mem_mask_r, recipe_memory_mode, opr_r);

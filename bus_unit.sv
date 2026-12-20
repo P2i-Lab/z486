@@ -266,8 +266,25 @@ always_ff @(posedge clk) begin
 end
 wire ext_dcache_accept = ready && ((ext_valid_r && (ext_src_r == EXT_SRC_DCACHE)) || byp_d);
 wire ext_icache_accept = ready && ((ext_valid_r && (ext_src_r == EXT_SRC_ICACHE)) || byp_i);
-wire direct_rd_resp_now = resp_valid &&
-                          (direct_rd_pending || (ext_cpu_direct_accept && !ext_write_r));
+// P2i Lab (drsp, timing only, 2026-12-20): a direct read goes to the bus only when no other read is on its way, and nothing else is asked
+// for while it stands there: an answer in that time is its own one, so the bus has taken it in this clock at the latest. The acceptance
+// (the memory's decode of the address, the video memory's window last) stood in front of OPR_R. Check "P2I DRSP MISMATCH" (simulation).
+// +p2i_drsp_break (simulation only, a broken version for it): an answer in the clock of the acceptance is missed.
+logic drsp_break_sim = 1'b0;
+wire direct_rd_stands = ext_valid_r && (ext_src_r == EXT_SRC_DIRECT) && !ext_posted_r && !ext_write_r;
+wire direct_rd_resp_now = resp_valid && (direct_rd_pending || (direct_rd_stands && !drsp_break_sim));
+// synthesis translate_off
+initial if ($test$plusargs("p2i_drsp_break")) drsp_break_sim = 1'b1;
+longint p2i_drsp_n = 0, p2i_drsp_now = 0;
+always @(posedge clk) begin
+    if (reset_n && (direct_rd_resp_now !== (resp_valid && (direct_rd_pending || (ext_cpu_direct_accept && !ext_write_r)))))
+        $fatal(1, "P2I DRSP MISMATCH: a direct read's answer %b (answer %b, on its way %b, standing at the bus %b, accepted %b, cache reads on their way %0d %0d)",
+               direct_rd_resp_now, resp_valid, direct_rd_pending, direct_rd_stands, ext_cpu_direct_accept, dcache_rd_pending, icache_rd_pending);
+    if (reset_n && direct_rd_resp_now) p2i_drsp_n <= p2i_drsp_n + 1;
+    if (reset_n && direct_rd_resp_now && !direct_rd_pending) p2i_drsp_now <= p2i_drsp_now + 1;
+end
+final $display("[bus_unit] drsp coverage: answers to direct reads %0d, of these in the clock of the acceptance %0d", p2i_drsp_n, p2i_drsp_now);
+// synthesis translate_on
 
 // The L1 takes a write in more cycles than a read (behind another store's
 // lookup), so each request type sees its own registered ready.

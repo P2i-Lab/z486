@@ -58,6 +58,7 @@ module decoder
     output              decq_has_jmp_call, // JMP/CALL rel in flight (halt speculative prefetch)
     // Microsequencer ROM port B: the skeleton's first word is read ahead
     output              pb_load,        // the skeleton takes a new instruction this edge
+    output              pb_load_ns,     // P2i Lab (pbok): the same in a clock in which D2 issues (D1 is ready)
     output       [11:0] pb_entry,       //   and this is its entry point
 
     // Unified D2 payload and empty-pipe D1 launch
@@ -84,6 +85,9 @@ module decoder
     input               pe_next,        //   pe_enable in the next clock
     output              dtc_sel,        //   the answer is the decoded instruction at the target
     output       [4:0]  dtc_end,        //   bits 3:0 of the target + its length
+    output              dtx_x,          // P2i Lab (dtx): the entry read is of an instruction that goes on in the next line
+    output              dtx_kw,         //   an entry ended in the clock of the read, or this one since
+    input               dtx_two,        //   this flush seeds both lines
     output dec_entry_t  dtc_entry,      //   that instruction
     output              dtc_take,       //   a flush puts it into D2 now
 `endif
@@ -785,12 +789,16 @@ wire incoming_capture = d1_handoff;
 // - One entry for each target line (256, linear bits 11:4): the place in the line (bits 3:0), CS.D and
 //   pe_enable as the instruction was decoded, where it ends, its decoded fields, its first literal window.
 // - Kept: the first instruction after a flush that took its line from the target lines, when it lies whole in
-//   that line. Not a relative branch (D2 would need its target line a clock before it can ask for it), nor a
+//   that line, or in it and the next one of the same page, when the flush took both (dtx, 2026-12-20: 16 % of the targets in
+//   Quake; a clock each). Not a relative branch (D2 would need its target line a clock before it can ask for it), nor a
 //   MOV from or to CR / DR / TR (D1 sets its immediate itself). Nothing under the fast-off switch.
 // - An entry is right as long as the target line of its index is the one it was decoded from. A line ended by
 //   a store, a DMA write or a change of the address space gives no hit (dtc_hit); when a line comes in at that
 //   index, the entry ends with it, unless it is the line that is kept there already (prefetch.sv tl_same: the
 //   prefetch reads a loop's lines again at each turn).
+// - The entry of an instruction across two lines (x) is right as long as both are the ones it was decoded from: it counts only
+//   while both are kept (prefetch.sv tl_hit_t), and it ends when either comes in changed: that of the line in front in the clock
+//   behind (dtc_clr, dtc_clr_i), so not in a read of that clock (dtx_kw).
 // - The entry's place and mode are compared with the registered target; a RET's target has none (EIP comes
 //   with its data, a clock later: nothing to win).
 // Checked in simulation, "P2I DTC": (a) at each write the fields unpacked are those of D2; (b) at each use the
@@ -801,6 +809,7 @@ wire incoming_capture = d1_handoff;
 // counts as kept when it comes in again.
 typedef struct packed {
     logic        v;                     // valid
+    logic        x;                     // P2i Lab (dtx): the instruction goes on in the next line
     logic [3:0]  t;                     // linear bits 3:0 of the target
     logic        d;                     // decoded with CS.D set
     logic        pe;                    //   and with pe_enable
@@ -865,7 +874,7 @@ typedef struct packed {
     recipe_meta_t recipe;
     logic [2:0]  recipe_early;
 } dtc_ent_t;
-localparam integer DTC_W = 211;         // its bits
+localparam integer DTC_W = 212;         // its bits
 // synthesis translate_off
 initial if ($bits(dtc_ent_t) != DTC_W) $fatal(1, "P2I DTC: an entry has %0d bits", $bits(dtc_ent_t));
 // synthesis translate_on
@@ -885,6 +894,7 @@ assign dtc_sel  = dtc_e.v && ((dtc_e.t == dtc_t[3:0]) || (dtc_break_sim == 4'd2)
                   ((dtc_e.d == D) || (dtc_break_sim == 4'd3)) && (dtc_e.pe == pe_next) &&
                   dtc_rd_r && dtc_ok && !dtc_off_sim;
 assign dtc_end  = dtc_e.e;
+assign dtx_x    = dtc_e.x;
 assign dtc_take = q_flush && dtc_hit && dtc_sel;
 
 // the instruction as D1 hands it off. What D2 and the units behind it do not read is 0 here.
@@ -1206,17 +1216,29 @@ wire [31:0] ead_late = (skel.lit1_kind == LIT_DISP) ? literal_value(k2q, skel.li
 `ifdef P2I_CORE_FAST
 wire [31:0] ead_kept = (dtc_e.k1 == LIT_DISP) ? literal_value(dtc_e.lit, dtc_e.s1, dtc_e.x1 && (eadisp_break_sim != 2'd2)) : 32'd0;
 `endif
+// P2i Lab (dispsel, timing only, 2026-12-20): the hand-off (behind the issue, behind a load's hit) chose the value too. It is now in the
+// enable alone: a window that waits for its bytes (d2_late_capture) and a hand-off never come in the same clock, as the first keeps
+// D2. Checks "P2I DISPSEL", "P2I EADISP" (simulation). +p2i_dispsel_break (simulation only, a broken version for them): the late
+// window's value is always taken.
+logic       dispsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dispsel_break")) dispsel_break_sim = 1'b1;
+// synthesis translate_on
+wire        ead_lsel = d2_late_capture && !d2_phaseB && (eadisp_break_sim != 2'd3);
 always_ff @(posedge clk) begin
     if (q_flush) begin
 `ifdef P2I_CORE_FAST
         skel_disp_r <= ead_kept;
 `endif
-    end else if (d1_handoff) begin
-        skel_disp_r <= ead_raw;
-    end else if (d2_late_capture && !d2_phaseB && (eadisp_break_sim != 2'd3)) begin
-        skel_disp_r <= ead_late;
+    end else if (d1_handoff || ead_lsel) begin
+        skel_disp_r <= (ead_lsel || dispsel_break_sim) ? ead_late : ead_raw;
     end
 end
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && !q_flush && d1_handoff && ead_lsel)
+        $fatal(1, "P2I DISPSEL MISMATCH: a late literal in the clock of a hand-off (opcode in D2 %02x)", skel.entry.opcode);
+// synthesis translate_on
 assign d2_disp = skel_disp_r;
 // synthesis translate_off
 longint p2i_ead_n = 0, p2i_ead_b_n = 0, p2i_ead_l_n = 0;
@@ -1266,6 +1288,7 @@ assign decq_empty = !skel_v;
 // Port B reads the incoming skeleton's entry word on the edge it is loaded,
 // so the word is resident for the instruction's whole D2 residency.
 assign pb_load = d1_handoff;
+assign pb_load_ns = d1_preread_handoff;                                           // P2i Lab (pbok)
 `ifdef P2I_CORE_FAST
 assign pb_entry = q_flush ? dtc_e.entry_point : handoff_d2.entry.entry_point;     // P2i Lab (dtc)
 `else
@@ -1283,17 +1306,25 @@ reg              dtc_kw_r;
 reg  [11:0]      dtc_wt_r;
 reg              skel_d_r;              // D2's instruction was decoded with CS.D
 reg              skel_pe_r;             //   and with pe_enable
+reg              dtx_two_r;             // P2i Lab (dtx): the flush took both lines
+assign           dtx_kw = dtc_kw_r;
+logic            dtx_off_d_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dtx_off")) dtx_off_d_sim = 1'b1;
+// synthesis translate_on
 wire [4:0]       dtc_we_end = {1'b0, dtc_wt_r[3:0]} + skel.entry.length;
+wire             dtx_cross = dtc_we_end[4] && (dtc_we_end[3:0] != 4'd0);
 wire             dtc_try = dtc_pend_r && skel_v && skel_window_valid_r && skel_window_raw_r && !fast_off &&
                            (skel.entry.rel_branch_kind == REL_BRANCH_NONE) && !skel.entry.loop1 &&
                            !(skel.entry.has_0f && (skel.entry.opcode[7:3] == 5'b00100)) &&
-                           (!dtc_we_end[4] || (dtc_we_end[3:0] == 4'd0));
+                           (!dtx_cross || (dtx_two_r && !dtx_off_d_sim));
 wire             dtc_end_now = dtc_clr && (dtc_break_sim != 4'd1);
 wire             dtc_we  = dtc_end_now || dtc_try;
 wire [7:0]       dtc_wa  = dtc_end_now ? dtc_clr_i : dtc_wt_r[11:4];
 dtc_ent_t        dtc_wd;
 always_comb begin
     dtc_wd.v = !dtc_end_now;
+    dtc_wd.x = !dtc_end_now && dtx_cross;
     dtc_wd.t = dtc_wt_r[3:0];
     dtc_wd.d = skel_d_r;
     dtc_wd.pe = skel_pe_r;
@@ -1373,6 +1404,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         dtc_kw_r <= 1'b0;
         dtc_pend_r <= 1'b0;
         dtc_wt_r <= 12'd0;
+        dtx_two_r <= 1'b0;
         skel_d_r <= 1'b0;
         skel_pe_r <= 1'b0;
     end else begin
@@ -1381,6 +1413,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         dtc_kw_r <= dtc_rd ? dtc_end_now : (dtc_kw_r || dtc_clr_t);
         if (q_flush) begin
             dtc_wt_r <= dtc_t;
+            dtx_two_r <= dtx_two;
             dtc_pend_r <= dtc_hit && dtc_rd_r && !dtc_sel && !dtc_kw_r && !dtc_clr_t && !dtc_off_sim;
         end else if (i_issue || (dtc_try && !dtc_end_now) || (dtc_end_now && (dtc_clr_i == dtc_wt_r[11:4])))
             dtc_pend_r <= 1'b0;
@@ -1412,6 +1445,9 @@ reg  [7:0]     p2i_dtc_wa_r;
 decoder_work_t p2i_dtc_ref_r;
 decoder_work_t p2i_dtc_bk;
 longint p2i_dtc_nw = 0, p2i_dtc_nu = 0, p2i_dtc_nc = 0, p2i_dtc_nt = 0, p2i_dtc_nl = 0;
+longint p2i_dtx_nw = 0, p2i_dtx_nu = 0, p2i_dtx_ne = 0, p2i_dtx_np = 0;
+dtc_ent_t p2i_dtx_old;
+assign  p2i_dtx_old = dtc_ram[dtc_clr_i];
 always @(posedge clk) begin
     p2i_dtc_wr_r <= reset_n && dtc_try && !dtc_end_now;
     p2i_dtc_wa_r <= dtc_wa;
@@ -1419,6 +1455,10 @@ always @(posedge clk) begin
     if (reset_n) begin
         if (dtc_try && !dtc_end_now) p2i_dtc_nw <= p2i_dtc_nw + 1;
         if (dtc_try && dtc_end_now && i_issue) p2i_dtc_nl <= p2i_dtc_nl + 1;
+        if (dtc_try && !dtc_end_now && dtx_cross) p2i_dtx_nw <= p2i_dtx_nw + 1;
+        if (dtc_take && dtx_x) p2i_dtx_nu <= p2i_dtx_nu + 1;
+        if (dtc_end_now && p2i_dtx_old.v && p2i_dtx_old.x) p2i_dtx_ne <= p2i_dtx_ne + 1;
+        if (dtc_end_now && p2i_dtx_old.v && !p2i_dtx_old.x) p2i_dtx_np <= p2i_dtx_np + 1;
         if (dtc_take) p2i_dtc_nu <= p2i_dtc_nu + 1;
         if (dtc_end_now) p2i_dtc_nc <= p2i_dtc_nc + 1;
         if (q_flush && dtc_hit && dtc_rd_r) p2i_dtc_nt <= p2i_dtc_nt + 1;
@@ -1436,6 +1476,8 @@ always @(posedge clk)
                p2i_dtc_ref_r.entry.modrm, p2i_dtc_ref_r.entry.has_0f);
 final $display("[z486] dtc coverage: taken relative branches to a kept line %0d, with their target's instruction decoded %0d; entries written %0d (lost %0d), ended %0d (%0d bits each)",
                p2i_dtc_nt, p2i_dtc_nu, p2i_dtc_nw, p2i_dtc_nl, p2i_dtc_nc, DTC_W);
+final $display("[z486] dtx coverage: instructions across two lines kept decoded %0d, taken %0d; valid entries ended: across two lines %0d, others %0d",
+               p2i_dtx_nw, p2i_dtx_nu, p2i_dtx_ne, p2i_dtx_np);
 // synthesis translate_on
 `endif
 

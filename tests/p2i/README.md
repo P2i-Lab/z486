@@ -343,5 +343,26 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   handler that sends CR2, the error code, the saved EIP and the page entry to port E4, mends the entry
   and returns; the faulting instruction runs again. Modes: 0 CPL 3, any mix, 1 CPL 3, string and stack
   instructions, 2 and 3 the same two in virtual 8086 mode, 4 CPL 0 with CR0.WP set.
+- `p2i_shj.asm`, `.json` (shj, hardwired_control.sv): a Jcc right behind a shift or a rotate. Every shift (seven
+  operations, three sizes, by 1, by an immediate, by CL, SHLD and SHRD, memory operands) with the sixteen conditions: the
+  way the jump goes against SETcc behind the same shift; the register and the carry used at once on both ways. Port E4: a
+  hash for each pass, then the number of jumps. The same words with `+p2i_shj_off`; `+p2i_shj_break=1` fails it.
+- `p2i_dtx.asm`, `.json` (dtx, decoder.sv): a branch's target that goes on in the next line, when that line changes: its
+  last byte is written before every pass, with the target, the branch and the store at many places of their lines.
+  `+p2i_dtx_break=1` to `3` fail it.
+- `p2i_x87_dl.asm`, `p2i_x87_dl16.asm`, `.json` (dl: an x87 instruction with an m32 operand goes through the integer loads'
+  pipeline): every such instruction in front of every kind of instruction, its operand in the cache, across double words,
+  lines and pages, past its segment's limit, absent, not cached; behind a divide and a full queue; denormals, infinities,
+  NaNs, the x87 stack full and empty; single steps. The x87's whole state after each turn goes to port E4: the words must be
+  those of the core with `+p2i_dl_off`. `+p2i_dl_break=1` to `6` fail them.
+- `p2i_x87_dlirq.asm`, `.json`: an interrupt at each clock of a run of such instructions (330 delays), the handler using the
+  x87 itself. The result of each round must be the one without an interrupt (the words depend on the clocks).
+- `p2i_x87_xabs0.asm`, `.json` (xabs0): an FXCH right behind an arithmetic instruction, done while that one reads its
+  operands: 55 forms, the x87's whole state after each. `+p2i_xabs0_break=1` to `3` fail it.
+- `p2i_x87_cslim.asm`, `.json`: x87 instructions whose bytes go past the code segment's limit (real mode): #GP before anything
+  of them is done. Before xlim a register form's command still went to the x87, on both cores.
+- `p2i_lpsh.asm`, `.json` (`mklpsh.py`): a shift at the target of a LOOP that has a stack instruction behind it, and shifts
+  of a register that a load across two pages has just brought. `p2i_moffsh.asm`, `.json`: shifts of the register that MOV
+  from a fixed address loads in real mode.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

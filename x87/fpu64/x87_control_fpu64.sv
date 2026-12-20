@@ -83,6 +83,12 @@ module x87_control (
     output logic        direct_m32_ready,       // One-entry direct command queue is available.
     output logic        direct_m32_free,        // P2i Lab (x87sl): ...seen from registers alone, every exception masked.
     output logic        direct_m32_free1,       // P2i Lab (cw4): ...its first place (an FLDCW takes no other).
+    input  logic        dl_go,                  // P2i Lab (dl): an m32 form that went as a direct load gives its command now
+    input  logic        dl_any,                 //   (direct_m32_fop, always taken); ...one is on its way;
+    input  logic [31:0] dl_data,                //   ...its operand, in the cycle after dl_go.
+    input  logic        dl_infl,                // ...another command may still be on its way at its issue.
+    output logic        dl_ok,                  // ...an m32 form issuing now may go so: nothing can stop it once it is queued,
+    output logic        dl_room,                // ...and there is a place for it.
     input  logic        direct_one,             // P2i Lab (xq2): the direct command needs the first place (m64, m80, FLDCW).
     output logic        quiet,                  // P2i Lab: idle, nothing queued or in transfer.
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
@@ -189,6 +195,7 @@ logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
 logic        f_ld_cancel;
 logic        f_cmd_ld;                  // R15: the command brings its operand (the direct queue's)
+logic [79:0] f_cmd_opnd;                // P2i Lab (dl): ...that operand
 logic        f_hold;
 logic        f_late;
 logic        core_cmd_direct;
@@ -214,7 +221,7 @@ fpu_core core (
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
-    .cmd_ld(f_cmd_ld), .cmd_opnd(direct_opnd_r),
+    .cmd_ld(f_cmd_ld), .cmd_opnd(f_cmd_opnd),                                  // (dl: f_cmd_opnd)
     .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
     .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
     .sw(f_sw), .cw_out(f_cw), .cw_msk(f_cwm), .es(f_es), .busy(f_busy),          // P2i Lab (esreg: cw_msk)
@@ -293,8 +300,37 @@ initial begin
     if ($value$plusargs("p2i_xq2_break=%d", xq2_brk)) xq2_break_sim = xq2_brk[1:0];
 end
 // synthesis translate_on
+// P2i Lab (dl, the Fast core, 2026-12-20): a third place behind these two (q2_*), and the commands of the m32 forms that go through the
+// integer loads' pipeline (data_access.sv "P2i Lab (dl"): dl_go, with the operand on dl_data in the cycle after. Where such a
+// command then stands, in any of the three places, dq_wd_r, q1_wd or q2_wd says that its operand comes in this cycle: the FPU, or the
+// place that it moves up to, takes it from dl_data. Those marks follow dl_any, from registers; the late dl_go sets the valid bits only.
+// The third place takes the same commands as the second one, under the same conditions. A command of such a load cannot wait: its
+// issue waits for dl_room, a place for it behind what the queue holds and what may still be on its way (dl_infl: one command at most).
+// +p2i_dl_off (simulation): two places, no such load; +p2i_q3_off: two places; +p2i_dl_break=N (broken versions for the checks,
+// data_access.sv): 1, dl_infl not counted; 3, the FPU takes the command with the operand that the first place's register held.
+logic        q2_v;                      // The third place holds a command (then the second one does too):
+logic [10:0] q2_fop;
+logic [31:0] q2_data;
+logic        q2_spec;
+logic        dq_wd_r, q1_wd, q2_wd;     // The operand of the command in that place is on dl_data in this cycle.
+logic        dl_off_sim = 1'b0;
+logic        q3_off_sim = 1'b0;
+logic [2:0]  dl_break_sim = 3'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_dl_off")) dl_off_sim = 1'b1;
+    if ($test$plusargs("p2i_q3_off")) q3_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_dl_break=%d", dl_break_sim)) dl_break_sim = 3'd0;
+end
+// synthesis translate_on
+wire         q3_on = !dl_off_sim && !q3_off_sim;
+wire  [31:0] q1_dn = q1_wd ? dl_data : q1_data;
+wire  [31:0] q2_dn = q2_wd ? dl_data : q2_data;
+assign       f_cmd_opnd = {(dq_wd_r && (dl_break_sim != 3'd3)) ? dl_data : direct_opnd_r[79:48], direct_opnd_r[47:0]};
 `else
 wire         q1_v = 1'b0;
+wire         dq_wd_r = 1'b0;
+assign       f_cmd_opnd = direct_opnd_r;
 `endif
 assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 // (a store ahead of its check, the other direct command, has no operand)
@@ -473,7 +509,7 @@ initial if ($value$plusargs("p2i_x87sl_break=%d", x87sl_brk_sim)) x87sl_brk3_sim
 reg    xq2_on_r;                         // (xq2: the Fast setting, from a register: direct_m32_ready goes into the CPU's stall)
 always_ff @(posedge clk)
     xq2_on_r <= !reset && (t_rate == 17'd0) && !xq2_off_sim;
-wire   q1_free = !q1_v && xq2_on_r;                                                                      // (xq2)
+wire   q1_free = (q3_on ? !q2_v : !q1_v) && xq2_on_r;                                                     // (xq2, dl)
 wire   q1_safe = cw_masked_r && error_n && !cw_busy && (!direct_cw_r || (xq2_break_sim == 2'd3));       // (xq2)
 assign direct_m32_free = x87sl_brk3_sim ? direct_m32_ready :
                          !cmd_valid && cw_masked_r && error_n && !cw_busy &&
@@ -490,6 +526,19 @@ assign direct_m32_ready = !cmd_valid && (direct_m32_pending ? (q1_free && !direc
 `else
 assign direct_m32_ready = !direct_m32_pending && !cmd_valid &&
                           (queue_safe || (protocol_idle && f_cmd_idle && error_n) || p3q_r);
+`endif
+
+// P2i Lab (dl): an m32 form may go as a direct load (registers alone): every exception masked, no error, no control-word change queued or
+// in flight, no command in the bridge, no operand word still expected from the CPU (it would come behind this command); a place for it
+`ifdef P2I_CORE_FAST
+assign dl_ok   = !cmd_valid && cw_masked_r && error_n && !cw_busy && !(direct_m32_pending && direct_cw_r) && !rx_active;
+assign dl_room = q3_on ? (!q2_v && !(q1_v && dl_infl && (dl_break_sim != 3'd1)))
+                       : (!q1_v && !(direct_m32_pending && dl_infl && (dl_break_sim != 3'd1)));
+wire   dq_enq  = (direct_m32_valid && direct_m32_ready) || dl_go;
+wire   dq_adv  = !direct_m32_pending || core_take;
+`else
+assign dl_ok   = 1'b0;
+assign dl_room = 1'b0;
 `endif
 
 //----------------------------------------------------------------------------- operands in
@@ -583,7 +632,7 @@ wire  dq_m64 = direct_m32_fop_r[10];                                            
 wire  dq_e1  = dq_m64 ? (&direct_opnd_r[78:68]) : (&direct_opnd_r[78:71]);     // infinity, NaN
 wire  dq_e0  = dq_m64 ? !(|direct_opnd_r[78:68]) : !(|direct_opnd_r[78:71]);   // zero, denormal
 wire  dq_f0  = dq_m64 ? !(|direct_opnd_r[67:16]) : !(|direct_opnd_r[70:48]);   // fraction 0
-wire  u6_ok  = !umx6_off_sim && dq_fld &&
+wire  u6_ok  = !umx6_off_sim && dq_fld && !dq_wd_r &&                                    // (dl: dq_wd_r, the operand is not there yet)
                (umx6_break_sim || (!dq_e1 && (!dq_e0 || dq_f0) && f_p3_push_ok));
 // P2i Lab (umx11, the Fast core, 2026-12-14): or the FPU takes in this cycle a command found safe at its command
 // (fpu_core's p3s_take), with nothing else queued once it is taken (a direct command taken leaves no bridge command
@@ -599,7 +648,7 @@ always_ff @(posedge clk)
 // fpu_core reads cmd_u6 only in simulation)
 logic u6_seen_r;
 always_ff @(posedge clk)
-    if (reset || (direct_m32_valid && direct_m32_ready) || q1_v) u6_seen_r <= 1'b0;         // (xq2: q1_v)
+    if (reset || (direct_m32_valid && direct_m32_ready) || dl_go || q1_v) u6_seen_r <= 1'b0;         // (xq2: q1_v; dl)
     else if (direct_m32_pending && u6_ok)              u6_seen_r <= 1'b1;
 assign f_cmd_u6 = core_cmd_direct && (u6_seen_r || u6_ok);
 // P2i Lab (umx10, the Fast core, 2026-12-14): the direct command is an FLD m32 / m64 whose operand is a
@@ -615,7 +664,7 @@ initial begin
 end
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
-assign f_cmd_u10 = !umx10_off_sim && core_cmd_direct && dq_fld &&
+assign f_cmd_u10 = !umx10_off_sim && core_cmd_direct && dq_fld && !dq_wd_r &&                // (dl)
                    (umx10_break_sim || (!dq_e1 && (!dq_e0 || dq_f0)));
 `else
 assign f_cmd_u10 = 1'b0;
@@ -657,6 +706,13 @@ always_ff @(posedge clk) begin
         q1_fop <= 11'h000;
         q1_data <= 32'h0;
         q1_spec <= 1'b0;
+        q2_v <= 1'b0;                        // P2i Lab (dl)
+        q2_fop <= 11'h000;
+        q2_data <= 32'h0;
+        q2_spec <= 1'b0;
+        dq_wd_r <= 1'b0;
+        q1_wd <= 1'b0;
+        q2_wd <= 1'b0;
 `endif
         core_spec_r <= 1'b0;
         rx_active <= 1'b0;
@@ -709,21 +765,48 @@ always_ff @(posedge clk) begin
         end
 
 `ifdef P2I_CORE_FAST
-        // P2i Lab (xq2): the first place is free, or its command goes to the FPU in this cycle: it takes the second place's
-        // command, or the new one (none comes while the second place is taken).
-        if (!direct_m32_pending || core_take) begin
-            direct_m32_pending <= q1_v || (direct_m32_valid && direct_m32_ready);
+        // P2i Lab (xq2, dl): the first place is free, or its command goes to the FPU in this cycle: the commands behind it move up one
+        // place. A new one takes the first free place (none comes while the last place is taken). Every place is loaded in each cycle in
+        // which it is free or left, whether a command comes or not: only the valid bits say so.
+        if (dq_adv) begin
+            direct_m32_pending <= q1_v || dq_enq;
             direct_m32_fop_r <= q1_v ? q1_fop : direct_m32_fop;
-            direct_opnd_r <= q1_v ? {(xq2_break_sim == 2'd2) ? direct_opnd_r[79:48] : q1_data, 48'h0} : direct_opnd;
+            direct_opnd_r <= q1_v ? {(xq2_break_sim == 2'd2) ? direct_opnd_r[79:48] : q1_dn, 48'h0} : direct_opnd;
             direct_spec_r <= q1_v ? q1_spec : direct_spec;
             direct_cw_r <= !q1_v && direct_cw;
-            q1_v <= 1'b0;
-        end else if (direct_m32_valid && direct_m32_ready)
-            q1_v <= 1'b1;
-        if (!q1_v) begin
+            dq_wd_r <= !q1_v && dl_any;
+            q1_v <= q2_v || (q1_v && dq_enq);
+            q2_v <= 1'b0;
+        end else begin
+            if (dq_wd_r) direct_opnd_r[79:48] <= dl_data;
+            dq_wd_r <= 1'b0;
+            if (dq_enq) begin
+                q1_v <= 1'b1;
+                q2_v <= q1_v;
+            end
+        end
+        if (!q1_v || (dq_adv && !q2_v)) begin
             q1_fop <= direct_m32_fop;
             q1_data <= direct_m32_data;
             q1_spec <= direct_spec;
+            q1_wd <= dl_any;
+        end else if (dq_adv) begin
+            q1_fop <= q2_fop;
+            q1_data <= q2_dn;
+            q1_spec <= q2_spec;
+            q1_wd <= 1'b0;
+        end else begin
+            if (q1_wd) q1_data <= dl_data;
+            q1_wd <= 1'b0;
+        end
+        if (!q2_v || dq_adv) begin
+            q2_fop <= direct_m32_fop;
+            q2_data <= direct_m32_data;
+            q2_spec <= direct_spec;
+            q2_wd <= dl_any;
+        end else begin
+            if (q2_wd) q2_data <= dl_data;
+            q2_wd <= 1'b0;
         end
         if (direct_m32_valid && direct_m32_ready)
             cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
@@ -811,7 +894,12 @@ always_ff @(posedge clk) begin
         // tx_cancel above does it).
 `ifdef P2I_CORE_FAST
         // (xq2: from the second place, or on its way from there to the first one)
-        if (spec_drop && q1_v && q1_spec && (xq2_break_sim != 2'd1)) begin
+        // (dl: or from the third one, on its way to the second)
+        if (spec_drop && q2_v && q2_spec && (xq2_break_sim != 2'd1)) begin
+            q2_v <= 1'b0;
+            if (core_take)
+                q1_v <= 1'b0;
+        end else if (spec_drop && q1_v && !q2_v && q1_spec && (xq2_break_sim != 2'd1)) begin
             q1_v <= 1'b0;
             if (core_take)
                 direct_m32_pending <= 1'b0;
@@ -897,8 +985,75 @@ always_ff @(posedge clk) begin
         if (direct_spec) p2i_xq2_st <= p2i_xq2_st + 1;
         else if (direct_m32_fop[7:6] == 2'b11) p2i_xq2_reg <= p2i_xq2_reg + 1;
     end
-    if (!reset && direct_m32_valid && q1_v) p2i_xq2_full <= p2i_xq2_full + 1;
+    if (!reset && direct_m32_valid && (q3_on ? q2_v : q1_v)) p2i_xq2_full <= p2i_xq2_full + 1;
 end
+// P2i Lab (dl): "P2I DL MISMATCH" (here): the queue against a list of the commands given to it, with their operands: what it offers to the
+// FPU is always the oldest one; a store given up is the last one; a load's command finds its place and nothing that could stop it.
+typedef struct packed {
+    logic [10:0] fop;
+    logic [79:0] op;
+    logic [79:0] msk;
+    logic        spec;
+    logic        cw;
+} p2i_dlq_t;
+p2i_dlq_t p2i_dlq [0:3];
+int       p2i_dlq_n = 0;
+p2i_dlq_t p2i_dlq_new;
+logic     p2i_dlq_wd = 1'b0;
+longint   p2i_dl_n = 0, p2i_dl_1 = 0, p2i_dl_2 = 0, p2i_dl_3 = 0, p2i_dl_by = 0, p2i_dl_q3 = 0, p2i_dl_full = 0;
+always @(posedge clk) begin
+    if (reset) begin
+        p2i_dlq_n = 0;
+        p2i_dlq_wd = 1'b0;
+    end else begin
+        if (p2i_dlq_wd && (p2i_dlq_n != 0)) p2i_dlq[p2i_dlq_n-1].op[79:48] = dl_data;
+        p2i_dlq_wd = 1'b0;
+        if ((core_cmd_direct !== (p2i_dlq_n != 0)) || ((1 + q1_v + q2_v) * core_cmd_direct != p2i_dlq_n))
+            $fatal(1, "P2I DL MISMATCH: %0d commands in the queue, places %b %b %b", p2i_dlq_n, core_cmd_direct, q1_v, q2_v);
+        if (core_cmd_direct && ((direct_m32_fop_r !== p2i_dlq[0].fop) || (direct_spec_r !== p2i_dlq[0].spec) || (direct_cw_r !== p2i_dlq[0].cw) ||
+                                (((f_cmd_opnd ^ p2i_dlq[0].op) & p2i_dlq[0].msk) !== 80'd0)))
+            $fatal(1, "P2I DL MISMATCH: the queue offers %03x operand %020x (store %b FLDCW %b), given %03x %020x (%b %b)", direct_m32_fop_r, f_cmd_opnd,
+                   direct_spec_r, direct_cw_r, p2i_dlq[0].fop, p2i_dlq[0].op, p2i_dlq[0].spec, p2i_dlq[0].cw);
+        if (core_take && core_cmd_direct) begin
+            if (dq_wd_r) p2i_dl_by <= p2i_dl_by + 1;
+            p2i_dlq[0] = p2i_dlq[1];
+            p2i_dlq[1] = p2i_dlq[2];
+            p2i_dlq[2] = p2i_dlq[3];
+            p2i_dlq_n = p2i_dlq_n - 1;
+        end
+        if (spec_drop && (p2i_dlq_n != 0) && p2i_dlq[p2i_dlq_n-1].spec) p2i_dlq_n = p2i_dlq_n - 1;
+        if (dq_enq) begin
+            if (dl_go !== dl_any) $fatal(1, "P2I DL MISMATCH: a command queued beside a load that is not over");
+            if (p2i_dlq_n >= (q3_on ? 3 : 2)) $fatal(1, "P2I DL MISMATCH: a command for a full queue (%0d)", p2i_dlq_n);
+            p2i_dlq_new.fop  = direct_m32_fop;
+            p2i_dlq_new.op   = direct_opnd;
+            p2i_dlq_new.spec = direct_spec;
+            p2i_dlq_new.cw   = direct_cw;
+            p2i_dlq_new.msk  = (direct_spec || (direct_m32_fop[7:6] == 2'b11)) ? 80'd0 : direct_cw ? {16'hFFFF, 64'd0} :
+                               direct_m80 ? {80{1'b1}} : direct_m64 ? {{64{1'b1}}, 16'd0} : {32'hFFFFFFFF, 48'd0};
+            if (dl_go) p2i_dlq_new.msk = {32'hFFFFFFFF, 48'd0};
+            p2i_dlq[p2i_dlq_n] = p2i_dlq_new;
+            p2i_dlq_n = p2i_dlq_n + 1;
+            p2i_dlq_wd = dl_go;
+            if (p2i_dlq_n == 3) p2i_dl_q3 <= p2i_dl_q3 + 1;
+        end
+        if (dl_go) begin
+            p2i_dl_n <= p2i_dl_n + 1;
+            if (p2i_dlq_n == 1) p2i_dl_1 <= p2i_dl_1 + 1;
+            else if (p2i_dlq_n == 2) p2i_dl_2 <= p2i_dl_2 + 1;
+            else p2i_dl_3 <= p2i_dl_3 + 1;
+            if (q2_v || cmd_valid || (direct_m32_valid && direct_m32_ready) || direct_cw || direct_spec || !(&f_cw[5:0]) || !error_n || cw_busy ||
+                (direct_m32_pending && direct_cw_r) || rx_active || cmd_drop)
+                $fatal(1, "P2I DL MISMATCH: a load's command %03x that could be stopped (full %b bridge %b other %b cw %04x error %b change %b %b operand %b)",
+                       direct_m32_fop, q2_v, cmd_valid, direct_m32_valid && direct_m32_ready, f_cw, !error_n, cw_busy, direct_m32_pending && direct_cw_r,
+                       rx_active);
+        end
+        if (q2_v && !q1_v) $fatal(1, "P2I DL MISMATCH: a command in the third place, none in the second");
+        if (!dl_room && dl_ok) p2i_dl_full <= p2i_dl_full + 1;
+    end
+end
+final $display("[z486] dl coverage: m32 forms queued by the loads' pipeline %0d (first place %0d, second %0d, third %0d; taken with their operand on its way %0d), third places used %0d, cycles without a place %0d",
+               p2i_dl_n, p2i_dl_1, p2i_dl_2, p2i_dl_3, p2i_dl_by, p2i_dl_q3, p2i_dl_full);
 final $display("[z486] xq2 coverage: %0d commands in the second place (%0d register forms, %0d stores), %0d cycles full", p2i_xq2_n, p2i_xq2_reg, p2i_xq2_st, p2i_xq2_full);
 `endif
 always_ff @(posedge clk) begin

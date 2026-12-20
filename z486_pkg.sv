@@ -106,6 +106,7 @@ typedef struct packed {
     logic        is_alu;
     logic [4:0]  alu_op;
     logic        noreg;             // P2i Lab (cmpd): CMP / TEST, flags only (no register write)
+    logic        is_x87;            // P2i Lab (dl): an x87 m32 form: its double word goes to the FPU (no register write)
     logic        rev;               //   memory minus the other operand (CMP [m],r / [m],imm)
     logic        use_imm;           //   the other operand is the immediate, carried in esp_restore
     logic        restore_esp;       // a POP: its fault restores ESP from esp_restore
@@ -128,6 +129,7 @@ typedef struct packed {
     logic        is_alu;
     logic [4:0]  alu_op;
     logic        noreg;             // P2i Lab (cmpd), as in hardwired_load_token_t
+    logic        is_x87;            // P2i Lab (dl), as in hardwired_load_token_t
     logic        rev;
     logic        use_imm;
     logic        restore_esp;
@@ -1712,6 +1714,7 @@ typedef struct packed {
     logic       slot_sbbs;             //   SBB r,r of one register
     logic       slot_wr;               //   a flag writer that reads none
     logic       early_load;            // its first word reads memory
+    logic       x87m;                  // P2i Lab (dl, the Fast core): an x87 form with an m32 operand
     logic [7:0] ea_rd;                 // the registers that the issue's address needs
 } iss_class_t;
 // P2i Lab (aluslot2): a register or immediate ALU flag writer that does not read flags
@@ -1760,6 +1763,12 @@ function automatic iss_class_t issue_class(input dec_entry_t e);
                   (e.modrm[7:6] == 2'b11) && (e.modrm[5:3] == e.modrm[2:0]);
     c.slot_wr = e.recipe.hardwired && !e.recipe.multi_ustep && !e.recipe.reads_flags && slot2_writer(e);
     c.early_load = (e.recipe_early == RECIPE_EARLY_LOAD);
+`ifdef P2I_CORE_FAST
+    c.x87m = norep && memf && !e.has_0f && (e.recipe.commit_sel == RECIPE_ACTION_X87_DIRECT) &&
+             ((e.opcode == 8'hD8) || (e.opcode == 8'hDA) || (((e.opcode == 8'hD9) || (e.opcode == 8'hDB)) && (e.modrm[5:3] == 3'd0)));
+`else
+    c.x87m = 1'b0;
+`endif
 `ifdef P2I_CORE_FAST
     c.ea_rd = ((e.recipe.hardwired && !e.recipe.uses_ea) ? 8'h00 : (e.ea_base_onehot | e.ea_index_onehot)) |      // (regform)
               (e.stack_op ? 8'h10 : 8'h00);
