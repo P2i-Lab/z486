@@ -1,4 +1,4 @@
-# P2i Lab tests (local branch)
+# P2i Lab tests
 
 - `gen_pf_matrix.py`, `pf_matrix.sh`: x87 memory operands and page faults. 48 instruction
   forms (stores, loads, FNSTENV / FNSAVE / FRSTOR images, operands across two pages, FNSTENV

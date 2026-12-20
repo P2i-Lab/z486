@@ -1,3 +1,29 @@
+# The processor of P2i Lab's two 486 cores
+
+This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486), an 80486-class processor for FPGAs. The branch `p2i` holds our changes: 231 commits on top of release `20261025`. Two processors are compiled from it, for the [two cores of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/tree/p2i):
+
+- **the 486 core** (`P2I_CORE_486`) keeps the pace of a real 486DX2-66 or 486DX-33;
+- **the Fast core** (`P2I_CORE_FAST`) goes as fast as it can: Quake at 21.2 frames per second on our MiSTer, at 100 MHz.
+
+Since then, nand2mario has rewritten the processor (releases `20261207` and `20261211`). None of that is in here, and none of our work is in there. If you find a fault in our version, please tell us, not nand2mario.
+
+| | |
+| --- | --- |
+| [CHANGES.md](CHANGES.md) | what we changed, with the clocks before and after, the faults corrected, the known limits and every commit |
+| [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md) | what we measured on a MiSTer, next to real PCs |
+| [tests/p2i](tests/p2i) | our test programs |
+| Tags `z486fast23-20261218` and `z486dx2k-20261218` | the exact sources of the two versions that we publish |
+
+Known fault, in both versions: a value read from memory can be lost when the very next instruction breaks one of its segment's limits. We have only seen it in our own test programs. The next version of the Fast core corrects it.
+
+Licence: see [LICENSE-SCOPE.md](LICENSE-SCOPE.md), unchanged.
+
+P2i Lab is one retro fan working with Claude, an AI by Anthropic, which writes most of the code and of the analysis.
+
+---
+
+*What follows is nand2mario's own README, as it was in release `20261025`. Its figures are those of that processor.*
+
 # z486: A 486-Class Pipelined FPGA CPU with Integrated Floating-Point
 
 z486 is an 80486-class pipelined CPU core written in SystemVerilog. It combines
