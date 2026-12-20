@@ -5,7 +5,7 @@ This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486
 - **the 486 core** (`P2I_CORE_486`) keeps the pace of a real 486DX2-66 or 486DX-33;
 - **the Fast core** (`P2I_CORE_FAST`) goes as fast as it can: Quake at 21.2 frames per second on our MiSTer, at 100 MHz.
 
-Since then, nand2mario has rewritten the processor (releases `20261207` and `20261211`). None of that is in here, and none of our work is in there. If you find a fault in our version, please tell us, not nand2mario.
+Since then, nand2mario has rewritten the processor (releases `20261207` and `20261211`). None of that is in here, and none of our work is in there. If you find a fault in our version, please tell us (P2i Lab, on the MiSTer FPGA Discord), not nand2mario.
 
 | | |
 | --- | --- |
