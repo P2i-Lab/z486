@@ -187,7 +187,11 @@ initial if (!$value$plusargs("p2i_eafold_break=%d", eafold_break_sim)) eafold_br
 `Z486_KEEP_NODE wire [1:0] ea_scale_s = ((split_ea_use && (eafold_break_sim != 2'd1)) ||
                                         (!ea_index.valid && (eafold_break_sim != 2'd2))) ? 2'd0 : ea_scale_b_r;
 wire [31:0] ea_add_a = ea_base_sum;
-wire [31:0] ea_add_b = ea_scaled(ea_index_sum, ea_scale_s);
+// P2i Lab (easc, timing only, 2026-12-20): synthesis built the scale of every bit (a 4:1 select) as two 2:1 selects one behind the other,
+// to share them between neighbours, with an option for the whole design (MUX_RESTRUCTURE): one more gate in front of every address with
+// an index, for no room saved. It is a module of its own now, with that option off. The function is the same.
+`Z486_KEEP_NODE wire [31:0] ea_add_b;
+ea_scale32 ea_scale_sum (.v(ea_index_sum), .s(ea_scale_s), .y(ea_add_b));
 assign ea_partial = ea_partial_r;
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
 wire [31:0] effective_addr = ea_is_16bit_r
@@ -207,7 +211,9 @@ logic [1:0] linsel_break_sim = 2'd0;
 initial if (!$value$plusargs("p2i_linsel_break=%d", linsel_break_sim)) linsel_break_sim = 2'd0;
 // synthesis translate_on
 wire [31:0] linear32 = issue_seg_base + ea_add_a + ea_add_b;
-`Z486_KEEP_NODE wire [31:0] lin_base_w = {issue_seg_base[31:16] - 16'd1, issue_seg_base[15:0]};
+// P2i Lab (unkeep, timing only, 2026-12-20): an adder's sum kept as a node gets one more gate per bit behind the adder (seen in the netlist:
+// 32 gates of one input for each kept sum). The sums stay adders without it.
+wire [31:0] lin_base_w = {issue_seg_base[31:16] - 16'd1, issue_seg_base[15:0]};
 wire [31:0] linear16w = lin_base_w + ea_add_a + ea_add_b;
 wire [16:0] lin_lo2  = {1'b0, ea_add_a[15:0]} + {1'b0, ea_add_b[15:0]};
 wire        lin_wrap = lin_lo2[16] && (linsel_break_sim != 2'd1);
@@ -260,7 +266,21 @@ wire [3:0] issue_linear_low_sum = {2'b0, ea_add_a[1:0]} +
                                   {2'b0, issue_seg_base[1:0]};
 assign issue_ea = effective_addr;
 assign issue_linear = effective_linear;
-assign issue_linear_low = issue_linear_low_sum[1:0];
+// P2i Lab (linlow, timing only, 2026-12-20): the same two bits as plain gates: the way through an adder's chain, in and out, took as long as
+// three gates, in front of the x87's reads at their issue (a double word's address only). Check "P2I LINLOW".
+// +p2i_linlow_break (simulation only, a broken version for it): bit 1 without the carry of bit 0.
+logic      linlow_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_linlow_break")) linlow_break_sim = 1'b1;
+always @(posedge clk)
+    if (reset_n && instr_issue && (issue_linear_low !== issue_linear_low_sum[1:0]))
+        $fatal(1, "P2I LINLOW MISMATCH: low address bits %b, the sum's %b", issue_linear_low, issue_linear_low_sum[1:0]);
+// synthesis translate_on
+`Z486_KEEP_NODE wire [1:0] lin_la = ea_add_a[1:0];
+`Z486_KEEP_NODE wire [1:0] lin_lb = ea_add_b[1:0];
+assign issue_linear_low[0] = lin_la[0] ^ lin_lb[0] ^ issue_seg_base[0];
+assign issue_linear_low[1] = lin_la[1] ^ lin_lb[1] ^ issue_seg_base[1] ^
+                             (((lin_la[0] & lin_lb[0]) | (issue_seg_base[0] & (lin_la[0] ^ lin_lb[0]))) & !linlow_break_sim);
 
 always_ff @(posedge clk) begin
     if (!reset_n)
@@ -686,32 +706,35 @@ wire [31:0] issue_stack_offset = instr.stack_dir
 // pointer's (SP below the step): 0 or 1, so their exclusive or; it is taken where the 16-bit ModR/M forms' carry is. The stack
 // is 32 bits wide when its descriptor says so and, in real mode, the address size too, as before.
 // Check "P2I EATERM" (below). +p2i_stkadd_break=N (simulation only, broken versions for it): 1, the pointer's borrow is not
-// counted; 2, nor the base's; 3, real mode's address size is not looked at.
+// counted; 2, a step of 2 counts as 4 (stk3); 3, real mode's address size is not looked at.
 logic [1:0] stkadd_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_stkadd_break=%d", stkadd_break_sim)) stkadd_break_sim = 2'd0;
 // synthesis translate_on
 wire [2:0]  stk_step  = instr.stack_dir ? 3'd0 : instr.data32 ? 3'd4 : 3'd2;
 wire        stk_32    = instr.stack_op && ss_stack32 && (issue_eff_mask || (stkadd_break_sim == 2'd3));
-`Z486_KEEP_NODE wire [31:0] stk_base = issue_seg_base - {29'd0, stk_step};
-wire        stk_base_bw = (issue_seg_base[15:0] < {13'd0, stk_step}) && (stkadd_break_sim != 2'd2);
+// P2i Lab (stk3, timing only, 2026-12-20): the base less the step was an adder of its own in front of the pointer's, a long way from D2's
+// registers (the slowest paths into issue_linear_r). The step's complement (0, -2 or -4) is the third operand of the pointer's adder
+// instead, as the ModR/M addresses have it (linear32): the same cells, one adder less. The sum's bit 16 without the pointer's and the
+// base's own is the carry (or the borrow) of the low halves, the same as before.
+wire [31:0] stk_neg = {{30{!instr.stack_dir}}, !instr.stack_dir && !instr.data32 && (stkadd_break_sim != 2'd2), 1'b0};
 // P2i Lab (stkthr, timing only, 2026-12-17): one sum and one carry for each kind of source of the pointer; the kind chooses in the
 // last gate of the address (ih_oth, below).
 logic [1:0] stkthr_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_stkthr_break=%d", stkthr_break_sim)) stkthr_break_sim = 2'd0;
 // synthesis translate_on
-`Z486_KEEP_NODE wire [31:0] stk_sum0 = esp_reg + stk_base;
-`Z486_KEEP_NODE wire [31:0] stk_sum1 = esp_sig + stk_base;
-`Z486_KEEP_NODE wire [31:0] stk_sum2 = esp_new + stk_base;
+wire [31:0] stk_sum0 = esp_reg + issue_seg_base + stk_neg;
+wire [31:0] stk_sum1 = esp_sig + issue_seg_base + stk_neg;
+wire [31:0] stk_sum2 = esp_new + issue_seg_base + stk_neg;
 function automatic logic stk_borrow(input [15:0] v, input [2:0] step);          // SP below the step
     stk_borrow = (v[15:3] == 13'd0) && (v[2:0] < step);
 endfunction
 wire        stk_nobw  = (stkadd_break_sim == 2'd1);
-wire        stk_cy0   = stk_sum0[16] ^ esp_reg[16] ^ stk_base[16] ^ stk_base_bw ^ (stk_borrow(esp_reg[15:0], stk_step) && !stk_nobw);
-wire        stk_cy1   = (stk_sum1[16] ^ esp_sig[16] ^ stk_base[16] ^ stk_base_bw ^ (stk_borrow(esp_sig[15:0], stk_step) && !stk_nobw)) &&
+wire        stk_cy0   = stk_sum0[16] ^ esp_reg[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_reg[15:0], stk_step) && !stk_nobw);
+wire        stk_cy1   = (stk_sum1[16] ^ esp_sig[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_sig[15:0], stk_step) && !stk_nobw)) &&
                         (stkthr_break_sim != 2'd2);
-wire        stk_cy2   = stk_sum2[16] ^ esp_new[16] ^ stk_base[16] ^ stk_base_bw ^ (stk_borrow(esp_new[15:0], stk_step) && !stk_nobw);
+wire        stk_cy2   = stk_sum2[16] ^ esp_new[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_new[15:0], stk_step) && !stk_nobw);
 // P2i Lab (eaterm, linsel): the three addresses' select and effective_linear's in one, behind the adders.
 wire [31:0] moffs_linear = relocate_issue(moffs_lit);                          // (mofflit)
 // synthesis translate_off
@@ -907,4 +930,14 @@ always_ff @(posedge clk) begin
     end
 end
 
+endmodule
+
+// P2i Lab (easc): times 1, 2, 4 or 8, one gate a bit
+(* altera_attribute = "-name MUX_RESTRUCTURE OFF" *)
+module ea_scale32 (
+    input  logic [31:0] v,
+    input  logic [1:0]  s,
+    output logic [31:0] y
+);
+assign y = s[1] ? (s[0] ? {v[28:0], 3'b000} : {v[29:0], 2'b00}) : (s[0] ? {v[30:0], 1'b0} : v);
 endmodule

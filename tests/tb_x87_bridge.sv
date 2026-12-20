@@ -16,6 +16,8 @@ module tb_x87_bridge;
     logic req_read_complete;
     logic [31:0] req_rdata;
     logic        posted_pending;
+    logic        idle;                              // P2i Lab (x87_bridge.sv)
+    logic        cmd_drop = 1'b0;
 
     logic cmd_valid;
     logic [10:0] cmd_fop;

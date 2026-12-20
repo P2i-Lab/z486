@@ -27,8 +27,11 @@ module data_unit
     input  logic        fpu_f8,
     input  logic [2:0]  alu_src_pre,             // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
     input  logic [7:0]  src_pre,                 // P2i Lab (srcsel): what the word's source field is (ucode_rom.sv, src_pre_predecode)
+    output logic [2:0]  irf_ix,                  // P2i Lab (irfix): the register that COUNTR names once this clock's word has run
     input  logic [2:0]  src_ix,                  // P2i Lab (srccpy): the source field's low bits for sf_idx, and the whole field for
     input  logic [5:0]  src_tree,                //   the tree of the other sources, in registers of their own
+    input  logic [2:0]  alu_ix,                  // P2i Lab (alucpy): the ALU source field's low bits, and the whole field for the tree
+    input  logic [5:0]  alu_tree,
     input  logic [6:0]  shift_aluop,             // ROM-early ALU/jump field for shifter
     input  logic [1:0]  shift_sigma_sel,         // Registered barrel SIGMA selector
     input  logic [3:0]  shift_source_class,      // Predecoded shifter source class
@@ -82,6 +85,7 @@ module data_unit
     input  logic        recipe_rni,               // Current recipe uStep contains RNI
     input  recipe_state_t recipe_state,           // Latched hardwired recipe
     input  logic        recipe_commit_cancel,     // Cancel deferred recipe commit
+    input  logic        older_commit_cancel,      // P2i Lab (oldc): cancel a commit of an instruction older than the word in EX
     output recipe_pending_write_t recipe_shift_write, // Deferred shift GPR commit
     output logic [31:0] recipe_shift_data,          // Deferred shift result
     output recipe_pending_write_t recipe_memory_write, // Deferred load GPR commit
@@ -106,6 +110,7 @@ module data_unit
     input  logic [1:0]  load_alu_dst_capture_size,
     input  logic [31:0] load_alu_dst_capture_data,
     input  logic        load_cap_ex,             // P2i Lab (wbcap): the capture is of the load in EX, its dword is load_cap_raw
+    input  logic        load_cap_w2,              // P2i Lab (capw): the upper bit of the captured register's number
     input  logic [31:0] load_cap_raw,            //   the L1's dword
     input  logic [1:0]  load_cap_lane,           //   the operand's first byte in it
     input  logic [1:0]  load_cap_msize,          //   the operand's size
@@ -196,6 +201,9 @@ module data_unit
     output logic [31:0] edx,
     output logic [31:0] ebx,
     output logic [31:0] esp,
+    output logic        esp16_keep,              // P2i Lab (roomq): ESP's low half keeps its value on this edge;
+    output logic        esp16_sig,               //   or takes SIGMA's (a push, a pop, a call);
+    output logic        esp16_ld,                //   or a direct load's (a return)
     output logic [31:0] ebp,
     output logic [31:0] esi,
     output logic [31:0] edi,
@@ -620,9 +628,22 @@ wire [31:0] rs_op_src  = opr_put(shvw_format(rsb_src_lo, rsb_src_hi, src_reg_sel
 // The registers that the microcode names itself. The ALU source: codes 0-7, a dword. The source field: 0-7 and eCX (31h), a
 // dword; eAX_AL (28h) and eDX_AH (2Ah: AH for a byte, then DX or EDX) at the operand size; IRF (39h): COUNTR's register, a
 // word or a dword. The low three bits of every code but IRF's are the register.
-wire        af_is    = (alu_source_live[5:3] == 3'd0);
-wire [31:0] af_val   = gpr_ld(alu_source_live[2:0]);
-wire [4:0]  af_lanes = opr_lanes(alu_source_live[2:0], 2'd2);
+// P2i Lab (alucpy, timing only, 2026-12-20): the same for the second operand as srccpy and sstree do for the first one: the field in registers
+// of its own beside the word, and the register that it names (af_val) enters the operand's last gate, not the tree of the other sources.
+// Checks "P2I ALUCPY", "P2I ALUSRC". +p2i_alucpy_break=N (simulation only, broken versions for them): 1, the index's bit 2 lost; 2, the
+// tree's bit 0 inverted.
+logic [1:0] alucpy_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_alucpy_break=%d", alucpy_break_sim)) alucpy_break_sim = 2'd0;
+always @(posedge clk)
+    if (reset_n && exec && ({af_ix, af_tree} !== {alu_source_live[2:0], alu_source_live}))
+        $fatal(1, "P2I ALUCPY MISMATCH: ALU source %02x, its copies %0d and %02x", alu_source_live, af_ix, af_tree);
+// synthesis translate_on
+wire [2:0]  af_ix    = alu_ix & {alucpy_break_sim != 2'd1, 2'b11};
+wire [5:0]  af_tree  = alu_tree ^ {5'd0, alucpy_break_sim == 2'd2};
+wire        af_is    = (af_tree[5:3] == 3'd0);
+wire [31:0] af_val   = gpr_ld(af_ix);
+wire [4:0]  af_lanes = opr_lanes(af_ix, 2'd2);
 // P2i Lab (srcsel, timing only, 2026-12-17): the first operand, as alusrc below does for the second one. What the source field is comes
 // decoded beside the word (src_pre). The registers that the instruction names are put to their size and gated in one LUT each
 // (ss_src, ss_dst); the multiplier's and divider's result, the register that the word names itself (sf_val) and the former
@@ -641,15 +662,28 @@ logic [1:0] srccpy_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_srccpy_break=%d", srccpy_break_sim)) srccpy_break_sim = 2'd0;
 always @(posedge clk)
-    if (reset_n && exec && ({src_ix & {srccpy_break_sim != 2'd1, 2'b11}, src_tree ^ {5'd0, srccpy_break_sim == 2'd2}} !== {source_live[2:0], source_live}))
+    if (reset_n && exec && ({src_ix & {srccpy_break_sim != 2'd1, 2'b11}, src_tree ^ {5'd0, srccpy_break_sim == 2'd2}} !==
+                            {(source_live == SRC_IRF) ? countr[2:0] : source_live[2:0], source_live}))                         // (irfix)
         $fatal(1, "P2I SRCCPY MISMATCH: source %02x, its copies %0d and %02x", source_live, src_ix, src_tree);
 // synthesis translate_on
-wire [2:0]  sf_idx   = sf_irf ? countr[2:0] : sf_ah ? 3'd0 : (src_ix & {srccpy_break_sim != 2'd1, 2'b11});
+// P2i Lab (irfix, timing only, 2026-12-20): which register the word's source field names stood one gate (and the wires to 32 bits) in front
+// of the register file's read: COUNTR for PUSHA's and the state saves' words, AL's register for AH. COUNTR's low bits are known a clock
+// before: of the words that name a register by it, only PUSHA's run directly behind one that writes it, and that one takes 1 off
+// (ucode_rom.sv loads the copy of the field with them); AH is read beside. Checks "P2I SRCCPY", "P2I SRCSEL". +p2i_irfix_break=N
+// (simulation only, broken versions for them): 1, the 1 is not taken off; 2, AH is read from AL.
+logic [1:0] irfix_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_irfix_break=%d", irfix_break_sim)) irfix_break_sim = 2'd0;
+// synthesis translate_on
+assign      irf_ix   = countr[2:0] - {2'd0, (aluop == ALUJMP_DECNTR) && (irfix_break_sim != 2'd1)};
+wire [2:0]  sf_idx   = src_ix & {srccpy_break_sim != 2'd1, 2'b11};
 wire        sf_dw    = src_pre[0] || op_size_src[1];
 wire        sf_by    = !sf_dw && !sf_irf && (op_size_src == 2'd0);
 wire [31:0] sf_rd    = gpr_ld(sf_idx);
-wire [31:0] sf_val   = {sf_dw ? sf_rd[31:16] : 16'd0, sf_by ? 8'd0 : sf_rd[15:8], sf_ah ? sf_rd[15:8] : sf_rd[7:0]};
-wire [4:0]  sf_lanes = opr_lanes({sf_idx[2] || sf_ah, sf_idx[1:0]}, sf_dw ? 2'd2 : sf_by ? 2'd0 : 2'd1);
+wire [31:0] sf_rda   = gpr_ld(3'd0);                                                                                       // (irfix: AH's)
+wire [31:0] sf_val   = {sf_dw ? sf_rd[31:16] : 16'd0, sf_by ? 8'd0 : sf_rd[15:8],
+                        sf_ah ? ((irfix_break_sim == 2'd2) ? sf_rda[7:0] : sf_rda[15:8]) : sf_rd[7:0]};
+wire [4:0]  sf_lanes = sf_ah ? opr_lanes(3'd4, 2'd0) : opr_lanes(sf_idx, sf_dw ? 2'd2 : sf_by ? 2'd0 : 2'd1);                // (irfix)
 // The writes that land on this edge (a deferred shift, then the delay-slot write) merged into register idx, read through
 // its EX view: the value the register has after the edge, for the two readers that capture one ahead.
 function automatic logic [31:0] read_gpr_commits(input logic [2:0] idx, input logic [31:0] ex);
@@ -886,8 +920,17 @@ initial if (!$value$plusargs("p2i_eatwo_break=%d", eatwo_break_sim)) eatwo_break
                                      dly_src[0] ? ea_sg : {32{dly_src[2] && (eatwo_break_sim != 2'd3)}};
 wire        ea_old_ld = ea_ldv && !((eatwo_break_sim == 2'd1) && recipe_shift_write.valid);
 `Z486_KEEP_NODE wire [31:0] ea_olv = ea_old_ld ? load_wb_forward_data : ea_sh;
-`Z486_KEEP_NODE wire [2:0]  ea_oli = ea_old_ld ? ea_ldi : recipe_shift_widx;
-wire [2:0]  ea_olw  = ea_old_ld ? 3'b111 : ({3{recipe_shift_write.valid}} & ea_shw);
+// P2i Lab (eapar, timing only, 2026-12-20): the older write's register number was chosen first (the load's or the shift's), then compared:
+// both are compared with the address's register now, and which of the two writes it is enters with them. One gate less between
+// "a load writes in this clock" and every address (the worst path of fast203-s2). Checks "P2I EAFWD" and "EA GPR READ MISMATCH".
+// +p2i_eapar_break=N (simulation only, broken versions for them): 1, the shift's register is looked for at the load's number;
+// 2, a held shift counts beside a load's write.
+logic [1:0] eapar_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_eapar_break=%d", eapar_break_sim)) eapar_break_sim = 2'd0;
+// synthesis translate_on
+wire [2:0]  ea_shi  = (eapar_break_sim == 2'd1) ? ea_ldi : recipe_shift_widx;
+wire [2:0]  ea_olw  = {3{recipe_shift_write.valid}} & ea_shw;
 // synthesis translate_off
 longint p2i_eatwo_n = 0, p2i_eatwo_s = 0;
 always @(posedge clk) if (reset_n) begin
@@ -915,11 +958,11 @@ initial if ($value$plusargs("p2i_linsel_break=%d", p2i_lsb)) linsel2_break_sim =
 // synthesis translate_on
 ea_fwd ea_fwd_base (
     .valid(ea_base.valid), .alt_sel(ea_alt_a), .idx(ea_base_cmp), .current(read_gpr_value(ea_base.index, 2'd2)), .alt(ea_altv_a),
-    .dly_live(dly_live), .dly_dst(dly_gpr_forward.dst), .dly_w(ea_dw), .dlv(ea_dlv), .old_ix(ea_oli), .old_w(ea_olw), .olv(ea_olv),
+    .dly_live(dly_live), .dly_dst(dly_gpr_forward.dst), .dly_w(ea_dw), .dlv(ea_dlv), .ld_v(ea_old_ld), .ld_ix(ea_ldi), .sh_ix(ea_shi), .sh_w(ea_olw), .brk_two(eapar_break_sim == 2'd2), .olv(ea_olv),
     .hi0(ea_a16), .brk(eatwo_break_sim == 2'd2), .brk_hi(linsel2_break_sim), .value(ea_base_value), .sum(ea_base_sum));
 ea_fwd ea_fwd_index (
     .valid(ea_index.valid), .alt_sel(ea_alt_b), .idx(ea_index_cmp), .current(read_gpr_value(ea_index.index, 2'd2)), .alt(ea_disp),
-    .dly_live(dly_live), .dly_dst(dly_gpr_forward.dst), .dly_w(ea_dw), .dlv(ea_dlv), .old_ix(ea_oli), .old_w(ea_olw), .olv(ea_olv),
+    .dly_live(dly_live), .dly_dst(dly_gpr_forward.dst), .dly_w(ea_dw), .dlv(ea_dlv), .ld_v(ea_old_ld), .ld_ix(ea_ldi), .sh_ix(ea_shi), .sh_w(ea_olw), .brk_two(eapar_break_sim == 2'd2), .olv(ea_olv),
     .hi0(ea_a16), .brk(eatwo_break_sim == 2'd2), .brk_hi(linsel2_break_sim), .value(ea_index_value), .sum(ea_index_sum));
 // synthesis translate_off
 longint p2i_eahit_n = 0, p2i_eahit_w = 0;
@@ -983,9 +1026,13 @@ always_ff @(posedge clk)
 // on this capture edge (a chained load's WB, a ROM load, a deferred shift, a
 // delay-slot write), so the base comes from the capture view. M3 uses the same
 // value as its private ALU destination.
-wire [2:0] load_capture_widx = (load_alu_dst_capture_size == 2'd0)
-                             ? {1'b0, load_alu_dst_capture_dst[1:0]}
-                             : load_alu_dst_capture_dst;
+wire [2:0] load_capture_widx = {load_cap_w2, load_alu_dst_capture_dst[1:0]};                             // P2i Lab (capw)
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && load_alu_dst_capture && (load_cap_w2 !== (load_alu_dst_capture_dst[2] && (load_alu_dst_capture_size != 2'd0))))
+        $fatal(1, "P2I CAPW MISMATCH: the captured register's upper bit %b (register %0d size %0d)", load_cap_w2, load_alu_dst_capture_dst,
+               load_alu_dst_capture_size);
+// synthesis translate_on
 wire [31:0] load_capture_base = read_gpr_commits(load_capture_widx,                                      // P2i Lab (rshare, oprlast)
                                                  opr_put(gpr_ld(load_capture_widx), opr_lanes(load_capture_widx, 2'd2)));
 // P2i Lab (wbcap, timing only, 2026-12-18): THE LOAD'S VALUE IN ITS REGISTER'S VIEW. A direct load's dword came from the L1, was
@@ -1060,7 +1107,7 @@ end
 // POP's or RET's stack update writes ESP with the popped value captured (its ESP reads go through
 // z486.sv's forwarded_esp, vipt_esp_fwd).
 always @(posedge clk)
-    if (reset_n && load_wb_valid && !load_wb_is_alu && !load_wb_noreg && !recipe_commit_cancel && (load_wb_widx != 3'd4) &&      // (dl)
+    if (reset_n && load_wb_valid && !load_wb_is_alu && !load_wb_noreg && !older_commit_cancel && (load_wb_widx != 3'd4) &&      // (dl, oldc)
         (load_wb_forward_data_r !== merge_load_forward(read_gpr_value(load_wb_widx, 2'd2), load_wb_data,
                                                        load_wb_dst, load_wb_size)))
         $fatal(1, "P2I LDFWD MISMATCH: forwarded %08X, register %08X, data %08X, dst %0d size %0d",
@@ -1071,7 +1118,7 @@ always @(posedge clk)
 function automatic logic [31:0] read_alu_source(input logic [5:0] field);
     case (field)
         ALUSRC_EAX, ALUSRC_ECX, ALUSRC_EDX, ALUSRC_EBX, ALUSRC_ESP, ALUSRC_EBP, ALUSRC_ESI,
-        ALUSRC_EDI: read_alu_source = af_val;           // P2i Lab (oprlast)
+        ALUSRC_EDI: read_alu_source = 32'd0;            // P2i Lab (oprlast; alucpy: as_af)
         ALUSRC_IMM8: read_alu_source = instr.has_modrm ? instr.immediate : instr.displacement;
         ALUSRC_IMM: read_alu_source = instr.immediate;
         ALUSRC_TMPB: read_alu_source = tmpb;
@@ -1386,7 +1433,8 @@ initial if (!$value$plusargs("p2i_alusrc_break=%d", alusrc_break_sim)) alusrc_br
 // synthesis translate_on
 `Z486_KEEP_NODE wire [31:0] as_src  = alu_src_pre[0] ? rs_alu_src : 32'd0;
 `Z486_KEEP_NODE wire [31:0] as_dst  = (alu_src_pre[1] && (alusrc_break_sim != 2'd1)) ? rs_alu_dst : 32'd0;
-`Z486_KEEP_NODE wire [31:0] as_rest = read_alu_source(alu_source_live);
+`Z486_KEEP_NODE wire [31:0] as_rest = read_alu_source(af_tree);                                                              // (alucpy)
+`Z486_KEEP_NODE wire [31:0] as_af   = af_is ? af_val : 32'd0;                                                                // P2i Lab (alucpy)
 `Z486_KEEP_NODE wire [15:0] as_opr  = {(alu_lanes[2] ? opr_r[7:0] : 8'd0) | (alu_lanes[3] ? opr_r[15:8] : 8'd0),
                                        (alu_lanes[0] ? opr_r[7:0] : 8'd0) | (alu_lanes[1] ? opr_r[15:8] : 8'd0)};
 `Z486_KEEP_NODE wire [1:0]  as_own  = (alusrc_break_sim == 2'd2) ? 2'b11 :
@@ -1395,19 +1443,21 @@ initial if (!$value$plusargs("p2i_alusrc_break=%d", alusrc_break_sim)) alusrc_br
 `Z486_KEEP_NODE wire [31:0] ss_src  = src_pre[5] ? rs_src_src : 32'd0;
 `Z486_KEEP_NODE wire [31:0] ss_dst  = (src_pre[6] && (srcsel_break_sim != 2'd1)) ? rs_src_dst : 32'd0;
 `Z486_KEEP_NODE wire [31:0] ss_tree = read_source(src_tree ^ {5'd0, srccpy_break_sim == 2'd2});                          // (srccpy)
-`Z486_KEEP_NODE wire [31:0] ss_rest = ({32{src_pre[4]}} & muldiv_result) | ({32{src_pre[3]}} & sf_val) | ss_tree;
+// P2i Lab (sstree, timing only, 2026-12-20): the tree, the longest of the sources, passed through ss_rest; the last gate takes it directly
+// (six inputs a bit). Checks "P2I SRCSEL" as before.
+`Z486_KEEP_NODE wire [31:0] ss_rest = ({32{src_pre[4]}} & muldiv_result) | ({32{src_pre[3]}} & sf_val);
 `Z486_KEEP_NODE wire [15:0] ss_opr  = {(src_lanes[2] ? opr_r[7:0] : 8'd0) | (src_lanes[3] ? opr_r[15:8] : 8'd0),
                                        (src_lanes[0] ? opr_r[7:0] : 8'd0) | (src_lanes[1] ? opr_r[15:8] : 8'd0)};
 `Z486_KEEP_NODE wire [1:0]  ss_own  = {!src_lanes[2] && !src_lanes[3], !src_lanes[0] && !src_lanes[1]};
 always_comb begin
-    source_value_live = {src_lanes[4] ? opr_r[31:16] : (ss_src[31:16] | ss_dst[31:16] | ss_rest[31:16]),
-                         ss_opr[15:8] | ({8{ss_own[1]}} & (ss_src[15:8] | ss_dst[15:8] | ss_rest[15:8])),
-                         ss_opr[7:0]  | ({8{ss_own[0]}} & (ss_src[7:0]  | ss_dst[7:0]  | ss_rest[7:0]))};
+    source_value_live = {src_lanes[4] ? opr_r[31:16] : (ss_src[31:16] | ss_dst[31:16] | ss_rest[31:16] | ss_tree[31:16]),             // (sstree)
+                         ss_opr[15:8] | ({8{ss_own[1]}} & (ss_src[15:8] | ss_dst[15:8] | ss_rest[15:8] | ss_tree[15:8])),
+                         ss_opr[7:0]  | ({8{ss_own[0]}} & (ss_src[7:0]  | ss_dst[7:0]  | ss_rest[7:0]  | ss_tree[7:0]))};
     memory_write_source_value = read_memory_write_source(source_live);
     // P2i Lab (alusrc): see as_src above
-    alu_src = {alu_lanes[4] ? opr_r[31:16] : (as_src[31:16] | as_dst[31:16] | as_rest[31:16]),
-               as_opr[15:8] | ({8{as_own[1]}} & (as_src[15:8] | as_dst[15:8] | as_rest[15:8])),
-               as_opr[7:0]  | ({8{as_own[0]}} & (as_src[7:0]  | as_dst[7:0]  | as_rest[7:0]))};
+    alu_src = {alu_lanes[4] ? opr_r[31:16] : (as_src[31:16] | as_dst[31:16] | as_rest[31:16] | as_af[31:16]),                      // (alucpy)
+               as_opr[15:8] | ({8{as_own[1]}} & (as_src[15:8] | as_dst[15:8] | as_rest[15:8] | as_af[15:8])),
+               as_opr[7:0]  | ({8{as_own[0]}} & (as_src[7:0]  | as_dst[7:0]  | as_rest[7:0]  | as_af[7:0]))};
     alu_source_value_live = alu_src;
     // source_field is a timing replica of source_live (both load from the
     // same ROM word on the same enable), so one source tree serves both.
@@ -1490,7 +1540,8 @@ always @(posedge clk)
 final $display("[data_unit] srcsel coverage: DSTREG %0d, SRCREG %0d, a product or quotient %0d, the word's own register %0d, by COUNTR %0d",
                p2i_ss_n[0], p2i_ss_n[1], p2i_ss_n[2], p2i_ss_n[3], p2i_ss_n[4]);
 // P2I ALUSRC: the second operand as it was selected before (alusrc), where it is read; and who reads it in a word of the x87's port.
-wire [31:0] p2i_as_old0 = opr_put((alu_source_live == ALUSRC_DSTREG) ? rs_alu_dst :
+wire [31:0] p2i_as_old0 = opr_put((alu_source_live[5:3] == 3'd0)     ? gpr_ld(alu_source_live[2:0]) :                            // (alucpy)
+                                  (alu_source_live == ALUSRC_DSTREG) ? rs_alu_dst :
                                   (alu_source_live == ALUSRC_SRCREG) ? rs_alu_src :
                                   (alu_source_live == ALUSRC_SIGMA)  ? sigma : read_alu_source(alu_source_live), alu_lanes);
 wire [31:0] p2i_as_old  = (fpu_f8 && (alusrc_break_sim != 2'd3)) ? 32'h8000_00f8 : p2i_as_old0;
@@ -1849,10 +1900,25 @@ wire        gy_flg  = (dest == DEST_USTEP_ALU);
 // word's; 2, AH, CH, DH and BH take bits 15:8 of the ALU's result; 3, the same for the two ports; 4, REP STOS's count is left out.
 wire        gw_rni = exec && recipe_rni && !recipe_commit_cancel;
 // P2i Lab (cmpd): a direct CMP / TEST writes its flags only
-wire        gw_ld_v = load_wb_valid && !recipe_commit_cancel && !load_wb_noreg;
+// P2i Lab (oldc, a correction, 2026-12-20): a load writes its register (or an operation on memory its flags) while the next instruction
+// runs its first word. A fault that this word finds at once (its operand or its own bytes past the segment's limit, the segment's
+// rights, INVLPG's privilege) took that write away too: the load was lost, and the fault's handler and the program behind it went on
+// with the old value. Only the page fault of an older instruction's store cancels them now. (A page fault of the next instruction, for its
+// operand or its own bytes, always came later: p2i_lddpf, p2i_ldipf.) The flags of such a load also go to the copy from which the fault
+// routine takes EFLAGS (flag2_older_p). Check programs p2i_ldflt, p2i_oldflt. +p2i_oldc_break (simulation only, a broken version): as before.
+logic       oldc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_oldc_break")) oldc_break_sim = 1'b1;
+longint p2i_oldc_n = 0;
+always @(posedge clk)
+    if (reset_n && recipe_commit_cancel && !older_commit_cancel && (load_wb_valid || recipe_memory_write.valid)) p2i_oldc_n <= p2i_oldc_n + 1;
+final $display("[data_unit] oldc coverage: writes of an older instruction in the clock of a younger one's fault %0d", p2i_oldc_n);
+// synthesis translate_on
+wire        older_cancel = older_commit_cancel || (oldc_break_sim && recipe_commit_cancel);
+wire        gw_ld_v = load_wb_valid && !older_cancel && !load_wb_noreg;
 // A chained successor may own EX while an older hardwired load's
 // pending token retires. The token is already fully qualified.
-wire        gw_me_v = recipe_memory_write.valid && !recipe_commit_cancel;
+wire        gw_me_v = recipe_memory_write.valid && !older_cancel;
 // REP STOS records its restartable count only after the element
 // store has cleared DLY. The loop can then bypass its redundant
 // COUNTR->eCX word without exposing a decremented count on a
@@ -1917,6 +1983,11 @@ always @(posedge clk) if (reset_n && gpy_v) begin
 end
 final $display("[data_unit] bswsrc coverage: BSWAP %0d", p2i_bsw_n);
 // synthesis translate_on
+
+// P2i Lab (roomq): where ESP's low half comes from on this edge (z486.sv, the room of a 16-bit stack)
+assign esp16_keep = !gl_en[4] && !gl_en[12];
+assign esp16_sig  = gpy_sig && gpy_esp && gl_y[4] && gl_y[12] && !gw_al[4] && !gw_al[12] && !gw_al[20];
+assign esp16_ld   = (gpo_sel == 2'd0) && !load_wb_is_alu && gl_o[4] && gl_o[12] && !gl_y[4] && !gl_y[12] && !gw_al[4] && !gw_al[12] && !gw_al[20];
 
 // the ALU's result enters by the last select
 logic [7:0][31:0] gpr_next;
@@ -1995,12 +2066,12 @@ always @(posedge clk) begin
                           recipe_shift_write.size);
 
             // P2i Lab (cmpd): a direct CMP / TEST writes its flags only
-            if (load_wb_valid && !recipe_commit_cancel && !load_wb_noreg)
+            if (load_wb_valid && !older_cancel && !load_wb_noreg)                                  // (oldc)
                 p2i_gw_put(load_wb_dst, load_wb_commit_data, load_wb_size);
 
             // A chained successor may own EX while an older hardwired load's
             // pending token retires. The token is already fully qualified.
-            if (recipe_memory_write.valid && !recipe_commit_cancel)
+            if (recipe_memory_write.valid && !older_cancel)                                        // (oldc)
                 p2i_gw_put(recipe_memory_write.dst, opr_r,
                           recipe_memory_write.size);
 
@@ -2847,7 +2918,8 @@ always_ff @(posedge clk) begin
     if (!reset_n || load_pipe_flush) begin
         loads_pending <= 2'd0;
         older_loads_pending <= 2'd0;
-        flag2_older_p <= 1'b0;
+        // P2i Lab (oldc): a fault of the next instruction in the clock in which a load commits its flags: the copy takes them all the same
+        flag2_older_p <= reset_n && load_wb_alu_commit && (older_loads_pending != 2'd0) && !oldc_break_sim;
     end else begin
         loads_pending <= loads_pending + {1'b0, load_issue} -
                          {1'b0, load_wb_valid && (loads_pending != 2'd0)};
@@ -2917,7 +2989,7 @@ end
 // the divide-overflow cone onto every load result.  Faults gate commit below;
 // they need not gate this side-effect-free calculation.
 assign load_wb_alu_exec = load_wb_valid && load_wb_is_alu;
-assign load_wb_alu_commit = load_wb_alu_exec && !recipe_commit_cancel;
+assign load_wb_alu_commit = load_wb_alu_exec && !older_cancel;                // (oldc)
 
 wire [31:0] load_wb_alu_dst = (load_wb_size == 2'd0)
     ? (load_wb_dst[2] ? {24'd0, load_wb_dst_base_r[15:8]}
@@ -3189,8 +3261,9 @@ endfunction
 longint p2i_ol_n [0:5] = '{default: 0};
 always @(posedge clk)
     if (reset_n) begin
-        if ((source_value_live !== p2i_ol_src(source_live)) || (alu_source_value_live !== p2i_ol_alu(alu_source_live)) ||
-            ((source_live == SRC_IRF) && (memory_write_source_value !== p2i_ol_src(SRC_IRF))) ||
+        // (irfix: the register that COUNTR names, in the clock in which its word runs; a fault keeps the word that ran, with COUNTR moved on)
+        if (((source_value_live !== p2i_ol_src(source_live)) && ((source_live != SRC_IRF) || exec)) || (alu_source_value_live !== p2i_ol_alu(alu_source_live)) ||
+            ((source_live == SRC_IRF) && exec && (memory_write_source_value !== p2i_ol_src(SRC_IRF))) ||
             (p2i_shvw_use &&
              ((shvw_dst !== shvw_format(gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}], dst_reg_sel_r[2],
                                         shift_data_size)) ||
@@ -3361,9 +3434,12 @@ module ea_fwd (
     input  logic [2:0]  dly_dst,
     input  logic [3:0]  dly_w,            //   {bytes 3-2, byte 1, byte 0, byte 1 from byte 0}
     input  logic [31:0] dlv,              //   its value, byte 1 chosen
-    input  logic [2:0]  old_ix,           // the older instruction's: the register, {bytes 3-2, byte 1, byte 0}, the value
-    input  logic [2:0]  old_w,
-    input  logic [31:0] olv,
+    input  logic        ld_v,             // the older instruction's: (eapar) a plain load's (a whole register) or else a held shift's
+    input  logic [2:0]  ld_ix,
+    input  logic [2:0]  sh_ix,
+    input  logic [2:0]  sh_w,             //   {bytes 3-2, byte 1, byte 0}
+    input  logic        brk_two,
+    input  logic [31:0] olv,              //   its value
     input  logic        hi0,              // (linsel) the sum has no bits 31:16
     input  logic        brk,              // broken versions (simulation)
     input  logic        brk_hi,
@@ -3371,16 +3447,19 @@ module ea_fwd (
     output logic [31:0] sum
 );
 `Z486_KEEP_NODE wire eq_d = (dly_dst == idx);
-`Z486_KEEP_NODE wire eq_o = (old_ix == idx);
+`Z486_KEEP_NODE wire eq_l = (ld_ix == idx);
+`Z486_KEEP_NODE wire eq_s = (sh_ix == idx);
 `Z486_KEEP_NODE wire wa   = valid && dly_live && (dly_w[1] || dly_w[0]) && !brk;     // the delay slot's word writes some register
 `Z486_KEEP_NODE wire [2:0] wd = {3{valid && dly_live}} & dly_w[3:1];                 // its bytes 3-2, 1 and 0
-`Z486_KEEP_NODE wire [2:0] wo = {3{valid}} & old_w;                                  // the older write's
+`Z486_KEEP_NODE wire       wl = valid && ld_v;                                        // the older write's: a load's (every byte),
+`Z486_KEEP_NODE wire [2:0] ws = {3{valid && (!ld_v || brk_two)}} & sh_w;               //   a shift's
 `Z486_KEEP_NODE wire wd_s = valid && dly_live && dly_w[3] && !(hi0 && !brk_hi);      // (linsel) bytes 3-2 of the sum
-`Z486_KEEP_NODE wire wo_s = valid && old_w[2] && !(hi0 && !brk_hi);
+`Z486_KEEP_NODE wire wl_s = valid && ld_v && !(hi0 && !brk_hi);
+`Z486_KEEP_NODE wire ws_s = valid && (!ld_v || brk_two) && sh_w[2] && !(hi0 && !brk_hi);
 `Z486_KEEP_NODE wire [2:0] kd_s = {3{eq_d}} & {wd_s, wd[1:0]};                       // the enables: for the sum, for the value
-`Z486_KEEP_NODE wire [2:0] ko_s = {3{eq_o && !(eq_d && wa)}} & {wo_s, wo[1:0]};
+`Z486_KEEP_NODE wire [2:0] ko_s = {3{!(eq_d && wa)}} & (({3{eq_l}} & {wl_s, wl, wl}) | ({3{eq_s}} & {ws_s, ws[1:0]}));
 `Z486_KEEP_NODE wire [2:0] kd_v = {3{eq_d}} & wd;
-`Z486_KEEP_NODE wire [2:0] ko_v = {3{eq_o && !(eq_d && wa)}} & wo;
+`Z486_KEEP_NODE wire [2:0] ko_v = {3{!(eq_d && wa)}} & (({3{eq_l}} & {3{wl}}) | ({3{eq_s}} & ws));
 wire [31:0] md_s = {{16{kd_s[2]}}, {8{kd_s[1]}}, {8{kd_s[0]}}};
 wire [31:0] mo_s = {{16{ko_s[2]}}, {8{ko_s[1]}}, {8{ko_s[0]}}};
 wire [31:0] md_v = {{16{kd_v[2]}}, {8{kd_v[1]}}, {8{kd_v[0]}}};

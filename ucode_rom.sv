@@ -47,10 +47,14 @@ module ucode_rom
     output      [8:0]  q_seg_pre,         // P2i Lab (segpre): the word's segment target, see seg_pre_predecode
     output      [5:0]  q_seg_wc,          // P2i Lab (segcmd): the descriptor write that the word holds, see seg_wc_predecode
     output      [5:0]  q_xd_pre,          // P2i Lab (xdpre): the descriptor register that the word reads, see xd_pre_predecode
+    output             q_wr_cr0,          // P2i Lab (dlm): the word writes CR0
     output      [2:0]  q_alu_src_pre,     // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
     output      [7:0]  q_src_pre,         // P2i Lab (srcsel): what the word's source field is, see src_pre_predecode
-    output      [2:0]  q_src_ix,          // P2i Lab (srccpy): the source field's low three bits,
+    input       [2:0]  irf_ix,            // P2i Lab (irfix): the register that COUNTR names once the word in execution has run
+    output      [2:0]  q_src_ix,          // P2i Lab (srccpy): the source field's low three bits (irfix: or the register that COUNTR names),
     output      [5:0]  q_src_tree,        //   and the whole field, in registers of their own for the data unit
+    output      [2:0]  q_alu_ix,          // P2i Lab (alucpy): the same for the ALU source's field
+    output      [5:0]  q_alu_tree,
     output      [1:0]  q_wr_sel,          // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output             q_fpu_f8
 );
@@ -84,6 +88,8 @@ reg [8:0] q_ind_ctrl_r;
 // fitter can place them by the data unit's register file and by its source tree: the field itself serves the whole processor.
 (* preserve, dont_merge *) reg [2:0] q_src_ix_r = 3'd0;
 (* preserve, dont_merge *) reg [5:0] q_src_tree_r = 6'd0;
+(* preserve, dont_merge *) reg [2:0] q_alu_ix_r = 3'd0;              // P2i Lab (alucpy, timing only, 2026-12-20): the ALU source's field
+(* preserve, dont_merge *) reg [5:0] q_alu_tree_r = 6'd0;
 reg q_fpu_f8_r;
 
 // P2i Lab (xraw): a write's data: OPR_R's (the four bus codes that write OPR_R), the word's own source (OPR_W is its
@@ -561,9 +567,19 @@ wire fpu_f8_next = (q_sel_b ^ f8sel_break_sim) ? fpu_f8_b : fpu_f8_a;
 // of the next instruction, the latest signal of the decode stage, and the predecodes stood behind it: each port's word is decoded
 // now, and the select comes last, one LUT in front of each register. Check "P2I PREDSEL" (simulation, below); +p2i_predsel_break
 // (simulation only, a broken version for it): the ports exchanged.
-localparam int PRED_W = 112;
+localparam int PRED_W = 113;
+// P2i Lab (dlm, timing only, 2026-12-20): an x87 instruction does not go direct in the clock in which the word in execution writes CR0.
+// The compare of the word's 7 bits stood in front of the whole choice of the next instruction's path. It is made with the word.
+// Check "P2I WRCR0" (z486.sv). +p2i_wrcr0_break (simulation only, a broken version for it): no word writes CR0.
+`Z486_KEEP reg q_wr_cr0_r = 1'b0;
+assign q_wr_cr0 = q_wr_cr0_r;
+logic wrcr0_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_wrcr0_break")) wrcr0_break_sim = 1'b1;
+// synthesis translate_on
 function automatic [PRED_W-1:0] word_predecode(input [36:0] w);
-    word_predecode = {xd_pre_predecode(w),                                                                         // [111:106] (xdpre)
+    word_predecode = {w[30:24] == DEST_CR0,                                                                        // [112] (dlm)
+                      xd_pre_predecode(w),                                                                         // [111:106] (xdpre)
                       seg_wc_predecode(w),                                                                         // [105:100] (segcmd)
                       shift_alu_oh_predecode(w[36:31]),                                                            // [99:88] (shalu)
                       src_pre_predecode(w[23:18]),                                                                 // [87:80] (srcsel)
@@ -594,10 +610,14 @@ always @(posedge clk)
 
 `Z486_KEEP_NODE wire [2:0] src_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[20:18] : q_mem_a[20:18];                    // P2i Lab (srccpy)
 `Z486_KEEP_NODE wire [5:0] src_tree_n = (q_sel_b ^ predsel_break_sim) ? q_mem_b[23:18] : q_mem_a[23:18];
+`Z486_KEEP_NODE wire [2:0] alu_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[33:31] : q_mem_a[33:31];                    // P2i Lab (alucpy)
+`Z486_KEEP_NODE wire [5:0] alu_tree_n = (q_sel_b ^ predsel_break_sim) ? q_mem_b[36:31] : q_mem_a[36:31];
 always_ff @(posedge clk) begin
     if (q_ce) begin
-        q_src_ix_r <= src_ix_n;                 // P2i Lab (srccpy)
+        q_src_ix_r <= pred_n[82] ? irf_ix : src_ix_n;       // P2i Lab (srccpy; irfix: pred_n[82], the source is the register that COUNTR names)
         q_src_tree_r <= src_tree_n;
+        q_alu_ix_r   <= alu_ix_n;                            // P2i Lab (alucpy)
+        q_alu_tree_r <= alu_tree_n;
         q_r <= {pred_n[79:66], q_mem[36:0]};
         q_shift_source_r <= q_mem[23:18];
         q_shift_alu_src_r <= q_mem[36:31];
@@ -609,6 +629,7 @@ always_ff @(posedge clk) begin
         q_shift_alu_oh_r <= pred_n[99:88];      // P2i Lab (shalu)
         q_seg_wc_r <= pred_n[105:100];          // P2i Lab (segcmd)
         q_xd_pre_r <= pred_n[111:106];          // P2i Lab (xdpre)
+        q_wr_cr0_r <= pred_n[112] && !wrcr0_break_sim;          // (dlm)
         // synthesis translate_off
         if ((segpre_break_sim == 2'd1) && (q_mem[30:24] == DEST_DES_OS))
             q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h1EF | 9'h003;
@@ -651,6 +672,8 @@ assign q_alu_src_pre = q_alu_src_pre_r;
 assign q_src_pre = q_src_pre_r;
 assign q_src_ix = q_src_ix_r;
 assign q_src_tree = q_src_tree_r;
+assign q_alu_ix = q_alu_ix_r;
+assign q_alu_tree = q_alu_tree_r;
 assign q_wr_sel = q_wr_sel_r;
 assign q_fpu_f8 = q_fpu_f8_r;
 

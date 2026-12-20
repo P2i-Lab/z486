@@ -54,6 +54,7 @@ module paging_unit
     input        [1:0]  mem_op_size,       // 0=byte, 1=word, 2=dword
     input               mem_crossing,      // P2i Lab (crossel): the access crosses a double word,
     input               mem_wr_crossing,   //   the same for a write alone
+    input       [31:12] wr_linear,         // P2i Lab (ewrdev): the page of a write (linear_addr's, without the choice of the request's owner)
     input               mem_write,         // 1=write, 0=read
     input        [31:0] mem_wdata,         // Write data (pre-computed by z486.sv)
     input               mem_rd_ind,        // BUSOP_RD_IND flag
@@ -119,6 +120,9 @@ module paging_unit
     output logic [1:0]  dcache_wd_off,        //   this byte offset (by size in dcache_direct_wdata's place)
     output logic [1:0]  dcache_wd_size,
     output logic [31:0] x87_req_wdata,        // Registered pseudo-I/O write data
+    output logic [3:0]  x87_req_be,           // P2i Lab (x87be): its byte enables, its port (data / command) and its direction, the registers'
+    output logic        x87_req_data_port,
+    output logic        x87_req_write,
     output logic        dcache_req_is_io,     // Request is IO space
     output logic        dcache_req_is_inta,   // Request is INTA cycle
     output logic        dcache_req_is_x87,    // Registered reserved x87 pseudo-I/O request
@@ -588,6 +592,27 @@ always_ff @(posedge clk or negedge reset_n) begin
 end
 
 assign mem_accepted = mem_accepted_r || idle_mem_ready;
+logic      pgcap_break_sim = 1'b0;               // (pgcap)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_pgcap_break")) pgcap_break_sim = 1'b1;
+// "P2I PGCAP": a refused fetch's address and code as the former statement took them; an accepted I/O across a double word is no x87 port
+reg  [34:0] p2i_pgc_ref;
+reg         p2i_pgc_v = 1'b0, p2i_pgc_x = 1'b0;
+longint     p2i_pgc_n = 0, p2i_pgc_xn = 0;
+always @(posedge clk) begin
+    p2i_pgc_v <= reset_n && (state == PG_IDLE) && idle_pf_req && !idle_mem_capture && !fast_pf_candidate && pg_enable && pf_tlb_match && tlb_hit;
+    p2i_pgc_ref <= {(cpl == 2'd3), 1'b0, 1'b1, pf_linear_addr};
+    p2i_pgc_x <= reset_n && (state == PG_IDLE) && idle_mem_req && mem_is_io && idle_io_crossing;
+    if (reset_n && p2i_pgc_v) p2i_pgc_n <= p2i_pgc_n + 1;
+    if (reset_n && p2i_pgc_x) p2i_pgc_xn <= p2i_pgc_xn + 1;
+    if (reset_n && p2i_pgc_v && (!pf_fault || ({pf_fault_code, pf_fault_addr} !== p2i_pgc_ref)))
+        $fatal(1, "P2I PGCAP MISMATCH: a refused fetch: fault %b, code %b address %08x, before %b %08x", pf_fault, pf_fault_code, pf_fault_addr,
+               p2i_pgc_ref[34:32], p2i_pgc_ref[31:0]);
+    if (reset_n && p2i_pgc_x && dcache_req_is_x87_r)
+        $fatal(1, "P2I PGCAP MISMATCH: an I/O across a double word taken for an x87 port at %08x", dcache_req_phys_addr_r);
+end
+final $display("[paging_unit] pgcap coverage: refused code fetches %0d, I/O across a double word %0d", p2i_pgc_n, p2i_pgc_xn);
+// synthesis translate_on
 wire        req_mem_present    = (state == PG_MEM_TLB);
 
 wire        early_wr_idx_drive = idle_data_req && mem_write && !mem_is_io;
@@ -613,7 +638,24 @@ wire        req_is_vga_mem     = pg_enable ? tlb_is_vga_mem
 wire        rq_idle1           = s_idle && !mem_servicing;
 wire        rq_ewr1            = rq_idle1 && mem_write && !mem_is_io && !mem_wr_crossing && !mem_check_only && live_store_posts;
 wire        rq_pre1            = rq_idle1 && pretrans_valid && !mem_write && !mem_is_io && !idle_mem_crossing;
-wire        rq_ewr_dev         = is_device_page(linear_addr[31:12]);
+// P2i Lab (ewrdev, timing only, 2026-12-20): a live write is always the microcode word's own (no read of a load's slow path, of a microcode
+// read or of the x87 writes): whether its page is the VGA aperture's is told from the word's address itself (wr_linear), not behind the
+// choice between the owners of a request, one gate and one wire over the chip in front of the caches' request and of the stall. Check
+// "P2I EWRDEV MISMATCH". +p2i_ewrdev_break (simulation only, a broken version for it): no write goes to the aperture.
+logic       ewrdev_break_sim = 1'b0;
+wire        rq_ewr_dev         = is_device_page(wr_linear) && !ewrdev_break_sim;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ewrdev_break")) ewrdev_break_sim = 1'b1;
+longint p2i_ewd_n = 0, p2i_ewd_v = 0;
+always @(posedge clk)
+    if (reset_n && mem_req && rq_ewr1) begin
+        p2i_ewd_n <= p2i_ewd_n + 1;
+        if (rq_ewr_dev) p2i_ewd_v <= p2i_ewd_v + 1;
+        if ((wr_linear !== linear_addr[31:12]) || (rq_ewr_dev !== is_device_page(linear_addr[31:12])))
+            $fatal(1, "P2I EWRDEV MISMATCH: a write to page %05x (VGA %b), before %05x", wr_linear, rq_ewr_dev, linear_addr[31:12]);
+    end
+final $display("[paging_unit] ewrdev coverage: clocks with a live write asked %0d, in the VGA aperture %0d", p2i_ewd_n, p2i_ewd_v);
+// synthesis translate_on
 wire        rq_pre_dev         = is_device_page(pretrans_phys[31:12]);
 wire        early_wr_accept    = mem_req && rq_ewr1 && (rq_ewr_dev ? dcache_rdy_xwr : dcache_req_mmio ? dcache_rdy_x : dcache_rdy_wr);
 // A read whose probe-path resolve found a TLB hit but no line presents its
@@ -705,7 +747,40 @@ always @(posedge clk)
         $fatal(1, "P2I STDAT MISMATCH: paging request at %08x: %08x bytes %b, before %08x (live %b early %b)",
                dcache_req_phys_addr, p2i_sd_new, dcache_req_be, p2i_sd_old, dcache_wd_live, early_wr_present);
 // synthesis translate_on
+// P2i Lab (iocap, timing only, 2026-12-20): an OUT's data, offset and size are taken in every idle clock without a request in service:
+// whether the word in execution asks for the paging unit (behind its address, the crossing of a double word and the store's page) was
+// the enable of these registers. Nobody looks at them without dcache_io_wdata_valid_r, which still asks. Check "P2I XRAW" below.
+// +p2i_iocap_break (simulation only, a broken version for it): also while a request is in service.
+logic      iocap_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_iocap_break")) iocap_break_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk)
+    if (!reset_n) begin
+        dcache_io_raw_r  <= 32'h0;
+        dcache_io_off_r  <= 2'd0;
+        dcache_io_size_r <= 2'd0;
+    end else if ((s_idle && !mem_servicing) || iocap_break_sim) begin
+        dcache_io_raw_r  <= mem_wdata;
+        dcache_io_off_r  <= idle_request_linear[1:0];                             // (an OUT across a double word: linear_addr, the same)
+        dcache_io_size_r <= mem_op_size;
+    end
 assign x87_req_wdata = dcache_io_wdata;                 // (xraw)
+// P2i Lab (x87be, timing only, 2026-12-20): an x87 port request always stands in the request's registers (dcache_req_is_x87_r): its fields
+// came to the bridge through the selects of the idle state's two live requests, behind their address. Check "P2I X87BE".
+// +p2i_x87be_break (simulation only, a broken version for it): all four bytes are enabled.
+logic      x87be_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87be_break")) x87be_break_sim = 1'b1;
+always @(posedge clk)
+    if (reset_n && dcache_req_valid && dcache_req_is_x87 && ({x87_req_be, x87_req_data_port, x87_req_write} !==
+                                                             {dcache_req_be, dcache_req_phys_addr[2], dcache_req_write}))
+        $fatal(1, "P2I X87BE MISMATCH: an x87 port request: bytes %b data %b write %b, the selected request %b %b %b", x87_req_be,
+               x87_req_data_port, x87_req_write, dcache_req_be, dcache_req_phys_addr[2], dcache_req_write);
+// synthesis translate_on
+assign x87_req_be        = dcache_req_be_r | {4{x87be_break_sim}};
+assign x87_req_data_port = dcache_req_phys_addr_r[2];
+assign x87_req_write     = dcache_req_write_r;
 // synthesis translate_off
 // P2I XRAW: an OUT's data as the former registers held them, while they are asked for
 logic [31:0] p2i_xio_ref;
@@ -717,6 +792,9 @@ always @(posedge clk) begin
         p2i_xio_v <= 1'b1;
     end else if (dcache_req_accepted)
         p2i_xio_v <= 1'b0;
+    if (reset_n && p2i_xio_v && dcache_io_wdata_valid_r && dcache_req_write_r && (dcache_io_wdata !== p2i_xio_ref))
+        $fatal(1, "P2I XRAW MISMATCH: an OUT's data %08x, before %08x (size %0d offset %0d), the register's own", dcache_io_wdata,
+               p2i_xio_ref, dcache_io_size_r, dcache_io_off_r);
     if (reset_n && p2i_xio_v && dcache_req_valid_r && dcache_req_write_r && (dcache_direct_wdata !== p2i_xio_ref))
         $fatal(1, "P2I XRAW MISMATCH: an OUT's data %08x, before %08x (size %0d offset %0d)",
                dcache_direct_wdata, p2i_xio_ref, dcache_io_size_r, dcache_io_off_r);
@@ -1215,9 +1293,6 @@ always_ff @(posedge clk or negedge reset_n) begin
         dcache_req_write_r <= 1'b0;
         dcache_req_be_r <= 4'h0;
         dcache_req_wdata_r <= 32'h0;
-        dcache_io_raw_r <= 32'h0;
-        dcache_io_off_r <= 2'd0;
-        dcache_io_size_r <= 2'd0;
         dcache_io_wdata_valid_r <= 1'b0;
     end else begin
         // Default: clear one-shot signals
@@ -1323,10 +1398,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                             dcache_req_phys_addr_r <= idle_request_linear;
                             dcache_req_write_r <= mem_write;
                             dcache_req_be_r <= mem_be;
-                            dcache_io_raw_r <= mem_wdata;                                 // (xraw)
-                            dcache_io_off_r <= idle_request_linear[1:0];
-                            dcache_io_size_r <= mem_op_size;
-                            dcache_io_wdata_valid_r <= 1'b1;
+                            dcache_io_wdata_valid_r <= 1'b1;                              // (iocap: the data, below)
                             dcache_req_is_x87_r <= !idle_inta_req && idle_x87_io_req;
                             // First INTA cycle (addr=4) is dummy — suppress OPR_R update.
                             // Second INTA (addr=0) delivers the vector to OPR_R.
@@ -1342,10 +1414,8 @@ always_ff @(posedge clk or negedge reset_n) begin
                             dcache_req_phys_addr_r <= linear_addr;
                             dcache_req_write_r <= mem_write;
                             dcache_req_be_r <= calc_be_first(mem_op_size, linear_addr[1:0]);
-                            dcache_io_raw_r <= mem_wdata;                                 // (xraw)
-                            dcache_io_off_r <= linear_addr[1:0];
-                            dcache_io_size_r <= mem_op_size;
-                            dcache_io_wdata_valid_r <= 1'b1;
+                            dcache_io_wdata_valid_r <= 1'b1;                              // (iocap)
+                            dcache_req_is_x87_r <= 1'b0;                                  // (pgcap)
                             latch_biu_meta(2'd0, first_half_bytes(linear_addr[1:0]) - 2'd1,
                                            linear_addr[1:0], 1'b0, 1'b0);
                         end
@@ -1361,14 +1431,22 @@ always_ff @(posedge clk or negedge reset_n) begin
                     end
                 end
 
+                // P2i Lab (pgcap, timing only, 2026-12-20): the address and the code that a refused fetch reports are taken in every
+                // clock in which a fetch waits here; only pf_fault still asks whether the data side wants the unit (behind its
+                // segment check). The prefetch reads them with pf_fault alone, in the clock after this one. Check "P2I PGCAP".
+                // +p2i_pgcap_break (simulation only, a broken version for it): they are left as they were.
+                if (idle_pf_req && !pgcap_break_sim) begin
+                    pf_fault_addr <= pf_linear_addr;
+                    pf_fault_code <= {(cpl == 2'd3), 1'b0, 1'b1};
+                end
                 if (idle_pf_req && !idle_mem_capture) begin
                     if (fast_pf_candidate) begin
                         // Completion is tracked by pf_fast_pending, allowing
                         // demand translation to proceed in parallel.
                     end else if (pg_enable && pf_tlb_match && tlb_hit) begin
-                        // Permission fail: silently fault, ack prefetch.
-                        ack_prefetch_fault(pf_linear_addr,
-                                           {(cpl == 2'd3), 1'b0, 1'b1});
+                        // Permission fail: silently fault, ack prefetch. (pgcap: the address and the code, above)
+                        pf_fault <= 1'b1;
+                        pf_ack_toggle_r <= ~pf_ack_toggle_r;
                     end else if (pf_tlb_match) begin
                         // TLB miss: start page walk for prefetch
                         // For prefetch walks, use supervisor read permissions
@@ -1390,8 +1468,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                             dcache_req_is_inta_r <= idle_inta_req;
                             fast_path_pending <= 1'b1;
                         end else begin
-                            dcache_req_is_x87_r <= 1'b0;
-                            dcache_req_is_io_r <= 1'b1;
+                            dcache_req_is_io_r <= 1'b1;                                   // (pgcap: not an x87 port, above)
                             dcache_req_is_inta_r <= 1'b0;
                             state <= PG_CROSS_WAIT1;
                         end

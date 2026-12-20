@@ -20,7 +20,8 @@ module seg_limit_check (
     input  logic        ed_big,          //   whose upper bound is 4 GB
     input  logic [1:0]  size,            // the access's bytes less one
     input  logic        brk,
-    output logic        fault
+    output logic        fault,
+    output logic [1:0]  part             // P2i Lab (limx): its two halves: the last byte's, and the first byte's or the expand-down segment's
 );
     function automatic logic [31:0] meets(input logic [31:0] a, input logic [31:0] k, input logic [31:0] l);
         logic [31:0] given;
@@ -41,28 +42,36 @@ module seg_limit_check (
         assign p2[g] = &q2[2*g +: 2];
     end
     endgenerate
-    `Z486_KEEP_NODE wire low16 = !full && (lim[31:17] == 15'd0);
+    // P2i Lab (limx, timing only, 2026-12-20): what kind of access it is (behind the microcode word, and the x87's operand reads) stood
+    // three gates before the fault, and the address's size five: the size is now chosen in the compares' last gate, and the kind of access
+    // behind them. The fault stops every word that asks for the memory: some thirty groups of paths at 100 MHz began here. Check
+    // "P2I OWNTWO" as before (below, and in z486.sv).
+    `Z486_KEEP_NODE wire [2:0] nz;                                         // the limit's bits 31:26, 25:20 and 19:17 are 0
     `Z486_KEEP_NODE wire [2:0] ga;                                         // bits 11:0
-    `Z486_KEEP_NODE wire [2:0] gb;                                         // bits 15:12, and the kind of access
+    `Z486_KEEP_NODE wire [2:0] gb;                                         // bits 15:12
     `Z486_KEEP_NODE wire [2:0] gc;                                         // bits 27:16
     `Z486_KEEP_NODE wire [2:0] gd;                                         // bits 31:28
     `Z486_KEEP_NODE wire [1:0] gm;                                         // or the upper half of a 16-bit offset
+    assign nz = {lim[31:26] == 6'd0, lim[25:20] == 6'd0, lim[19:17] == 3'd0};
     assign ga = {&p2[5:0], &p1[5:0], &p0[5:0]};
-    assign gb = {&p2[7:6] && en_sz[2], &p1[7:6] && en_sz[1], &p0[7:6] && en_sz[0]};
+    assign gb = {&p2[7:6], &p1[7:6], &p0[7:6]};
     assign gc = {&p2[13:8], &p1[13:8], &p0[13:8]};
-    assign gd = {&p2[15:14] && full, &p1[15:14] && full, &p0[15:14] && full};
-    assign gm = {low16 && (brk ? !lim[16] : (lim[16] == (off[15] && !lim[15]))), low16 && !lim[16]};
-    `Z486_KEEP_NODE wire m0 = ga[0] && gb[0] && ((gc[0] && gd[0]) || gm[0]);
-    `Z486_KEEP_NODE wire m1 = ga[1] && gb[1] && ((gc[1] && gd[1]) || gm[1]);
-    `Z486_KEEP_NODE wire m2 = ga[2] && gb[2] && ((gc[2] && gd[2]) || gm[1]);
+    assign gd = {&p2[15:14], &p1[15:14], &p0[15:14]};
+    assign gm = {(&nz) && (brk ? !lim[16] : (lim[16] == (off[15] && !lim[15]))), (&nz) && !lim[16]};
+    `Z486_KEEP_NODE wire m0 = ga[0] && gb[0] && (full ? (gc[0] && gd[0]) : gm[0]);
+    `Z486_KEEP_NODE wire m1 = ga[1] && gb[1] && (full ? (gc[1] && gd[1]) : gm[1]);
+    `Z486_KEEP_NODE wire m2 = ga[2] && gb[2] && (full ? (gc[2] && gd[2]) : gm[1]);
     wire [32:0] diff = {1'b0, lim} - {1'b0, off[31:16] & {16{full}}, off[15:0]};
     wire        ob = diff[32];                                             // the first byte is past the limit
     `Z486_KEEP_NODE wire lo3 = ({1'b0, off[2:0]} + {2'b00, size}) > 4'd7;
     `Z486_KEEP_NODE wire elo = (&off[15:3]) && lo3;
     `Z486_KEEP_NODE wire ehi = (&off[31:16]) && full;
     `Z486_KEEP_NODE wire eho = (|off[31:16]) && full;
-    `Z486_KEEP_NODE wire ed = en_ed && (!ob || (ed_big ? (ehi && elo) : (eho || elo)));
-    assign fault = m0 || m1 || m2 || (en_ob && ob) || ed;
+    `Z486_KEEP_NODE wire ee = ed_big ? (ehi && elo) : (eho || elo);        // (limx)
+    `Z486_KEEP_NODE wire fs = (m0 && en_sz[0]) || (m1 && en_sz[1]) || (m2 && en_sz[2]);
+    `Z486_KEEP_NODE wire fo = (en_ob && ob) || (en_ed && (!ob || ee));
+    assign part = {fs, fo};
+    assign fault = fs || fo;
 endmodule
 
 module segmentation_unit
@@ -110,6 +119,7 @@ module segmentation_unit
     // registered with desc_cache[SS] (z486.sv: the 16-bit stack room check)
     output logic       ss_room_tv,
     output logic [15:0] ss_room_t,
+    output logic        ss_room_we,              // P2i Lab (roomq): the word writes SS's limit: ss_room_t changes
     // P2i Lab: the flat flags of desc_cache[SS] / desc_cache[DS], registered with them (z486.sv,
     // data_access.sv: the direct POP / RET of a flat 32-bit SS and MOV AL/eAX,moffs of a flat DS)
     output logic       ss_flat32,
@@ -146,6 +156,7 @@ module segmentation_unit
     output             is_stack_fault,     // Fault is on SS (→ #SS not #GP)
     output             limit_fault_any,    // P2i Lab: the limit part of seg_fault, check_en aside
     output     [1:0]   lim_f,              // P2i Lab (owntwo): the limit part alone, from each of the two registers of the offset
+    output logic [3:0] lim_p,               // P2i Lab (limx): each register's answer in its two halves
     output             rw_fault,           //   and the write / read permission's
     output             room8,              // P2i Lab (m64x): 8 bytes from the offset fit (see below)
     output             room16,             // P2i Lab (fmv): 16 bytes from the offset fit, and one more
@@ -512,9 +523,9 @@ wire [4:0]  lc_en   = {lc_ed, lc_ob, lc_up && (access_size == 2'd3), lc_up && ac
 `Z486_KEEP_NODE wire [4:0] lc_iss = lc_en & {5{lc_own}};
 `Z486_KEEP_NODE wire [4:0] lc_exe = lc_en & {5{!lc_own}};
 seg_limit_check lim_iss (.off(off_iss), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_iss[2:0]), .en_ob(lc_iss[3]), .en_ed(lc_iss[4]),
-                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[1]));
+                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[1]), .part(lim_p[3:2]));
 seg_limit_check lim_exe (.off(off_exe), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_exe[2:0]), .en_ob(lc_exe[3]), .en_ed(lc_exe[4]),
-                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[0]));
+                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[0]), .part(lim_p[1:0]));
 assign rw_fault = write_fault || read_fault;
 // synthesis translate_off
 longint p2i_owntwo_n = 0, p2i_owntwo_i = 0;
@@ -943,6 +954,7 @@ initial if ($test$plusargs("p2i_ssrlate_break")) ssrlate_break_sim = 1'b1;
 // synthesis translate_on
 wire         ssr_w_dval = ssr_exec && (ssr_w_slim || ssr_w_dv2) && !ssrlate_break_sim;
 wire  [16:0] ssr_next   = {ssr_rest[16] && !ssr_w_dval, ssr_rest[15:0]};
+assign       ss_room_we = ssr_exec && (ssr_w_slim || ssr_w_dv2 || ssr_w_sdel || ssr_w_desc);      // P2i Lab (roomq)
 // synthesis translate_off
 // The old block on exec_seg_data: the reference of the "P2I SSRT MISMATCH" check below.
 logic        ss_room_wr;                // the microcode word writes desc_cache[2].G / .limit

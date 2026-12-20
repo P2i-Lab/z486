@@ -196,8 +196,10 @@ initial if (!$value$plusargs("p2i_shsrc_break=%d", shsrc_break_sim)) shsrc_break
 `Z486_KEEP_NODE wire [31:0] so_a = ({32{src_oh[0]}} & sigma) | ({32{src_oh[1]}} & immediate) | ({32{src_oh[2]}} & tmpb);
 `Z486_KEEP_NODE wire [31:0] so_b = ({32{src_oh[3]}} & tmpc)  | ({32{src_oh[4]}} & tmpd) |
                                    ({32{src_oh[5] && (shsrc_break_sim != 2'd2)}} & tmpe);
-`Z486_KEEP_NODE wire [31:0] so_c = ({32{src_oh[6]}} & countr) | ({32{src_oh[8]}} & shift2_operand_r) | {32{src_oh[7]}};
-wire [31:0] src_other = so_a | so_b | so_c;
+// P2i Lab (shpre, timing only, 2026-12-20): the three groups went through one more gate, with OPR_R, in front of the swap. OPR_R takes the
+// place of the constant (all ones) in the third group, and the swap's gate takes the three groups, the constant and the other operand.
+`Z486_KEEP_NODE wire [31:0] so_c = ({32{src_oh[6]}} & countr) | ({32{src_oh[8]}} & shift2_operand_r) | ({32{src_is_opr}} & opr_r);
+wire [31:0] src_mem_other = so_a | so_b | so_c | {32{src_oh[7]}};
 
 // synthesis translate_off
 // Prove that moving the only plain SRCREG SHIFT operands and widths to the
@@ -298,9 +300,8 @@ end
 //   swap = 0: high = the source operand, low = the ALU operand.
 // Every select is a flop (swap, captured, source_class, alu_source).
 // P2i Lab (shopr): the memory operand joins at this level, in the same LUT as the swap select.
-`Z486_KEEP_NODE wire [31:0] src_mem_other = ({32{src_is_opr}} & opr_r) | src_other; // (shsrc: src_other is 0 then)
-`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : src_mem_other;
-`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? src_mem_other : alu_other;
+`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? alu_other : (so_a | so_b | so_c | {32{src_oh[7]}});          // (shpre: src_mem_other)
+`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? (so_a | so_b | so_c | {32{src_oh[7]}}) : alu_other;
 wire hi_gpr = swap ? alu_is_gpr : src_is_gpr;
 wire hi_src = swap && alu_is_src;
 wire lo_gpr = swap ? src_is_gpr : alu_is_gpr;

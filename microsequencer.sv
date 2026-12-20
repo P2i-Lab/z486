@@ -118,10 +118,14 @@ module microsequencer
     output logic [8:0]  uc_seg_pre,          // P2i Lab (segpre): the word's segment target, predecoded
     output logic [5:0]  uc_seg_wc,           // P2i Lab (segcmd): the word's descriptor write, predecoded
     output logic [5:0]  uc_xd_pre,           // P2i Lab (xdpre): the descriptor register that the word reads, predecoded
+    output logic        uc_wr_cr0,           // P2i Lab (dlm): the word writes CR0
     output logic [2:0]  uc_alu_src_pre,      // P2i Lab (alusrc): the word's ALU source is {OPR_R, DSTREG, SRCREG}
     output logic [7:0]  uc_src_pre,          // P2i Lab (srcsel): what the word's source field is
+    input  logic [2:0]  irf_ix,              // P2i Lab (irfix): the register that COUNTR names at the next word
     output logic [2:0]  uc_src_ix,           // P2i Lab (srccpy): copies of the source field for the data unit
     output logic [5:0]  uc_src_tree,
+    output logic [2:0]  uc_alu_ix,           // P2i Lab (alucpy): copies of the ALU source's field for the data unit
+    output logic [5:0]  uc_alu_tree,
     output logic [1:0]  uc_wr_sel,           // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
@@ -426,10 +430,14 @@ ucode_rom microcode_rom_inst (
     .q_seg_pre(uc_seg_pre),
     .q_seg_wc(uc_seg_wc),
     .q_xd_pre(uc_xd_pre),
+    .q_wr_cr0(uc_wr_cr0),
     .q_alu_src_pre(uc_alu_src_pre),
     .q_src_pre(uc_src_pre),
+    .irf_ix(irf_ix),
     .q_src_ix(uc_src_ix),
     .q_src_tree(uc_src_tree),
+    .q_alu_ix(uc_alu_ix),                    // P2i Lab (alucpy)
+    .q_alu_tree(uc_alu_tree),
     .q_wr_sel(uc_wr_sel),
     .q_fpu_f8(uc_fpu_f8)
 );

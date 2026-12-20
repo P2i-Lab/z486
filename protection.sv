@@ -123,8 +123,19 @@ wire set_accessed = pe_mode && uc_exec && is_ptovrr;
 // to PROTUN with its RPL replaced by the target's DPL, the new CPL: 5FF
 // takes the TSS stack slot from it. A gate ignores its target's RPL.
 wire write_rpl_now = uc_exec && pe_mode && (uc_aluop == ALUJMP_PTGEN) && (uc_alu_src == 6'h2C);
-wire [31:0] protun_src = write_rpl_now ? {uc_source_value[31:2], desc_raw_hi_r[14:13]}
-                                       : uc_source_value;
+// P2i Lab (protx, timing only, 2026-12-20): whether the word runs (uc_exec, behind every stall) no longer chooses a value here: PROTUN is
+// written only if it does, and the first stage holds a test only if it does. The word's own source, the end of its tree, enters the
+// descriptor's value by one gate, and the descriptor's privilege is compared with CPL in the second stage, from the first one's
+// registers (the RPL's comparisons are there since seltest). Checks: "P2I PROTA" (where a word runs), "P2I SELTEST" (the second
+// stage's inputs against the former ones). +p2i_protx_break=N (simulation only, broken versions for them): 1, a word that writes
+// PROTUN tests the old one; 2, CPL above DPL is not seen; 3, DPL = CPL is not asked.
+logic [1:0] protx_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_protx_break=%d", protx_break_sim)) protx_break_sim = 2'd0;
+// synthesis translate_on
+wire write_rpl_ns = pe_mode && (uc_aluop == ALUJMP_PTGEN) && (uc_alu_src == 6'h2C);
+wire [31:0] protun_src = write_rpl_ns ? {uc_source_value[31:2], desc_raw_hi_r[14:13]}
+                                      : uc_source_value;
 wire [31:0] protun_next = (set_accessed && protun_src[12])
                            ? (protun_src | 32'h0000_0100)
                            : protun_src;
@@ -133,10 +144,10 @@ wire [31:0] protun_next = (set_accessed && protun_src[12])
 // value on every cycle, without the PTOVRR accessed-bit term (source bit 12 -> descriptor bit 8,
 // a late path into the stage-1 register 'a'). protun_r still loads protun_next below.
 // In a PTOVRR word this is not the next PROTUN value: read it only through descriptor_value.
-wire [31:0] protun_fwd = protun_writing ? protun_src : protun_r;
-wire [31:0] descriptor_value = is_ptovrr ? opr_r :
-                               (uc_alu_src == TST_DES_GRANUL)
-                                   ? desc_raw_hi_r : protun_fwd;
+wire        desc_granul = (uc_alu_src == TST_DES_GRANUL);
+`Z486_KEEP_NODE wire        desc_own = !is_ptovrr && !desc_granul && (uc_dest == DEST_PROTUN) && (protx_break_sim != 2'd1);     // (protx)
+`Z486_KEEP_NODE wire [31:0] desc_reg = is_ptovrr ? opr_r : desc_granul ? desc_raw_hi_r : desc_own ? 32'd0 : protun_r;
+wire [31:0] descriptor_value = ({32{desc_own}} & protun_src) | desc_reg;
 // synthesis translate_off
 // P2i Lab: PROTA check (simulation only). The old forward with protun_next and the old
 // descriptor value are kept here only. On every clock edge with reset_n high the descriptor
@@ -149,15 +160,15 @@ wire [31:0] p2i_prota_desc_old = is_ptovrr ? opr_r :
                                  (uc_alu_src == TST_DES_GRANUL)
                                      ? desc_raw_hi_r : p2i_prota_fwd_old;
 always @(posedge clk) begin
-    if (reset_n && (^p2i_prota_desc_old !== 1'bx) &&
+    if (reset_n && uc_exec && (^p2i_prota_desc_old !== 1'bx) &&                   // (protx: where the word runs)
         (descriptor_value !== p2i_prota_desc_old))
         $fatal(1, "P2I PROTA MISMATCH: descriptor %08x old %08x ptovrr=%0d granul=%0d wr=%0d src=%08x protun=%08x",
                descriptor_value, p2i_prota_desc_old, is_ptovrr,
                (uc_alu_src == TST_DES_GRANUL), protun_writing, protun_src, protun_r);
-    if (reset_n && !is_ptovrr && (^p2i_prota_fwd_old !== 1'bx) &&
-        (protun_fwd !== p2i_prota_fwd_old))
-        $fatal(1, "P2I PROTA MISMATCH: forward %08x old %08x wr=%0d src=%08x next=%08x protun=%08x",
-               protun_fwd, p2i_prota_fwd_old, protun_writing, protun_src, protun_next, protun_r);
+    if (reset_n && test_en && (protx_break_sim == 2'd0) && (^p2i_prota_desc_old !== 1'bx) &&
+        (descriptor_low16_nonzero !== (|p2i_prota_desc_old[15:0])))
+        $fatal(1, "P2I PROTA MISMATCH: the descriptor's low word %08x is zero or not: %0d (wr=%0d src=%08x next=%08x protun=%08x)",
+               p2i_prota_desc_old, descriptor_low16_nonzero, protun_writing, protun_src, protun_next, protun_r);
 end
 // synthesis translate_on
 
@@ -174,7 +185,7 @@ wire [1:0] descriptor_rpl = descriptor_value[1:0];
 wire       descriptor_low16_nonzero = is_ptovrr ? |opr_r[15:0] :
                                            (uc_alu_src == TST_DES_GRANUL)
                                                ? |desc_raw_hi_r[15:0]
-                                               : protun_writing
+                                               : (uc_dest == DEST_PROTUN)         // (protx)
                                                    ? uc_source_low16_nonzero
                                                    : |protun_r[15:0];
 
@@ -260,6 +271,8 @@ logic       s1_sel_test;         // P2i Lab: stage 1 holds a selector test (PTSE
 // +p2i_seltest_break=N (simulation only, broken versions for it): 1, a null selector is not seen; 2, the RPL is not compared with
 // the descriptor's privilege; 3, the table indicator is lost.
 logic       p1_r, p2_r, p_r, ce_r;       // what does not depend on the selector
+logic       s1_cpl_gt_dpl;               // P2i Lab (protx): p1 = CPL above DPL (every test but PTSELE, PTSELA and PTOVRR)
+logic       s1_dpl_eq_cpl;               // P2i Lab (protx): p2 asks for DPL = CPL (every test but PTSELE and PTSELA)
 logic       s1_rpl_lt_cpl;               // PTSELE: p1 = RPL below CPL
 logic       s1_rpl_gt_cpl;               // PTSELA: p1 = RPL above CPL
 logic       s1_rpl_gt_dpl;               // the descriptor tests but PTF and PTOVRR: p1 = RPL above DPL, or (p1_r) CPL above DPL
@@ -280,8 +293,10 @@ logic [11:0] s2_jump_addr;
 logic        s2_jump_valid;
 wire  [1:0]  sq_rpl = selector_q[1:0];
 wire         p1 = p1_r || (s1_rpl_lt_cpl && (sq_rpl < s1_cpl)) || (s1_rpl_gt_cpl && (sq_rpl > s1_cpl)) ||
-                  (s1_rpl_gt_dpl && (sq_rpl > s1_desc_dpl) && (seltest_break_sim != 2'd2));
-wire         p2 = p2_r && (!s1_rpl_eq_cpl || (sq_rpl == s1_cpl));
+                  (s1_rpl_gt_dpl && (sq_rpl > s1_desc_dpl) && (seltest_break_sim != 2'd2)) ||
+                  (s1_cpl_gt_dpl && (s1_cpl > s1_desc_dpl) && (protx_break_sim != 2'd2));                        // (protx)
+wire         p2 = (p2_r || (s1_dpl_eq_cpl && ((s1_desc_dpl == s1_cpl) || (protx_break_sim == 2'd3)))) &&
+                  (!s1_rpl_eq_cpl || (sq_rpl == s1_cpl));
 wire         p  = p_r  || (s1_sel_null && (selector_q[15:2] == 14'd0) && (seltest_break_sim != 2'd1));
 wire         ce = ce_r || (s1_sel_ti && selector_q[2] && (seltest_break_sim != 2'd3));
 logic [3:0]  s2_flags;
@@ -414,9 +429,8 @@ wire s0_ptf    = (aluop_type == 4'hF);
 wire s0_ovrr   = (aluop_type == 4'h8);
 wire s0_desc   = !((aluop_type == 4'hE) || (aluop_type == 4'hA) || s0_ptf || s0_ovrr) && !test_mode;
 wire s0_fpu    = (test_const[5:4] == 2'b11) && (test_const[3:2] != 2'b00);
-// p1 without the selector that the word writes: PTOVRR's comparison with SLCTR as it is, else CPL above DPL
-wire s0_p1     = s0_ovrr ? ((desc_s && desc_x && desc_ce) ? (desc_dpl > selector_q[1:0]) : (selector_q[1:0] > desc_dpl))
-                         : (cpl_live > desc_dpl);
+// p1 without the selector that the word writes: PTOVRR's comparison with SLCTR as it is (its descriptor is OPR_R: protx)
+wire s0_p1     = s0_ovrr && ((&opr_r[12:10]) ? (opr_r[14:13] > selector_q[1:0]) : (selector_q[1:0] > opr_r[14:13]));
 // synthesis translate_off
 // P2I SELTEST (simulation): the former inputs of the second stage, from the former first stage (p1_comb ... above, the selector as
 // the word writes it), against what it reads now.
@@ -462,6 +476,8 @@ always_ff @(posedge clk) begin
         s1_sel_test <= 1'b0;
         p1_r <= 1'b0;                     // P2i Lab (seltest)
         p2_r <= 1'b0;
+        s1_cpl_gt_dpl <= 1'b0;            // P2i Lab (protx)
+        s1_dpl_eq_cpl <= 1'b0;
         p_r <= 1'b0;
         ce_r <= 1'b0;
         s1_rpl_lt_cpl <= 1'b0;
@@ -488,7 +504,9 @@ always_ff @(posedge clk) begin
         s1_sel_test <= (aluop_type == 4'hE) || (aluop_type == 4'hA);
         // P2i Lab (seltest)
         p1_r <= test_mode ? test_state_vector[9] : (!s0_ptsele && !s0_ptsela && s0_p1);
-        p2_r <= test_mode ? test_state_vector[8] : (s0_ptsele || s0_ptsela || (desc_dpl == cpl_live));
+        p2_r <= test_mode ? test_state_vector[8] : (s0_ptsele || s0_ptsela);
+        s1_cpl_gt_dpl <= !test_mode && !s0_ptsele && !s0_ptsela && !s0_ovrr;                                     // (protx)
+        s1_dpl_eq_cpl <= !test_mode && !s0_ptsele && !s0_ptsela;
         p_r  <= test_mode ? test_state_vector[5] :
                 (!s0_fpu && !s0_ptsele && !s0_ptsela && ((test_const == 6'h20) ? desc_g : desc_p));
         ce_r <= test_mode ? test_state_vector[2] : s0_fpu ? cr0_em : (!s0_ptsela && desc_ce);

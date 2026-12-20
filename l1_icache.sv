@@ -379,9 +379,30 @@ wire [SET_BITS-1:0] snoop_capture_set = invalidate_valid ?
 wire [TAG_BITS-1:0] snoop_capture_tag = invalidate_valid ?
                                               invalidate_addr[TAG_MSB:TAG_LSB] :
                                               patch_tag;
-wire live_snoop_fill_conflict = snoop_capture &&
-                                (snoop_capture_set == fill_set) &&
-                                (snoop_capture_tag == fill_tag);
+// P2i Lab (snpar, timing only, 2026-12-20): the snoop's address and the store patch's were chosen first, by the data cache's state (a patch
+// holds a waiting snoop back), then compared with the line being filled, in front of the tag and data RAMs' write enables. Both are
+// compared now, and the choice comes last. The same value: check "P2I SNPAR". +p2i_snpar_break (simulation only, a broken version for
+// it): a store's patch does not stop the line's installation.
+logic snpar_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_snpar_break")) snpar_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire snp_inv_hit = ({invalidate_addr[TAG_MSB:TAG_LSB], invalidate_addr[SET_MSB:SET_LSB]} == {fill_tag, fill_set});
+`Z486_KEEP_NODE wire snp_pat_hit = ({patch_tag, patch_set} == {fill_tag, fill_set});
+wire live_snoop_fill_conflict = invalidate_valid ? snp_inv_hit : (patch_valid && snp_pat_hit && !snpar_break_sim);
+// synthesis translate_off
+int p2i_snpar_n [0:1] = '{default: 0};
+always @(posedge clk)
+    if (!reset) begin
+        if (live_snoop_fill_conflict !== (snoop_capture && (snoop_capture_set == fill_set) && (snoop_capture_tag == fill_tag)))
+            $fatal(1, "P2I SNPAR MISMATCH: the line being filled against a snoop or a patch: %b, before %b (snoop %b patch %b)", live_snoop_fill_conflict,
+                   snoop_capture && (snoop_capture_set == fill_set) && (snoop_capture_tag == fill_tag), invalidate_valid, patch_valid);
+        if ((state == S_FILL) && invalidate_valid && snp_inv_hit) p2i_snpar_n[0] <= p2i_snpar_n[0] + 1;
+        if ((state == S_FILL) && !invalidate_valid && patch_valid && snp_pat_hit) p2i_snpar_n[1] <= p2i_snpar_n[1] + 1;
+    end
+final if (p2i_snpar_n[0] + p2i_snpar_n[1] != 0)
+    $display("[z486] snpar coverage: the line being filled hit by a snoop %0d, by a store's patch %0d", p2i_snpar_n[0], p2i_snpar_n[1]);
+// synthesis translate_on
 wire tag_snoop_match0 = snoop_tag_entry0_r[TAG_VALID_BIT] &&
                         (snoop_tag_entry0_r[TAG_BITS-1:0] == snoop_tag_r);
 wire tag_snoop_match1 = snoop_tag_entry1_r[TAG_VALID_BIT] &&
@@ -680,7 +701,7 @@ always_ff @(posedge clk) begin
                     fill_own <= fill_own_now;
                 end
 
-                if (invalidate_valid && live_snoop_fill_conflict && !dmafill_off_sim)
+                if (invalidate_valid && snp_inv_hit && !dmafill_off_sim)        // (snpar: live_snoop_fill_conflict)
                     fill_uncached_r <= 1'b1;                // P2i Lab (dmafill)
 
                 if (mem_line_resp_valid) begin

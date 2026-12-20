@@ -696,9 +696,20 @@ initial if (!$value$plusargs("p2i_rawend_break=%d", rawend_break_sim)) rawend_br
                                       k1q_avail >= 6'd11, k1q_avail >= 6'd10, k1q_avail >= 6'd9, k1q_avail >= 6'd8,
                                       k1q_avail >= 6'd7, k1q_avail >= 6'd6, k1q_avail >= 6'd5, k1q_avail >= 6'd4,
                                       k1q_avail >= 6'd3, k1q_avail >= 6'd2, k1q_avail >= 6'd1, 1'b1};
+wire [3:0] advsum_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]);             // (advsum, below)
 wire       raw_fit  = (handoff_work.lit2_kind == LIT_NONE) || (handoff_lit_size <= 4'd4) || (rawend_break_sim == 2'd1);
 wire [3:0] raw_end2 = handoff_work.body_len[3:0] - {1'b0, handoff_work.lit2_size};
-wire handoff_raw_valid = (raw_fit && (rawend_break_sim != 2'd2)) ? raw_ge[handoff_work.body_len[3:0]] : raw_ge[raw_end2];
+// P2i Lab (rawe2, timing only, 2026-12-20): two literals of more than four bytes are a displacement and an immediate behind a ModR/M
+// byte, or a far pointer of six bytes: the first one ends after the opcode, the ModR/M byte and what this byte counts (SIB byte,
+// displacement: k1p_pre_hb), or at byte 5. It was the length less the second one's size, which comes late, behind a subtraction.
+// Check "P2I RAWEND" as before. +p2i_rawe2_break (simulation only, a broken version for it): a far pointer's place for both.
+logic       rawe2_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rawe2_break")) rawe2_break_sim = 1'b1;
+// synthesis translate_on
+wire [7:0] raw_ge2  = raw_ge[9:2];
+`Z486_KEEP_NODE wire raw_v2 = (advsum_opc[3] && !rawe2_break_sim) ? raw_ge2[k1p_pre_hb] : raw_ge[5];
+wire handoff_raw_valid = (raw_fit && (rawend_break_sim != 2'd2)) ? raw_ge[handoff_work.body_len[3:0]] : raw_v2;
 // synthesis translate_off
 wire [3:0] p2i_re_need = (handoff_work.lit2_kind == LIT_NONE || handoff_lit_size <= 4'd4) ? handoff_lit_size
                                                                                           : {1'b0, handoff_work.lit1_size};
@@ -729,7 +740,6 @@ assign k1p_pre_hadv = handoff_adv[3:0];
 // P2i Lab (advsum, timing only, 2026-12-17): the two table lookups that adv_len adds (build_struct_work), not added: the
 // prefetch adds both to its cursor in one step. The position of the next instruction waited for two additions, one behind
 // the other, on the way from the D1 window to the decode ROMs' addresses. Check: PRESEL (prefetch.sv).
-wire [3:0] advsum_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]);
 assign k1p_pre_ha = advsum_opc[2:0];
 assign k1p_pre_hb = d1_modrm_length_lookup(addr32, modrm, sib_b[2:0]) & {3{advsum_opc[3]}};
 // P2i Lab: D1 hands off structurally (no prefix or 0F byte, struct ready) while D2 is

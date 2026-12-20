@@ -31,6 +31,7 @@ module l1_cache #(
     output [31:0] cpu_dout,
     input   [3:0] cpu_be,
     input         cpu_valid,
+    input         cpu_valid_nf,        // P2i Lab (fsnf): cpu_valid, and a direct store that its segment check refuses (data_access.sv)
     input         cpu_write,
     input         cpu_uncacheable,
     output        cpu_ready,      // a read may be presented (registered)
@@ -727,13 +728,21 @@ end
 wire fill_last_word;                     // the fill's last dword (below)
 wire fill_ends_now = FILLNEXT && !fillnext_off_sim && (state == S_FILL) && mem_resp_valid &&
                      fill_last_word && !wide_fill_install && !mem_line_resp_valid;
-wire fill_open_now = !cpu_valid && (((state == S_IDLE) && ready_r && !probe_in_fill_r) ||
-                                    (fill_ends_now && (!probe_in_fill_r || (fillnext_break_sim == 4'd2))));
+wire fill_open_now = !cpu_valid_nf && (((state == S_IDLE) && ready_r && !probe_in_fill_r) ||          // (fsnf)
+                                       (fill_ends_now && (!probe_in_fill_r || (fillnext_break_sim == 4'd2))));
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
                            (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(|vipt_hit_vec_a))
                                        : (!shared_resolve_b && !vipt_vga_b && !(|vipt_hit_vec_b))) &&
                            fill_open_now;
 assign vipt_fill_start = vipt_fill_start_now;
+// synthesis translate_off
+// P2I FSNF: no probe's miss resolves in the clock in which a direct store is refused by its segment check
+always @(posedge clk)
+    if (!reset && (cpu_valid_nf !== cpu_valid) &&
+        (!cpu_valid_nf || (vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
+                           (((state == S_IDLE) && ready_r && !probe_in_fill_r) || (fill_ends_now && !probe_in_fill_r)))))
+        $fatal(1, "P2I FSNF MISMATCH: a probe resolves beside a direct store that its segment check refuses (state %0d)", state);
+// synthesis translate_on
 // P2i Lab (fillrp, the Fast core only, 2026-12-15): a probe that misses while a line is being filled
 // may look for a dword of that line which has not come yet, or for another line, whose fill cannot
 // start yet: data_access tries a direct load's probe again from its replay slot (every other cycle)
@@ -1157,6 +1166,15 @@ initial if ($test$plusargs("p2i_spred2_break=1")) spred2_break_sim = 1'b1;
 wire vipt_probe_fire_d2 = (vipt_probe_d2 || spred2_break_sim) && !cpu_preread_priority &&
                           (ready_r || fprobe_r || prb_other);                       // (prbopen)
 wire spre_go = accept_cpu && cpu_write && cpu_store_yield && vipt_probe_fire_d2;
+// P2i Lab (spreq, timing only, 2026-12-20): the two places that choose S_SPRE are reached only by an accepted request: there its
+// acceptance (behind the segment check) is not asked again. Check "P2I SPREQ".
+wire spre_ns = cpu_write && cpu_store_yield && vipt_probe_fire_d2;
+// synthesis translate_off
+always @(posedge clk)
+    if (!reset && (((state == S_IDLE) && cpu_valid && accept_cpu) || ((state == S_LOOKUP) && req_write_r && !req_protect_write_r && lookup_wr_accept)) &&
+        (spre_go !== spre_ns))
+        $fatal(1, "P2I SPREQ MISMATCH: a store yields %b, without its acceptance %b (state %0d)", spre_go, spre_ns, state);
+// synthesis translate_on
 // synthesis translate_off
 longint p2i_sd2_n = 0;
 always @(posedge clk) if (!reset) begin
@@ -1524,7 +1542,7 @@ always_ff @(posedge clk) begin
                     if (accept_cpu) begin
                         ready_r <= 1'b0;
                         req_valid_r <= 1'b1;
-                        state <= spre_go ? S_SPRE : S_LOOKUP;   // P2i Lab (spre)
+                        state <= spre_ns ? S_SPRE : S_LOOKUP;   // P2i Lab (spre; spreq)
                     end
                 end else if (vipt_fill_start_now) begin
                     start_probe_fill();
@@ -1585,7 +1603,7 @@ always_ff @(posedge clk) begin
                     if (lookup_wr_accept) begin
                         req_valid_r <= 1'b1;
                         ready_r <= 1'b0;
-                        if (spre_go)                    // P2i Lab (spre)
+                        if (spre_ns)                    // P2i Lab (spre; spreq)
                             state <= S_SPRE;
                     end else begin
                         state <= S_IDLE;

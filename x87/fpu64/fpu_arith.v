@@ -231,6 +231,7 @@ endfunction
 
 //------------------------------------------------------------------------------ state
 
+reg [79:0] z_old;                 // P2i Lab (npk): the result as it was kept before, for the checks
 reg [4:0]  state;
 reg [6:0]  count;
 reg [4:0]  r_op;
@@ -955,7 +956,7 @@ always @(posedge clk) begin
         state <= S_IDLE;
         busy  <= 1'b0;
         done  <= 1'b0;
-        z     <= 80'd0;
+        z_old     <= 80'd0;
         { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= 7'd0;
         f_q   <= 5'd0;
         zexp  <= 16'd0;
@@ -1133,7 +1134,7 @@ always @(posedge clk) begin
                 if (r16_off_sim) state <= S_CMP;
                 else begin
                     // R16 (P2i Lab): S_CMP's work here, on the values of this cycle (s_*)
-                    z     <= { 77'd0, s_cun, s_eq, (r16_break_sim == 2'd2) ? !s_lt : s_lt };
+                    z_old     <= { 77'd0, s_cun, s_eq, (r16_break_sim == 2'd2) ? !s_lt : s_lt };
                     { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { s_cie, 4'd0, s_cde, 1'b0 };
                     busy  <= 1'b0;
                     done  <= 1'b1;
@@ -1455,7 +1456,7 @@ always @(posedge clk) begin
                 if (r17_off_sim) state <= S_OUT;
                 else begin
                     // R17 (P2i Lab): S_OUT's work here, with the sign and exponent just set (M4: pk)
-                    z     <= pk;
+                    z_old     <= pk;
                     f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
                     busy  <= 1'b0;
                     done  <= 1'b1;
@@ -1473,7 +1474,7 @@ always @(posedge clk) begin
                     if (r17_off_sim) state <= S_OUT;
                     else begin
                         // R17 (P2i Lab): S_OUT's work here (op_prem rounds: no quotient bits; M4: pk)
-                        z     <= pk;
+                        z_old     <= pk;
                         f_q   <= 5'd0;
                         busy  <= 1'b0;
                         done  <= 1'b1;
@@ -1490,7 +1491,7 @@ always @(posedge clk) begin
                     if (norm_round) state <= S_RND1;
                     else if (r_op != OP_XTRACT) begin
                         { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { 4'd0, r_pe1, r_de, r_c1 };
-                        z     <= pk;                                // (M4)
+                        z_old     <= pk;                                // (M4)
                         f_q   <= 5'd0;
                         busy  <= 1'b0;
                         done  <= 1'b1;
@@ -1756,7 +1757,7 @@ always @(posedge clk) begin
                 // cycle (r_in2 stays clear: no second early). X and r_exp, which S_RND2 also writes,
                 // are read by nothing after done (the next start and S_SETUP write them): kept.
                 { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= fl_n;
-                z     <= z_n;
+                z_old     <= z_n;
                 f_q   <= 5'd0;
                 busy  <= 1'b0;
                 done  <= 1'b1;
@@ -1783,7 +1784,7 @@ always @(posedge clk) begin
                 if (t1_go) begin
                     // R24 (P2i Lab): S_TOINT's work here, on r_sigf (t1_ovf; the adder's 0 - r_sigf)
                     r_ovf <= t1_ovf;
-                    z     <= { 16'd0, t1_ovf ? int_indef(r_op) :
+                    z_old     <= { 16'd0, t1_ovf ? int_indef(r_op) :
                                       (r_sign && !t1_break_sim) ? add_r[66:3] : r_sigf };
                     { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= t1_ovf ? 7'b1000000 : { 4'd0, r_rnz, 1'b0, r_c1r };
                     busy  <= 1'b0;
@@ -1866,7 +1867,7 @@ always @(posedge clk) begin
                     // synthesis translate_on
                     // M4: z_n, the same value (R20's broken version 1 keeps this pack: its check
                     // compares z_n with z)
-                    z     <= (r20_break_sim == 2'd1) ?
+                    z_old     <= (r20_break_sim == 2'd1) ?
                              pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf) : z_n;
                     f_q   <= 5'd0;
                     busy  <= 1'b0;
@@ -1889,7 +1890,7 @@ always @(posedge clk) begin
             else begin
                 // R16 (P2i Lab): S_TOINT2's work here, on the range check and the two's complement
                 // of this cycle
-                z <= { 16'd0, toi_ovf ? int_indef(r_op) :
+                z_old <= { 16'd0, toi_ovf ? int_indef(r_op) :
                               (r_sign && (r16_break_sim != 2'd3)) ? add_r[66:3] : X[66:3] };
                 { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= toi_ovf ? 7'b1000000 : { 4'd0, r_pe1, 1'b0, r_c1 };
                 busy  <= 1'b0;
@@ -1899,7 +1900,7 @@ always @(posedge clk) begin
         end
 
         S_TOINT2: begin
-            z <= { 16'd0, r_ovf ? int_indef(r_op) : X[66:3] };
+            z_old <= { 16'd0, r_ovf ? int_indef(r_op) : X[66:3] };
             { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= r_ovf ? 7'b1000000 : { 4'd0, r_pe1, 1'b0, r_c1 };
             busy  <= 1'b0;
             done  <= 1'b1;
@@ -1907,7 +1908,7 @@ always @(posedge clk) begin
         end
 
         S_CMP: begin
-            z <= { 77'd0, r_cun, c_eq, c_lt };
+            z_old <= { 77'd0, r_cun, c_eq, c_lt };
             { f_ie, f_ze, f_oe, f_ue, f_pe, f_de, f_c1 } <= { r_cie, 4'd0, r_cde, 1'b0 };
             busy  <= 1'b0;
             done  <= 1'b1;
@@ -1921,7 +1922,7 @@ always @(posedge clk) begin
         end
 
         S_OUT: begin
-            z     <= pk;                                            // (M4: r_exp, X[66:3])
+            z_old     <= pk;                                            // (M4: r_exp, X[66:3])
             f_q   <= op_prem ? { r_qv, r_c2, Q[2:0] } : 5'd0;
             busy  <= 1'b0;
             done  <= 1'b1;
@@ -1938,6 +1939,57 @@ always @(posedge clk) begin
         end
     end
 end
+
+// P2i Lab (npk, timing only, 2026-12-20): THE RESULT. It counts from done on, while the unit waits: in every state of an operation the
+// register takes what that state gives, whether the operation ends there or not (z_old: the register as it was, the checks' reference).
+// Three words come late and join in the last gate: S_NORM's value (the zeros before the leading one counted, then shifted out: behind
+// them stood the choice between shifted or not, the three memory formats and the states, three gates), the rounded one, and the rest.
+// S_NORM packs the m80 format only (a conversion to m32 or m64 never goes through it), with no shift by whole words (it ends with the
+// shift that puts the leading one at bit 66; a value that has it there, or a zero, is shifted by nothing). Checks "P2I NPK".
+// +p2i_npk_break=N (simulation only, broken versions for them): 1, S_NORM's value not shifted; 2, the result goes on changing when done.
+reg  [1:0]  npk_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_npk_break=%d", npk_break_sim)) npk_break_sim = 2'd0;
+// synthesis translate_on
+wire [67:0] nk_x   = lsh_in << ((npk_break_sim == 2'd1) ? 4'd0 : lsh_f);
+(* keep = 1 *) wire zs_nrm = (state == S_NORM);
+(* keep = 1 *) wire zs_rnd = (state == S_RND1) || ((state == S_RND2) && !is_toi);
+wire [79:0] z_rnd  = ((r20_break_sim == 2'd1) && (state == S_RND2)) ? pack(r_fmt, r_sign, r5_break_sim ? r_exp[14:0] : e_after[14:0], r_sigf)
+                                                                    : z_n;
+reg  [79:0] z_oth;
+always @(*) begin
+    z_oth = 80'd0;
+    case (state)
+    S_SETUP:  z_oth = { 77'd0, s_cun, s_eq, (r16_break_sim == 2'd2) ? !s_lt : s_lt };
+    S_RND2:   if (is_toi) z_oth = { 16'd0, t1_ovf ? int_indef(r_op) : (r_sign && !t1_break_sim) ? add_r[66:3] : r_sigf };
+    S_TOINT:  z_oth = { 16'd0, toi_ovf ? int_indef(r_op) : (r_sign && (r16_break_sim != 2'd3)) ? add_r[66:3] : X[66:3] };
+    S_TOINT2: z_oth = { 16'd0, r_ovf ? int_indef(r_op) : X[66:3] };
+    S_CMP:    z_oth = { 77'd0, r_cun, c_eq, c_lt };
+    S_OUT:    z_oth = pack(r_fmt, r_sign, r_exp[14:0], X[66:3]);
+    default: ;
+    endcase
+end
+always @(posedge clk)
+    if (!rst_n) z <= 80'd0;
+    else if ((state != S_IDLE) || (npk_break_sim == 2'd2))
+        z <= ({ pk_s, pk_e, nk_x[66:3] } & {80{zs_nrm}}) | (z_rnd & {80{zs_rnd}}) | z_oth;
+// synthesis translate_off
+reg     p2i_npk_v = 1'b0;               // a result stands
+longint p2i_npk_n [0:2];
+initial begin p2i_npk_n[0] = 0; p2i_npk_n[1] = 0; p2i_npk_n[2] = 0; end
+always @(posedge clk) begin
+    p2i_npk_v <= rst_n && !abort && (state != S_IDLE || p2i_npk_v);
+    if (rst_n && (state != S_IDLE)) begin
+        if ((state == S_NORM) && (r_fmt != FMT_EXT)) $fatal(1, "P2I NPK MISMATCH: a value of format %0d in S_NORM (op %0d)", r_fmt, r_op);
+        p2i_npk_n[0] <= p2i_npk_n[0] + (state == S_NORM);
+        p2i_npk_n[1] <= p2i_npk_n[1] + ((state == S_NORM) && !X[66] && !X[67] && (X != 68'd0) && lsh_fine);
+        p2i_npk_n[2] <= p2i_npk_n[2] + ((state == S_NORM) && (X == 68'd0));
+    end
+    if (rst_n && (done || ((state == S_IDLE) && p2i_npk_v)) && (z !== z_old))
+        $fatal(1, "P2I NPK MISMATCH: the result %h, before %h (op %0d, done %b)", z, z_old, r_op, done);
+end
+final $display("[fpu_arith] npk coverage: clocks in S_NORM %0d, a last shift %0d, a zero %0d", p2i_npk_n[0], p2i_npk_n[1], p2i_npk_n[2]);
+// synthesis translate_on
 
 // R20 (P2i Lab, simulation check): an early result is followed, in the next cycle, by the done of
 // S_RND2 with the same z and flags (a line R20-CHECK otherwise)
@@ -2091,6 +2143,7 @@ module fpu_sp24 (
     input             rev,         // b - a, b / a
     input      [39:0] a,           // { sign, exponent, the significand's 24 high bits }
     input      [39:0] b,
+    input             bz,          // P2i Lab (fcvx): b is a zero whose exponent field may be anything
     input      [1:0]  rc,          // RC: 0 nearest even, 1 down, 2 up, 3 toward zero
     input      [2:0]  brk,         // simulation: a broken version (0: none)
     output reg        done,        // the result state
@@ -2117,7 +2170,7 @@ wire        o_div = (op == 2'd3);
 // add, subtract: the larger magnitude and the smaller one, aligned
 wire        sa    = a[39] ^ (o_sub && rev);
 wire        sb    = b[39] ^ (o_sub && !rev);
-wire        lt    = { a[38:24], a[22:0] } < { b[38:24], b[22:0] };
+wire        lt    = ({ a[38:24], a[22:0] } < { b[38:24], b[22:0] }) && !bz;                  // (bz: fcvx)
 wire [14:0] d_ab  = a[38:24] - b[38:24];
 wire [14:0] d_ba  = b[38:24] - a[38:24];
 wire [14:0] d     = lt ? d_ba : d_ab;

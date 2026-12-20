@@ -75,6 +75,7 @@ module memory #(
     // queue; the cache may perform its internal enqueue on the following edge.
     input              fast_store_valid,
     input              fast_store_yield,     // P2i Lab (spre): the next load's D2 probe is beside it
+    input              fast_store_vnf,       // P2i Lab (fsnf): fast_store_valid before its own segment check
     input      [31:0]  fast_store_phys_addr_raw,
     input       [3:0]  fast_store_be,
     input      [31:0]  fast_store_wdata,
@@ -226,6 +227,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     // Execution core: WR_FAST store and VIPT load/RMW preread
     .fast_store_valid(fast_store_valid),
     .fast_store_yield(fast_store_yield),
+    .fast_store_vnf(fast_store_vnf),
     .fast_store_phys_addr_raw(fast_store_phys_addr_raw),
     .fast_store_be(fast_store_be),
     .fast_store_wdata(fast_store_wdata),

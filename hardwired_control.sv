@@ -29,6 +29,7 @@ module hardwired_control
     input  logic        rni_own,             // P2i Lab (rnidk): the executing word's own RNI, without the x87's rni_kill
     input  logic        rmw_fallback_delay,  //   a direct RMW that falls back: the word in execution ends nothing
     input  logic        uc_next_rni,
+    input  logic        uc_next_rni_a,           // P2i Lab (pbnx): the same for port A's word: the next word when nothing issues
     input  logic [6:0]  uc_aluop,
     input  logic        alu_write_flags,
     input  logic [31:0] flags_live,      // Current-cycle condition flags
@@ -622,7 +623,7 @@ wire pb_b1_from_issue = iss_b && issue_hardwired &&
     !tf_issue &&
     pb_load_ns && ((pbn_type && pbn_safe) || (pbn_type_m && pbn_safe_m));
 wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
-    uc_exec_ns && uc_next_rni && !iss_b && !i_rni_delay &&                        // (pbok: the flush is in the register's data)
+    uc_exec_ns && uc_next_rni_a && !iss_b && !i_rni_delay &&                      // (pbok: the flush is in the register's data; pbnx)
     pb_valid && skel_type && head_issue_safe;
 // A direct load completes in the data pipeline, so its first word is already
 // a dead slot. Its successor may not read the load's M3 ALU result (no WB
@@ -748,7 +749,7 @@ wire p2i_pbk_sm  = (pred_regonly || (!b1m_st_off_sim && !load_pipe_issue && !iss
 wire p2i_pbk_pop = load_pipe_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]);
 wire p2i_pbk_i   = i_issue && issue_hardwired && ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
                    !tf_issue && pb_load && ((pbn_type && pbn_safe) || (pbn_type_m && p2i_pbk_sm));
-wire p2i_pbk_m   = recipe_state.hardwired && recipe_state.multi_ustep && uc_exec && uc_next_rni && !i_issue && !i_rni_delay && !q_flush &&
+wire p2i_pbk_m   = recipe_state.hardwired && recipe_state.multi_ustep && uc_exec && uc_next_rni_a && !i_issue && !i_rni_delay && !q_flush &&      // (pbnx)
                    pb_valid && skel_type && head_issue_safe;
 wire p2i_pbk_l   = load_pipe_issue && !tf_issue && pb_load && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) && !p2i_pbk_pop &&
                    !load_pipe_ret;
@@ -780,6 +781,23 @@ always_ff @(posedge clk) begin
 end
 final $display("[hardwired_control] pbok coverage: stalled issues %0d, flushes beside a slot to keep %0d, faults beside an issue %0d",
                p2i_pbk_n[0], p2i_pbk_n[1], p2i_pbk_n[2]);
+// "P2I PBNX": port A's and port B's words give different answers only when port B's is taken without an issue (a direct POP's first
+// word, a RET waits in D2). In the next clock the right to the slot then changes nothing: the load retires and the kept right
+// (ldh_ok_r) says yes, or the word that holds the place does not run
+logic   p2i_pbnx_r = 1'b0;
+longint p2i_pbnx_n = 0;
+always_ff @(posedge clk) begin
+    if (!reset_n || flush_st || any_fault) p2i_pbnx_r <= 1'b0;
+    else if (!stall)
+        p2i_pbnx_r <= recipe_state.hardwired && recipe_state.multi_ustep && uc_exec_ns && (uc_next_rni !== uc_next_rni_a) && !iss_b &&
+                      !i_rni_delay && pb_valid && skel_type && head_issue_safe && !pbok_fl;
+    if (reset_n && p2i_pbnx_r) begin
+        p2i_pbnx_n <= p2i_pbnx_n + 1;
+        if (!(i_rni_delay || (load_wb_retire ? ldh_ok_r : !uc_exec_ns)))
+            $fatal(1, "P2I PBNX MISMATCH: the right to the slot differs and matters (retire %b kept %b word %b)", load_wb_retire, ldh_ok_r, uc_exec_ns);
+    end
+end
+final $display("[hardwired_control] pbnx coverage: clocks in which the two ports' answers differed %0d", p2i_pbnx_n);
 // synthesis translate_on
 
 // P2i Lab (ldhold, the Fast core only, 2026-12-15): the eligibility for a direct load's retire word

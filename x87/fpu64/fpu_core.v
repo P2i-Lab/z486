@@ -193,6 +193,7 @@ module fpu_core (
     input      [31:0] ld_data,
     output            ld_ready,       // the FPU takes load units
     output            st_valid,       // a store unit is ready on st_data
+    output            st_vdat,        // P2i Lab (stvd): the same for a data store alone (not an environment's image)
     output     [31:0] st_data,
     output            st_skip,        // with st_valid: do not write this unit (stopped store)
     input             st_ack,         // the CPU took the store unit
@@ -337,6 +338,22 @@ reg [10:0] fop;
 (* preserve *) reg es_live_r = 1'b0;
 (* preserve *) reg cw_msk_r = 1'b0;
 reg [5:0]  flags_n;
+// P2i Lab (esgo, timing only, 2026-12-20): A STORE'S FLAGS AND THE CPU'S GO. A store to memory started ahead of its check (i_spec) leaves
+// its flags in the clock in which the CPU lets it go (spec_go: its limit, page and branch checks and the processor's stall, the latest
+// signal of the x87); they went behind it through the whole choice of the flags, then through es_live_r's six masks: seven gates. Now
+// flags_n is what that store leaves if it goes, and the go itself only chooses, last, between that and the flags as they are (fl_keep).
+// Check "P2I ESGO MISMATCH" against the former way. +p2i_esgo_break (simulation only, a broken version for it): no store waits.
+reg        fl_keep;
+reg        esgo_break_sim = 1'b0;
+// synthesis translate_off
+reg [5:0]  p2i_eg_f;                                     // the flags by the former way
+reg        p2i_eg_g;
+longint    p2i_eg_n [0:2];
+initial begin p2i_eg_n[0] = 0; p2i_eg_n[1] = 0; p2i_eg_n[2] = 0; end
+initial if ($test$plusargs("p2i_esgo_break")) esgo_break_sim = 1'b1;
+final $display("[fpu_core] esgo coverage: clocks in which a store waits for its check %0d, its flags would change then %0d, flags written with the go %0d",
+               p2i_eg_n[0], p2i_eg_n[1], p2i_eg_n[2]);
+// synthesis translate_on
 reg [15:0] cw_n;
 reg [1:0]  esreg_break_sim = 2'd0;
 wire es_live = es_live_r;
@@ -649,6 +666,7 @@ reg        ovf_f;                    // FXTRACT: the stack fault is an overflow
 reg  [7:0]  ram_ra;
 reg  [79:0] ram_rd;
 reg         ram_we;
+reg         p2i_nzw_r = 1'b0, p2i_nzb_r = 1'b0;          // P2i Lab (npk, simulation only)
 reg  [7:0]  ram_wa;
 reg  [79:0] ram_wd;
 wire [2:0]  p_er = top + e_r;        // FSAVE / FRSTOR: ST(e_r)
@@ -1057,21 +1075,27 @@ wire [2:0] fxam_c = fxam(st0, e0);   // FXAM { C3, C2, C0 } of ST(0)
 // (normalization, DE). Result: { denormal, IE, value }.
 function [81:0] fcvt; input [79:0] ob; input f64; input quiet;
     reg        zero, den, nan_inf, snan;
+    reg        mid;
     reg [14:0] x;
     reg [63:0] mx;
     begin
+        // P2i Lab (fcvx, timing only, 2026-12-20): the exponent + 16383 - 1023 (or - 127) is the format's own exponent with copies of its
+        // high bit's complement put behind that bit; a zero's is 0 and an infinity's or a NaN's 7FFFh if those copies alone are 0 or 1.
+        // The fraction's bits of a zero are 0 as they come. So one bit waits for the tests (mid), not the whole number.
         if (f64) begin
             zero    = (ob[78:16] == 63'd0);
             den     = (ob[78:68] == 11'd0) && !zero;
             nan_inf = (ob[78:68] == 11'h7FF);
-            x       = nan_inf ? 15'h7FFF : zero ? 15'd0 : { 4'd0, ob[78:68] } + 15'd15360;   // + 16383 - 1023
-            mx      = zero ? 64'd0 : { 1'b1, ob[67:16], 11'd0 };
+            mid     = (!ob[78] && !zero) || nan_inf;
+            x       = { ob[78], {4{mid}}, ob[77:68] };                                       // + 16383 - 1023
+            mx      = { !zero, ob[67:16], 11'd0 };
         end else begin
             zero    = (ob[78:48] == 31'd0);
             den     = (ob[78:71] == 8'd0) && !zero;
             nan_inf = (ob[78:71] == 8'hFF);
-            x       = nan_inf ? 15'h7FFF : zero ? 15'd0 : { 7'd0, ob[78:71] } + 15'd16256;   // + 16383 - 127
-            mx      = zero ? 64'd0 : { 1'b1, ob[70:48], 40'd0 };
+            mid     = (!ob[78] && !zero) || nan_inf;
+            x       = { ob[78], {7{mid}}, ob[77:71] };                                       // + 16383 - 127
+            mx      = { !zero, ob[70:48], 40'd0 };
         end
         snan = nan_inf && (mx[61:0] != 62'd0) && !mx[62];
         if (snan && quiet) mx[62] = 1'b1;
@@ -1079,6 +1103,19 @@ function [81:0] fcvt; input [79:0] ob; input f64; input quiet;
     end
 endfunction
 wire [81:0] f_cv = fcvt(obuf, d_mfmt == MF_F64, d_cls == CLS_LOAD);
+// synthesis translate_off
+// P2I FCVX: the former conversion
+wire        p2i_fx_64 = (d_mfmt == MF_F64);
+wire        p2i_fx_z  = p2i_fx_64 ? (obuf[78:16] == 63'd0) : (obuf[78:48] == 31'd0);
+wire        p2i_fx_n  = p2i_fx_64 ? (obuf[78:68] == 11'h7FF) : (obuf[78:71] == 8'hFF);
+wire [14:0] p2i_fx_x  = p2i_fx_n ? 15'h7FFF : p2i_fx_z ? 15'd0 : p2i_fx_64 ? { 4'd0, obuf[78:68] } + 15'd15360 : { 7'd0, obuf[78:71] } + 15'd16256;
+wire [63:0] p2i_fx_m0 = p2i_fx_z ? 64'd0 : p2i_fx_64 ? { 1'b1, obuf[67:16], 11'd0 } : { 1'b1, obuf[70:48], 40'd0 };
+wire        p2i_fx_s  = p2i_fx_n && (p2i_fx_m0[61:0] != 62'd0) && !p2i_fx_m0[62] && (d_cls == CLS_LOAD);
+wire [78:0] p2i_fx_r  = { p2i_fx_x, p2i_fx_m0[63], p2i_fx_m0[62] || p2i_fx_s, p2i_fx_m0[61:0] };
+always @(posedge clk)
+    if (rst_n && (^obuf !== 1'bx) && (f_cv[78:0] !== p2i_fx_r))
+        $fatal(1, "P2I FCVX MISMATCH: %h converted to %h, before %h (m64 %b)", obuf, f_cv[78:0], p2i_fx_r, p2i_fx_64);
+// synthesis translate_on
 `ifdef P2I_CORE_FAST
 // P2i Lab (fildx): FILD m16 / m32 in S_FCVT: the magnitude normalized, exponent 3FFFh + 31 - its leading zeros; a zero is +0
 function [79:0] fild_q; input [31:0] v; input brk;
@@ -1845,6 +1882,8 @@ assign ld_ready  = ((state == S_LDIN) && !(ld_first && t_on)) ||
 wire   ld_take   = ld_valid && ld_ready;
 assign st_valid  = ((state == S_STOUT) && (m_off < m_bytes)) ||
                    ((state == S_EOUT) && (e_n >= unit_bytes));
+(* keep = 1 *) wire st_more = (m_off < m_bytes);                               // P2i Lab (stvd): this answer's own compare
+assign st_vdat   = (state == S_STOUT) && st_more;
 assign st_data   = (state == S_EOUT) ? e_buf : obuf[31:0];
 assign st_skip   = st_skip_r;
 wire   st_take   = (state == S_STOUT) && st_ack && (m_off < m_bytes);
@@ -2503,9 +2542,20 @@ wire       sp_go = (e_fcvt || e_rd0w_rr) && !r14l_off_sim && (d_cls == CLS_ARITH
 reg        sp_ab_r;
 always @(posedge clk) sp_ab_r <= rst_n && sp_go && (sp24_brk_sim != 3'd6);
 assign     sp_ab = sp_ab_r;
+// P2i Lab (fcvx, timing only, 2026-12-20): its second operand straight from memory's form, without the tests: the unit starts for plain
+// numbers and zeros only, and a zero, whose exponent field is then not 0, is told apart (bz): it is never the larger one.
+// +p2i_fcvx_break (simulation only, a broken version for P2I SP24-CHECK): it is not told
+reg         fcvx_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fcvx_break")) fcvx_break_sim = 1'b1;
+// synthesis translate_on
+wire        sp_fcv = (state == S_FCVT);
+wire [39:0] sp_bm  = { obuf[79:78], fcv_is64 ? { {4{!obuf[78]}}, obuf[77:68] } : { {7{!obuf[78]}}, obuf[77:71] }, !fcv_zero,
+                       fcv_is64 ? obuf[67:45] : obuf[70:48] };
+wire [39:0] sp_b   = sp_fcv ? sp_bm : ram_q2[79:40];
 fpu_sp24 u_sp24 (
     .clk(clk), .rst_n(rst_n), .en((state == S_FCVT) || (state == S_RD0W)), .go(sp_go), .run(state == S_OPW),
-    .op(sp_op), .rev(d_rev), .a(ram_q[79:40]), .b(fcx_b[79:40]), .rc(rcf), .brk(sp24_brk_sim),
+    .op(sp_op), .rev(d_rev), .a(ram_q[79:40]), .b(sp_b), .bz(sp_fcv && fcv_zero && !fcvx_break_sim), .rc(rcf), .brk(sp24_brk_sim),
     .done(sp_dn), .z(sp_z), .pe(sp_pe), .c1(sp_c1)
 );
 // synthesis translate_off
@@ -2645,6 +2695,10 @@ always @(posedge clk) begin : fsm_main
     op_pick = OP_NONE; ob_pick = OB_NONE;
     wd_old = WD_NONE; ob_old = OB_NONE;
     flags_n = flags; cw_n = cw;                                              // P2i Lab (esreg)
+    fl_keep = 1'b0;                                                          // P2i Lab (esgo)
+    // synthesis translate_off
+    p2i_eg_g = 1'b0;
+    // synthesis translate_on
     if (!rst_n) begin
         state   <= S_IDLE;
         empty   <= 8'hFF;
@@ -3047,12 +3101,19 @@ always @(posedge clk) begin : fsm_main
                         st_ex   <= st_xr_ok;                        // (R29: or rounded, fst_r32)
                         st_c1   <= (st_r_ok && st_r[33]) || (st_i_ok && st_i[33]);
                         st_pe   <= (st_r_ok && st_r[32]) || (st_i_ok && st_i[32]);
+                        // P2i Lab (esgo): the rounded image's PE, if the store goes
+                        if (st_xr_ok && !r21_off_sim && ((st_r_ok && st_r[32]) || (st_i_ok && st_i[32]))) begin
+                            flags_n[5] = 1'b1;
+                            fl_keep    = i_spec && !spec_go && (r21_break_sim != 3'd3) && !esgo_break_sim;
+                            // synthesis translate_off
+                            p2i_eg_g   = i_spec && !spec_go && (r21_break_sim != 3'd3);
+                            // synthesis translate_on
+                        end
                         if (st_xr_ok && (!i_spec || spec_go || (r21_break_sim == 3'd3)) && !r21_off_sim) begin
                             // R21: the exact image goes out from the next cycle on (S_OPW's
                             // write-back of st_ex: no flag, C1 = 0), once the destination is
                             // checked (R29: a rounded one with its C1 and PE, PE masked)
                             cc[1] <= (st_r_ok && st_r[33]) || (st_i_ok && st_i[33]);
-                            if ((st_r_ok && st_r[32]) || (st_i_ok && st_i[32])) flags_n[5] = 1'b1;
                             state <= S_STOUT;
                         end else
                             state <= S_OPW;
@@ -3363,6 +3424,16 @@ always @(posedge clk) begin : fsm_main
             // fpu_arith works
         end else if ((d_cls == CLS_STORE) && i_mem) begin : wb_store
             reg stop;
+            // P2i Lab (esgo): its flags, if the store goes
+            if (fault)                  flags_n[0] = 1'b1;
+            else if (d_mfmt == MF_F80)  ;                                    // none
+            else if (d_mfmt == MF_BCD)  begin if (a_ie) flags_n[0] = 1'b1; end
+            else if (st_ex)             begin if (st_pe) flags_n[5] = 1'b1; end
+            else                        flags_n = flags | a_flags;
+            fl_keep = i_spec && !spec_go && !esgo_break_sim;
+            // synthesis translate_off
+            p2i_eg_g = i_spec && !spec_go;
+            // synthesis translate_on
             if (i_spec && !spec_go) begin
                 // P2i Lab (wbhold, timing only, 2026-12-17): only a store to memory is started ahead of its check (cmd_spec),
                 // so only such a store waits here: the CPU's go (its limit, page and branch checks) no longer stands in front
@@ -3372,7 +3443,7 @@ always @(posedge clk) begin : fsm_main
             end else begin
                 state <= S_STOUT;
                 if (fault) begin
-                    flags_n[0] = 1'b1; sf <= 1'b1; cc[1] <= 1'b0;
+                    sf <= 1'b1; cc[1] <= 1'b0;                          // (esgo: IE above)
                     ob_old = OB_INDM;
                     st_skip_r <= !im;
                     abort     <= !im;
@@ -3384,8 +3455,7 @@ always @(posedge clk) begin : fsm_main
                     // NaN, an infinity or 2^63 and more, then |x| < 10^18 in S_BCDST
                     cc[1] <= a_c1;
                     if (a_ie) begin
-                        flags_n[0]  = 1'b1;
-                        ob_old = OB_INDEF;                         // packed decimal indefinite
+                        ob_old = OB_INDEF;                         // packed decimal indefinite (esgo: IE above)
                         st_skip_r <= !im;
                         abort     <= !im;
                     end else begin
@@ -3397,13 +3467,11 @@ always @(posedge clk) begin : fsm_main
                 end else if (st_ex) begin
                     // FST m32 / m64 of an exact value: the image is in obuf; no flag, C1 = 0
                     // (as fpu_arith gives it); R29: of a value rounded by fst_r32, its C1 and PE
-                    cc[1] <= st_c1;
-                    if (st_pe) flags_n[5] = 1'b1;
+                    cc[1] <= st_c1;                                 // (esgo: PE above)
                 end else begin
                     stop = (a_ie && !im) || (a_oe && !om && (st_op == A_TOF32 || st_op == A_TOF64)) ||
                            (a_ue && !um && (st_op == A_TOF32 || st_op == A_TOF64));
-                    flags_n = flags | a_flags;
-                    cc[1] <= a_c1;
+                    cc[1] <= a_c1;                                  // (esgo: the flags above)
                     ob_old = OB_AZ;
                     st_skip_r <= stop;
                     abort     <= stop;
@@ -4007,6 +4075,11 @@ always @(posedge clk) begin : fsm_main
         OB_BCDL:  obuf <= { bcd_neg, 7'd0, bcd_adj[70:0], opb[59] };
         default: ;
         endcase
+        // synthesis translate_off
+        p2i_nzw_r <= (wd_pick == WD_AZ) && !sp_dn;                               // P2i Lab (npk)
+        p2i_nzb_r <= a_busy && !a_early;
+        if (rst_n && (state == S_MCW) && a_done && a_busy && !a_early) $fatal(1, "P2I NPK MISMATCH: fpu_core reads a result while the unit works");
+        // synthesis translate_on
         // M5: this cycle's register write data (see WD_NONE)
         case (wd_pick)
         WD_INDEF: ram_wd <= INDEF;
@@ -4028,12 +4101,29 @@ always @(posedge clk) begin : fsm_main
         endcase
     end
     // P2i Lab (esreg): the flags and the control word as this clock leaves them, and what follows from them
-    flags     <= flags_n;
+    flags     <= fl_keep ? flags : flags_n;                                  // (esgo)
     cw        <= cw_n;
-    es_live_r <= |(flags_n & ~((esreg_break_sim == 2'd1) ? cw[5:0] : cw_n[5:0]));
+    es_live_r <= fl_keep ? es_live_r : |(flags_n & ~((esreg_break_sim == 2'd1) ? cw[5:0] : cw_n[5:0]));
+    // synthesis translate_off
+    // P2I ESGO: in a clock in which a store waits for its check the flags stay, as by the former way
+    p2i_eg_f = p2i_eg_g ? flags : flags_n;
+    if (rst_n) begin
+        if (p2i_eg_g && (cw_n !== cw)) $fatal(1, "P2I ESGO MISMATCH: the control word changes while a store waits for its check");
+        if ((fl_keep ? flags : flags_n) !== p2i_eg_f)
+            $fatal(1, "P2I ESGO MISMATCH: the flags %b, before %b (state %0d)", fl_keep ? flags : flags_n, p2i_eg_f, state);
+        p2i_eg_n[0] <= p2i_eg_n[0] + p2i_eg_g;
+        p2i_eg_n[1] <= p2i_eg_n[1] + (p2i_eg_g && (flags_n != flags));
+        p2i_eg_n[2] <= p2i_eg_n[2] + (i_spec && spec_go && (flags_n != flags));
+    end
+    // synthesis translate_on
     cw_msk_r  <= (esreg_break_sim == 2'd2) ? (&cw_n[4:0]) : (&cw_n[5:0]);
 end
 
+// synthesis translate_off
+// P2I NPK (npk, fpu_arith): a register never takes its result while it works (the register holds something else then)
+always @(posedge clk)
+    if (rst_n && ram_we && p2i_nzw_r && p2i_nzb_r) $fatal(1, "P2I NPK MISMATCH: a register takes the result of fpu_arith while the unit works");
+// synthesis translate_on
 // P2i Lab: the four short paths checked against another way to the same result (simulation). A line P2I X8-CHECK otherwise.
 `ifdef P2I_CORE_FAST
 // synthesis translate_off

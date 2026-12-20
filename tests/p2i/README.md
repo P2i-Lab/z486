@@ -359,10 +359,24 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   x87 itself. The result of each round must be the one without an interrupt (the words depend on the clocks).
 - `p2i_x87_xabs0.asm`, `.json` (xabs0): an FXCH right behind an arithmetic instruction, done while that one reads its
   operands: 55 forms, the x87's whole state after each. `+p2i_xabs0_break=1` to `3` fail it.
+- `p2i_ldwbf.asm`, `p2i_ldflt.asm`, `p2i_oldflt.asm`, `.json`: an instruction that faults at once on its segment's limit right
+  behind one that loads or changes a register, the flags, the memory, the stack or the x87: what the older one has done
+  stays done when the handler runs. Before oldc, a direct load's register and flags were lost on both cores.
+- `p2i_lddpf.asm`, `p2i_ldipf.asm`, `.json`: the same in front of an instruction that takes a page fault on its operand, and
+  in front of an absent code page. Passed before oldc too.
 - `p2i_x87_cslim.asm`, `.json`: x87 instructions whose bytes go past the code segment's limit (real mode): #GP before anything
   of them is done. Before xlim a register form's command still went to the x87, on both cores.
+- `p2i_ldbyt.asm`, `.json`: byte and word loads in their less common places: into AH..BH, MOVSX and MOVZX from every byte,
+  a load past its limit in front of a store across two double words, I/O writes beside memory writes.
+- `p2i_isel.asm`, `.json` (`mkisel.py`): a POP or a near RET whose stack pointer is close to an end of its 64 KB segment,
+  behind instructions that keep the data cache or the load pipeline busy: 271 cases. `p2i_sslim.asm`, `.json`: a 16-bit
+  stack whose limit changes (MOV SS, POP SS, LSS) with a stack instruction right behind.
 - `p2i_lpsh.asm`, `.json` (`mklpsh.py`): a shift at the target of a LOOP that has a stack instruction behind it, and shifts
   of a register that a load across two pages has just brought. `p2i_moffsh.asm`, `.json`: shifts of the register that MOV
   from a fixed address loads in real mode.
+- `p2i_x87_spz.asm`, `.json` (fcvx, fpu_arith.v): a zero in memory against numbers of every size, with the three
+  precisions.
+- `tb_thr.sv`, `thr.sh OLD_CPU_THROTTLE.sv` (thr, cpu_throttle.sv): the speed limiter beside an older one, 4,000,000 clocks
+  with a change of speed now and then: both must let the same instructions go. `+p2i_thr_break` stops it.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.

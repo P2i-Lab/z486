@@ -94,6 +94,7 @@ module x87_control (
     output logic [15:0] sw_now,                 // The status word (valid when quiet).
     output logic [15:0] cw_now,                 // The control word (valid when quiet).
     output logic        cw_quiet,               // P2i Lab (cwq): cw_now valid (no control-word change in flight).
+    input  logic        direct_cw_form,         // P2i Lab (cwsel): the instruction is an FLDCW, whether its command goes or not
     input  logic        direct_cw,              // P2i Lab: the direct command is FLDCW, its
                                                 //   operand the low word of direct_m32_data.
     input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
@@ -190,6 +191,7 @@ logic [10:0] f_cmd_fop;
 logic        f_ld_valid, f_ld_ready;
 logic [31:0] f_ld_data;
 logic        f_st_valid, f_st_skip, f_st_ack;
+logic        f_st_vdat;                 // P2i Lab (stvd): fpu_core's st_vdat
 logic [31:0] f_st_data;
 logic [15:0] f_sw, f_cw;
 logic        f_es, f_busy;
@@ -223,7 +225,7 @@ fpu_core core (
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
     .cmd_ld(f_cmd_ld), .cmd_opnd(f_cmd_opnd),                                  // (dl: f_cmd_opnd)
     .ld_valid(f_ld_valid), .ld_data(f_ld_data), .ld_ready(f_ld_ready),
-    .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack),
+    .st_valid(f_st_valid), .st_data(f_st_data), .st_skip(f_st_skip), .st_ack(f_st_ack), .st_vdat(f_st_vdat),
     .sw(f_sw), .cw_out(f_cw), .cw_msk(f_cwm), .es(f_es), .busy(f_busy),          // P2i Lab (esreg: cw_msk)
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
@@ -268,7 +270,7 @@ logic [79:0] direct_opnd_r;
 wire  [31:0] dq_lo = direct_m32_data;
 wire  [31:0] dq_hi = direct_m64_hi;
 wire  [79:0] direct_opnd = {
-    direct_cw  ? dq_lo[15:0] : direct_m80 ? direct_m80_tail : direct_m64 ? dq_hi[31:16] : dq_lo[31:16],
+    direct_cw_form ? dq_lo[15:0] : direct_m80 ? direct_m80_tail : direct_m64 ? dq_hi[31:16] : dq_lo[31:16],      // P2i Lab (cwsel)
     direct_m80 ? dq_hi[31:16] : direct_m64 ? dq_hi[15:0] : dq_lo[15:0],
     direct_m80 ? dq_hi[15:0] : dq_lo[31:16],
     direct_m80 ? dq_lo[31:16] : dq_lo[15:0],
@@ -579,7 +581,17 @@ wire   read_fire      = read_req_valid && read_req_ready;
 wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
 // P2i Lab: a whole unit of a data store (a double word; the last word of an m80), taken by
 // x87_unit with no port cycle.
-assign st_unit_valid  = tx_entry_valid && !tx_img && (tx_off == 3'd0);
+// (stvd, timing only, 2026-12-20: the image's units, the bytes they hold and the size of the next one have no part in it: they came
+// through two adders, and the answer holds the store's word, hence the CPU's stall. Check "P2I STVD". +p2i_stvd_break, a broken
+// version for it: a stopped store's unit counts too.)
+logic stvd_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_stvd_break")) stvd_break_sim = 1'b1;
+always @(posedge clk)
+    if (!reset && (st_unit_valid !== (tx_entry_valid && !tx_img && (tx_off == 3'd0))))
+        $fatal(1, "P2I STVD MISMATCH: a store's unit ready %b, by the FPU's answer %b (image %b, offset %0d)", st_unit_valid, f_st_valid, tx_img, tx_off);
+// synthesis translate_on
+assign st_unit_valid  = tx_active && !tx_img && f_st_vdat && (!f_st_skip || stvd_break_sim) && (tx_off == 3'd0);
 assign st_unit_data   = f_st_data;
 wire   st_fire        = st_take && st_unit_valid;
 assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip || st_fire;
@@ -976,6 +988,9 @@ always_ff @(posedge clk) begin
         $fatal(1, "P2I XQ2: a command waits in the second place behind a control-word change or an error (cw %04x error %0d)", f_cw, !error_n);
     if (!reset && q1_v && cmd_valid && cmd_ready)
         $fatal(1, "P2I XQ2: the bridge's command passes the second place");
+    if (!reset && direct_m32_valid && direct_m32_ready && (direct_cw !== direct_cw_form) && (direct_m32_fop[7:6] != 2'b11) && !direct_spec)
+        $fatal(1, "P2I CWSEL MISMATCH: the queue takes a command with an operand, FLDCW %b, its operand chosen as an FLDCW's %b (fop %03x)",
+               direct_cw, direct_cw_form, direct_m32_fop);
     if (!reset && direct_m32_valid && direct_m32_ready && direct_m32_pending && (direct_m64 || direct_m80 || direct_cw))
         $fatal(1, "P2I XQ2: a wide operand or an FLDCW for the second place");
     if (!reset && direct_m32_valid && direct_m32_ready && rx_active && !rx_img)

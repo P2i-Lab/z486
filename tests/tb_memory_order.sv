@@ -132,6 +132,7 @@ module tb_memory_order;
         .dcache_rdata(dcache_rdata),
 
         .fast_store_valid(1'b0),
+        .fast_store_vnf(1'b0),                      // P2i Lab (fsnf)
         .fast_store_yield(1'b0),
         .fast_store_phys_addr_raw(32'd0),
         .fast_store_be(4'd0),
@@ -185,10 +186,11 @@ module tb_memory_order;
         .inta(inta)
     );
 
+    integer timeout_n = 0;                          // P2i Lab: Verilator 5.020 refuses a repeat's own counter inside a fork
     initial begin
         fork
             begin
-                repeat (3000) @(posedge clk);
+                while (timeout_n < 3000) begin @(posedge clk); timeout_n = timeout_n + 1; end
                 $display("MEMORY ORDER TIMEOUT");
                 $fatal(1);
             end

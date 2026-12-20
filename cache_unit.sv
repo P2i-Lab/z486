@@ -44,6 +44,7 @@ module cache_unit
     // Execution core: WR_FAST store and VIPT load/RMW preread
     input  logic fast_store_valid,
     input  logic fast_store_yield,      // P2i Lab (spre): the next load's D2 probe is beside it
+    input  logic fast_store_vnf,        // P2i Lab (fsnf): fast_store_valid before its own segment check, for the probes' side of the L1
     input  logic [31:0] fast_store_phys_addr_raw,
     input  logic [3:0] fast_store_be,
     input  logic [31:0] fast_store_wdata,
@@ -208,6 +209,7 @@ logic       icache_cpu_rd_pending;
 // P2i Lab (tlbway): the paging unit classes its request itself
 assign normal_cache_req = dcache_req_c && !dcache_req_is_device_mmio;
 wire dcache_cpu_req = fast_store_valid || normal_cache_req;
+wire dcache_cpu_req_nf = fast_store_vnf || normal_cache_req;                     // P2i Lab (fsnf; data_access.sv)
 // P2i Lab (tlbway, timing only): the TLB's frame comes last. A direct store of this word needs the paging unit idle, so only an
 // RMW's store or a crossing store's second part (fast_store_other, registers) can stand beside a TLB cycle: they go first.
 wire        dcache_ca_tlb = dcache_rq_tlb && !fast_store_other;
@@ -254,8 +256,13 @@ wire [11:0] dcache_cpu_preread_offset = fast_store_own                          
 // P2i Lab (spre): a direct store with the next load's D2 probe beside it (fast_store_yield) lets
 // that probe have the RAM read port; the L1 accepts the store and reads its dword a cycle later
 // (S_SPRE). A paging request still holds the port, and the store then prereads as before.
-wire dcache_cpu_preread_priority = (fast_store_valid && !fast_store_yield) ||
+wire dcache_cpu_preread_priority = (fast_store_vnf && !fast_store_yield) ||      // (fsnf)
                                    dcache_req_preread_priority;
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && dcache_vipt_probe_valid && (dcache_cpu_preread_priority !== ((fast_store_valid && !fast_store_yield) || dcache_req_preread_priority)))
+        $fatal(1, "P2I FSNF MISMATCH: a probe beside a direct store that its segment check refuses");
+// synthesis translate_on
 wire dcache_cpu_store_yield = fast_store_valid && fast_store_yield;
 // synthesis translate_off
 longint p2i_so_n = 0, p2i_so_p_n = 0;
@@ -377,6 +384,7 @@ l1_cache #(
     .cpu_dout(dcache_cpu_dout),
     .cpu_be(dcache_cpu_be),
     .cpu_valid(dcache_cpu_req),
+    .cpu_valid_nf(dcache_cpu_req_nf),        // P2i Lab (fsnf)
     .cpu_write(dcache_cpu_write),
     // I/O, INTA, x87, and VGA/device transactions are routed around this
     // cache above, so accepted D-cache requests need no physical-address

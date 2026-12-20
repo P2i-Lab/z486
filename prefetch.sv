@@ -960,7 +960,9 @@ endfunction
 
 wire [63:0] k1q_hold_next  = d1_window(queue_nf, k1p_word, k1p_boff);
 `ifdef P2I_CORE_FAST
-wire [63:0] k1q_flush_next;                     // P2i Lab (flwin): below
+// P2i Lab (flkeep, timing only, 2026-12-20): kept. The flush is known late (a taken branch on forwarded flags, the stall); the fitter
+// put it into the choice between the kept lines' window and the fetched line's, four gates in front of the window's register.
+`Z486_KEEP_NODE wire [63:0] k1q_flush_next;     // P2i Lab (flwin): below
 `else
 wire [63:0] k1q_flush_next = d1_window(queue_fl, fl_hpos, fl_hboff);
 `endif
@@ -1335,7 +1337,10 @@ wire [63:0] k1q_hold_nf = good_ack ? k1q_hold_a : k1q;
 // P2i Lab (acklast): the four windows, each kept; the line's arrival (a) or not (n) and the issue choose last
 `Z486_KEEP_NODE wire [63:0] k1q_iss_a = q_flush ? k1q_flush_next : k1q_pre_a;
 `Z486_KEEP_NODE wire [63:0] k1q_iss_n = q_flush ? k1q_flush_next : k1q_pre_n;
-`Z486_KEEP_NODE wire [63:0] k1q_hld_a = q_flush ? k1q_flush_next : k1p_hold_req ? k1q_hold_a : k1q_pre_a;
+// P2i Lab (k1fl, timing only, 2026-12-20): the held window or the next one with the line's bytes, kept: without that the fitter put the
+// flush, known last (a taken branch on forwarded flags, the stall), into each byte's source, two gates in front of this choice.
+`Z486_KEEP_NODE wire [63:0] k1q_hw_a  = k1p_hold_req ? k1q_hold_a : k1q_pre_a;
+`Z486_KEEP_NODE wire [63:0] k1q_hld_a = q_flush ? k1q_flush_next : k1q_hw_a;
 `Z486_KEEP_NODE wire [63:0] k1q_hld_n = q_flush ? k1q_flush_next : k1p_hold_req ? k1q        : k1q_pre_n;
 wire        ack_iss  = good_ack && (acklast_break_sim != 2'd1);
 wire [63:0] k1q_next = i_issue ? (ack_iss ? k1q_iss_a : k1q_iss_n) : (good_ack ? k1q_hld_a : k1q_hld_n);

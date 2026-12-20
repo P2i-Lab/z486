@@ -9,6 +9,7 @@ module x87_unit #(
     input  logic        reset_n,
 
     input  logic        req_valid,          // Paging presents an x87 I/O cycle.
+    input  logic        req_rq,             // P2i Lab (dlm): such a request stands, whether the x87 is on or not
     input  logic        req_data_port,      // 0=f8 command/status; 1=fc operand data.
     input  logic        req_write,          // Direction of the CPU-side cycle.
     input  logic [3:0]  req_be,
@@ -77,6 +78,7 @@ module x87_unit #(
     output logic        direct_iss_wide,    // ...an m64 load reads its low double word at its issue,
     input  logic        direct_iss_xgo,     // ...which hit, and the high one is being read (data_access),
     output logic        direct_wide_fast,   // ...and the two probes of any such read overlap.
+    output logic        direct_unread,      // P2i Lab (limx): its operand has not been read yet, whichever its word is.
     output logic        direct_chk,         // P2i Lab (xrd1): that operand's segment check, until it ran,
     input  logic        chk_en,             // ...which it did in a cycle with the check enabled (z486 mem_op_eligible).
     output logic        direct_stall,       // Hold retirement until control accepts the operand.
@@ -96,6 +98,11 @@ module x87_unit #(
     input  logic        mem_read_complete,
     input  logic        mem_servicing,
     input  logic [31:0] mem_rdata,
+    // P2i Lab (xdir): its pieces, for the operand's register: the cache's answer to a request, the probe's, a fill's dword;
+    input  logic [31:0] op_normal,
+    input  logic [31:0] op_probe,
+    input  logic [31:0] op_fill,
+    input  logic [1:0]  op_sel,             // ...a read by a probe (bit 0) or its fill (bit 1) is under way: registers
     input  logic [31:0] split_rdata,
     input  logic        cancel,             // Fault, interrupt, or frontend squash.
     input  logic        cancel_x,           // P2i Lab (xcanc): the same without the flush by the word in EX itself (z486.sv)
@@ -135,6 +142,17 @@ logic        direct_issued_r;      // Demand read has crossed the paging handsha
 logic        direct_crossing_r;    // Dword spans two naturally aligned memory words.
 logic        direct_data_valid_r;  // Complete fault-checked operand is buffered.
 logic [31:0] direct_data_r;        // Buffered direct m32 operand.
+// P2i Lab (xdir, timing only, 2026-12-20): what the operand's register takes. mem_rdata chooses between the fill's dword, the probe's (with
+// its hit), an x87 port's (never an operand) and the cache's answer, three gates in a row behind the store queue's forwarding. Which read
+// is under way is in registers, and the operand counts only once the read has ended (payfree): the two late words join in the last gate.
+// Check "P2I PAYFREE MISMATCH (x87)". +p2i_xdir_break (simulation only, a broken version for it): the probe's read takes the request's word.
+logic xdir_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xdir_break")) xdir_break_sim = 1'b1;
+// synthesis translate_on
+wire op_s_prb = op_sel[0] && !op_sel[1] && !direct_crossing_r && !xdir_break_sim;
+wire op_s_nrm = (!op_sel[0] || xdir_break_sim) && !op_sel[1] && !direct_crossing_r;
+`Z486_KEEP_NODE wire [31:0] op_rest = (split_rdata & {32{direct_crossing_r}}) | (op_fill & {32{op_sel[1] && !direct_crossing_r}});
 logic [1:0]  payfree_break_sim = 2'd0;      // (payfree, below)
 logic        x87canc_break_sim = 1'b0;      // (x87canc, below)
 // synthesis translate_off
@@ -374,6 +392,16 @@ logic        cw_sent_r;            // ...and its command is in the direct queue.
 logic        ldcw_go_r;
 // (P2i Lab, R13: not while the bridge holds a posted write either, as spec_valid)
 wire         cw_valid = direct_cw_r && ldcw_go && ldcw_go_r && !cw_sent_r && !cancel_x && !posted_pending;
+// P2i Lab (cwsel, timing only, 2026-12-20): which operand the queue's register takes was chosen by "the command of an FLDCW (or of an m16
+// form) goes now", which waits for the stall and for the segment check, in front of the 80 bits. The register is written in every clock in
+// which the place is free, and counts only with a command: that the instruction is such a form (a register; no other command with an
+// operand comes while it stands) is enough. Check "P2I CWSEL" (x87_control). +p2i_cwsel_break (simulation only, a broken version for it):
+// the operand of an FLDCW is not told from another one.
+logic        cwsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_cwsel_break")) cwsel_break_sim = 1'b1;
+// synthesis translate_on
+wire         cw_form = direct_cw_r && !cwsel_break_sim;
 logic [15:0] cw_now;               // x87_control: the control word (valid when quiet).
 // P2i Lab (cw4, both cores, 2026-12-17): FLDCW m16 and the m16 integer forms in three words, four clocks (six words and eight clocks
 // before; a 486's FLDCW takes 4). The first word (A20, B50) reads the operand and is the fallback point; the second one (A21, B51), the
@@ -734,6 +762,7 @@ final $display("[z486] xrd1 coverage: x87 operands read at their issue %0d, used
 
 assign direct_mem_req = direct_active && !direct_issued_r && !direct_data_valid_r &&
                         (!direct_m64_hi || direct_last_word || (direct_m80_mid && load2_word));
+assign direct_unread  = direct_active && !direct_issued_r && !direct_data_valid_r;              // (limx)
 // store_hold also freezes the microcode ROM (microcode_rom_base_ce in z486.sv): a wait in
 // the middle of a routine needs it, the stall alone only stops the execution. The second
 // wait word of an m64 load uses it as the store word does.
@@ -836,16 +865,16 @@ if (ENABLE_X87) begin : gen_x87
         // (umx: a waiting load hands its operand over with its release only)
         .direct_m32_valid((direct_valid_x && (!direct_umx_r || umx_go_r)) || spec_valid || cw_valid || st_iss || reg_dq),
         .direct_m32_fop(st_iss_s ? iss_fop : direct_fop),      // P2i Lab (st4, x87canc, fopsel)
-        .direct_m32_data(cw_valid ? ((direct_m16_r && (fint_break_sim != 2'd1)) ? {split_rdata[15:0], 16'h0} :
-                                                                                 {16'h0, split_rdata[15:0]}) :      // (fint)
+        .direct_m32_data(cw_form ? ((direct_m16_r && (fint_break_sim != 2'd1)) ? {split_rdata[15:0], 16'h0} :       // (cwsel)
+                                                                                {16'h0, split_rdata[15:0]}) :      // (fint)
                          direct_m64_r ? direct_lo_r : direct_data_r), .direct_m32_ready(direct_ready),
-        .direct_m64(direct_m64_r && !cw_valid),
+        .direct_m64(direct_m64_r && !cw_form),
         .direct_m64_hi(direct_m80_r ? direct_mid_r : direct_data_r),
-        .direct_m80(direct_m80_r && !cw_valid), .direct_m80_tail(direct_data_r[31:16]),
+        .direct_m80(direct_m80_r && !cw_form), .direct_m80_tail(direct_data_r[31:16]),
         .direct_m32_free(direct_free), .direct_m32_free1(direct_free1),      // P2i Lab (x87sl, cw4)
         .dl_go(dl_go), .dl_any(dl_any), .dl_data(dl_data), .dl_infl(dl_infl), .dl_ok(dl_ok), .dl_room(dl_room),      // P2i Lab (dl)
         .direct_one(direct_m64_r || (direct_cw_r && !direct_m16_r)),      // P2i Lab (xq2, fint)
-        .direct_cw(cw_valid && !direct_m16_r), .cw_now(cw_now),
+        .direct_cw(cw_valid && !direct_m16_r), .direct_cw_form(cw_form && !direct_m16_r), .cw_now(cw_now),      // (cwsel)
         .direct_spec((ST_SPEC && spec_pending_r) || st_iss_s), .spec_go(spec_go), .spec_drop(spec_drop),      // (x87canc, fopsel)
         .spec_res(spec_res), .spec_stop(spec_stop), .st_pre(st_pre),       // P2i Lab (st4: st_pre)
         .st_unit_valid(st_unit_valid), .st_unit_data(st_unit_data), .st_take(st_take),
@@ -984,7 +1013,7 @@ wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1); 
 logic        dl_ok;                // x87_control
 wire         dl_infl = dcmd_pending_r || direct_active || dl_any;
 `ifdef P2I_CORE_FAST
-assign       dl_mode = xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_valid &&
+assign       dl_mode = xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_rq &&           // (dlm)
                        !(dcmd_pending_r && !reg_dq0) && dl_ok;
 // synthesis translate_off
 logic        p2i_dl_early_r = 1'b0;
@@ -993,6 +1022,10 @@ always @(posedge clk) begin
                              dcmd_pending_r || reg_umx_r || posted_pending || req_valid || cancel))
         $fatal(1, "P2I DL MISMATCH: the command of an m32 form gone as a direct load meets another operation (load %b %b store %b %b word %b %b register %b %b bridge %b %b cancel %b)",
                direct_valid_x, direct_active, spec_pending_r, direct_st_r, cw_valid, direct_cw_r, dcmd_pending_r, reg_umx_r, posted_pending, req_valid, cancel);
+    // P2I DLM (dlm): "a request stands" without the x87's switch, which direct_allowed has already: the same answer
+    if (reset_n && (dl_mode !== (xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_valid &&
+                                 !(dcmd_pending_r && !reg_dq0) && dl_ok)))
+        $fatal(1, "P2I DLM MISMATCH: an m32 form may go as a direct load: %b (request %b, of the x87 %b, allowed %b)", dl_mode, req_rq, req_valid, direct_allowed);
     if (reset_n && dl_flt && dcmd_pending_r && (own_cmd || reg_dq))
         $fatal(1, "P2I DL MISMATCH: a register form's command goes in the clock of the fault of the load before it");
     // an x87 instruction behind such a load issues when the operand is there, or in the clock in which it is found past its
@@ -1335,7 +1368,7 @@ always_ff @(posedge clk) begin
         // read is under way; the end of the read, its clock enable before, only sets direct_data_valid_r. Check "P2I PAYFREE
         // MISMATCH (x87)"; +p2i_payfree_break=3 (simulation only, a broken version for it): also once the operand is in.
         if (direct_issued_r && (!direct_data_valid_r || (payfree_break_sim == 2'd3)))
-            direct_data_r <= direct_crossing_r ? split_rdata : mem_rdata;
+            direct_data_r <= op_rest | (op_probe & {32{op_s_prb}}) | (op_normal & {32{op_s_nrm}});          // (xdir)
         if (direct_issued_r && !direct_crossing_r && mem_read_complete) begin
             direct_data_valid_r <= 1'b1;
             // P2i Lab (m64x): both double words of the first read (the high one is mem_rdata)

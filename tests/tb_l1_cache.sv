@@ -76,6 +76,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         .cpu_dout(cpu_dout),
         .cpu_be(cpu_be),
         .cpu_valid(cpu_valid),
+        .cpu_valid_nf(cpu_valid),                   // P2i Lab (fsnf)
         .cpu_write(cpu_write),
         .cpu_uncacheable(cpu_addr[31:17] == 15'h5),
         .cpu_ready(cpu_ready),
@@ -347,10 +348,11 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
     end
     endtask
 
+    integer timeout_n = 0;                          // P2i Lab: Verilator 5.020 refuses a repeat's own counter inside a fork
     initial begin
         fork
             begin
-                repeat (20000) @(posedge clk);
+                while (timeout_n < 20000) begin @(posedge clk); timeout_n = timeout_n + 1; end
                 $display("L1 TIMEOUT state=%0d ready=%0b valid=%0b resp=%0b mem_valid=%0b mem_ready=%0b storeq_count=%0d",
                          dut.state, cpu_ready, cpu_valid, cpu_resp_valid,
                          mem_valid, mem_ready, dut.storeq_count);
