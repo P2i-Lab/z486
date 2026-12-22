@@ -92,5 +92,10 @@ with no RNI, bus operation or jump.
 | `B93` | `05FFAB87C7` | `1BFFFFFF1F` |
 | `B9D` | `05FFAB87C7` | `1BFFFFFF1F` |
 | `BA7` | `05FFAB87C7` | `1BFFFFFF1F` |
+| `BCB` | `05FFAB87C7` | `1BFFFFFF1F` |
+| `BD7` | `05FFAB87C7` | `1BFFFFFF1F` |
+| `BE7` | `05FFAB87C7` | `1BFFFFFF1F` |
+| `BF5` | `05FFAB87C7` | `1BFFFFFF1F` |
+| `AEF` | `05FFAB87C7` | `1BFFFFFF1F` |
 
-Reads: 18.
+Reads: 23.

@@ -147,6 +147,12 @@ ENTRY_PATCHES = [
     ("?00???001000?", UADDR_UD, "LES r, protected mode -> #UD"),
     ("?00???111110?", 0x1BA1, "LDS, protected mode -> BA1"),
     ("?00???111100?", UADDR_UD, "LDS r, protected mode -> #UD"),
+    # P2i Lab (far1): the far transfers in protected mode (ucode_optimize.py BC7-BFC, AE3-AF8)
+    ("?11101010?110", 0x0BC7, "JMP ptr16:16/32, protected mode -> BC7"),
+    ("?10011010?110", 0x2BD3, "CALL ptr16:16/32, protected mode -> BD3"),
+    ("?11001011?110", 0x3BE2, "RETF, protected mode -> BE2"),
+    ("?11001010?110", 0x3BEF, "RETF n, protected mode -> BEF"),
+    ("?11001111?110", 0x3AE3, "IRET, protected mode -> AE3"),
 ]
 PATCH_BEGIN = "        // ---- 486 patches (scripts/gen_pla_group.py ENTRY_PATCHES) ----"
 PATCH_END = "        // ---- end 486 patches ----"

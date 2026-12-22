@@ -28,6 +28,11 @@ function automatic logic [15:0] pla_entry_lookup(
         13'b?00???001000?: pla_entry_lookup = 16'b0000100000101011; // LES r, protected mode -> #UD
         13'b?00???111110?: pla_entry_lookup = 16'b0001101110100001; // LDS, protected mode -> BA1
         13'b?00???111100?: pla_entry_lookup = 16'b0000100000101011; // LDS r, protected mode -> #UD
+        13'b?11101010?110: pla_entry_lookup = 16'b0000101111000111; // JMP ptr16:16/32, protected mode -> BC7
+        13'b?10011010?110: pla_entry_lookup = 16'b0010101111010011; // CALL ptr16:16/32, protected mode -> BD3
+        13'b?11001011?110: pla_entry_lookup = 16'b0011101111100010; // RETF, protected mode -> BE2
+        13'b?11001010?110: pla_entry_lookup = 16'b0011101111101111; // RETF n, protected mode -> BEF
+        13'b?11001111?110: pla_entry_lookup = 16'b0011101011100011; // IRET, protected mode -> AE3
         // ---- end 486 patches ----
         // Entries with zero output
         13'b?000000001?01: pla_entry_lookup = 16'b0000000000000000;

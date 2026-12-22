@@ -5125,11 +5125,10 @@ protection_unit protection_unit_inst (
 // The verdict of the test at 5CD (or 5C8) arrives while 5CF executes; 5CE runs just before
 // it on every path, with the descriptor's high dword already in desc_raw_hi.
 // (1) also takes the CS of a far JMP, CALL, RETF or IRET (classes TST_DES_JMP, TST_DES_CALL,
-// TST_DES_RETF, saved only at 5AC, 5E0 and 67F) when the routine was entered at its top
-// (their LCALL at 5AD, 5E1, 681: the test word just before is A8B or 5CD). Their words after
-// the return (5AF-5B2, 5E3-5EB, 683-685, then 2F0-2F4) set IND (2F0, 5E5, 685) and OPR_W
-// (5E6) before they read them. The return to an outer level enters at 5CE (686), after its
-// own test at 687, and keeps (2).
+// TST_DES_RETF, saved only by these instructions) when the routine was entered at its top
+// (the test word just before is A8B or 5CD). Their words after the return (far1: BCD-BD2, BD9-BE1,
+// BE9-BEE, BF7-BFC, AF1-AF6) set IND and OPR_W before they read them. The return to an outer
+// level enters at 5CE (686), after its own test at 687, and keeps (2).
 //
 // (2) Any other load (CS and SS of far transfers, interrupts and returns, the task
 // switch): 5D5 executes as usual (TMPC <- SIGMA, IND += 4) and returns to the caller; 5D6,
@@ -5270,6 +5269,12 @@ longint     p2i_lde_n = 0, p2i_lde_iss_n = 0, p2i_lds_n = 0;
 always @(posedge clk) if (reset_n) begin
     if (uc_exec && (uc_addr >= 12'hB60) && (uc_addr <= 12'hBAA) && !(pe && !vm))
         $fatal(1, "P2I SEG1: word %03x of a segment load in protected mode runs with PE=%b VM=%b", uc_addr, pe, vm);
+    // (far1) the same for the far transfers in line; and the test of the CPL that PTGEN 0Fh makes (protection.sv set_rpl: 5FB, an inner
+    // level) never says yes there: a gate's target of an inner level has left for 5FB before.
+    if (uc_exec && (uc_addr >= 12'hBC7) && (uc_addr <= 12'hBFC) && !(pe && !vm))
+        $fatal(1, "P2I FAR1: word %03x of a far transfer in protected mode runs with PE=%b VM=%b", uc_addr, pe, vm);
+    if (prot_transition.set_rpl_redirect && uc_exec && (uc_addr[11:6] == 6'h2F))
+        $fatal(1, "P2I FAR1: a far transfer to the same level leaves for an inner one at word %03x", uc_addr);
     if (ldf_end_r && uc_exec) begin
         p2i_lde_n <= p2i_lde_n + 1;
         if (!ldf_slot_r || (uc_addr != 12'hA8E))
@@ -6609,6 +6614,7 @@ wire        xl_keep    = xl_xfer_r && !ucrd_busy && !(i_first && i_code_limit_r)
 wire        xl_pf_word = uc_ctl_pref && !uc_pref_suppress_prev &&
                          (((uc_addr[11:7] == 5'd0) && (uc_addr[6:0] != 7'h5E)) ||       // near (05E: a LOOP that does not jump)
                           (uc_addr[11:5] == 7'h17) ||                                   // 2ED, 2F1: far, the same level
+                          (uc_addr[11:6] == 6'h2F) || (uc_addr == 12'hAF3) ||           // (far1: BCF, BDE, BEB, BF9; AF3)
                           (uc_addr == 12'h635) || (uc_addr == 12'h690) ||               // to an inner level, to an outer one
                           (uc_addr == 12'h8D8) || (uc_addr == 12'hA92));                // INT and IRET, the same level
 wire [31:0] xl_off     = i_first ? TMPeIP : IND;
