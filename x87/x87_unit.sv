@@ -100,6 +100,9 @@ module x87_unit #(
     input  logic [31:0] mem_rdata,
     // P2i Lab (xdir): its pieces, for the operand's register: the cache's answer to a request, the probe's, a fill's dword;
     input  logic [31:0] op_normal,
+    input  logic        op_bus,             // P2i Lab (opnrm): that word is the bus's (op_din), not the cache's (op_cache)
+    input  logic [31:0] op_din,
+    input  logic [31:0] op_cache,
     input  logic [31:0] op_probe,
     input  logic [31:0] op_fill,
     input  logic [1:0]  op_sel,             // ...a read by a probe (bit 0) or its fill (bit 1) is under way: registers
@@ -152,7 +155,17 @@ initial if ($test$plusargs("p2i_xdir_break")) xdir_break_sim = 1'b1;
 // synthesis translate_on
 wire op_s_prb = op_sel[0] && !op_sel[1] && !direct_crossing_r && !xdir_break_sim;
 wire op_s_nrm = (!op_sel[0] || xdir_break_sim) && !op_sel[1] && !direct_crossing_r;
-`Z486_KEEP_NODE wire [31:0] op_rest = (split_rdata & {32{direct_crossing_r}}) | (op_fill & {32{op_sel[1] && !direct_crossing_r}});
+// P2i Lab (opnrm, timing only, 2026-12-22): the cache's word, late behind the store queue's forwarding, is no longer chosen against the
+// bus's word before this select (op_normal). Check "P2I OPNRM". +p2i_opnrm_break (simulation only, a broken version for it): the cache's
+// word whatever the read.
+logic opnrm_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_opnrm_break")) opnrm_break_sim = 1'b1;
+// synthesis translate_on
+wire op_isbus = op_bus && !opnrm_break_sim;
+wire op_s_cch = op_s_nrm && !op_isbus;
+`Z486_KEEP_NODE wire [31:0] op_rest = (split_rdata & {32{direct_crossing_r}}) | (op_fill & {32{op_sel[1] && !direct_crossing_r}}) |
+                                      (op_din & {32{op_s_nrm && op_isbus}});
 logic [1:0]  payfree_break_sim = 2'd0;      // (payfree, below)
 logic        x87canc_break_sim = 1'b0;      // (x87canc, below)
 // synthesis translate_off
@@ -249,6 +262,11 @@ wire         reg_hold = dcmd_pending_r && !first_lim && !br_idle && !reg_dq0;
 // the wait is not looked at (a register form runs after it; a load waits for ever).
 logic        umx_idle;             // x87_control's quiet: the FPU idle, nothing queued or in transfer.
 logic        direct_umx_r;         // The direct load was taken without queue_safe_iss: it waits.
+logic        umx_ab_r;             // P2i Lab (umxab): a load fell back to the 80386 routine in the clock before
+logic        umxab_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_umxab_break")) umxab_break_sim = 1'b1;
+// synthesis translate_on
 logic        direct_rel_r;         // ...and it was released: taken until the next issue.
 logic        reg_umx_r;            // The register form waits for the FPU before its command goes.
 // P2i Lab (umx2): the direct stores (FST(P) m32 / m64, FIST(P) m32, FSTP m80; fist64: FISTP m64) under such a
@@ -455,7 +473,18 @@ reg          cwq_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_cwq_off")) cwq_off_sim = 1'b1;
 // synthesis translate_on
-wire         cwq_use = (t_rate == 17'd0) && !cwq_off_sim && (direct_fop[10:8] == 3'b001);
+// P2i Lab (swcw, timing only, 2026-12-22): which of the two words it is was decoded from the instruction in execution, in front of the
+// stall; it is a register loaded with direct_sw_r. Check "P2I SWCW". +p2i_swcw_break (simulation only, a broken version for it): FNSTCW
+// is taken for FNSTSW.
+logic        status_cw_r;
+logic        swcw_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_swcw_break")) swcw_break_sim = 1'b1;
+always @(posedge clk)
+    if (reset_n && direct_sw_r && status_word && (status_cw_r !== (direct_fop[10:8] == 3'b001)))
+        $fatal(1, "P2I SWCW MISMATCH: control word %b, the instruction %03x", status_cw_r, direct_fop);
+// synthesis translate_on
+wire         cwq_use = (t_rate == 17'd0) && !cwq_off_sim && status_cw_r;
 logic [15:0] sw_now;               // ...its status word.
 // (P2i Lab, sw3: +p2i_sw3_break, a broken version for the checks: the word is taken without that wait)
 reg          sw3_break_sim = 1'b0;
@@ -466,7 +495,7 @@ wire         sw_ready = ((cwq_use ? cw_quiet : sw_quiet) && !posted_pending && !
                          (st_state == ST_IDLE) && !direct_active) || sw3_break_sim;
 wire         status_commit = direct_sw_r && status_word && sw_ready;
 // (FNSTCW m16 and FNSTSW m16 too: the control word for FNSTCW, D9)
-wire         status_cw = (direct_fop[10:8] == 3'b001);
+wire         status_cw = status_cw_r;                                  // (swcw)
 assign direct_taken = direct_active || direct_rel_r || direct_reg_r || direct_st_r || direct_sw_r ||
                       direct_cw_r;
 assign direct_reg_taken = direct_reg_r;
@@ -1228,6 +1257,7 @@ always_ff @(posedge clk) begin
         cw_sent_r           <= 1'b0;
         ldcw_go_r           <= 1'b0;
         direct_umx_r        <= 1'b0;
+        umx_ab_r            <= 1'b0;   // P2i Lab (umxab)
         direct_rel_r        <= 1'b0;
         reg_umx_r           <= 1'b0;
         st_umx_r            <= 1'b0;
@@ -1318,6 +1348,7 @@ always_ff @(posedge clk) begin
             direct_mid_valid_r  <= 1'b0;
             direct_sw_r         <= ENABLE_X87 && direct_candidate && direct_status &&
                                  direct_allowed && DIRECT_M64_OK;
+            status_cw_r         <= (iss_fop[10:8] == 3'b001) && !swcw_break_sim;       // P2i Lab (swcw)
             // P2i Lab: in 16-bit code too (the overlay sets the 32-bit operand size itself)
             // (R13: behind a posted write too: spec_valid waits for it. dcmd_pending_r is
             // 0 at every issue then: a register form ends once the bridge has its command.)
@@ -1368,7 +1399,7 @@ always_ff @(posedge clk) begin
         // read is under way; the end of the read, its clock enable before, only sets direct_data_valid_r. Check "P2I PAYFREE
         // MISMATCH (x87)"; +p2i_payfree_break=3 (simulation only, a broken version for it): also once the operand is in.
         if (direct_issued_r && (!direct_data_valid_r || (payfree_break_sim == 2'd3)))
-            direct_data_r <= op_rest | (op_probe & {32{op_s_prb}}) | (op_normal & {32{op_s_nrm}});          // (xdir)
+            direct_data_r <= op_rest | (op_probe & {32{op_s_prb}}) | (op_cache & {32{op_s_cch}});           // (xdir, opnrm)
         if (direct_issued_r && !direct_crossing_r && mem_read_complete) begin
             direct_data_valid_r <= 1'b1;
             // P2i Lab (m64x): both double words of the first read (the high one is mem_rdata)
@@ -1405,17 +1436,16 @@ always_ff @(posedge clk) begin
         // P2i Lab (umx): a load that waits for the FPU falls back to the 80386 routine from its
         // first word, its read over: direct_taken drops while that word is held (after the
         // captures above, so that a crossing read is not set valid again)
-        if (umx_abandon) begin
+        // P2i Lab (umxab, timing only, 2026-12-22): it ends as a flush ends it (x87canc, below): the registers that only describe it count while
+        // direct_active stands, and the next issue loads them all. direct_issued_r is cleared a clock later (no issue comes in that
+        // clock: the instruction runs its routine), so that no read's end is taken for the next load's. The question umx_abandon waits
+        // for the class of the command that the FPU takes now. Check "P2I UMXAB" (below). +p2i_umxab_break=1 (simulation only, a broken
+        // version for it): direct_issued_r keeps its value.
+        if (umx_abandon)
             direct_active       <= 1'b0;
+        if (umx_ab_r && !umxab_break_sim)
             direct_issued_r     <= 1'b0;
-            direct_data_valid_r <= 1'b0;
-            direct_m64_r        <= 1'b0;
-            direct_lo_valid_r   <= 1'b0;
-            direct_wide_r       <= 1'b0;   // P2i Lab (m64x)
-            direct_m80_r        <= 1'b0;
-            direct_mid_valid_r  <= 1'b0;
-            direct_umx_r        <= 1'b0;
-        end
+        umx_ab_r <= umx_abandon;
 
         // P2i Lab (x87canc, timing only, 2026-12-17): a flush ends the operation in progress. The twelve registers that only describe it
         // (its operand's size and parts, its progress, its waits) keep their value: they count only while the operation's own
@@ -1439,6 +1469,19 @@ always_ff @(posedge clk) begin
     end
 end
 
+// synthesis translate_off
+// P2i Lab (umxab): at an issue nothing is left of the read of a load that fell back, and none comes in the clock behind the fall
+longint p2i_uab_n = 0, p2i_uab_v = 0;
+always @(posedge clk) if (reset_n) begin
+    if (direct_launch && !direct_active && (direct_issued_r || umx_ab_r))
+        $fatal(1, "P2I UMXAB MISMATCH: an issue with a former read still counted %b, behind a load's fall %b", direct_issued_r, umx_ab_r);
+    if (umx_abandon) begin
+        p2i_uab_n <= p2i_uab_n + 1;
+        if (direct_crossing_r) p2i_uab_v <= p2i_uab_v + 1;
+    end
+end
+final $display("[x87_unit] umxab coverage: loads that fell back to the routine %0d, across two dwords %0d", p2i_uab_n, p2i_uab_v);
+// synthesis translate_on
 // synthesis translate_off
 // P2i Lab (x87canc): from a flush to the next issue nothing is in progress, and what the unit tells the others does not depend on the
 // registers that the flush leaves as they were
@@ -1533,6 +1576,8 @@ endfunction
 // P2i Lab (payfree): "P2I PAYFREE MISMATCH (x87)": the operand's register with its former clock enable
 logic [31:0] p2i_pf_data;
 always @(posedge clk) begin
+    if (reset_n && direct_issued_r && !direct_data_valid_r && mem_read_complete && op_s_nrm && ((op_isbus ? op_din : op_cache) !== op_normal))
+        $fatal(1, "P2I OPNRM MISMATCH: the operand's word %08x, before %08x (the bus's: %b)", op_isbus ? op_din : op_cache, op_normal, op_bus);
     if (reset_n && direct_data_valid_r && (direct_data_r !== p2i_pf_data))
         $fatal(1, "P2I PAYFREE MISMATCH (x87): the operand %08x, before %08x", direct_data_r, p2i_pf_data);
     if (direct_issued_r && !direct_crossing_r && mem_read_complete) p2i_pf_data <= mem_rdata;

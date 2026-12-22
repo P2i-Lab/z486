@@ -29,7 +29,7 @@ module data_unit
     input  logic [7:0]  src_pre,                 // P2i Lab (srcsel): what the word's source field is (ucode_rom.sv, src_pre_predecode)
     output logic [2:0]  irf_ix,                  // P2i Lab (irfix): the register that COUNTR names once this clock's word has run
     input  logic [2:0]  src_ix,                  // P2i Lab (srccpy): the source field's low bits for sf_idx, and the whole field for
-    input  logic [5:0]  src_tree,                //   the tree of the other sources, in registers of their own
+    input  logic [27:0] src_tree,                //   the selects of the tree of the other sources (srcoh), in registers of their own
     input  logic [2:0]  alu_ix,                  // P2i Lab (alucpy): the ALU source field's low bits, and the whole field for the tree
     input  logic [5:0]  alu_tree,
     input  logic [6:0]  shift_aluop,             // ROM-early ALU/jump field for shifter
@@ -87,6 +87,7 @@ module data_unit
     input  logic        recipe_commit_cancel,     // Cancel deferred recipe commit
     input  logic        older_commit_cancel,      // P2i Lab (oldc): cancel a commit of an instruction older than the word in EX
     output recipe_pending_write_t recipe_shift_write, // Deferred shift GPR commit
+    output logic        recipe_shift_esp,             // P2i Lab (shcesp): ...of the stack pointer (SP or ESP)
     output logic [31:0] recipe_shift_data,          // Deferred shift result
     output recipe_pending_write_t recipe_memory_write, // Deferred load GPR commit
 
@@ -657,14 +658,14 @@ initial if (!$value$plusargs("p2i_srcsel_break=%d", srcsel_break_sim)) srcsel_br
 wire        sf_irf   = src_pre[2] && (srcsel_break_sim != 2'd2);
 wire        sf_ah    = src_pre[1] && (op_size_src == 2'd0) && (srcsel_break_sim != 2'd3);
 // P2i Lab (srccpy): the index and the tree's select from their own copies of the field. Check "P2I SRCCPY" (simulation).
-// +p2i_srccpy_break=N (simulation only, broken versions for it): 1, the index's bit 2 lost; 2, the tree's bit 0 inverted.
+// +p2i_srccpy_break=N (simulation only, broken versions for it): 1, the index's bit 2 lost; 2, the tree's first select inverted.
 logic [1:0] srccpy_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_srccpy_break=%d", srccpy_break_sim)) srccpy_break_sim = 2'd0;
 always @(posedge clk)
-    if (reset_n && exec && ({src_ix & {srccpy_break_sim != 2'd1, 2'b11}, src_tree ^ {5'd0, srccpy_break_sim == 2'd2}} !==
-                            {(source_live == SRC_IRF) ? countr[2:0] : source_live[2:0], source_live}))                         // (irfix)
-        $fatal(1, "P2I SRCCPY MISMATCH: source %02x, its copies %0d and %02x", source_live, src_ix, src_tree);
+    if (reset_n && exec && ({src_ix & {srccpy_break_sim != 2'd1, 2'b11}, src_tree ^ {27'd0, srccpy_break_sim == 2'd2}} !==
+                            {(source_live == SRC_IRF) ? countr[2:0] : source_live[2:0], src_tn_predecode(source_live)}))       // (irfix, srcoh)
+        $fatal(1, "P2I SRCCPY MISMATCH: source %02x, its copies %0d and %07x", source_live, src_ix, src_tree);
 // synthesis translate_on
 // P2i Lab (irfix, timing only, 2026-12-20): which register the word's source field names stood one gate (and the wires to 32 bits) in front
 // of the register file's read: COUNTR for PUSHA's and the state saves' words, AL's register for AH. COUNTR's low bits are known a clock
@@ -1442,7 +1443,36 @@ initial if (!$value$plusargs("p2i_alusrc_break=%d", alusrc_break_sim)) alusrc_br
 // P2i Lab (srcsel): see sf_irf above
 `Z486_KEEP_NODE wire [31:0] ss_src  = src_pre[5] ? rs_src_src : 32'd0;
 `Z486_KEEP_NODE wire [31:0] ss_dst  = (src_pre[6] && (srcsel_break_sim != 2'd1)) ? rs_src_dst : 32'd0;
-`Z486_KEEP_NODE wire [31:0] ss_tree = read_source(src_tree ^ {5'd0, srccpy_break_sim == 2'd2});                          // (srccpy)
+// P2i Lab (srcoh, timing only, 2026-12-22): the tree chose among forty registers by the source field, five gates one behind the other, in
+// front of everything that a word computes. Its selects are decoded with the word now (src_tn_predecode): one gate takes three registers
+// and two selects, and one more ORs the groups; the rare ones go through a gate in between. Checks: "P2I SRCCPY" (the selects) and
+// "P2I SRCSEL" (the value, against read_source).
+wire [27:0] st_k = src_tree ^ {27'd0, srccpy_break_sim == 2'd2};
+function automatic logic [31:0] st_pick(input logic [1:0] k, input logic [31:0] a, input logic [31:0] b, input logic [31:0] c);
+    st_pick = ({32{!k[1] &&  k[0]}} & a) | ({32{k[1] && !k[0]}} & b) | ({32{k[1] && k[0]}} & c);
+endfunction
+`Z486_KEEP_NODE wire [31:0] st_n0 = st_pick(st_k[1:0],   tmpb, tmpc, sigma);
+`Z486_KEEP_NODE wire [31:0] st_n1 = st_pick(st_k[3:2],   tmpg, tmpe, countr);
+`Z486_KEEP_NODE wire [31:0] st_n2 = st_pick(st_k[5:4],   eip, ind, instr.immediate);
+`Z486_KEEP_NODE wire [31:0] st_n3 = st_pick(st_k[7:6],   slctr, tmph, eflags);
+`Z486_KEEP_NODE wire [31:0] st_n4 = st_pick(st_k[9:8],   cr0, tmpd, tmpf);
+`Z486_KEEP_NODE wire [31:0] st_n5 = st_pick(st_k[11:10], tmpeip, tmpesp, flags_backup);
+`Z486_KEEP_NODE wire [31:0] st_n6 = st_pick(st_k[13:12], protun, ea, oproff);
+`Z486_KEEP_NODE wire [31:0] st_n7 = st_pick(st_k[15:14], dr6, dr7, cr2);
+`Z486_KEEP_NODE wire [31:0] st_n8 = st_pick(st_k[17:16], csopcd, fsveip, {5'd0, x87_fop, csopcd[15:0]});
+`Z486_KEEP_NODE wire [1:0]  st_s0 = st_k[26] ? {(seg_reg_sel == 3'd1) || (seg_reg_sel == 3'd2), (seg_reg_sel == 3'd0) || (seg_reg_sel == 3'd2)} : st_k[19:18];
+`Z486_KEEP_NODE wire [1:0]  st_s1 = st_k[26] ? {(seg_reg_sel == 3'd4) || (seg_reg_sel == 3'd5), (seg_reg_sel == 3'd3) || (seg_reg_sel == 3'd5)} : st_k[21:20];
+wire [31:0] st_m0w = st_pick(st_s0, {16'd0, es}, {16'd0, cs}, {16'd0, ss});
+wire [31:0] st_m1w = st_pick(st_s1, {16'd0, ds}, {16'd0, fs}, {16'd0, gs});
+wire [31:0] st_m2w = st_pick(st_k[23:22], {16'd0, ldtr}, {16'd0, tr}, {16'd0, slctr[15:3], 3'b000});
+wire [31:0] st_m3w = st_pick(st_k[25:24], {16'd0, x87_fop[7:0], 5'b11011, x87_fop[10:8]}, {21'd0, instr.fop}, {24'd0, 5'b10100, seg_reg_sel});
+`Z486_KEEP_NODE wire [15:0] st_m0 = st_m0w[15:0];
+`Z486_KEEP_NODE wire [15:0] st_m1 = st_m1w[15:0];
+`Z486_KEEP_NODE wire [15:0] st_m2 = st_m2w[15:0];
+`Z486_KEEP_NODE wire [15:0] st_m3 = st_m3w[15:0];
+`Z486_KEEP_NODE wire [31:0] st_t2 = st_n4 | st_n5 | st_n6 | st_n7 | st_n8 | {32{st_k[27]}};
+`Z486_KEEP_NODE wire [15:0] st_t3 = st_m0 | st_m1 | st_m2 | st_m3;
+`Z486_KEEP_NODE wire [31:0] ss_tree = st_n0 | st_n1 | st_n2 | st_n3 | st_t2 | {16'd0, st_t3};
 // P2i Lab (sstree, timing only, 2026-12-20): the tree, the longest of the sources, passed through ss_rest; the last gate takes it directly
 // (six inputs a bit). Checks "P2I SRCSEL" as before.
 `Z486_KEEP_NODE wire [31:0] ss_rest = ({32{src_pre[4]}} & muldiv_result) | ({32{src_pre[3]}} & sf_val);
@@ -1753,6 +1783,22 @@ always @(posedge clk)
                pend_mem_mask_r, recipe_memory_write.valid ? recipe_memory_dst_onehot : 8'h00,
                recipe_memory_write.valid, recipe_memory_dst_onehot);
 // synthesis translate_on
+
+// P2i Lab (shcesp, timing only, 2026-12-22): a held shift of SP or ESP, as pend_mem_mask_r above: valid takes cond && !cancel, dst and size
+// their new values whenever cond holds. The stack address's selection starts at this register. Check "P2I SHCESP" (z486.sv).
+// +p2i_shcesp_break (simulation only, a broken version for it): also behind a cancelled one.
+logic shcesp_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_shcesp_break")) shcesp_break_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        recipe_shift_esp <= 1'b0;
+    else if (pipeline_advance)
+        recipe_shift_esp <= recipe_rni && exec && (!recipe_commit_cancel || shcesp_break_sim) &&
+                            (recipe_state.commit_sel == RECIPE_COMMIT_SHIFT) &&
+                            (dst_reg_sel_r == (shcesp_break_sim ? 3'd5 : 3'd4)) && (op_size != 2'd0);
+end
 
 // synthesis translate_off
 always_ff @(posedge clk) begin
@@ -2275,9 +2321,30 @@ wire [31:0] sg_other_md = ldf_sigma_ns   ? tmpd :
 `else
 `Z486_KEEP_NODE wire [31:0] sg_orest = {32{sg_koth}} & (sg_fill_sel ? {32{sh_fill}} : sg_other_md);
 `endif
-`Z486_KEEP_NODE wire [31:0] sg_oth = sg_stk ? sg_stack_value : sg_orest;                          // (stksel)
+// P2i Lab (shdir, timing only, 2026-12-22): two words of the microcode shift OPR_R, 5D0 and A8E: they join the halves of a descriptor's
+// base, TMPB's low word above OPR_R's high one (a count of 16, set in the word before). OPR_R stands beside the memory path, and from it
+// through the barrel to SIGMA was the core's most frequent slow path. SIGMA takes the two halves here; the barrel's own gate (sg_kbar)
+// stays shut for such a word. Check "P2I SHDIR" (simulation) against the shift as it was, and P2I SIGMA5.
+// +p2i_shdir_break=N (simulation only, broken versions for them): 1, OPR_R's low word; 2, the word is not seen.
+logic [1:0] shdir_break_sim = 2'd0;
 // synthesis translate_off
-wire [31:0] p2i_oth_old = {32{sgx_stack || gate_detect_ns || ldf_sigma_ns || sg_ko}} &            // (sigsel: on its selects)
+initial if (!$value$plusargs("p2i_shdir_break=%d", shdir_break_sim)) shdir_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire sg_dsh = shift_pre[1] && (shift_sigma_sel == 2'd2) && !gate_detect_ns && !ldf_sigma_ns && (shdir_break_sim != 2'd2);
+wire [31:0] sg_dshv = {tmpb[15:0], (shdir_break_sim == 2'd1) ? opr_r[15:0] : opr_r[31:16]};
+`Z486_KEEP_NODE wire [31:0] sg_oth = sg_stk ? sg_stack_value : (sg_orest | ({32{sg_dsh}} & sg_dshv));                          // (stksel; shdir)
+// synthesis translate_off
+integer p2i_shdir_n = 0;
+always @(posedge clk)
+    if (reset_n && exec && shift_pre[1] && (shift_sigma_sel == 2'd2)) begin
+        p2i_shdir_n <= p2i_shdir_n + 1;
+        if (shifter_inst.p2i_shdir_bad || (sg_dshv !== shifter_inst.p2i_shdir_ref))
+            $fatal(1, "P2I SHDIR MISMATCH: %08x, by the shifter %08x (another kind of shift: %b)", sg_dshv, shifter_inst.p2i_shdir_ref,
+                   shifter_inst.p2i_shdir_bad);
+    end
+final $display("[data_unit] shdir coverage: words that join a descriptor's base %0d", p2i_shdir_n);
+wire [31:0] p2i_shres = (shift_pre[1] && (shift_sigma_sel == 2'd2)) ? sg_dshv : shift_result;     // the shift's result for the checks below
+wire [31:0] p2i_oth_old = ({32{sg_dsh && !sgx_stack}} & sg_dshv) | {32{sgx_stack || gate_detect_ns || ldf_sigma_ns || sg_ko}} &            // (sigsel: on its selects)
 `ifdef P2I_CORE_FAST
     ((sg_fmul && !ldf_sigma_ns && !sgx_stack && !gate_detect_ns && (shift_sigma_sel != 2'd2)) ? fmul_sigma_value :
 `else
@@ -2308,7 +2375,7 @@ wire [3:0]  sg_sbrk = (sigsum_break_sim == 2'd1) ? {2'b00, alu_s_sum[0], 1'b0} :
 `Z486_KEEP_NODE wire [3:0] sg_ksum = {4{sg_kown && sg_a17}} & (alu_s_sum | sg_sbrk);
 `Z486_KEEP_NODE wire [3:0] sg_kalo = {4{sg_kown && sg_a17}} & alu_s_other;
 `Z486_KEEP_NODE wire [3:0] sg_kalf = {4{sg_kown && sg_a17 && (sigsum_break_sim != 2'd2)}} & alu_s_fill;
-`Z486_KEEP_NODE wire sg_kbar = sg_kown && (shift_sigma_sel == 2'd2) && !sh_ovf;
+`Z486_KEEP_NODE wire sg_kbar = sg_kown && (shift_sigma_sel == 2'd2) && !sh_ovf && !shift_pre[1];      // (shdir)
 `Z486_KEEP_NODE wire sg_kset = sg_kown && (shift_sigma_sel == 2'd1);
 wire [31:0] sg_msum = {{16{sg_ksum[3]}}, {8{sg_ksum[2]}}, {4{sg_ksum[1]}}, {4{sg_ksum[0]}}};
 wire [31:0] sg_malo = {{16{sg_kalo[3]}}, {8{sg_kalo[2]}}, {4{sg_kalo[1]}}, {4{sg_kalo[0]}}};
@@ -2319,9 +2386,9 @@ wire        sgx_odd = sgx_stack && !sg_stack;             // (sigsel) a stack in
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && (^{sg_s1, sg_s0, shift_sigma_sel} !== 1'bx) &&
-        (sigma_d !== (sg_s1 ? (sg_s0 ? alu_result : sh_barrel) : (sg_s0 ? shift_setup_result : sg_oth))))
+        (sigma_d !== (sg_s1 ? (sg_s0 ? alu_result : p2i_shres) : (sg_s0 ? shift_setup_result : sg_oth))))
         $fatal(1, "P2I SIGSUM MISMATCH: SIGMA %08x, before %08x (selects %b%b, ALU %08x: sum %b other %b fill %b)", sigma_d,
-               sg_s1 ? (sg_s0 ? alu_result : sh_barrel) : (sg_s0 ? shift_setup_result : sg_oth), sg_s1, sg_s0, alu_result,
+               sg_s1 ? (sg_s0 ? alu_result : p2i_shres) : (sg_s0 ? shift_setup_result : sg_oth), sg_s1, sg_s0, alu_result,
                alu_s_sum, alu_s_other, alu_s_fill);
 // synthesis translate_on
 // synthesis translate_off
@@ -2331,9 +2398,9 @@ always @(posedge clk)
 always @(posedge clk)
     if (reset_n && (^{shift_sigma_sel, sgx_stack, gate_detect_ns, ldf_sigma_ns, sh_ovf} !== 1'bx)) begin
         if (!sgx_stack && !gate_detect_ns && !ldf_sigma_ns && (shift_sigma_sel == 2'd2) &&
-            (sigma_d !== shift_result))
+            (sigma_d !== p2i_shres))
             $fatal(1, "P2I SGOVF MISMATCH: barrel case sigma_d=%08x shift_result=%08x ovf=%0d fill=%0d",
-                   sigma_d, shift_result, sh_ovf, sh_fill);
+                   sigma_d, p2i_shres, sh_ovf, sh_fill);
         if (!sh_ovf && (sh_barrel !== shift_result))
             $fatal(1, "P2I SGOVF MISMATCH: raw barrel %08x shift_result %08x", sh_barrel, shift_result);
     end
@@ -2383,7 +2450,7 @@ function automatic logic [31:0] p2i_sigma5_old(input logic [31:0] hold);
             if (shift_sigma_sel == 2'd1)
                 r = shift_setup_result;
             else if (shift_sigma_sel == 2'd2)
-                r = shift_result;
+                r = shift_pre[1] ? shifter_inst.p2i_shdir_ref : shift_result;                     // (shdir)
             else case (aluop)
                 ALUJMP_ALU,
                 ALUJMP_INCDEC,
@@ -2939,26 +3006,43 @@ wire next_rep_flag_string = !next_instr.has_0f && next_instr.rep_lock[1] &&
                             ((next_instr.opcode == 8'hA6) || (next_instr.opcode == 8'hA7) ||
                              (next_instr.opcode == 8'hAE) || (next_instr.opcode == 8'hAF));
 
+// P2i Lab (flbk, timing only, 2026-12-22): the copy's bits are taken by the clock behind the issue alone (flags_backup_refresh, a
+// register): nothing reads them in between, and the issue had to reach their 32 enables across the core. Its valid bit is set by the
+// issue as before. Check "P2I FLBK" against the copy taken by the issue too (p2i_fb_ref). +p2i_flbk_break (simulation only, a broken
+// version for it): not taken there either.
+logic flbk_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_flbk_break")) flbk_break_sim = 1'b1;
+// synthesis translate_on
+wire  flbk_restore = exec && dest == DEST_EFLAGS && source_field == SRC_FLAGSB;
 always_ff @(posedge clk) begin
     flags_backup_refresh <= reset_n && instr_start && !halted && !interrupt_entry;
     if (!reset_n) begin
         flags_backup_active <= 1'b0;
-        flags_backup <= 32'd0;
     end else if (ifetch_page_fault) begin
         flags_backup_active <= 1'b1;
-        flags_backup <= eflags;
     end else if (interrupt_entry) begin
         flags_backup_active <= 1'b0;
-    end else if (exec && dest == DEST_EFLAGS && source_field == SRC_FLAGSB) begin
+    end else if (flbk_restore) begin
         // FAULT restores EFLAGS from the backup (892), which consumes it: the
         // interrupt entry's EFLAGS -> FLAGSB then takes the RF the fault set.
         flags_backup_active <= 1'b0;
     end else if (instr_start && !halted) begin
         flags_backup_active <= !next_rep_flag_string;
+    end else if (!flags_backup_refresh && !(flag2_older_p && flags_backup_active) && exec && aluop == ALUJMP_FLGSBA) begin
+        flags_backup_active <= 1'b1;
+    end
+end
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        flags_backup <= 32'd0;
+    else if (ifetch_page_fault)
+        flags_backup <= eflags;
+    else if (interrupt_entry || flbk_restore)
+        ;
+    else if (flags_backup_refresh && !flbk_break_sim)
         flags_backup <= eflags_fwd;
-    end else if (flags_backup_refresh) begin
-        flags_backup <= eflags_fwd;
-    end else if (flag2_older_p && flags_backup_active) begin
+    else if (flag2_older_p && flags_backup_active) begin
         flags_backup[0]  <= flag2_cf_r;
         flags_backup[4]  <= flag2_af_r;
         flags_backup[11] <= flag2_of_r;
@@ -2968,15 +3052,42 @@ always_ff @(posedge clk) begin
             flags_backup[7] <= flag2_sf;
         end
     end else if (exec && aluop == ALUJMP_FLGSBA) begin
-        if (!flags_backup_active) begin
-            flags_backup_active <= 1'b1;
-            flags_backup <= eflags;
-        end
+        if (!flags_backup_active) flags_backup <= eflags;
     end else if (exec && dest == DEST_FLAGSB) begin
-        if (!flags_backup_active)
-            flags_backup <= dest_value;
+        if (!flags_backup_active) flags_backup <= dest_value;
     end
 end
+// synthesis translate_off
+logic [31:0] p2i_fb_ref = 32'd0;
+longint      p2i_fb_n = 0, p2i_fb_r = 0;
+always @(posedge clk) begin
+    if (!reset_n) p2i_fb_ref <= 32'd0;
+    else if (ifetch_page_fault) p2i_fb_ref <= eflags;
+    else if (interrupt_entry || flbk_restore) ;
+    else if ((instr_start && !halted) || flags_backup_refresh) p2i_fb_ref <= eflags_fwd;
+    else if (flag2_older_p && flags_backup_active) begin
+        p2i_fb_ref[0]  <= flag2_cf_r;
+        p2i_fb_ref[4]  <= flag2_af_r;
+        p2i_fb_ref[11] <= flag2_of_r;
+        if (flag2_zsp_r) begin
+            p2i_fb_ref[2] <= flag2_pf;
+            p2i_fb_ref[6] <= flag2_zf;
+            p2i_fb_ref[7] <= flag2_sf;
+        end
+    end else if (exec && aluop == ALUJMP_FLGSBA) begin
+        if (!flags_backup_active) p2i_fb_ref <= eflags;
+    end else if (exec && dest == DEST_FLAGSB) begin
+        if (!flags_backup_active) p2i_fb_ref <= dest_value;
+    end
+    if (reset_n && ((flags_backup_active && !flags_backup_refresh) || (exec && (source_field == SRC_FLAGSB))) &&
+        (flags_backup !== p2i_fb_ref))
+        $fatal(1, "P2I FLBK MISMATCH: the flags' copy %08x, before %08x (a word reads it: %b)", flags_backup, p2i_fb_ref,
+               exec && (source_field == SRC_FLAGSB));
+    if (reset_n && flags_backup_refresh) p2i_fb_n <= p2i_fb_n + 1;
+    if (reset_n && exec && (source_field == SRC_FLAGSB)) p2i_fb_r <= p2i_fb_r + 1;
+end
+final $display("[data_unit] flbk coverage: copies %0d, words that read one %0d", p2i_fb_n, p2i_fb_r);
+// synthesis translate_on
 
 //=============================================================================
 // Arithmetic engines

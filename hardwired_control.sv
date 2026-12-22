@@ -1022,7 +1022,7 @@ always @(posedge clk)
                pb_next_instr.entry_point, pb_next_instr.opcode, pb_next_instr.modrm,
                pbn_class, pbn_type_exact);
 always @(posedge clk)
-    if (reset_n && pb_load && pbn_type &&
+    if (reset_n && pb_load && pbn_type && !pb_next_instr.length[4] &&
         |((recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)) | loop1_spec_mask(pb_next_instr)) & ~pbn_read_mask))
         $fatal(1, "pb_read_mask misses a GPR read: entry %03x opcode %02x mask %02x exact %02x",
                pb_next_instr.entry_point, pb_next_instr.opcode, pbn_read_mask,

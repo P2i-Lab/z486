@@ -181,7 +181,17 @@ reg  [1:0] fault_delivery_state;
 reg        fault_seen_r;
 reg        fault_combine_active;
 reg        gp_fault_double_r;
-wire       fault_start = any_fault && !fault_seen_r;
+// P2i Lab (dovst, timing only, 2026-12-20): the delivery's state (below, and deliv_class_r) takes a divide's overflow, a compare of 32 bits,
+// from a register, a clock later than the other faults: nobody reads the state before the routine's word SCNTFF (its first one, 824, behind
+// its delay slot). Check "P2I DOVST" (simulation). +p2i_dovst_break (simulation only, a broken version for it): never.
+reg        div_ovf_r;
+logic      dovst_break_sim = 1'b0;
+always_ff @(posedge clk) div_ovf_r <= reset_n && div_overflow && !dovst_break_sim;
+wire       fd_fault    = gp_fault_trigger || page_fault || div_ovf_r;
+wire       fault_start = fd_fault && !fault_seen_r;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dovst_break")) dovst_break_sim = 1'b1;
+// synthesis translate_on
 assign double_fault_start = (fault_delivery_state == FAULT_DELIVERING) &&
                                 fault_combine_active;
 
@@ -390,7 +400,7 @@ assign     uc_double_ns = (uc_addr == 12'h874) && !no_fault_flag && (deliv_class
 assign     uc_double_now = uc_fault_tail && (deliv_class_r == DCLS_CONTRIB) && !shutdown_r;
 wire       uc_triple_now = uc_fault_tail && (deliv_class_r == DCLS_DOUBLE) && !shutdown_r;
 always_ff @(posedge clk) begin
-    if (!reset_n || i_issue || (fault_delivery_done && !any_fault))
+    if (!reset_n || i_issue || (fault_delivery_done && !fd_fault))             // (dovst)
         deliv_class_r <= DCLS_NONE;
     else if (uc_exec && (uc_addr == UADDR_DOUBLE_FAULT))
         deliv_class_r <= DCLS_DOUBLE;
@@ -411,7 +421,7 @@ always_ff @(posedge clk) begin
         triple_fault_reset <= 1'b0;
         shutdown_r <= 1'b0;
     end else begin
-        fault_seen_r <= any_fault;
+        fault_seen_r <= fd_fault;                                              // (dovst)
         triple_fault_reset <= 1'b0;
 
         if (gp_fault_trigger)
@@ -448,7 +458,7 @@ always_ff @(posedge clk) begin
             shutdown_r <= 1'b1;
         end
 
-        if (fault_delivery_done && !any_fault) begin
+        if (fault_delivery_done && !fd_fault) begin                            // (dovst)
             fault_delivery_state <= FAULT_IDLE;
             fault_combine_active <= 1'b0;
         end
@@ -633,5 +643,38 @@ always_ff @(posedge clk) begin
     end
 end
 
+
+// synthesis translate_off
+// P2I DOVST: the state as the former rule makes it, compared when somebody reads it: at a fault, at SCNTFF's word, at the delivery's end
+logic [1:0] p2i_dv_st = 2'd0;
+logic       p2i_dv_seen = 1'b0, p2i_dv_act = 1'b0;
+longint     p2i_dv_n = 0, p2i_dv_cmp = 0;
+wire        p2i_dv_look = any_fault || (uc_exec && (uc_aluop == ALUJMP_SCNTFF)) || fault_delivery_done || uc_fault_tail;
+always @(posedge clk) begin
+    if (!reset_n) begin p2i_dv_st <= FAULT_IDLE; p2i_dv_seen <= 1'b0; p2i_dv_act <= 1'b0; end
+    else begin
+        p2i_dv_seen <= any_fault;
+        if (div_overflow) p2i_dv_n <= p2i_dv_n + 1;
+        if (uc_exec && uc_aluop == ALUJMP_SCNTFF) p2i_dv_act <= 1'b1;
+        if (any_fault && !p2i_dv_seen)
+            case (p2i_dv_st)
+                FAULT_IDLE: begin p2i_dv_st <= FAULT_DELIVERING; p2i_dv_act <= 1'b0; end
+                FAULT_DELIVERING: if (p2i_dv_act) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
+                default: ;
+            endcase
+        if (uc_double_now) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
+        if (fault_delivery_done && !any_fault) begin p2i_dv_st <= FAULT_IDLE; p2i_dv_act <= 1'b0; end
+        if (p2i_dv_look) begin
+            p2i_dv_cmp <= p2i_dv_cmp + 1;
+            if ({fault_delivery_state, fault_combine_active} !== {p2i_dv_st, p2i_dv_act})
+                $fatal(1, "P2I DOVST MISMATCH: the delivery's state %0d (contributory %b), before %0d (%b), at word %03x",
+                       fault_delivery_state, fault_combine_active, p2i_dv_st, p2i_dv_act, uc_addr);
+        end
+        if (div_ovf_r && ((uc_exec && (uc_aluop == ALUJMP_SCNTFF)) || fault_delivery_done || uc_fault_tail || gp_fault_trigger || page_fault))
+            $fatal(1, "P2I DOVST: word %03x reads the delivery's state right behind a divide's overflow", uc_addr);
+    end
+end
+final $display("[event_control] dovst coverage: divide overflows %0d, states compared %0d", p2i_dv_n, p2i_dv_cmp);
+// synthesis translate_on
 
 endmodule

@@ -85,7 +85,10 @@ module paging_unit
     // A qualified side-effect-free VIPT finalize commits a fully formatted
     // result to the normal operand register. Rejected probes use demand paging.
     input               fast_opr_commit,
-    input        [31:0] fast_opr_data,
+    input        [31:0] fast_opr_data,         // P2i Lab (oprone): the whole word, for the checks; OPR_R takes the three below
+    input        [31:0] fast_opr_live,         //   the resolving dword's bytes in OPR_R's places
+    input        [3:0]  fast_opr_lg,           //   the bytes that take it
+    input        [31:0] fast_opr_oth,          //   the other bytes, 0 where it is taken
 
     //=========================================================================
     // LA bus, requester 3 (prefetcher, lowest priority): line request (toggle protocol)
@@ -1078,12 +1081,19 @@ wire        opr_take_c = !opr_sink && !dcache_rd_x87 && !dcache_rd_bus && !fast_
                                       (dcache_rd_bus && (oprlate_break_sim != 2'd3)) ?
                                           ({{8{ol_v[3]}}, {8{ol_v[2]}}, {8{ol_v[1]}}, {8{ol_v[0]}}} & opr_b) : 32'd0;
 `Z486_KEEP_NODE wire        opr_go = !fast_opr_commit;
-wire [31:0] opr_d = ({{8{opr_gc[3]}}, {8{opr_gc[2]}}, {8{opr_gc[1]}}, {8{opr_gc[0]}}} & opr_c) |
-                    ({32{opr_go}} & opr_oth) | ({32{fast_opr_commit}} & fast_opr_data);
+`Z486_KEEP_NODE wire [31:0] opr_rst = ({32{opr_go}} & opr_oth) | ({32{fast_opr_commit}} & fast_opr_oth);            // (oprone)
+`Z486_KEEP_NODE wire [3:0]  opr_gl  = {4{fast_opr_commit}} & fast_opr_lg;
+`Z486_KEEP_NODE wire [31:0] opr_lv  = fast_opr_live;
+wire [31:0] opr_d = ({{8{opr_gc[3]}}, {8{opr_gc[2]}}, {8{opr_gc[1]}}, {8{opr_gc[0]}}} & opr_c) | opr_rst |
+                    ({{8{opr_gl[3]}}, {8{opr_gl[2]}}, {8{opr_gl[1]}}, {8{opr_gl[0]}}} & opr_lv);
 wire [3:0]  opr_wm = (oprlate_break_sim == 2'd2) ? (opr_wr_mask & (ol_v | {4{dcache_rd_x87}})) : opr_wr_mask;
 wire [3:0]  opr_we = {4{fast_opr_commit}} |
                      ({4{dcache_read_complete && !opr_is_walk_r && !opr_is_write_r && !opr_suppress_r}} & opr_wm);
 // synthesis translate_off
+always @(posedge clk)
+    if (reset_n && fast_opr_commit && (opr_d !== fast_opr_data))
+        $fatal(1, "P2I OPRONE MISMATCH: OPR_R takes %08x, before %08x (live %08x, bytes %b, the rest %08x)", opr_d, fast_opr_data,
+               fast_opr_live, fast_opr_lg, fast_opr_oth);
 always @(posedge clk)
     if (reset_n && dcache_read_complete && !opr_is_walk_r && !opr_is_write_r && !opr_suppress_r && !fast_opr_commit &&
         (((opr_d ^ opr_rd_word) & {{8{opr_wr_mask[3]}}, {8{opr_wr_mask[2]}}, {8{opr_wr_mask[1]}}, {8{opr_wr_mask[0]}}}) !== 32'd0))

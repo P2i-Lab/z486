@@ -640,7 +640,9 @@ always @(*) begin
     S_SETUP, S_DIVSET: begin add_p = X; add_q = Y; add_sub = 1'b1; end
     S_DIV:    begin add_p = R; add_q = Y; add_sub = 1'b1; end
     S_SQRT:   begin add_p = { R[65:0], X[66:65] }; add_q = { 1'b0, Q[64:0], 2'b01 }; add_sub = 1'b1; end
-    S_RND1:   begin add_p = X; add_q = rnd_inc; add_sub = 1'b0; end
+`ifndef P2I_CORE_FAST
+    S_RND1:   begin add_p = X; add_q = rnd_inc; add_sub = 1'b0; end           // (the Fast core: rm_sum, below)
+`endif
     S_PREM1RND: begin add_p = { R[66:0], 1'b0 }; add_q = Y; add_sub = 1'b1; end
     S_PREM1SUB: begin add_p = Y; add_q = R; add_sub = 1'b1; end
     S_NEG, S_TOINT, S_ADDNEG: begin add_p = 68'd0; add_q = X; add_sub = 1'b1; end
@@ -673,9 +675,28 @@ always @(posedge clk)
     r_rmb <= r_rmgo && !r_den && ((r_exp[17:13] == 5'd1) || (r_exp[17:13] == 5'd2) ||
                                   ((rm_break_sim == 3'd4) && (r_exp[17:13] == 5'd0)));
 wire        rm_go   = r_rmb && (state == S_RND1);
-wire        rm_cy   = add_r[67] && (rm_break_sim != 3'd2);
+// P2i Lab (rndadd, timing only, 2026-12-22): the rounding of S_RND1, X + rnd_inc, was on the main adder: the state's choice of the
+// operands (four gates) in front of the 68 bits, then the result's way out through fpu_core in the same clock. It has an adder of its
+// own now, behind registers and one gate; the main adder has one operand less to choose from, and nothing reads it in S_RND1.
+// Check "P2I RNDADD". +p2i_rndadd_break (simulation only, a broken version for it): the increment's top bit at PC = 24 is lost.
+reg         rndadd_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rndadd_break")) rndadd_break_sim = 1'b1;
+// synthesis translate_on
+wire [67:0] rm_sum  = X + { rnd_inc[67:43], rnd_inc[42] && !rndadd_break_sim, rnd_inc[41:0] };
+// synthesis translate_off
+integer p2i_rndadd_n = 0;
+always @(posedge clk)
+    if (rst_n && (state == S_RND1)) begin
+        if (rm_sum !== X + rnd_inc)
+            $fatal(1, "P2I RNDADD MISMATCH: %h rounded to %h, by the increment %h to %h", X, rm_sum, rnd_inc, X + rnd_inc);
+        p2i_rndadd_n = p2i_rndadd_n + 1;
+    end
+final $display("[z486] rndadd coverage: results rounded in S_RND1 %0d", p2i_rndadd_n);
+// synthesis translate_on
+wire        rm_cy   = rm_sum[67] && (rm_break_sim != 3'd2);
 wire [63:0] rm_sigf = rm_cy ? SIG_ONE :
-                      (add_r[66:3] & ~sig_mask & ~((x_tie && (rm_break_sim != 3'd1)) ? sig_lsb : 64'd0));
+                      (rm_sum[66:3] & ~sig_mask & ~((x_tie && (rm_break_sim != 3'd1)) ? sig_lsb : 64'd0));      // (rndadd)
 wire [14:0] rm_exp  = rm_cy ? (r_exp[14:0] + 15'd1) : r_exp[14:0];
 wire [79:0] rm_z    = { r_sign, rm_exp, rm_sigf };      // pack(FMT_EXT, ...)
 wire [6:0]  rm_fl   = { r_ie, r_ze, 1'b0, 1'b0, (x_rnz || r_pe1) && (rm_break_sim != 3'd3), r_de,
@@ -1746,7 +1767,11 @@ always @(posedge clk) begin
 
         S_RND1: begin
             // rounding increment at the precision; X keeps the unrounded value
+`ifdef P2I_CORE_FAST
+            R     <= rm_sum;                 // (rndadd)
+`else
             R     <= add_r[67:0];
+`endif
             r_rnz <= x_rnz;
             r_tie <= x_tie;
             r_c1r <= x_c1;

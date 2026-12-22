@@ -12,6 +12,9 @@ module address_unit
     input  dec_entry_t  instr,
     input  logic        d2_start,            // Latch D2 base/index selection
     input  ea_dec_t     d2_ea_d1,            // Predecoded D2 address recipe
+    input  ea_dec_t     d2_ea_raw,           // P2i Lab (earraw): the same from D1's ModR/M and SIB bytes as they stand,
+    input  logic        d2_ea_on,            //   whether there is a ModR/M byte,
+    input  logic        d2_ea_cx,            //   whether it is LOOP in one word: the count register
     input  ea_dec_t     d2_ea_kept,          // P2i Lab (eaidx): the kept target's, which D2 takes at a flush
     input  logic        d2_kept,             //   (the last signal: a taken branch)
     input  logic        split_ea_prepare,     // Capture base + scaled index
@@ -311,7 +314,9 @@ function automatic logic [10:0] ea_regs_of(input ea_dec_t x, input logic no_b2i,
                       x.scale, x.is16};
     end
 endfunction
-`Z486_KEEP_NODE wire [10:0] ear_d1 = ea_regs_of(d2_ea_d1, eaterm_break_sim == 4'd3, eaidx_break_sim == 2'd1);
+// (earraw: D1's instruction names them by its ModR/M and SIB bytes; whether it has one joins in the last gate, decoder.sv)
+`Z486_KEEP_NODE wire [10:0] ear_raw = ea_regs_of(d2_ea_raw, eaterm_break_sim == 4'd3, eaidx_break_sim == 2'd1);
+wire [10:0] ear_d1 = (ear_raw & {11{d2_ea_on}}) | {d2_ea_cx, 2'b00, d2_ea_cx, 7'd0};
 `Z486_KEEP_NODE wire [10:0] ear_kept = ea_regs_of(d2_ea_kept, eaterm_break_sim == 4'd3, eaidx_break_sim == 2'd1);
 wire [10:0] ear = d2_kept ? {ear_kept[10:3], ear_kept[2:1] & {2{eaidx_break_sim != 2'd2}}, ear_kept[0]} : ear_d1;
 // synthesis translate_off

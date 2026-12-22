@@ -1778,4 +1778,59 @@ function automatic iss_class_t issue_class(input dec_entry_t e);
     issue_class = c;
 endfunction
 
+// P2i Lab (srcoh, timing only, 2026-12-22): a word's source field as the selects of the data unit's source tree: two bits for each group of
+// three registers (0: none of them), one bit for the segment register that the instruction names, one for all ones. {ones, SEGREG,
+// m3 .. m0 (16 bits), n8 .. n0}. Zero for the sources that are put in beside the tree (the registers, OPR_R, MDTMP) and for ZERO.
+function automatic [27:0] src_tn_predecode(input [5:0] s);
+    logic [27:0] k;
+    begin
+        k = 28'd0;
+        case (s)
+            SRC_TMPB:    k[1:0]   = 2'd1;
+            SRC_TMPC:    k[1:0]   = 2'd2;
+            SRC_SIGMA:   k[1:0]   = 2'd3;
+            SRC_TMPG:    k[3:2]   = 2'd1;
+            SRC_TMPE:    k[3:2]   = 2'd2;
+            SRC_COUNTR:  k[3:2]   = 2'd3;
+            SRC_EIP:     k[5:4]   = 2'd1;
+            SRC_IRF2:    k[5:4]   = 2'd2;
+            SRC_IMM:     k[5:4]   = 2'd3;
+            SRC_TMP_TR:  k[7:6]   = 2'd1;
+            SRC_TMPH:    k[7:6]   = 2'd2;
+            SRC_EFLAGS:  k[7:6]   = 2'd3;
+            SRC_CR0:     k[9:8]   = 2'd1;
+            SRC_TMPD:    k[9:8]   = 2'd2;
+            SRC_TMPF:    k[9:8]   = 2'd3;
+            SRC_TMPeIP:  k[11:10] = 2'd1;
+            SRC_TMPeSP:  k[11:10] = 2'd2;
+            SRC_FLAGSB:  k[11:10] = 2'd3;
+            SRC_PROTUN:  k[13:12] = 2'd1;
+            SRC_EA:      k[13:12] = 2'd2;
+            SRC_OPROFF:  k[13:12] = 2'd3;
+            SRC_DR6:     k[15:14] = 2'd1;
+            SRC_DR7:     k[15:14] = 2'd2;
+            SRC_CR2:     k[15:14] = 2'd3;
+            SRC_CSOPCD:  k[17:16] = 2'd1;
+            SRC_FSVeIP:  k[17:16] = 2'd2;
+            SRC_X87_CSFOP: k[17:16] = 2'd3;
+            SRC_ES:      k[19:18] = 2'd1;
+            SRC_CS:      k[19:18] = 2'd2;
+            SRC_SS:      k[19:18] = 2'd3;
+            SRC_DS:      k[21:20] = 2'd1;
+            SRC_FS:      k[21:20] = 2'd2;
+            SRC_GS:      k[21:20] = 2'd3;
+            SRC_LDTR:    k[23:22] = 2'd1;
+            SRC_TR:      k[23:22] = 2'd2;
+            SRC_SLCTR:   k[23:22] = 2'd3;
+            SRC_X87_FOPRAW: k[25:24] = 2'd1;
+            SRC_FOP:     k[25:24] = 2'd2;
+            SRC_USTEP_SEG_INDEX: k[25:24] = 2'd3;
+            SRC_SEGREG:  k[26]    = 1'b1;
+            SRC_NEG1:    k[27]    = 1'b1;
+            default: ;
+        endcase
+        src_tn_predecode = k;
+    end
+endfunction
+
 endpackage

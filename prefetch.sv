@@ -18,7 +18,10 @@ module prefetch
     output     [7:0]  k1q_pre_b0_q,   // from the registered queue
     output     [7:0]  k1q_pre_b0_r,   // from this cycle's fill line
     output            k1q_pre_b0_f,   // the fill writes its slot this cycle
-    output     [3:0]  k1q_pre_lo,     // the ModR/M address bits {byte1[5:3], byte1[7:6] != 3}
+    output     [7:0]  k1q_pre_b0_a,   // P2i Lab (grpack): with this cycle's line, if it comes,
+    output     [3:0]  k1q_pre_lo_n,   //   the ModR/M address bits {byte1[5:3], byte1[7:6] != 3} without it
+    output     [3:0]  k1q_pre_lo_a,   //   and with it,
+    output            k1q_pre_ack,    //   and whether it comes
     output     [5:0]  k1q_avail,      // bytes fetched beyond the D1 cursor
     input      [3:0]  k1p_adv,        // D1 cursor advance this cycle (0-11: a
                                      //   prefix, or the instruction rest at handoff)
@@ -1218,8 +1221,28 @@ wire [63:0] k1q_preread_nf = good_ack ? k1q_pre_a : k1q_pre_n;
 assign k1q_pre_b0_q = pre_b0_q;
 assign k1q_pre_b0_r = pre_b0_r;
 assign k1q_pre_b0_f = pre_b0_f;
-assign k1q_pre_lo = pre_b1_f ? {pre_b1_r[5:3], (pre_b1_r[7:6] != 2'b11)}
-                             : {pre_b1_q[5:3], (pre_b1_q[7:6] != 2'b11)};
+// P2i Lab (grpack, timing only, 2026-12-22): port A of the group ROM reads the word of the queue's two bytes, port A2 the one of the bytes
+// with this cycle's line; whether the line comes (good_ack: the instruction cache's hit, the latest signal here) is registered and picks
+// the word behind the ROM. It chose the ModR/M bits in front of both addresses. Checks "P2I GRPSRC", here and in decoder.sv.
+// +p2i_grpack_break=N (simulation only, broken versions for them): 1, byte 0 of A2 is always the line's; 2, its ModR/M bits always.
+logic [1:0] grpack_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_grpack_break=%d", grpack_break_sim)) grpack_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [7:0] pre_b0_a = (pre_fa0 || (grpack_break_sim == 2'd1)) ? pre_la[{pre_p0[1:0], 3'b000} +: 8]
+                                                                              : pre_ra[{pre_p0[2:0], 3'b000} +: 8];
+wire [7:0] pre_b1_a = (pre_b1_s || (grpack_break_sim == 2'd2)) ? pre_b1_r : pre_b1_q;
+assign k1q_pre_b0_a = pre_b0_a;
+assign k1q_pre_lo_n = {pre_b1_q[5:3], (pre_b1_q[7:6] != 2'b11)};
+assign k1q_pre_lo_a = {pre_b1_a[5:3], (pre_b1_a[7:6] != 2'b11)};
+assign k1q_pre_ack  = good_ack;
+// synthesis translate_off
+wire [3:0] k1q_pre_lo = good_ack ? k1q_pre_lo_a : k1q_pre_lo_n;     // (grpack: for the check GRPSRC)
+integer p2i_gpk_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n && !q_flush && good_ack) p2i_gpk_n[{pre_fa0, pre_b1_s}] <= p2i_gpk_n[{pre_fa0, pre_b1_s}] + 1;
+final $display("[prefetch] grpack coverage: lines that bring none of the two bytes %0d, the second %0d, the first %0d, both %0d", p2i_gpk_n[0],
+               p2i_gpk_n[1], p2i_gpk_n[2], p2i_gpk_n[3]);
+// synthesis translate_on
 wire [63:0] k1q_preread_next = q_flush ? k1q_flush_next : k1q_preread_nf;
 assign k1q_early = k1q_preread_next;
 // P2i Lab: the flush view before the q_flush select, for the decoder's group ROM port B
@@ -1408,6 +1431,7 @@ always_ff @(posedge clk) begin
     // the current signals.
     if (reset_n && !seed_now && (^{k1q_preread_win, k1q_preread_nf, k1q_pre_lo} !== 1'bx) &&      // (acklast: no window then)
         ((k1q_preread_nf !== k1q_preread_win) ||
+         ((good_ack ? k1q_pre_b0_a : k1q_pre_b0_q) !== k1q_preread_win[7:0]) ||                    // (grpack)
          (k1q_pre_lo !== {k1q_preread_win[13:11], (k1q_preread_win[15:14] != 2'b11)})))
         $fatal(1, "P2I GRPSRC MISMATCH: bytes %h old %h lo %h (p %0d f %b%b ack %b wptr %0d start %0d)",
                k1q_preread_nf, k1q_preread_win, k1q_pre_lo, pre_p0,

@@ -198,7 +198,35 @@ initial if (!$value$plusargs("p2i_shsrc_break=%d", shsrc_break_sim)) shsrc_break
                                    ({32{src_oh[5] && (shsrc_break_sim != 2'd2)}} & tmpe);
 // P2i Lab (shpre, timing only, 2026-12-20): the three groups went through one more gate, with OPR_R, in front of the swap. OPR_R takes the
 // place of the constant (all ones) in the third group, and the swap's gate takes the three groups, the constant and the other operand.
-`Z486_KEEP_NODE wire [31:0] so_c = ({32{src_oh[6]}} & countr) | ({32{src_oh[8]}} & shift2_operand_r) | ({32{src_is_opr}} & opr_r);
+// P2i Lab (shslow, timing only, 2026-12-22): OPR_R stands beside the memory path, COUNTR beside the other operands, and from them this
+// was the core's most frequent slow path (the barrel, then SIGMA). Four words of the microcode shift one of the two. 5D0 and A8E join
+// the halves of a descriptor's base: SIGMA takes them directly (data_unit.sv "shdir"), OPR_R is no operand here any more. 174 (a bit
+// test) and 635 take COUNTR, whose last writer is two words before: a register of the shifter's own, a clock behind, holds the same
+// value there. Check "P2I SHSLOW" (simulation). +p2i_shslow_break=1 (simulation only, a broken version for it): two clocks behind.
+`Z486_KEEP logic [31:0] so_ctr_r;
+logic [1:0] shslow_break_sim = 2'd0;
+// synthesis translate_off
+logic [31:0] p2i_ctr_1 = 32'd0;
+integer p2i_shslow_n = 0;
+initial if (!$value$plusargs("p2i_shslow_break=%d", shslow_break_sim)) shslow_break_sim = 2'd0;
+wire p2i_shslow_w = reset_n && exec && ((aluop == ALUJMP_SHIFT) || (aluop == ALUJMP_BITTST) || (aluop == ALUJMP_SHIFT2));     // the words that shift
+always @(posedge clk) begin
+    p2i_ctr_1 <= countr;
+    if (p2i_shslow_w && src_oh[6]) begin
+        p2i_shslow_n <= p2i_shslow_n + 1;
+        if (countr !== so_ctr_r)
+            $fatal(1, "P2I SHSLOW MISMATCH: COUNTR %08x, a clock before %08x", countr, so_ctr_r);
+    end
+end
+final $display("[shifter] shslow coverage: words that shift COUNTR %0d", p2i_shslow_n);
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    so_ctr_r <= countr;
+    // synthesis translate_off
+    if (shslow_break_sim == 2'd1) so_ctr_r <= p2i_ctr_1;
+    // synthesis translate_on
+end
+`Z486_KEEP_NODE wire [31:0] so_c = ({32{src_oh[6]}} & so_ctr_r) | ({32{src_oh[8]}} & shift2_operand_r);              // (shdir: without OPR_R)
 wire [31:0] src_mem_other = so_a | so_b | so_c | {32{src_oh[7]}};
 
 // synthesis translate_off
@@ -344,8 +372,8 @@ always_comb begin
             4'd6:    p2i_shop_sv_ref = tmpc;
             4'd7:    p2i_shop_sv_ref = tmpd;
             4'd8:    p2i_shop_sv_ref = tmpe;
-            4'd9:    p2i_shop_sv_ref = opr_r;
-            4'd10:   p2i_shop_sv_ref = countr;
+            4'd9:    p2i_shop_sv_ref = 32'd0;               // (shdir: its words do not take their result from here)
+            4'd10:   p2i_shop_sv_ref = so_ctr_r;
             4'd11:   p2i_shop_sv_ref = 32'hffff_ffff;
             default: p2i_shop_sv_ref = 32'd0;
         endcase
@@ -672,6 +700,13 @@ always @(posedge clk)
 assign result = overflow ? (is_sar ? sar_overflow_result : 32'd0) : shifted[31:0];
 // P2i Lab (sgovf): result = result_ovf ? {32{result_fill}} : result_barrel.
 assign result_barrel = shifted[31:0];
+// synthesis translate_off
+// P2i Lab (shdir): what the barrel gave for a word that shifts OPR_R, for the data unit's check
+wire [63:0] p2i_shdir_in  = swap ? {p2i_shop_av_ref, opr_r} : {opr_r, p2i_shop_av_ref};
+wire [63:0] p2i_shdir_out = p2i_shdir_in >> count;
+wire [31:0] p2i_shdir_ref = p2i_shdir_out[31:0];
+wire        p2i_shdir_bad = overflow || (data_size != 2'd2);           // not the shift of 32 bits that it must be
+// synthesis translate_on
 assign result_ovf = overflow;
 assign result_fill = is_sar && low_sign;
 // Every BITTST site uses a right-count setup with swap clear.  Its carry is

@@ -13,6 +13,7 @@ module data_access
     // L1 data cache: probe/resolve port and direct store port
     input  logic                    dcache_vipt_probe_accepted,
     input  logic                    dcache_vipt_probe_direct_accepted,
+    input  logic                    paging_preread_prio,            // P2i Lab (prbq): a request of the paging unit holds the L1's read port
     input  logic                    dcache_vipt_probe_share_cand,   // P2i Lab (pshare): the sharing arm, address-free
     input  logic                    dcache_vipt_share_eq_q,         // its set/word equality, one clock later
     input  logic                    dcache_vipt_probe_ready,
@@ -129,6 +130,9 @@ module data_access
     output logic                    direct_wb_retire,
     output logic                    fast_opr_commit,
     output logic [31:0]             fast_opr_data,
+    output logic [31:0]             fast_opr_live,           // P2i Lab (oprone): the resolving dword's bytes in OPR_R's places
+    output logic [3:0]              fast_opr_lg,             //   the bytes that take it
+    output logic [31:0]             fast_opr_oth,            //   the other bytes, 0 where it is taken
     output logic                    vipt_load_alu_dst_capture,
     output logic [31:0]             vipt_load_alu_dst_capture_data,
     output logic                    vipt_load_capx,          // P2i Lab (wbcap): the capture is the EX token's (its dword: the L1's)
@@ -179,6 +183,7 @@ module data_access
     output logic                    d2_vipt_pop,
     output logic                    d2_vipt_ret,
     output logic                    d2_vipt_rmw,
+    output logic                    d2_vipt_rmw_iss,      // P2i Lab (rmwacc): the same for the issue
     output logic                    d2_vipt_rmw_candidate,
     output logic                    vipt_issue_load,
     output logic                    xload_cross_event,  // P2i Lab (xload): a crossing load's merge cycle (pacer)
@@ -462,8 +467,11 @@ wire       ucrd_busy = ucrd_valid_r || ucrd_held_r || ucrd_miss_busy || ucrd_xb_
 // (rd_fast_probed_q <= rd_fast_probed_r); the EX token's flag is cleared by default in every clock.
 // Check "P2I PSHARE" (simulation, after the RMW_FAST block): both flags equal the former registers (kept
 // beside them in simulation, loaded with dcache_vipt_probe_accepted as before) in every clock.
-// +p2i_pshare_break=2 / 3 (simulation only, broken versions for that check): the flush leaves the EX
-// token's sharing arm set / a clock without a statement keeps only rd_fast_probed_q.
+// +p2i_pshare_break=2 / 3 (simulation only, broken versions for that check): the EX token's sharing arm
+// lasts longer than one clock / a clock without a statement keeps only rd_fast_probed_q.
+// P2i Lab (flfree, timing only, 2026-12-22): the two sharing arms no longer look at the flush: a flush, a fault or an interrupt ends
+// the token (or the RMW_FAST) itself, and nobody reads its flag then. The segment check of a write, through any_fault, ended in them.
+// The check P2I PSHARE compares the flags of what is live.
 logic [3:0] pshare_break_da_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_pshare_break=%d", pshare_break_da_sim)) pshare_break_da_sim = 4'd0;
@@ -1042,7 +1050,7 @@ always_ff @(posedge clk) begin
 end
 wire rd_fast_issue = i_issue &&
                      (i_bus.ucode_action == RECIPE_ACTION_RMW_FAST);
-wire vipt_issue_rmw = rd_fast_issue && d2_vipt_rmw;
+wire vipt_issue_rmw = rd_fast_issue && d2_vipt_rmw_iss;                         // (rmwacc)
 wire vipt_issue_store_wait = vipt_issue_load && d2_vipt_older_store;
 // P2i Lab (spre): a direct load issues beside an older write uop (d2_vipt_load no longer waits for
 // it in D2). When that write takes the direct store port this cycle (st_take), it yields the L1's
@@ -1081,7 +1089,21 @@ logic spre3_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_spre3_off")) spre3_off_sim = 1'b1;
 // synthesis translate_on
-wire spre_go_da = vipt_issue_store_wait && st_take_nf && dcache_vipt_probe_direct_accepted;
+// P2i Lab (prbq, timing only, 2026-12-20): THE PROBE OF AN ISSUING LOAD. Whether the L1 takes it was asked there and came back: the issue, the
+// end of the processor's longest ways, lowered the priority of the store beside it in front of the L1's answer, and the answer crossed
+// the chip again to its registers here. With an issue the L1 can take a probe (d2_load_ok asks it: dcache_vipt_probe_ready), so the answer is
+// known here: no request of the paging unit holds the read port, and the store in EX either yields to the load and takes the direct port
+// (d2_vipt_older_store), or there is none. The issue is only the registers' enable. Check "P2I PRBQ MISMATCH" (with x87_iss_taken, below).
+// +p2i_prbq_break=N (simulation only, broken versions for it): 1, the store in EX is not looked at; 2, the paging unit's request is not.
+logic [1:0] prbq_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_prbq_break=%d", prbq_break_sim)) prbq_break_sim = 2'd0;
+// synthesis translate_on
+wire prbq_pf  = !paging_preread_prio || (prbq_break_sim == 2'd2);
+`Z486_KEEP_NODE wire prbq_st = (d2_vipt_older_store ? (st_take_nf || (spre_break_da_sim == 4'd2)) : !fast_store_vnf) || (prbq_break_sim == 2'd1);
+wire prbq_ok  = prbq_st && prbq_pf;                                              // a direct load's
+wire prbq_nst = (!fast_store_vnf || (prbq_break_sim == 2'd1)) && prbq_pf;        // an RMW's, an x87 operand's: no store yields to them
+wire spre_go_da = vipt_issue_store_wait && st_take_nf && prbq_ok;
 always_ff @(posedge clk)
     spre_c1_r <= reset_n && spre_go_da;
 // P2i Lab (wbfmt, timing only, 2026-12-20): a load's dword from the L1 is put in place and extended for two registers, the capture in the
@@ -1623,7 +1645,7 @@ always_ff @(posedge clk) begin
         // The EX slot normally advances or empties every cycle.
         vipt_load_ex_r.valid <= 1'b0;
         vipt_load_ex_probed_q <= 1'b0;
-        vipt_load_ex_pshare_r <= 1'b0;         // P2i Lab (pshare): set below with a D2 issue only
+        vipt_load_ex_pshare_r <= vipt_load_ex_pshare_r && (pshare_break_da_sim == 4'd2);         // P2i Lab (pshare): set below with a D2 issue only
         // synthesis translate_off
         p2i_ex_probed_old <= 1'b0;
         // synthesis translate_on
@@ -1631,7 +1653,7 @@ always_ff @(posedge clk) begin
         // second place nobody asks this mark of the token in EX. The choice of the place waits for the L1's hit and for the faults
         // (a division's overflow). Not over a token that probes again in EX. Check "P2I SPREF" (below, with P2I PAYFREE).
         vipt_ex_spre_r <= vipt_issue_load && (!ex_reprobe || spref_break_sim) &&
-                          (spre_go_da || (spre_c1_r && dcache_vipt_probe_direct_accepted));  // P2i Lab (spre, spre2)
+                          prbq_ok && ((d2_vipt_older_store && st_take_nf) || spre_c1_r);     // P2i Lab (spre, spre2; prbq)
 
         if (vipt_replay_try && dcache_vipt_probe_direct_accepted) begin
             vipt_load_ex_r.valid <= 1'b1;          // (payfree)
@@ -1736,8 +1758,7 @@ always_ff @(posedge clk) begin
                 vipt_load_ex_r.valid <= 1'b1;
                 vipt_ex_live_r <= 1'b1;            // P2i Lab (dlim2)
                 // P2i Lab (pshare): the direct arm now, the sharing arm's address-free part beside it
-                vipt_load_ex_probed_q <= dcache_vipt_probe_direct_accepted &&
-                                         !vipt_issue_store_slow;    // P2i Lab (spre)
+                vipt_load_ex_probed_q <= prbq_ok;                   // P2i Lab (spre; prbq: not if the store goes to paging)
                 vipt_load_ex_pshare_r <= dcache_vipt_probe_share_cand && !vipt_issue_store_slow;
                 // synthesis translate_off
                 p2i_ex_probed_old <= dcache_vipt_probe_accepted && !vipt_issue_store_slow;
@@ -1833,9 +1854,7 @@ always_ff @(posedge clk) begin
             vipt_load_slow_req_r <= 1'b0;
             vipt_load_slow_wait_r <= 1'b0;
             vipt_load_fill_wait_r <= 1'b0;
-            vipt_load_ex_probed_q <= 1'b0;
-            if (pshare_break_da_sim != 4'd2)
-                vipt_load_ex_pshare_r <= 1'b0;     // P2i Lab (pshare)
+            vipt_load_ex_probed_q <= 1'b0;         // (its sharing arm: flfree)
             // synthesis translate_off
             p2i_ex_probed_old <= 1'b0;
             // synthesis translate_on
@@ -2194,7 +2213,21 @@ wire        ucrd_hold_c = !ucrd_x87_r &&                                        
                                   : (!uc_bus_or_dly && !i_rni_delay && !(ucrd_fill_wait_r && ucrd_strict_r)));
 wire        ucrd_hit_hold = ucrd_data_now && ucrd_hold_c;
 wire        ucrd_held_commit = ucrd_held_r &&
-    (fmv_wr ? fmv_wr_take : (uc_bus_or_dly || i_rni_delay || !uc_active || q_flush || any_fault_iss || interrupt_entry));
+    (fmv_wr ? fmv_wr_take : (uc_bus_or_dly || i_rni_delay || !uc_active || (q_flush && hldfl_old_sim) || any_fault_iss || interrupt_entry));
+// P2i Lab (hldfl, timing only, 2026-12-20): a flush handed them over too, and a taken branch's flush, behind the flags and the stall, selected
+// OPR_R's 32 new bits. A flush ends no instruction: the word that hands the data over (a bus word, a wait, the slot behind the last word) still
+// comes, and takes them then, as without a flush. Check "P2I HLDFL" (simulation). +p2i_hldfl_old (simulation only): as before.
+logic       hldfl_old_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_hldfl_old")) hldfl_old_sim = 1'b1;
+longint     p2i_hfl_n = 0;
+logic       p2i_hfl_r = 1'b0;                  // data that the former rule had handed over still wait
+always @(posedge clk) begin
+    p2i_hfl_r <= reset_n && ucrd_held_r && !ucrd_held_commit && (p2i_hfl_r || q_flush) && !fmv_wr;
+    if (reset_n && ucrd_held_r && !ucrd_held_commit && q_flush && !fmv_wr) p2i_hfl_n <= p2i_hfl_n + 1;
+end
+final $display("[data_access] hldfl coverage: flushes while a read's data wait beside OPR_R %0d", p2i_hfl_n);
+// synthesis translate_on
 // P2i Lab (divheld, timing only, 2026-12-20): a fault hands over the data of a read that waits beside OPR_R; a divide's overflow (a compare
 // of 32 bits, then every way to a fault) stood there too, though a divide starts only once its operand has been taken out of OPR_R.
 // Check "P2I DIVHELD" (simulation). +p2i_divheld_break (simulation only, a broken version for it): any divide's first word counts.
@@ -2226,7 +2259,8 @@ initial if (!$value$plusargs("p2i_oprsel_break=%d", oprsel_break_sim)) oprsel_br
 always @(posedge clk) oprsel_after <= (oprsel_break_sim == 2'd2) && (ucrd_valid_r || rd_fast_finish);
 // synthesis translate_on
 assign fast_opr_commit = rd_fast_finish || ((ucrd_valid_r || ucrd_fill_wait_r) && (!ucrd_hold_c || (oprsel_break_sim == 2'd1))) ||
-                         (ucrd_held_r && (fmv_wr ? fmv_wr_take : (uc_bus_or_dly || i_rni_delay || !uc_active || q_flush || interrupt_entry))) ||
+                         (ucrd_held_r && (fmv_wr ? fmv_wr_take : (uc_bus_or_dly || i_rni_delay || !uc_active || (q_flush && hldfl_old_sim) ||
+                                                                  interrupt_entry))) ||               // (hldfl)
                          oprsel_after;
 `else
 assign fast_opr_commit = fast_opr_real;
@@ -2269,6 +2303,49 @@ assign fast_opr_data = fast_opr_data0
 `else
 assign fast_opr_data = fast_opr_data0;
 `endif
+// P2i Lab (oprone, timing only, 2026-12-22): OPR_R'S BYTES FROM THE L1 IN TWO GATES. A read hit's dword went through the operand's placing
+// (a microcode read and an RMW's, each with its lane and size), the choice between them and OPR_R's own select: four gates behind the
+// way select. Whatever the case, the byte of the resolving dword that OPR_R's byte k may take is k + lane: fast_opr_live is that choice,
+// on the lane's registers alone; fast_opr_lg says which bytes take it, fast_opr_oth is all the rest (the held word, a fill's dword, the
+// first dword of a crossing read, a crossing RMW's word), and paging_unit's last gate joins them. fast_opr_data above is the former word,
+// for the check "P2I OPRONE" there. +p2i_oprone_break=N (simulation only, broken versions for it): 1, the other kind of read's lane;
+// 2, a crossing read's bytes all from its second dword; 3, the size not applied to the live bytes.
+logic [1:0] oprone_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_oprone_break=%d", oprone_break_sim)) oprone_break_sim = 2'd0;
+// synthesis translate_on
+wire        oo_uc   = ucrd_valid_r || ucrd_fill_wait_r;                               // a microcode read's word, else an RMW's
+`Z486_KEEP_NODE wire [1:0] oo_lane = (oo_uc ^ (oprone_break_sim == 2'd1)) ? ucrd_linear_r[1:0] : rd_fast_lane_r;
+wire [1:0]  oo_size = oo_uc ? ucrd_size_r : rd_fast_size_r;
+wire [3:0]  oo_szm  = (oprone_break_sim == 2'd3) ? 4'b1111 : (oo_size == 2'd0) ? 4'b0001 : (oo_size == 2'd1) ? 4'b0011 : 4'b1111;
+wire [3:0]  oo_lo   = 4'b1111 >> oo_lane;                                             // byte k + lane is in the (first) dword
+wire        oo_x    = oo_uc && ucrd_xb_r;                                             // the resolving dword is a crossing read's second one
+wire        oo_live = !ucrd_held_r && (oo_uc ? (ucrd_xb_r || !ucrd_fill_wait_r) : !rd_fast_xm_r);
+wire [3:0]  oo_g    = {4{oo_live}} & oo_szm & (oo_x ? (~oo_lo | {4{oprone_break_sim == 2'd2}}) : oo_lo);
+function automatic logic [7:0] oo_byte(input [31:0] w, input [1:0] n);
+    oo_byte = n[1] ? (n[0] ? w[31:24] : w[23:16]) : (n[0] ? w[15:8] : w[7:0]);
+endfunction
+wire [1:0]  oo_n1 = oo_lane + 2'd1;
+wire [1:0]  oo_n3 = oo_lane + 2'd3;
+assign      fast_opr_live = {oo_byte(dcache_vipt_resolve_data, oo_n3), oo_byte(dcache_vipt_resolve_data, {!oo_lane[1], oo_lane[0]}),
+                             oo_byte(dcache_vipt_resolve_data, oo_n1), oo_byte(dcache_vipt_resolve_data, oo_lane)};
+wire [31:0] oo_xa   = format_hardwired_load(ucrd_xa_r, ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
+wire [31:0] oo_fill = format_hardwired_load(dcache_vipt_fill_resp_data, ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
+wire [31:0] oo_rest = ucrd_held_r ? ucrd_held_data_r
+                    : oo_uc ? (ucrd_xb_r ? oo_xa : ucrd_fill_wait_r ? oo_fill : 32'd0)
+                    : rd_fast_xm_r ? rd_fast_xop : 32'd0;
+logic       oo_old;                                                                   // simulation only: broken versions of the former word
+always_comb begin
+    oo_old = 1'b0;
+    // synthesis translate_off
+    if (xucrd_break_sim == 4'd1) oo_old = 1'b1;
+`ifdef P2I_CORE_FAST
+    if (oprsel_junk_sim && !fast_opr_real) oo_old = 1'b1;
+`endif
+    // synthesis translate_on
+end
+assign fast_opr_lg  = oo_old ? 4'd0 : oo_g;
+assign fast_opr_oth = oo_old ? fast_opr_data : oo_rest;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         rd_fast_valid_r <= 1'b0;
@@ -2301,8 +2378,8 @@ always_ff @(posedge clk) begin
         rd_fast_pshare_r <= 1'b0;
         if (rd_fast_issue) begin
             rd_fast_valid_r <= 1'b1;
-            rd_fast_probed_q <= d2_vipt_rmw && dcache_vipt_probe_direct_accepted;    // P2i Lab (pshare)
-            rd_fast_pshare_r <= d2_vipt_rmw && dcache_vipt_probe_share_cand;
+            rd_fast_probed_q <= d2_vipt_rmw_iss && prbq_nst;                             // P2i Lab (pshare; prbq)
+            rd_fast_pshare_r <= d2_vipt_rmw_iss && dcache_vipt_probe_share_cand;     // (rmwacc)
             // synthesis translate_off
             p2i_rd_probed_old <= d2_vipt_rmw && dcache_vipt_probe_accepted;
             // synthesis translate_on
@@ -2387,8 +2464,7 @@ always_ff @(posedge clk) begin
 
         if (q_flush || any_fault || interrupt_entry) begin
             rd_fast_valid_r <= 1'b0;
-            rd_fast_probed_q <= 1'b0;
-            rd_fast_pshare_r <= 1'b0;          // P2i Lab (pshare)
+            rd_fast_probed_q <= 1'b0;          // (its sharing arm: flfree)
             // synthesis translate_off
             p2i_rd_probed_old <= 1'b0;
             // synthesis translate_on
@@ -2408,7 +2484,7 @@ longint p2i_pshare_n [0:3];
 initial for (int i = 0; i < 4; i++) p2i_pshare_n[i] = 0;
 always @(posedge clk)
     if (reset_n) begin
-        if ((vipt_load_ex_probed_r !== p2i_ex_probed_old) || (rd_fast_probed_r !== p2i_rd_probed_old))
+        if ((vipt_load_ex_r.valid && (vipt_load_ex_probed_r !== p2i_ex_probed_old)) || (rd_fast_valid_r && (rd_fast_probed_r !== p2i_rd_probed_old)))      // (flfree)
             $fatal(1, "P2I PSHARE: EX probed %0d (direct %0d, sharing arm %0d, equal %0d) former %0d; RMW probed %0d (direct %0d, sharing arm %0d) former %0d",
                    vipt_load_ex_probed_r, vipt_load_ex_probed_q, vipt_load_ex_pshare_r, dcache_vipt_share_eq_q,
                    p2i_ex_probed_old, rd_fast_probed_r, rd_fast_probed_q, rd_fast_pshare_r, p2i_rd_probed_old);
@@ -2497,7 +2573,28 @@ always @(posedge clk)
     if (reset_n && x87_iss_take0 && (issue_ind_linear_low !== issue_load_low))
         $fatal(1, "P2I SPRED2 MISMATCH: an x87 operand's low address bits %b, the load's %b", issue_ind_linear_low, issue_load_low);
 // synthesis translate_on
-assign x87_iss_taken = x87_iss_take && dcache_vipt_probe_direct_accepted;
+assign x87_iss_taken = x87_iss_take && prbq_nst;                                 // (prbq)
+// synthesis translate_off
+// P2I PRBQ: the three answers against the L1's own, in every clock in which they are asked
+longint p2i_prbq_n [0:4];
+initial begin p2i_prbq_n[0] = 0; p2i_prbq_n[1] = 0; p2i_prbq_n[2] = 0; p2i_prbq_n[3] = 0; p2i_prbq_n[4] = 0; end
+always @(posedge clk)
+    if (reset_n) begin
+        if (vipt_issue_load && (prbq_ok !== (dcache_vipt_probe_direct_accepted && !vipt_issue_store_slow)))
+            $fatal(1, "P2I PRBQ MISMATCH: an issuing load's probe taken %b, by the L1 %b (older store %b taken %b, a store %b, paging %b, ready %b)",
+                   prbq_ok, dcache_vipt_probe_direct_accepted, d2_vipt_older_store, st_take_nf, fast_store_vnf, paging_preread_prio, dcache_vipt_probe_ready);
+        if ((vipt_issue_rmw || x87_iss_take) && (prbq_nst !== dcache_vipt_probe_direct_accepted))
+            $fatal(1, "P2I PRBQ MISMATCH: an issuing operand's probe taken %b, by the L1 %b (RMW %b x87 %b, a store %b, paging %b, ready %b)",
+                   prbq_nst, dcache_vipt_probe_direct_accepted, vipt_issue_rmw, x87_iss_take, fast_store_vnf, paging_preread_prio, dcache_vipt_probe_ready);
+        if (vipt_issue_load && d2_vipt_older_store && prbq_ok)  p2i_prbq_n[0] <= p2i_prbq_n[0] + 1;
+        if (vipt_issue_load && d2_vipt_older_store && !prbq_ok) p2i_prbq_n[1] <= p2i_prbq_n[1] + 1;
+        if (vipt_issue_load && paging_preread_prio)             p2i_prbq_n[2] <= p2i_prbq_n[2] + 1;
+        if (vipt_issue_load && !d2_vipt_older_store && fast_store_vnf) p2i_prbq_n[3] <= p2i_prbq_n[3] + 1;
+        if ((vipt_issue_rmw || x87_iss_take) && !prbq_nst)      p2i_prbq_n[4] <= p2i_prbq_n[4] + 1;
+    end
+final $display("[data_access] prbq coverage: loads issued beside a store that yields %0d, that goes to paging %0d, beside paging's request %0d, beside another store %0d; operands refused %0d",
+               p2i_prbq_n[0], p2i_prbq_n[1], p2i_prbq_n[2], p2i_prbq_n[3], p2i_prbq_n[4]);
+// synthesis translate_on
 // +p2i_ucrd0_break=1 (simulation only, a broken version for the check): the D2 address is loaded over a read that misses
 logic [3:0] ucrd0_break_sim = 4'd0;
 // synthesis translate_off
@@ -2996,6 +3093,28 @@ always @(posedge clk)
 assign ucrd_slow_submit = ucrd_slow_req_r && !mem_servicing && !fmv_wr;      // P2i Lab (fmv)
 
 
+// P2i Lab (ucfree): the address that the token's registers take, the word's (a microcode read, an x87 operand's demand read) or D2's. A read
+// that goes to paging whatever happens, because it crosses two dwords (an x87 operand's) or its page, takes no token, and the x87 instruction
+// behind it may issue beside it and take one. Nor does a word that may not run (mem_op_elig_ns: a dead slot's, one left behind the end of
+// an instruction, one held off by a direct load); a hold that stalls (the rest of mem_op_eligible) lets no instruction issue.
+// +p2i_ucfree_break=1, 2 (simulation only, broken versions for the check): the crossing, that word not looked at.
+logic [1:0] ucfree_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_ucfree_break=%d", ucfree_break_sim)) ucfree_break_sim = 2'd0;
+// synthesis translate_on
+wire ucfree_w0 = (ucrd_uc_read || x87_direct_mem_req) && (mem_op_elig_ns || (ucfree_break_sim == 2'd2)) &&
+                 (!ucrd_cross_now || ucrd_xok_now || (ucfree_break_sim == 2'd1));
+wire ucfree_w  = ucfree_w0 && !((ucrd0_break_sim == 4'd1) && ucrd_valid_r && !ucrd_hit_raw) && (ucrd0_break_sim != 4'd2);
+// synthesis translate_off
+longint p2i_uf_n = 0;
+always @(posedge clk) if (reset_n) begin
+    if ((x87_iss_taken && (ucfree_w0 || ucrd_busy)) || (ucrd_take && (!ucfree_w0 || ucrd_busy)))
+        $fatal(1, "P2I UCFREE MISMATCH: an x87 operand taken at its issue %b (the word %03x reads memory %b, by a token %b, a token in flight %b), a word's read taken %b (may run %b, address %b, holds aside %b, stall %b)",
+               x87_iss_taken, uc_addr, ucrd_uc_read || x87_direct_mem_req, ucfree_w0, ucrd_busy, ucrd_take, mem_op_eligible, ind_linear_valid, mem_op_elig_ns, stall);
+    if (x87_iss_taken && (ucrd_uc_read || x87_direct_mem_req)) p2i_uf_n <= p2i_uf_n + 1;
+end
+final $display("[data_access] ucfree coverage: x87 operands taken at the issue beside a word's read %0d", p2i_uf_n);
+// synthesis translate_on
 // Microcode read token: probe in the RD cycle, resolve the next. A miss
 // (TLB, permission, VGA aperture, cache) enters paging from the token, which
 // writes OPR_R; every uop waits until it does.
@@ -3042,12 +3161,19 @@ always_ff @(posedge clk) begin
                             (vipt_tlb_hit && ((pg_cpl != 2'd3) || vipt_tlb_user)))) ||
                           ucrd_next_scratch)) ||
                         (ucrd_xprobe && dcache_vipt_probe_direct_accepted);
-        if (ucrd_take) begin
-            ucrd_linear_r <= ind_linear;
-            ucrd_size_r <= ucrd_size_now;
+        // P2i Lab (ucfree, timing only, 2026-12-22): the token's address, size, level and kind say nothing without a token in flight (ucrd_busy,
+        // see ucrd0): they are loaded in every such clock, from the word's address if the word reads memory, else from the instruction in D2
+        // (an x87 operand's); no token is taken beside another one. It waited for the issue of the x87 load (the flags of a jump, the
+        // stalls) and for the L1. Checks "P2I UCRD0" (the token in flight) and "P2I UCFREE" (an x87 operand's take beside a word's
+        // read). +p2i_ucrd0_break=2 (simulation only, a broken version for the first): from D2 also when the word reads memory.
+        if (!ucrd_busy || ((ucrd0_break_sim == 4'd1) && ucrd_valid_r && !ucrd_hit_raw)) begin
+            ucrd_linear_r <= ucfree_w ? ind_linear : {issue_load_linear[31:2], issue_load_low};
+            ucrd_size_r <= ucfree_w ? ucrd_size_now : 2'd2;
             ucrd_cpl_r <= pg_cpl;
-            ucrd_x87_r <= x87_direct_mem_req;
-            ucrd_strict_r <= i_first || x87_direct_mem_req;
+            ucrd_x87_r <= !ucfree_w || x87_direct_mem_req;
+            ucrd_strict_r <= !ucfree_w || i_first || x87_direct_mem_req;
+        end
+        if (ucrd_take) begin
             // P2i Lab (xucrd): a take that crosses passed ucrd_xok_now
             // (m64x: and an x87 m64 load's aligned first read takes both dwords)
             ucrd_x_r <= ucrd_cross_now || ucrd_x87w_now;
@@ -3055,15 +3181,7 @@ always_ff @(posedge clk) begin
             ucrd_xb_lin_r <= (xucrd_break_sim == 4'd3) ? {ind_linear[31:2], 2'b00}
                            : {ind_linear[31:12], ind_linear[11:2] + 10'd1, 2'b00};
         end
-        // P2i Lab (xrd1): an x87 operand read at its issue, with the D2 address (its byte lane as a D2 load's)
-        // (ucrd0: the address, size, level and kind without the late part of the acceptance)
-        if (x87_iss_take0 || ((ucrd0_break_sim == 4'd1) && ucrd_valid_r && !ucrd_hit_raw)) begin
-            ucrd_linear_r <= {issue_load_linear[31:2], issue_load_low};
-            ucrd_size_r <= 2'd2;
-            ucrd_cpl_r <= pg_cpl;
-            ucrd_x87_r <= 1'b1;
-            ucrd_strict_r <= 1'b1;
-        end
+        // P2i Lab (xrd1): an x87 operand read at its issue, with the D2 address (its byte lane as a D2 load's; ucfree: loaded above)
         if (x87_iss_taken) begin
             ucrd_x_r <= x87_iss_wide;          // P2i Lab (m64y)
             ucrd_xb_r <= 1'b0;
@@ -3392,6 +3510,27 @@ assign d2_vipt_rmw = d2_vipt_rmw_candidate &&
                      // keeps the younger instruction out of EX.
                      (!rmw_fast_active_r || rmw_store_accepted) &&
                      !mem_servicing;
+// P2i Lab (rmwacc, timing only, 2026-12-22): whether the store of the instruction before is taken by the L1 in this clock went from there
+// through seven gates into the issue. That store is presented in the instruction's last word, and a store that is not taken stalls the
+// word (stall_fast_store): the issue, which waits for the stall, need not ask again. Checks "P2I RMWACC" and "VIPT ISSUE READY" (z486.sv)
+// against the expression above. +p2i_rmwacc_break (simulation only, a broken version for them): nor whether the L1 can look it up.
+logic rmwacc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmwacc_break")) rmwacc_break_sim = 1'b1;
+// synthesis translate_on
+assign d2_vipt_rmw_iss = d2_vipt_rmw_candidate &&
+                         (dcache_vipt_probe_ready || rmwacc_break_sim) && !spre_c1_r && !ucrd_busy &&
+                         !vipt_load_replay_r.valid && !vipt_load_slow_busy && !mem_servicing;
+// synthesis translate_off
+integer p2i_ra_n [0:1] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (d2_vipt_rmw_iss && !d2_vipt_rmw) p2i_ra_n[0] <= p2i_ra_n[0] + 1;
+    if (rd_fast_issue && rmw_fast_active_r) p2i_ra_n[1] <= p2i_ra_n[1] + 1;
+    if (rd_fast_issue && (d2_vipt_rmw !== d2_vipt_rmw_iss))
+        $fatal(1, "P2I RMWACC MISMATCH: a read-modify-write issues beside a store that is not taken");
+end
+final $display("[data_access] rmwacc coverage: clocks in which one waits for the store of another %0d, issues beside that store %0d", p2i_ra_n[0], p2i_ra_n[1]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab (sidemerge): the page the compares read equals the sidecar register while that is valid

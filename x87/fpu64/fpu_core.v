@@ -731,12 +731,17 @@ end
 // write's map is always the one that the read had: the same map, or rmap_d behind a take that exchanges; a map is a permutation,
 // so the two registers' numbers, both from registers, say the same. Check "P2I XFWD" (simulation, below): the compare of the
 // slots. +p2i_xfwd_break=1 / 2 (simulation only, broken versions for it): the number's low bits only / a compare without acc_d.
+// P2i Lab (xfwe, timing only, 2026-12-22): the compares themselves a clock earlier, in the clock of the take: they stood in front of the
+// operands' whole way into the arithmetic unit. There the register that the last state writes is one of three (lw_dst: a push's new
+// top, an arithmetic instruction's destination, ST(i) of a store), and the reads are those of top_n and top_n + i (in a take acc_pre
+// holds, so top_c is top_n): all of it from registers. What is left here: was there a take, does it write.
+// +p2i_xfwd_break=3: the top before the last state's pops and pushes.
+reg        eqa_r, eqb_r;             // the write goes to the register read by port 1 / port 2 (lw_dst, below)
 reg  [1:0] xfwd_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_xfwd_break=%d", xfwd_break_sim)) xfwd_break_sim = 2'd0;
 // synthesis translate_on
-(* keep *) wire fwd2 = (acc_d || (xfwd_break_sim == 2'd2)) && ram_we &&
-                       ((xfwd_break_sim == 2'd1) ? (ram_wa[1:0] == ra_nd[1:0]) : (ram_wa == ra_nd)) && (r19_break_sim != 3'd1);
+(* keep *) wire fwd2 = (acc_d || (xfwd_break_sim == 2'd2)) && ram_we && eqa_r && (r19_break_sim != 3'd1);
 // synthesis translate_off
 wire        fwd2_ref = acc_d && ram_we && (ram_wa_s == ra_sd) && (r19_break_sim != 3'd1);
 integer     xfwd_n = 0, xfwd_x = 0;
@@ -798,9 +803,7 @@ always @(posedge clk) begin
     rb_sd    <= ram_rb_s;
     rb_nd    <= rb_p;
 end
-(* keep *) wire fwd2b = (acc_d || (xfwd_break_sim == 2'd2)) && ram_we &&
-                        ((xfwd_break_sim == 2'd1) ? (ram_wa[1:0] == rb_nd[1:0]) : (ram_wa == { 5'd0, rb_nd })) &&
-                        (rd2_break_sim != 2'd1);              // (xfwd)
+(* keep *) wire fwd2b = (acc_d || (xfwd_break_sim == 2'd2)) && ram_we && eqb_r && (rd2_break_sim != 2'd1);              // (xfwd, xfwe)
 // synthesis translate_off
 wire        fwd2b_ref = acc_d && ram_we && (ram_wa_s == rb_sd) && (rd2_break_sim != 2'd1);
 always @(posedge clk)
@@ -1682,6 +1685,14 @@ wire       xabs_ok  = (xabs_st || xabs0_st) && !a_done && xabs_xr;       // (at 
 wire [2:0] wb_dst   = xabs_r ? xabs_dst : d_dest_sti ? p_sti : top;       // the register of the result to come
 wire [2:0] xabs_nd  = (xabs_break_sim == 2'd1) ? wb_dst :
                       (wb_dst == xabs_top) ? xabs_px : (wb_dst == xabs_px) ? xabs_top : wb_dst;      // (umxtwo: c_top, c_px then)
+// P2i Lab (xfwe): the register that a last state writes (a command can be taken there), against those that the command reads
+wire [2:0] lw_dst  = ((d_cls == CLS_LOAD) || (d_cls == CLS_CONST)) ? p_m1 : (d_cls == CLS_ARITH) ? wb_dst : p_sti;
+wire [2:0] lw_top  = (xfwd_break_sim == 2'd3) ? top : top_n;
+wire [2:0] lw_px   = lw_top + cmd_fop[2:0];
+always @(posedge clk) begin
+    eqa_r <= (xfwd_break_sim == 2'd1) ? (lw_dst[1:0] == lw_top[1:0]) : (lw_dst == lw_top);
+    eqb_r <= (xfwd_break_sim == 2'd1) ? (lw_dst[1:0] == lw_px[1:0]) : (lw_dst == lw_px);
+end
 assign top_c   = (acc_pre || (xabs_st && (xabs_break_sim != 2'd3))) ? top_n : top;
 assign empty_c = (acc_pre || (xabs_st && (xabs_break_sim != 2'd3))) ? empty_n : empty;
 // P2i Lab (xchtwo, timing only, 2026-12-17): FXCH ST(i) by renaming: the test of its two registers and its new map are worked out for

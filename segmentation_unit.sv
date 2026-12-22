@@ -92,6 +92,8 @@ module segmentation_unit
     input              exec_seg_upd,       // P2i Lab (segpre): it is UPDATE_SEG (a register beside the word)
     input              exec_seg_dsw,       //   or DESCSW
     input      [3:0]   exec_seg_target,    // Microcode target, independent of issue INIT_SEG
+    input      [2:0]   exec_em_pre,        // P2i Lab (effpre): the word's {DESSTK, a table or I/O, a segment selected}
+    input              exec_em_ss,         //   it selects the segment of the instruction's address, SS
     input      [2:0]   exec_xd_ix,         // P2i Lab (xdidx, xdpre): the descriptor register that the word reads, whatever names it
     input              exec_xd_sts,        // P2i Lab (xdpre): the word is STSSAF and selects no segment (a register beside the word)
     input      [1:0]   exec_seg_wcs,       //   and holds SDES, SDEL (the same; whether it writes: exec_seg_go)
@@ -166,6 +168,9 @@ module segmentation_unit
     input  dec_entry_t au_instr,
     input  logic au_d2_start,
     input  ea_dec_t au_d2_ea,
+    input  ea_dec_t au_d2_ea_raw,         // P2i Lab (earraw, address_unit.sv)
+    input  logic au_d2_ea_on,
+    input  logic au_d2_ea_cx,
     input  ea_dec_t au_d2_ea_kept,        // P2i Lab (eaidx): the kept target's instruction (dtc), which D2 takes at a flush
     input  logic au_d2_kept,
     input  logic au_split_ea_prepare,
@@ -336,7 +341,40 @@ always_comb begin
         default: ;
     endcase
 end
-assign eff_mask_exec = addr_size_exec_c || is_dtable_exec_c;
+// P2i Lab (effpre, timing only, 2026-12-22): the same from what the word's predecode says (ucode_rom.sv em_pre_predecode). The word's bus code
+// and destination became a command and a target, the target was compared with the segments' numbers, and the size came behind that:
+// six gates in front of the address adder. No word that selects a segment names SS otherwise than by DEST_DESSTK or by the instruction's
+// address. Check "P2I EFFPRE". +p2i_effpre_break=N (simulation only, broken versions for it): 1, a table or the I/O space has the
+// code's size; 2, the instruction's address is never in SS; 3, the new stack's descriptor (DESCSW, in CS) is not looked at.
+logic [1:0] effpre_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_effpre_break=%d", effpre_break_sim)) effpre_break_sim = 2'd0;
+// synthesis translate_on
+wire em_one  = exec_em_pre[1] && (effpre_break_sim != 2'd1);
+wire em_hold = !exec_em_pre[0] && !exec_seg_dsw && (addr_size || is_dtable);
+wire em_cs   = (exec_seg_dsw && (effpre_break_sim != 2'd3)) || (descsw_mode && !exec_em_pre[2]);             // the CS slot's descriptor
+wire em_ssm  = exec_em_ss && (i_stack_op_r || stack_push_mode) && (effpre_break_sim != 2'd2);
+wire em_stk  = pe && (exec_em_pre[2] || exec_seg_dsw || em_ssm);
+`Z486_KEEP_NODE wire em_db = em_cs ? desc_cache[SEG_CS].D_B : desc_cache[SEG_SS].D_B;
+assign eff_mask_exec = em_one || em_hold || (em_stk ? em_db : ((exec_em_pre[0] || exec_seg_dsw) && i_addr32_r));
+// synthesis translate_off
+longint p2i_em_n [0:4];
+initial for (int k = 0; k < 5; k++) p2i_em_n[k] = 0;
+always @(posedge clk) if (reset_n && au_exec) begin
+    if (eff_mask_exec !== (addr_size_exec_c || is_dtable_exec_c))
+        $fatal(1, "P2I EFFPRE MISMATCH: 32-bit addresses %b, before %b (command %0d target %0d, predecode %b, SS %b)", eff_mask_exec,
+               addr_size_exec_c || is_dtable_exec_c, exec_seg_cmd, exec_seg_target, exec_em_pre, exec_em_ss);
+    if (exec_em_pre[0]) begin
+        if (em_one) p2i_em_n[0] <= p2i_em_n[0] + 1;
+        else if (exec_em_pre[2]) p2i_em_n[1] <= p2i_em_n[1] + 1;
+        else if (em_stk) p2i_em_n[2] <= p2i_em_n[2] + 1;
+        else p2i_em_n[3] <= p2i_em_n[3] + 1;
+    end
+    if (exec_seg_dsw) p2i_em_n[4] <= p2i_em_n[4] + 1;
+end
+final $display("[segmentation_unit] effpre coverage: tables and I/O %0d, DESSTK %0d, the stack by the address %0d, other segments %0d, DESCSW %0d",
+               p2i_em_n[0], p2i_em_n[1], p2i_em_n[2], p2i_em_n[3], p2i_em_n[4]);
+// synthesis translate_on
 
 // P2i Lab (segsel, 2026-12-16): the microcode word in EX reads the descriptor registers once. A
 // word needs one descriptor at most: the segment it selects (UPDATE_SEG), CS (DESCSW), SS
@@ -1685,6 +1723,9 @@ address_unit address_unit_inst (
     .instr(au_instr),
     .d2_start(au_d2_start),
     .d2_ea_d1(au_d2_ea),
+    .d2_ea_raw(au_d2_ea_raw),
+    .d2_ea_on(au_d2_ea_on),
+    .d2_ea_cx(au_d2_ea_cx),
     .d2_ea_kept(au_d2_ea_kept),
     .d2_kept(au_d2_kept),
     .split_ea_prepare(au_split_ea_prepare),

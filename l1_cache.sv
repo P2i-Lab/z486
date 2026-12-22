@@ -648,8 +648,40 @@ initial if (!$value$plusargs("p2i_vwsel_break=%d", vwsel_break_sim)) vwsel_break
 `Z486_KEEP_NODE wire [3:0]  vw_ste = {4{((state == S_LOOKUP) || ((state == S_SPRE) && (spre_break_sim != 4'd1))) && req_valid_r &&
                                         req_write_r && !req_protect_write_r && (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
                                         (vwsel_break_sim != 2'd2)}} & req_be_r;
-`Z486_KEEP_NODE wire        vw_ea  = (req_addr_r[31:12] == vipt_resolve_phys_a[31:12]);
-`Z486_KEEP_NODE wire        vw_eb  = (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]);
+// P2i Lab (vweq, timing only, 2026-12-22): the synthesis wrote each of these two compares of twenty bits as a chain of five gates, on the
+// longest way of a direct load. Three bits in a gate, then two gates more. Check "P2I VWEQ"; +p2i_vweq_break (simulation only, a broken
+// version for it): the page's three highest bits are not looked at.
+logic vweq_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_vweq_break")) vweq_break_sim = 1'b1;
+// synthesis translate_on
+wire [20:0] vq_xa = {1'b0, req_addr_r[31:12] ^ vipt_resolve_phys_a[31:12]};
+wire [20:0] vq_xb = {1'b0, req_addr_r[31:12] ^ vipt_resolve_phys_b[31:12]};
+`Z486_KEEP_NODE wire [6:0]  vq_a;
+`Z486_KEEP_NODE wire [6:0]  vq_b;
+genvar vq_g;
+generate
+for (vq_g = 0; vq_g < 7; vq_g = vq_g + 1) begin : g_vweq
+    assign vq_a[vq_g] = (vq_xa[3*vq_g +: 3] == 3'd0) || (vweq_break_sim && (vq_g == 6));
+    assign vq_b[vq_g] = (vq_xb[3*vq_g +: 3] == 3'd0) || (vweq_break_sim && (vq_g == 6));
+end
+endgenerate
+`Z486_KEEP_NODE wire        vq_a0  = &vq_a[3:0];
+`Z486_KEEP_NODE wire        vq_b0  = &vq_b[3:0];
+`Z486_KEEP_NODE wire        vw_ea  = vq_a0 && (&vq_a[6:4]);
+`Z486_KEEP_NODE wire        vw_eb  = vq_b0 && (&vq_b[6:4]);
+// synthesis translate_off
+longint p2i_vq_n [0:1] = '{default: 0};
+always @(posedge clk)
+    if (!reset && (^{req_addr_r[31:12], vipt_resolve_phys_a[31:12], vipt_resolve_phys_b[31:12]} !== 1'bx)) begin
+        if ((vw_ea !== (req_addr_r[31:12] == vipt_resolve_phys_a[31:12])) || (vw_eb !== (req_addr_r[31:12] == vipt_resolve_phys_b[31:12])))
+            $fatal(1, "P2I VWEQ MISMATCH: page %05x against %05x: %b, against %05x: %b", req_addr_r[31:12], vipt_resolve_phys_a[31:12], vw_ea,
+                   vipt_resolve_phys_b[31:12], vw_eb);
+        if (vw_ea) p2i_vq_n[0] <= p2i_vq_n[0] + 1;
+        if (vw_eb) p2i_vq_n[1] <= p2i_vq_n[1] + 1;
+    end
+final $display("[l1_cache] vweq coverage: clocks with the store's page, by the sidecar %0d, by the address %0d", p2i_vq_n[0], p2i_vq_n[1]);
+// synthesis translate_on
 `Z486_KEEP_NODE wire [3:0]  vw_sb  = vw_ste & {4{vipt_sel_a ? vw_ea : vw_eb}};
 genvar vw_g;
 generate
