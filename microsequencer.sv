@@ -632,7 +632,7 @@ function automatic logic reljump_condition(
         ALUJMP_JNOINT: reljump_condition = c.no_interrupt;
         ALUJMP_JNBUSY: reljump_condition = c.x87_not_busy;
         ALUJMP_JBUSY: reljump_condition = c.x87_error;
-        ALUJMP_JICEWT: reljump_condition = 1'b0;
+        ALUJMP_JSEGOK: reljump_condition = c.segs_ok;            // (far2)
         ALUJMP_J16BIT: reljump_condition = c.task_16bit;
         ALUJMP_JDESCA: reljump_condition = c.desc_accessed;
         default: reljump_condition = 1'b0;

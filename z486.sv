@@ -179,6 +179,7 @@ wire        ldf_commit;             // P2i Lab: a descriptor load's skipped tail
 wire        ldf_tail;               //   ... in either of its two carrying words
 wire        ldf_w_commit;           //   ... with the write word as the carrying word (see ldf_w_ret)
 reg         ldf_wslot_r;            //   that word executes next: its bus write is not issued
+reg         acc_void_r;             // P2i Lab (accw): a word that would mark a descriptor Accessed executes next, and it is marked already
 reg         ldf_slot_r;             //   (1) the delay slot of the test's redirect executes next
 reg         ldf_end_r;              //   P2i Lab (seg1): ... and it is the instruction's last word but the delay slot (3)
 reg         ldf_eslot_r;            //   P2i Lab (seg1): the word in that delay slot is in the ROM register: it writes the selector only
@@ -3894,6 +3895,7 @@ always @(posedge clk)
 // synthesis translate_on
 wire        code_limit_fault = uc_active && i_first && i_code_limit_r;
 reg         xl_pf_r;                    // P2i Lab (xferlim, below): the last word restarted the prefetch beyond the code segment's limit
+reg         xl_out_r;                   // P2i Lab (retord, below): the target of a return to an outer level lies beyond it; SS is being tested
 // P2i Lab (xlim): +p2i_xlim_break=N (simulation only, broken versions for p2i_x87_cslim): 1, the x87's command goes; 2, #SS by the operand's segment.
 logic [1:0] xlim_break_sim = 2'd0;
 // synthesis translate_off
@@ -4001,7 +4003,7 @@ final $display("[z486] rnibus: bus words behind an instruction's last word %0d",
 // A failed protection test blocks bus operations in its delay slots.
 // (P2i Lab, fptr: not the FSAVE / FRSTOR tests' redirects: protection.sv, redirect_prev_bus.)
 // (P2i Lab, st4: nor the check and the write of a short x87 store that may not go yet, or falls back)
-wire uc_data_busreq = !prot_redirect_prev_bus && !ldf_wslot_r && !x87_st4_void &&
+wire uc_data_busreq = !prot_redirect_prev_bus && !ldf_wslot_r && !acc_void_r && !x87_st4_void &&
                       ((uc_is_mem_busop && !mem_is_io) ||
                        io_busop_rd || io_busop_wr);
 assign uc_busreq = uc_data_busreq || iack_busop;
@@ -5068,6 +5070,7 @@ protection_unit protection_unit_inst (
     .selector_q(SLCTR[15:0]),                // P2i Lab (seltest)
     .selector_oob_q(selq_oob),
     .idt_gate_oob_q(selq_idt_oob),
+    .ret_beyond(xl_out_r),                   // P2i Lab (retord)
 
     .cpl(cpl),
     .transition_rpl(SLCTR[1:0]),
@@ -5127,8 +5130,8 @@ protection_unit protection_unit_inst (
 // (1) also takes the CS of a far JMP, CALL, RETF or IRET (classes TST_DES_JMP, TST_DES_CALL,
 // TST_DES_RETF, saved only by these instructions) when the routine was entered at its top
 // (the test word just before is A8B or 5CD). Their words after the return (far1: BCD-BD2, BD9-BE1,
-// BE9-BEE, BF7-BFC, AF1-AF6) set IND and OPR_W before they read them. The return to an outer
-// level enters at 5CE (686), after its own test at 687, and keeps (2).
+// BE9-BEE, BF7-BFC, AF1-AF6) set IND and OPR_W before they read them. So does the return to an
+// outer level (far2): its CS enters at A8C (686), after its own test at 687, its SS at A8B (692).
 //
 // (2) Any other load (CS and SS of far transfers, interrupts and returns, the task
 // switch): 5D5 executes as usual (TMPC <- SIGMA, IND += 4) and returns to the caller; 5D6,
@@ -5150,7 +5153,40 @@ localparam [11:0] UADDR_LDD_BEFORE_VERDICT = 12'h5CE;
 localparam [11:0] UADDR_LDD_PASSED         = 12'h5D5;   // PROT_TESTS_PASSED
 localparam [11:0] UADDR_LDD_PASSED_GATE    = 12'h5DA;   // the same for a gate's target
 wire        ldf_enabled = pe && !hardwired_off && !ldf_off_sim;
-wire        ldf_desc_accessed = desc_raw_hi[12] && desc_raw_hi[8];   // code or data, Accessed set
+// P2i Lab (ldtwr, 2026-12-23): an LDT's descriptor has no Accessed bit, and its tail wrote back what it had read: nothing changed in the
+// table, but in a page that level 0 may not write (CR0.WP = 1) LLDT raised a page fault, where a real processor writes nothing. It takes
+// (2) now, and accw below when (2) is off: a system descriptor that passes to 5D5 is an LDT's (LLDT, a task switch). +p2i_ldtwr_off
+// (simulation): as before.
+logic       ldtwr_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ldtwr_off")) ldtwr_off_sim = 1'b1;
+// synthesis translate_on
+wire        ldf_desc_accessed = desc_raw_hi[12] ? desc_raw_hi[8] : !ldtwr_off_sim;   // nothing to write: Accessed set, or an LDT's
+// P2i Lab (accw, 2026-12-23): the 386's microcode writes the access rights back whether the Accessed bit was set or not; the 486 and its
+// successors write only to set it (Intel's manuals, "Architecture Compatibility"). (1) and (2) leave the write out, but not the third
+// tail, that of a gate to an inner level (5FC), nor 5D6 and 5DB when (2) is off (a breakpoint armed). It is seen in a page that level 0
+// may not write (CR0.WP = 1): the write raised a page fault, and an interrupt taken at an outer level could not be delivered.
+// +p2i_accw_off (simulation): as before. Check "P2I ACCW": no such word writes a descriptor that is marked already.
+logic       accw_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_accw_off")) accw_off_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk)
+    if (!reset_n || any_fault_issue || interrupt_entry) acc_void_r <= 1'b0;
+    else if (uc_exec) acc_void_r <= ((uc_addr == 12'h5D5) || (uc_addr == 12'h5DA) || (uc_addr == 12'h5FB)) && ldf_desc_accessed && !accw_off_sim;
+// synthesis translate_off
+longint     p2i_acw_n [0:2] = '{default: 0}, p2i_acw_v [0:2] = '{default: 0};
+wire [1:0]  p2i_acw_k = (uc_addr == 12'h5D6) ? 2'd0 : (uc_addr == 12'h5DB) ? 2'd1 : (uc_addr == 12'h5FC) ? 2'd2 : 2'd3;
+always @(posedge clk) if (reset_n && uc_exec && (p2i_acw_k != 2'd3) && !prot_redirect_prev_bus) begin
+    if (uc_data_busreq) p2i_acw_n[p2i_acw_k] <= p2i_acw_n[p2i_acw_k] + 1; else p2i_acw_v[p2i_acw_k] <= p2i_acw_v[p2i_acw_k] + 1;
+    if (!accw_off_sim && (uc_data_busreq === ldf_desc_accessed))
+        $fatal(1, "P2I ACCW: word %03x, descriptor %08x, write %b", uc_addr, desc_raw_hi, uc_data_busreq);
+    if (!uc_data_busreq && ((PROTUN | 32'h100) !== (desc_raw_hi | 32'h100)))
+        $fatal(1, "P2I ACCW: word %03x leaves out the write of %08x, the descriptor is %08x", uc_addr, PROTUN, desc_raw_hi);
+end
+final $display("[z486] accw coverage (written, left out): 5D6 %0d %0d, 5DB %0d %0d, 5FC %0d %0d", p2i_acw_n[0], p2i_acw_v[0], p2i_acw_n[1], p2i_acw_v[1],
+               p2i_acw_n[2], p2i_acw_v[2]);
+// synthesis translate_on
 reg         ldf_t_site_r;           // the class was saved by a segment-register instruction
 reg         ldf_ends_r;             // P2i Lab (seg1): ... whose word behind the load is its last one (3)
 logic       seg1ss_off_sim = 1'b0, ldfend_off_sim = 1'b0;
@@ -5165,7 +5201,7 @@ end
 reg         ldf_top_r;              // the word executed last is the routine's own test (5CD, A8B)
 wire        ldf_far_class = (prot_saved_test_const == TST_DES_JMP) ||
                             (prot_saved_test_const == TST_DES_CALL) ||
-                            (prot_saved_test_const == TST_DES_RETF);
+                            (prot_saved_test_const == TST_DES_RETF) || (prot_saved_test_const == TST_DES_RTOLSS);
 // P2i Lab (seg1, 2026-12-22): SS too, loaded by MOV, POP or LSS (class TST_DES_SS saved at the same sites): its callers read
 // neither IND nor OPR_W after the return. +p2i_seg1ss_off (simulation only): (2) for them, as before.
 wire        ldf_class_ok = ((prot_saved_test_const == TST_DES_SIMPLE) && ldf_t_site_r) ||
@@ -5197,7 +5233,7 @@ always_ff @(posedge clk) begin
         ldf_w_gate_r <= 1'b0;
         ldf_top_r <= 1'b0;
     end else if (uc_exec) begin
-        ldf_top_r <= (uc_addr == 12'h5CD) || (uc_addr == 12'hA8B);
+        ldf_top_r <= (uc_addr == 12'h5CD) || (uc_addr == 12'hA8B) || (uc_addr == 12'h687);                              // (far2: 687)
         if (prot_redirect_taken)
             ldf_w_gate_r <= (prot_jump_addr == UADDR_LDD_PASSED_GATE);
         // P2i Lab: A8C is the same word in the segment-register copy LDD486 (A88-A90)
@@ -5307,6 +5343,7 @@ wire uc_double_ns;           // P2i Lab (seqtgt): the same if the word runs
 wire instr_eip_written;
 wire misc2_flag;
 wire recipe_fallback_taken;
+wire segs_ok;                // P2i Lab (far2): a return to an outer level empties no data segment
 event_control #(.ENABLE_X87(ENABLE_X87)) event_control_inst (
     // Clock and reset
     .clk(clk),
@@ -5356,6 +5393,7 @@ event_control #(.ENABLE_X87(ENABLE_X87)) event_control_inst (
     .desc_raw_hi(desc_raw_hi),
     .desc_gate(desc_gate),
     .tss_access_flag(tss_access_flag),
+    .segs_ok(segs_ok),
     // Fault requests (segmentation, paging, datapath)
     .any_fault(any_fault),
     .any_fault_r(any_fault_r),
@@ -6609,13 +6647,25 @@ end
 reg         xl_xfer_r;                  // the instruction in EX leaves its sequence, and no other has issued behind it
 reg         xl_kept_r;                  // its address and stack pointer were kept at the last edge
 reg         xl_undo_r;                  // the instruction that issued behind it starts beyond the limit
+// P2i Lab (retord, 2026-12-23): A RETURN TO AN OUTER LEVEL tests its new stack before the target's limit, as a later Intel processor
+// does and as the manuals' pseudo-code has it: with both wrong it told the limit's #GP(0) where the real one tells SS's fault. The
+// prefetch starts early (68F), before SS is loaded: that word only notes that the target lies beyond the limit. A refused SS drops
+// the note; when SS passes, its test's verdict leaves for B78 in place of 5D5 (protection.sv, TST_DES_RTOLSS), where the microcode
+// marks SS's descriptor Accessed and raises #GP(0), with SS's register as it was. Check "P2I RETORD" (simulation): no such return ends.
+// +p2i_retord_off (simulation): the fault at once, as before. +p2i_retord_break (a broken version for the check): the note is ignored.
+wire        xl_out_word = uc_ctl_pref && (uc_addr == 12'h68F);
+logic       retord_off_sim = 1'b0, retord_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_retord_off")) retord_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_retord_break")) retord_break_sim = 1'b1;
+// synthesis translate_on
 wire        d2_xl_xfer = d2_is_call || d2_ret_op || (!i_bus.has_0f && (i_bus.opcode == 8'hFF) && (i_bus.modrm[5:3] == 3'd4));
 wire        xl_keep    = xl_xfer_r && !ucrd_busy && !(i_first && i_code_limit_r);    // (not a transfer that itself lies beyond the limit)
 wire        xl_pf_word = uc_ctl_pref && !uc_pref_suppress_prev &&
                          (((uc_addr[11:7] == 5'd0) && (uc_addr[6:0] != 7'h5E)) ||       // near (05E: a LOOP that does not jump)
                           (uc_addr[11:5] == 7'h17) ||                                   // 2ED, 2F1: far, the same level
                           (uc_addr[11:6] == 6'h2F) || (uc_addr == 12'hAF3) ||           // (far1: BCF, BDE, BEB, BF9; AF3)
-                          (uc_addr == 12'h635) || (uc_addr == 12'h690) ||               // to an inner level, to an outer one
+                          (uc_addr == 12'h635) ||                                       // to an inner level
                           (uc_addr == 12'h8D8) || (uc_addr == 12'hA92));                // INT and IRET, the same level
 wire [31:0] xl_off     = i_first ? TMPeIP : IND;
 wire        xl_beyond  = (xl_off > cs_limit_eff) && !xferlim_off_sim;
@@ -6625,7 +6675,9 @@ always_ff @(posedge clk) begin
     else if (branch_ustep_redirect)               xl_xfer_r <= 1'b1;
     xl_kept_r <= reset_n && xl_keep;
     xl_undo_r <= reset_n && uc_active && i_first && i_code_limit_r && xl_kept_r && xl_beyond && !page_fault;
-    xl_pf_r   <= reset_n && uc_exec && xl_pf_word && xl_beyond && !any_fault && !interrupt_entry;
+    xl_pf_r   <= reset_n && uc_exec && xl_beyond && (xl_pf_word || (xl_out_word && retord_off_sim)) && !any_fault && !interrupt_entry;
+    if (!reset_n || any_fault || interrupt_entry || i_first || prot_redirect_taken) xl_out_r <= 1'b0;
+    else if (uc_exec && xl_out_word)                                                xl_out_r <= xl_beyond && !retord_off_sim && !retord_break_sim;
 end
 // synthesis translate_off
 // P2I XFERLIM: what an undo puts back is the address and the first stack pointer of the instruction before; no instruction issues in
@@ -6654,6 +6706,18 @@ always @(posedge clk) begin
     if (reset_n && uc_active && i_first && i_code_limit_r && (TMPeIP > cs_limit_eff) && p2i_xl_jump && !xl_kept_r) p2i_xl_m <= p2i_xl_m + 1;
 end
 final $display("[z486] xferlim coverage: transfers beyond the limit undone %0d, stopped in their microcode %0d, neither %0d", p2i_xl_n, p2i_xl_p, p2i_xl_m);
+// P2I RETORD: a return to an outer level writes its registers (695 and 696) only with a target inside the limit
+longint     p2i_ro_n = 0, p2i_ro_f = 0;
+logic       p2i_ro_r = 1'b0;
+always @(posedge clk) begin
+    if (!reset_n || any_fault || interrupt_entry || i_first) p2i_ro_r <= 1'b0;
+    else if (uc_exec && xl_out_word)                         p2i_ro_r <= xl_beyond && !retord_off_sim;
+    if (reset_n && uc_exec && xl_out_word) p2i_ro_n <= p2i_ro_n + 1;
+    if (reset_n && uc_exec && (uc_addr == 12'hB78)) p2i_ro_f <= p2i_ro_f + 1;
+    if (reset_n && uc_exec && p2i_ro_r && (uc_addr == 12'h695))
+        $fatal(1, "P2I RETORD: a return to an outer level at %08x goes on to %08x, beyond the code segment's limit", TMPeIP, TMPG);
+end
+final $display("[z486] retord coverage: returns to an outer level %0d, stopped at the limit behind the tests of SS %0d", p2i_ro_n, p2i_ro_f);
 // synthesis translate_on
 // P2i Lab (xwrap, 2026-12-22): AN X87 OPERAND WITH A 16-BIT ADDRESS THAT GOES ON BEYOND OFFSET FFFFh does so in the segment, as on a real
 // processor (an i5, every form): #GP(0), or #SS(0), with nothing changed when the segment ends there, the bytes behind 64 KB when it is
@@ -6700,9 +6764,44 @@ end
 final $display("[z486] xwrap coverage: later accesses of x87 operands %0d, beyond 64 KB with a 16-bit address %0d, gone round 4 GB %0d",
                 p2i_xw_a, p2i_xw_64, p2i_xw_n);
 // synthesis translate_on
-// P2i Lab (retcpl, 2026-12-22): RETF and IRET to an outer level put the new level into CPL (68D) before they test the new SS, whose
+// P2i Lab (far2, 2026-12-23): THE DATA SEGMENTS OF A RETURN TO AN OUTER LEVEL. ES, DS, FS and GS that the outer level may not use (data or
+// non-conforming code whose DPL is less than the new CPL) are emptied: selector 0, descriptor 0. The 80386 looks at them one by one:
+// 16 words, though there is seldom one to empty. This register asks for all four at once, one clock behind CPL and the descriptors;
+// 695 reads it, many words behind both. A segment that is empty already (selector 0, not present) stays as it is. A register that
+// holds a selector without its descriptor (a task switch that failed) is emptied, as before.
+// Check "P2I SEGOK" (simulation). +p2i_segok_off: always one by one. +p2i_segok_break (simulation only, a broken version): GS is forgotten.
+logic       segok_off_sim = 1'b0, segok_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_segok_off")) segok_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_segok_break")) segok_break_sim = 1'b1;
+// synthesis translate_on
+function automatic logic so_emptied(input seg_desc_t d, input logic [15:0] sel, input logic [1:0] level);
+    so_emptied = d.P ? ((level > d.DPL) && !(d.seg_type[3] && d.seg_type[2])) : (sel != 16'd0);
+endfunction
+wire [3:0]  so_empty = {so_emptied(desc_cache[SEG_GS], GS, CS[1:0]), so_emptied(desc_cache[SEG_FS], FS, CS[1:0]),
+                        so_emptied(desc_cache[SEG_DS], DS, CS[1:0]), so_emptied(desc_cache[SEG_ES], ES, CS[1:0])};
+reg         segs_ok_r;
+always_ff @(posedge clk) segs_ok_r <= !(|(so_empty & {!segok_break_sim, 3'b111})) && !segok_off_sim;
+assign      segs_ok = segs_ok_r;
+// synthesis translate_off
+longint     p2i_so_n = 0, p2i_so_y = 0;
+always @(posedge clk) if (reset_n && uc_exec && (uc_addr == 12'h695)) begin
+    p2i_so_n <= p2i_so_n + 1;
+    if (seq_conditions.segs_ok) p2i_so_y <= p2i_so_y + 1;
+    if (seq_conditions.segs_ok)
+        for (int k = 0; k < 4; k++) begin
+            automatic seg_desc_t   d = desc_cache[(k == 0) ? SEG_ES : (k == 1) ? SEG_DS : (k == 2) ? SEG_FS : SEG_GS];
+            automatic logic [15:0] v = (k == 0) ? ES : (k == 1) ? DS : (k == 2) ? FS : GS;
+            if ((CS[1:0] > d.DPL) && !(d.seg_type[3] && d.seg_type[2]) && !((v == 16'd0) && !d.P))
+                $fatal(1, "P2I SEGOK MISMATCH: a return to level %0d leaves the data segment %0d (selector %04x, DPL %0d, type %h, present %b)",
+                       CS[1:0], k, v, d.DPL, d.seg_type, d.P);
+        end
+end
+final $display("[z486] segok coverage: returns to an outer level %0d, no data segment to empty %0d", p2i_so_n, p2i_so_y);
+// synthesis translate_on
+// P2i Lab (retcpl, 2026-12-22): RETF and IRET to an outer level put the new level into CPL (68C) before they test the new SS, whose
 // descriptor may be refused or not present: the fault's entry (890, 891) puts CPL back from the DPL in SS's descriptor register,
-// still that of the old stack. That word was taken for a change of level in progress only (prot_transition.active), and 68D had
+// still that of the old stack. That word was taken for a change of level in progress only (prot_transition.active), and 68C had
 // written the new level to SS's DPL as well: such a fault was delivered from the outer level, onto the inner stack of the TSS and
 // with the outer level's RPL in the pushed CS. This flag says that the instruction has already changed CPL; SS's DPL is written with
 // SS's descriptor only (segmentation_unit.sv). +p2i_retcpl_break (simulation only, a broken version for "P2I RETCPL"): 891 is ignored.

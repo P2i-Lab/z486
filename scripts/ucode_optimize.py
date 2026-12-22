@@ -615,6 +615,16 @@ PATCHES = [
     # P2i Lab (selrd, 2026-12-22): a null selector loads its segment without a read (592: the GDT's entry 0 was read, for nothing, on the
     # paging unit's slow path; 6DD, LLDT, likewise): Intel's pseudo-code reads no descriptor there.
     Patch(0x592, "null selector: no read", fields=dict(bus=0x3F)),
+    # P2i Lab (ltrwp, 2026-12-23): LTR loaded TR, then wrote the busy bit into the table (6C9-6CB): when that write was refused (a page
+    # that level 0 may not write, CR0.WP = 1), TR held the new task all the same. The bit is written first now, in the descriptor's
+    # own tail (protection.sv TST_DES_TSSLTR leaves for B2A), and TR, its descriptor and its selector, comes behind it.
+    Patch(0xB2A, "LTR: TMPC <- SIGMA, IND += 4 (5D5)", copy_from=0x5D5, fresh=True),
+    Patch(0xB2B, "LTR: SIGMA = the high dword, busy (6CA)", copy_from=0x6CA, fresh=True),
+    Patch(0xB2C, "LTR: WR the busy bit (6CB)", copy_from=0x6CB, fields=dict(op=7), fresh=True),
+    Patch(0xB2D, "LTR: LJUMP 5D7, the rest of the tail", copy_from=0x5D1, fields=dict(src=0x17, alusrc=0x17), fresh=True),
+    Patch(0xB2E, "LTR: DLY", copy_from=0x458, fresh=True),
+    Patch(0x6C8, "LTR: TR <- the selector, SDEL, RNI", fields=dict(op=0)),
+    Patch(0x6C9, "LTR: its delay slot", fields=dict(dst=0x7F, src=0x3F, aluop=0x7F, alusrc=0x3F, bus=0x3F)),
     Patch(0x6DD, "LLDT, null selector: no read", fields=dict(bus=0x3F)),
     # P2i Lab (seg1, 2026-12-22): a segment register loaded in protected mode: MOV, POP, LDS, LES. The callers had their selector's
     # test in the delay slot of the LCALL, and LDD486 (A88-A8B) read the descriptor's high dword in a word of its own. Here each caller
@@ -834,8 +844,81 @@ PATCHES = [
     Patch(0xAF7, "IRET, NT set: LJUMP 65C, the return to another task", copy_from=0x808,
           fields=dict(src=0x19, alusrc=0x1C), fresh=True),
     Patch(0xAF8, "IRET, NT set: delay slot", copy_from=0x20E, fresh=True),
-    Patch(0x688, "return to an outer level: the selector from SLCTR", fields=dict(src=0x13)),
-    Patch(0x68C, "return to an outer level: the selector from SLCTR", fields=dict(src=0x13)),
+    # P2i Lab (far2, 2026-12-23): RETF AND IRET TO AN OUTER LEVEL, 49 words before: CS and SS loaded in line with LDD486, and the four
+    # data segments, which the 80386 looks at one by one (16 words), looked at together: JSEGOK (event_control.sv) jumps when none of
+    # them has to be emptied. The order is the real processors' (a later Intel, program h_ord): CS, the reads of ESP and SS, the
+    # tests of SS, then only the target's limit: the prefetch starts early (68F), its fault waits for the verdict on SS (z486.sv
+    # xl_out_r). The words 695-6A4 moved to 697-6A6, 6A8 and 6A9 to BFE and BFF (protection.sv TST_DES_RTOLOS).
+    Patch(0x686, "return to an outer level: LCALL A8C, the end of LDD486",
+          fields=dict(src=0x2A, alusrc=0x0C)),
+    Patch(0x688, "outer level: TMPB <- the selector (SLCTR), the limit",
+          fields=dict(src=0x13)),
+    Patch(0x689, "outer level: IND = ESP; the shift that makes a DPL of an RPL", copy_from=0x68A,
+          fields=dict(aluop=0x7B, alusrc=0x1C)),
+    Patch(0x68A, "outer level: SIGMA = the new level as a DPL; RD the outer ESP", copy_from=0x68B),
+    Patch(0x68B, "outer level: TMPH <- the selector, IND goes on", copy_from=0x68C,
+          fields=dict(src=0x13)),
+    Patch(0x68C, "outer level: CPL <- the new level; RD the outer SS", copy_from=0x68D),
+    Patch(0x68D, "outer level: SIGMA = the outer ESP + n", copy_from=0x68E),
+    Patch(0x68E, "outer level: IND = the target; the class of the test of SS", copy_from=0x68F,
+          fields=dict(aluop=0x63, alusrc=0x19)),
+    Patch(0x68F, "outer level: TMPD <- SIGMA, PREF (a limit fault waits for the verdict on SS)", copy_from=0x690),
+    Patch(0x690, "outer level: SLCTR <- the selector of SS, its test", copy_from=0x693),
+    Patch(0x691, "outer level: IND = selector + 4 (A88)", copy_from=0x5C9),
+    Patch(0x692, "outer level: RD_D the high dword (A89), LCALL A8B; the descriptor to write is that of SS", copy_from=0x5CA,
+          fields=dict(dst=0x62, aluop=0x70, src=0x2A, alusrc=0x0B)),
+    Patch(0x693, "outer level: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB),
+    Patch(0x695, "outer level: CS <- TMPH; no data segment to empty: 6A9", copy_from=0x6A5,
+          fields=dict(aluop=0x5E, alusrc=0x13)),
+    Patch(0x696, "outer level: eIP <- TMPG; RNI if 695 jumped", copy_from=0x6A6,
+          fields=dict(op=1)),
+    Patch(0x697, "outer level, the data segments (695)", copy_from=0x695),
+    Patch(0x698, "outer level, the data segments (696)", copy_from=0x696),
+    Patch(0x699, "outer level, the data segments: LCALL to the next one", copy_from=0x697,
+          fields=dict(alusrc=0x1B)),
+    Patch(0x69A, "outer level, the data segments (698)", copy_from=0x698),
+    Patch(0x69B, "outer level, the data segments (699)", copy_from=0x699),
+    Patch(0x69C, "outer level, the data segments (69A)", copy_from=0x69A),
+    Patch(0x69D, "outer level, the data segments: LCALL to the next one", copy_from=0x69B,
+          fields=dict(alusrc=0x1F)),
+    Patch(0x69E, "outer level, the data segments (69C)", copy_from=0x69C),
+    Patch(0x69F, "outer level, the data segments (69D)", copy_from=0x69D),
+    Patch(0x6A0, "outer level, the data segments (69E)", copy_from=0x69E),
+    Patch(0x6A1, "outer level, the data segments: LCALL to the next one", copy_from=0x69F,
+          fields=dict(alusrc=0x23)),
+    Patch(0x6A2, "outer level, the data segments (6A0)", copy_from=0x6A0),
+    Patch(0x6A3, "outer level, the data segments (6A1)", copy_from=0x6A1),
+    Patch(0x6A4, "outer level, the data segments (6A2)", copy_from=0x6A2),
+    Patch(0x6A5, "outer level, the data segments: LCALL to the next one", copy_from=0x6A3,
+          fields=dict(alusrc=0x27)),
+    Patch(0x6A6, "outer level, the data segments (6A4)", copy_from=0x6A4),
+    Patch(0x6A7, "outer level: SIGMA = the new ESP, RNI", copy_from=0x6A5,
+          fields=dict(dst=0x7F, src=0x3F, op=0)),
+    Patch(0x6A8, "outer level: its delay slot: eSP <- SIGMA", copy_from=0x6A7),
+    Patch(0x6A9, "outer level, nothing to empty: eSP <- SIGMA", copy_from=0x6A7),
+    # (retord) SS has passed, and the target lies beyond the code segment's limit (protection.sv TST_DES_RTOLSS, ret_beyond): SS's
+    # descriptor is marked Accessed if it is not yet, as the real processor does, then #GP(0), the registers as they were.
+    Patch(0xB78, "outer level, beyond the limit: SS's descriptor is Accessed: B7B", copy_from=0x5D3, fields=dict(aluop=0x20, alusrc=0x02), fresh=True),
+    Patch(0xB79, "outer level, beyond the limit: IND += 4 (5D5)", copy_from=0x5D5, fresh=True),
+    Patch(0xB7A, "outer level, beyond the limit: WR the access rights (5D6)", copy_from=0x5D6, fresh=True),
+    Patch(0xB7B, "outer level, beyond the limit: LJUMP 85D, DLY", copy_from=0x366, fields=dict(sub=0), fresh=True),
+    Patch(0xB7C, "outer level, beyond the limit: error code 0", copy_from=0x367, fresh=True),
+    Patch(0xBFE, "a data segment is emptied: RETURN (was 6A8)", copy_from=0x6A8, fresh=True),
+    Patch(0xBFF, "a data segment is emptied: selector 0, SDEH 0 (was 6A9)", copy_from=0x6A9, fresh=True),
+    Patch(0x3D3, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x83A, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x86D, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x89A, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x8EA, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x94F, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
+    Patch(0x95A, "JICEWT, never taken: no jump",
+          fields=dict(aluop=0x7F, alusrc=0x3F)),
     # ... and CALL and JMP through memory (FF /3, FF /5) name CS and the class of its test in their own words (nothing in real mode)
     # and enter those routines at the selector's test.
     Patch(0x2DB, "CALL far [m]: CS is the target", fields=dict(dst=0x61)),
@@ -1782,7 +1865,7 @@ ENTRY_ACTIONS = {
 # stands in the read's word: the next word is its delay slot): the next word waits for the data and takes 4 off IND, nothing else.
 RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E, 0xB49,
                          0xA89, 0x5CA, 0xB63, 0xB6B, 0xB73, 0xB83, 0xB8B, 0xB93, 0xB9D, 0xBA7,
-                         0xBCB, 0xBD7, 0xBE7, 0xBF5, 0xAEF)
+                         0xBCB, 0xBD7, 0xBE7, 0xBF5, 0xAEF, 0x692)
 RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC, RS_BUS_RD_FMV = 0x3F, 0x16, 0x25, 0x21
 RS_BUS_RD_D, RS_BUS_IND_PLUS, RS_ALU_LCALL, RS_ALUSRC_NEG4 = 0x07, 0x1F, 0x70, 0x37      # P2i Lab (seg1)
 RS_DEST_SCRATCH = (0x60, 0x5D, 0x0C, 0x7F)   # DES_ES, DES_OS, TMPC, none
@@ -1822,7 +1905,15 @@ def resolve_scratch_problems(words: list[int], addr: int) -> list[str]:
     return problems
 
 
+# P2i Lab (far2): JSEGOK jumps when a return to an outer level leaves the data segments as they are. Its code was JICEWT's, which never
+# jumped: seven words of the 80386 carried it.
+JSEGOK, JSEGOK_WORDS = 0x5E, (0x695,)
+
+
 def validate_resolve_scratch(words: list[int]) -> None:
+    found = tuple(a for a, w in enumerate(words) if get_field(w, "aluop") == JSEGOK)
+    if found != JSEGOK_WORDS:
+        raise ValueError("JSEGOK in the words " + ", ".join(f"{a:03X}" for a in found))
     if len(set(RESOLVE_SCRATCH_READS)) != len(RESOLVE_SCRATCH_READS):
         raise ValueError("RESOLVE_SCRATCH_READS lists a read twice")
     for addr in RESOLVE_SCRATCH_READS:

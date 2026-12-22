@@ -62,6 +62,7 @@ module event_control
     input  logic [31:0] desc_raw_hi,
     input  logic desc_gate,          // P2i Lab (gatefl): the instruction's own descriptor is a 386 call gate
     input  logic tss_access_flag,
+    input  logic segs_ok,            // P2i Lab (far2): a return to an outer level leaves the data segments as they are
 
     // Fault requests (segmentation, paging, datapath)
     input  logic any_fault,
@@ -327,6 +328,7 @@ always_comb begin
     seq_conditions.x87_error = x87_on && !x87_error_n && x87_ne;
     seq_conditions.task_16bit = !desc_cache[6].seg_type[3];
     seq_conditions.desc_accessed = desc_raw_hi[8];
+    seq_conditions.segs_ok = segs_ok;                                                                                       // (far2)
 end
 
 always_ff @(posedge clk) begin
@@ -439,7 +441,7 @@ always_comb begin
     if (page_fault) begin
         seq_fault_redirect.valid = 1'b1;
         seq_fault_redirect.target = double_fault_start
-                                  ? UADDR_DOUBLE_FAULT : UADDR_PAGE_FAULT;
+                                  ? UADDR_DOUBLE_FAULT : UADDR_PAGE_FAULT;      // (P2i Lab: 83F itself does not run; a fault clears SIGMA)
     end
 end
 

@@ -228,6 +228,7 @@ typedef struct packed {
     logic x87_error;
     logic task_16bit;
     logic desc_accessed;
+    logic segs_ok;              // P2i Lab (far2)
 } seq_condition_t;
 
 // Mutually-exclusive architectural behavior applied at an instruction
@@ -810,7 +811,7 @@ localparam ALUJMP_JNFLGB = 7'h58;    // JNFLGB: Jump if flags backup NOT active
 localparam ALUJMP_JREP = 7'h59;      // Jump when interrupted REP MOVS needs state correction
 localparam ALUJMP_JNO = 7'h5C;       // JNO: Jump if Not Overflow (OF=0) - used by INTO
 localparam ALUJMP_JNC = 7'h5D;       // JNC: Jump if Not Carry (CF=0)
-localparam ALUJMP_JICEWT = 7'h5E;    // ICE wait branch; never taken without an ICE
+localparam ALUJMP_JSEGOK = 7'h5E;    // P2i Lab (far2): no data segment has to be emptied (was JICEWT, the ICE's wait branch)
 localparam ALUJMP_JNOINT = 7'h5F;    // JNOINT: Jump if no interrupt pending (always taken in our impl)
 localparam ALUJMP_STSSAF = 7'h30;  // Set TSS access flag; also clears stack push mode
 localparam ALUJMP_CTSSAF = 7'h3A;  // Clear TSS access flag

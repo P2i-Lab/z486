@@ -31,6 +31,7 @@ module protection_unit
     input        [15:0] selector_q,
     input               selector_oob_q,
     input               idt_gate_oob_q,
+    input               ret_beyond,       // P2i Lab (retord): the target of a return to an outer level lies beyond the code segment's limit
 
     // Processor State
     input        [1:0]  cpl,              // Current Privilege Level
@@ -975,8 +976,9 @@ always_comb begin
             if (!p1 && p2 && !p && u && !x && rw)
                 pla_test_addr = 12'h86A;
             // Term 74: !p1 p2 p u !x rw → 0x5D5, K=0001
+            // P2i Lab (retord): the new stack is good; a target beyond the code segment's limit faults now (B78: #GP(0))
             if (!p1 && p2 && p && u && !x && rw) begin
-                pla_test_addr = pla_test_addr | 12'h5D5;
+                pla_test_addr = pla_test_addr | (ret_beyond ? 12'hB78 : 12'h5D5);
                 pla_test_flags = pla_test_flags | 4'b0001;
             end
         end
@@ -1053,7 +1055,7 @@ always_comb begin
                 if (!p) begin
                     pla_test_addr = 12'h870;  // Error (TSS busy when should be available)
                 end else begin
-                    pla_test_addr = 12'h5D3;  // TSS available (correct)
+                    pla_test_addr = 12'hB2A;  // TSS available (correct) (P2i Lab, ltrwp: 5D3 before; the busy bit is written first)
                 end
             end
             // else: 0x000 (pass)
@@ -1202,12 +1204,12 @@ always_comb begin
         // TST_DES_RTOLOS (0x25) - Return to Outer Level Other Segment
         //----------------------------------------------------------------------
         TST_DES_RTOLOS: begin
-            // Term 60: p1 !p2 !ce → 0x6A8
+            // Term 60: p1 !p2 !ce → 0x6A8 (P2i Lab, far2: the same two words at BFE)
             if (p1 && !p2 && !ce)
-                pla_test_addr = pla_test_addr | 12'h6A8;
+                pla_test_addr = pla_test_addr | 12'hBFE;
             // Term 63: p1 !p2 !x → 0x6A8
             if (p1 && !p2 && !x)
-                pla_test_addr = pla_test_addr | 12'h6A8;
+                pla_test_addr = pla_test_addr | 12'hBFE;
         end
 
         //----------------------------------------------------------------------
