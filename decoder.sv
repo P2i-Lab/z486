@@ -135,6 +135,25 @@ logic        prefix_67;
 logic        prefix_0f;
 logic        prefix_rep;
 logic [3:0]  prefix_count;
+// P2i Lab (len15, both cores, 2026-12-22): an instruction of more than 15 bytes raises #GP(0), and nothing of it is executed (Intel486
+// manual, interrupt 13; issue 21 of nand2mario/z486). It takes the fault where an instruction beyond CS's limit takes its own (z486.sv,
+// i_code_limit_r), from the length that D2 holds: bit 4 of it, 16 bytes and more. The length is right up to there: behind 15 prefix bytes
+// the next byte goes through the decode tables as an opcode, a prefix or 0F too, and ends the instruction (their rows for the prefix bytes
+// count three bytes and more). The count of four bits wrapped before. Nor does it wait for its other bytes: the queue takes a line when
+// four words or fewer are left behind the pop cursor, so 17 bytes come for certain, no more, and a longer instruction waited for ever.
+// D1 hands it off without its SIB byte (behind 15 bytes that took their own clocks: 18 with it), D2 lets it go without its literals.
+// pfx_stop_r is prefix_0f, or 15 prefix bytes taken, in one register: the way to the D1 cursor has no more to look at than before.
+// pfx15_r: 15 bytes or more taken, prefix bytes and 0F.
+// Check "P2I LEN15"; +p2i_len15_off (simulation only): as before; +p2i_len15_break=N (simulation only, broken versions for the
+// programs): 1, 16 bytes still run (z486.sv); 2, no end to the prefix bytes; 3, the bytes that do not come are waited for.
+`Z486_KEEP logic pfx_stop_r;
+`Z486_KEEP logic pfx15_r;
+logic       len15_off_sim = 1'b0;
+logic [1:0] len15_break_sim = 2'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_len15_off")) len15_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_len15_break=%d", len15_break_sim)) len15_break_sim = 2'd0;
+// synthesis translate_on
 logic [1:0]  prefix_rep_lock;
 logic        prefix_lock;        // P2i Lab: F0 seen, whatever REP / REPNE came after it
 logic        lockbr_off_sim = 1'b0;   // P2i Lab (lockbr): see build_struct_work
@@ -227,7 +246,7 @@ initial if ($test$plusargs("p2i_wait1_off")) wait1_off_sim = 1'b1;
 `endif
 logic [ENTRY_SLOT_BITS-1:0] group_rom_sel;
 
-wire consume_prefix = !prefix_0f && is_prefix(opcode) &&
+wire consume_prefix = !pfx_stop_r && is_prefix(opcode) &&           // (len15)
                       (k1q_avail >= 6'd1);
 `ifdef P2I_CORE_FAST
 // P2i Lab (njcc, the Fast core, 2026-12-16): a near Jcc (0F 80-8F) takes one D1 clock, not two: its two
@@ -256,7 +275,7 @@ wire njcc_pair = (modrm[7:4] == 4'h8) && !fast_off && !njcc_off_sim;
 wire njcc_row  = 1'b0;
 wire njcc_pair = 1'b0;
 `endif
-wire consume_0f     = !prefix_0f && (opcode == 8'h0f) &&
+wire consume_0f     = !pfx_stop_r && (opcode == 8'h0f) &&               // (len15)
                       (k1q_avail >= 6'd1) && !njcc_pair;
 
 decoder_work_t struct_work;
@@ -330,7 +349,7 @@ wire d1_slot_ready = !skel_v || i_issue;
 // three bytes on K1Q (US5293592). An instruction with a SIB byte waits until
 // that byte is in view; the decoded address mode then goes to D2 in the
 // skeleton, where the address is formed.
-wire sib_in_view = k1q_avail >= 6'd3;
+wire sib_in_view = (k1q_avail >= 6'd3) || pfx15_r;     // (len15)
 wire d1_struct_ready = struct_bytes_ok &&
                        (!struct_work.need_sib || sib_in_view);
 wire d1_preread_handoff = !consume_prefix && !consume_0f && d1_struct_ready;
@@ -647,6 +666,26 @@ end
 wire [4:0] handoff_lit_off = handoff_work.entry.length -
                              ({2'b00, handoff_work.lit1_size} +
                               {2'b00, handoff_work.lit2_size});
+// synthesis translate_off
+// P2I LEN15: the register is what it stands for, and an instruction has bit 4 of its length exactly when D1 took more than 15 bytes for it
+int p2i_len_n = 0;
+longint p2i_len15_n = 0;
+always @(posedge clk) begin
+    if (reset_n && (pfx_stop_r !== (prefix_0f || ((prefix_count == 4'd15) && !len15_off_sim && (len15_break_sim != 2'd2)))))
+        $fatal(1, "P2I LEN15 MISMATCH: no more prefix %b, 0F %b, %0d prefix bytes", pfx_stop_r, prefix_0f, prefix_count);
+    if (reset_n && (pfx15_r !== ((({1'b0, prefix_count} + {4'd0, prefix_0f}) >= 5'd15) && !len15_off_sim && (len15_break_sim != 2'd3))))
+        $fatal(1, "P2I LEN15 MISMATCH: 15 bytes taken %b, 0F %b, %0d prefix bytes", pfx15_r, prefix_0f, prefix_count);
+    if (!reset_n || q_flush) p2i_len_n <= 0;
+    else if (d1_handoff) begin
+        p2i_len_n <= 0;
+        if (!len15_off_sim && (len15_break_sim == 2'd0) &&
+            (((p2i_len_n + int'(struct_work.adv_len)) > 15) !== handoff_work.entry.length[4]))
+            $fatal(1, "P2I LEN15 MISMATCH: %0d bytes and %0d, length %0d", p2i_len_n, struct_work.adv_len, handoff_work.entry.length);
+        if (handoff_work.entry.length[4]) p2i_len15_n <= p2i_len15_n + 1;
+    end else if (consume_prefix || consume_0f) p2i_len_n <= p2i_len_n + 1;
+end
+final if (p2i_len15_n != 0) $display("[decoder] len15 coverage: %0d instructions of more than 15 bytes handed off", p2i_len15_n);
+// synthesis translate_on
 // D1 cursor advance at handoff: the whole REST of the instruction (struct
 // bytes AND the literal bytes D2 will capture), so the cursor lands on the
 // next instruction's first byte.  It may pass not-yet-fetched literal
@@ -663,7 +702,7 @@ wire [4:0] handoff_raw_lit_off_w = handoff_work.body_len -
                                     {2'b00, handoff_work.lit2_size});
 // synthesis translate_off
 always @(posedge clk)
-    if (reset_n && (d1_handoff || d1_preread_handoff) &&
+    if (reset_n && (d1_handoff || d1_preread_handoff) && !(pfx_stop_r && !prefix_0f) &&          // (len15: a 16th byte's row is not its own)
         (handoff_work.entry.length !=
          handoff_work.body_len + {1'b0, prefix_count} + (prefix_0f ? 5'd1 : 5'd0)))
         $fatal(1, "D1 body length %0d + prefixes disagrees with length %0d",
@@ -987,6 +1026,8 @@ always_ff @(posedge clk or negedge reset_n) begin
         prefix_66 <= 1'b0;
         prefix_67 <= 1'b0;
         prefix_0f <= 1'b0;
+        pfx_stop_r <= 1'b0;
+        pfx15_r <= 1'b0;
         prefix_rep <= 1'b0;
         prefix_count <= 4'd0;
         prefix_rep_lock <= PREFIX_NOREPLOCK;
@@ -1005,6 +1046,8 @@ always_ff @(posedge clk or negedge reset_n) begin
         prefix_66 <= 1'b0;
         prefix_67 <= 1'b0;
         prefix_0f <= 1'b0;
+        pfx_stop_r <= 1'b0;
+        pfx15_r <= 1'b0;
         prefix_rep <= 1'b0;
         prefix_count <= 4'd0;
         prefix_rep_lock <= PREFIX_NOREPLOCK;
@@ -1013,10 +1056,13 @@ always_ff @(posedge clk or negedge reset_n) begin
     end else begin
         code32_r <= D;
         if (consume_prefix || consume_0f) begin
+            pfx15_r <= (prefix_count[3:1] == 3'b111) && !len15_off_sim && (len15_break_sim != 2'd3);
             if (consume_0f) begin
                 prefix_0f <= 1'b1;
+                pfx_stop_r <= 1'b1;
             end else begin
                 prefix_count <= prefix_count + 4'd1;
+                pfx_stop_r <= (prefix_count == 4'd14) && !len15_off_sim && (len15_break_sim != 2'd2);
                 unique case (opcode)
                     8'h66: prefix_66 <= 1'b1;
                     8'h67: prefix_67 <= 1'b1;
@@ -1044,6 +1090,8 @@ always_ff @(posedge clk or negedge reset_n) begin
             prefix_66 <= 1'b0;
             prefix_67 <= 1'b0;
             prefix_0f <= 1'b0;
+            pfx_stop_r <= 1'b0;
+            pfx15_r <= 1'b0;
             prefix_rep <= 1'b0;
             prefix_count <= 4'd0;
             prefix_rep_lock <= PREFIX_NOREPLOCK;
@@ -1126,7 +1174,7 @@ wire       finishing = d2_phaseB || skel.fields_fit;
 wire [3:0] need_now  = d2_phaseB ? {1'b0, sizeB} :
                        !has_litA ? 4'd0 :
                        skel.fields_fit ? sizeAB : {1'b0, sizeA};
-wire       bytes_ok  = (k2q_avail >= {2'b00, need_now});
+wire       bytes_ok  = (k2q_avail >= {2'b00, need_now}) || (skel.entry.length[4] && !len15_off_sim && (len15_break_sim != 2'd3));   // (len15)
 wire       d2_can    = skel_v && d2_window_valid;
 wire       d2_complete = d2_can && finishing;
 assign     d2_done   = i_issue;
@@ -1327,6 +1375,7 @@ wire             dtx_cross = dtc_we_end[4] && (dtc_we_end[3:0] != 4'd0);
 wire             dtc_try = dtc_pend_r && skel_v && skel_window_valid_r && skel_window_raw_r && !fast_off &&
                            (skel.entry.rel_branch_kind == REL_BRANCH_NONE) && !skel.entry.loop1 &&
                            !(skel.entry.has_0f && (skel.entry.opcode[7:3] == 5'b00100)) &&
+                           !(skel.entry.length[4] && !len15_off_sim) &&                                   // (len15: not one that faults)
                            (!dtx_cross || (dtx_two_r && !dtx_off_d_sim));
 wire             dtc_end_now = dtc_clr && (dtc_break_sim != 4'd1);
 wire             dtc_we  = dtc_end_now || dtc_try;
@@ -1492,7 +1541,9 @@ final $display("[z486] dtx coverage: instructions across two lines kept decoded 
 `endif
 
 assign pop_now = d2_done;
-assign pop_len = skel.entry.length;
+// P2i Lab (len15): bit 4 is only there for an instruction that is too long: its issue takes 0 to 11 bytes from the queue, which holds 17,
+// and its fault empties the queue
+assign pop_len = {skel.entry.length[4] && len15_off_sim, skel.entry.length[3:0]};
 
 // synthesis translate_off
 // Focused recipe legality checks. The generated inventory is authoritative;
@@ -2174,7 +2225,7 @@ always @(posedge clk)
     if (reset_n && !q_flush && d1_handoff && (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC)) begin
         if (njcc_row) njcc_n <= njcc_n + 1;
         if (prefix_0f) njcc_two <= njcc_two + 1;
-        if (njcc_row && ((modrm[7:4] != 4'h8) || (k1q_avail < 6'd2) || fast_off || njcc_off_sim))
+        if (njcc_row && !pfx_stop_r && ((modrm[7:4] != 4'h8) || (k1q_avail < 6'd2) || fast_off || njcc_off_sim))     // (pfx_stop_r: len15)
             $fatal(1, "P2I NJCC: a pair handed off with second byte %02x, %0d bytes in view", modrm, k1q_avail);
     end
 final if (njcc_n + njcc_two != 0)
@@ -2196,9 +2247,11 @@ always_ff @(posedge clk)
 final $display("[decoder] grprow coverage: %0d second-level entries used, of %0d different rows", p2i_grprow_n, $countones(p2i_grprow_seen));
 wire [4*ENTRY_SLOT_BITS-1:0] group_ref_word =
     group_rom_ref[{group_row_now[5:0], modrm[5:3], (modrm[7:6] != 2'b11)}];
+// (len15) a 16th byte that is a prefix too: read as an opcode, the instruction raises #GP(0) at its first word, whatever its entry is
+wire p2i_pfx16 = pfx_stop_r && !prefix_0f && is_prefix(opcode);
 always_ff @(posedge clk) begin
     if (reset_n && d1_handoff && group_dec_now[6] && group_ctl_now[2] &&
-        !group_ctl_now[0] &&
+        !group_ctl_now[0] && !p2i_pfx16 &&
         (group_rom_sel !==
          group_ref_word[{data32, pe_enable}*ENTRY_SLOT_BITS +: ENTRY_SLOT_BITS]))
         $fatal(1, "group ROM preread mismatch: op=%02x modrm=%02x 0f=%b rom=%06x ref=%06x",

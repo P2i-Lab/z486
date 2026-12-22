@@ -1014,7 +1014,7 @@ recipe_meta_t pbn_recipe;
 assign pbn_recipe = sh1c_spec_recipe(pb_next_instr);
 wire pbn_type_exact = pb_b1_type(pb_next_instr, pbn_recipe);
 always @(posedge clk)
-    if (reset_n && pb_load &&
+    if (reset_n && pb_load && !pb_next_instr.length[4] &&          // (len15: more than 15 bytes: a fault at its first word, its entry not used)
         ((pbn_type != pbn_type_exact) ||
          (pbn_type && ({pbn_reads_flags, pbn_uses_ea, pbn_jcc} !=
                        {pbn_recipe.reads_flags, pbn_recipe.uses_ea, pbn_recipe.jcc}))))

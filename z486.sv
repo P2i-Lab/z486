@@ -2526,7 +2526,7 @@ always_ff @(posedge clk) begin
 
         if (i_issue) begin
             i_first <= 1'b1;
-            i_code_limit_r <= issue_code_limit;
+            i_code_limit_r <= issue_code_limit || i_len16;       // (len15)
             stack_init_pending <= i_bus.stack_op;
         end
 
@@ -3652,6 +3652,15 @@ function automatic logic code_limit_beyond(input [31:0] s, input [4:0] l, input 
     code_limit_beyond = t[33] || ({1'b0, s} > t[32:0]) || ((l == 5'd0) && (s == 32'd0));
 endfunction
 assign      issue_code_limit = code_limit_beyond(issue_start, i_bus.length, cs_limit_eff);
+// P2i Lab (len15, 2026-12-22): more than 15 bytes: the same #GP(0), by the length's bit 4 (decoder.sv, pfx_stop_r)
+logic       len15_off_sim = 1'b0;
+logic       len15_brk1_sim = 1'b0;
+// synthesis translate_off
+int         len15_brk_v = 0;
+initial if ($test$plusargs("p2i_len15_off")) len15_off_sim = 1'b1;
+initial if ($value$plusargs("p2i_len15_break=%d", len15_brk_v)) len15_brk1_sim = (len15_brk_v == 1);
+// synthesis translate_on
+wire        i_len16 = i_bus.length[4] && !len15_off_sim && !(len15_brk1_sim && (i_bus.length[3:0] == 4'd0));
 // synthesis translate_off
 // P2i Lab: the old expression (33 bits), kept here only. issue_code_limit is a pure function of
 // issue_start, i_bus.length and cs_limit_eff: on every edge, in or out of reset, it must equal

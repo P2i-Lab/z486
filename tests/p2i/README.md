@@ -289,6 +289,10 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   flags, stack and memory must agree. Port E4: a checksum and the number of sequences.
 - `p2i_tgtuse.asm`, `p2i_tgtuse16.asm`, `.json` (the same generator, `tgt`): every form at the target of a jump (kept
   decoded by the Fast core), at any place of its line, followed by one that takes up its register.
+- `p2i_len15.asm`, `.json`: an instruction of more than 15 bytes raises #GP(0) at its first byte with nothing of it executed, one of
+  15 bytes runs: a store, BTS, FADD m32, PUSH m, JMP, CALL, REP MOVSB, INC behind size prefixes, 0F 0B; then written code with 0 to 45
+  prefix bytes at the sixteen alignments, and a loop. `+p2i_len15_off` and `+p2i_len15_break=1` to `3` must fail. nand2mario's program
+  for the same rule is `programs/len15_gp_limit`.
 - `p2i_lim64k.asm`, `.json`: segment limits around 64 KB (and 0, 1, 3, 7FFFh), expand-up and expand-down, against 42
   instructions with 32-bit and 16-bit addresses at the limit and at FFFCh-FFFFh: the fault or the data expected is worked
   out by the program itself (the second half of a quadword with a 16-bit address at FFFCh is expected at 0: what the core
