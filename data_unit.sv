@@ -64,6 +64,8 @@ module data_unit
     input  logic        gate_detect,
     input  logic        gate_detect_ns,         // P2i Lab (sigsel): if the word runs
     output logic        flags_backup_active,
+    input  logic        wr_take,            // P2i Lab (wrflg): the paging unit takes a microcode word's write
+    input  logic        wr_fault,           //   that write's page fault
 
     // Decoder: EX and D2 instruction, operand sizes, stack-operation class (ispval)
     input  dec_entry_t  instr,
@@ -228,6 +230,11 @@ module data_unit
     output logic [31:0] alu_source_value_live,    // Selected ALU-source value
     output logic [31:0] dest_value
 );
+
+logic rmss_off_sim = 1'b0;                 // P2i Lab (rmss, address_unit.sv)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmss_off")) rmss_off_sim = 1'b1;
+// synthesis translate_on
 
 logic [31:0] alu_dst;
 logic [31:0] alu_flags;
@@ -1893,7 +1900,7 @@ always_comb begin
         DEST_EAX: begin dv_dst = 3'd0; dv_size = 2'd2; end
         DEST_EDX: begin dv_dst = 3'd2; dv_size = 2'd2; end
         DEST_ESP: begin dv_dst = 3'd4; dv_size = 2'd2; end
-        DEST_eSP: begin dv_dst = 3'd4; dv_size = (pe && stack32) ? 2'd2 : 2'd1; end
+        DEST_eSP: begin dv_dst = 3'd4; dv_size = ((pe || !rmss_off_sim) && stack32) ? 2'd2 : 2'd1; end        // (rmss)
         DEST_EBP: begin dv_dst = 3'd5; dv_size = 2'd2; end
         DEST_DSTREG: ;
         DEST_SRCREG: dv_dst = src_reg_sel_r;
@@ -2135,7 +2142,7 @@ always @(posedge clk) begin
                     DEST_EDX: p2i_gw[2] = dest_value;
                     DEST_ESP: p2i_gw[4] = dest_value;
                     DEST_eSP:
-                        if (pe && stack32)
+                        if ((pe || !rmss_off_sim) && stack32)
                             p2i_gw[4] = dest_value;
                         else
                             p2i_gw[4][15:0] = dest_value[15:0];
@@ -3014,11 +3021,40 @@ logic flbk_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_flbk_break")) flbk_break_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (wrflg, 2026-12-22): an instruction that changes the flags and ends with its store (ADD / OR / ADC / SBB / AND / SUB / XOR
+// [m], imm: words 039 03B 046) leaves in the clock in which the paging unit takes the write. When the page then refuses it, the
+// successor has already taken the copy for itself, with the new flags, and the fault pushed those: an ADC or SBB on a read-only page
+// (copy on write) was restarted with its own carry and gave a wrong result. The copy is kept with each write, beside its EIP and ESP
+// (z486.sv wr_restart_eip), and put back when that write faults. A write in its instruction's first two clocks, or with an older
+// load's flags still on their way, keeps none: such a store changes no flags, and its successor's copy is right.
+// +p2i_wrflg_off (simulation only): as before.
+logic       wrflg_off_sim = 1'b0;
+logic [5:0] wr_flags_r;                                                          // OF SF ZF AF PF CF in front of the writing instruction
+logic       wr_flags_v_r, wr_flags_back_r;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_wrflg_off")) wrflg_off_sim = 1'b1;
+longint     p2i_wf_n = 0, p2i_wf_d = 0;
+always @(posedge clk) if (reset_n && wr_flags_back_r) begin
+    p2i_wf_n <= p2i_wf_n + 1;
+    if (!flags_backup_active || ({flags_backup[11], flags_backup[7:6], flags_backup[4], flags_backup[2], flags_backup[0]} != wr_flags_r)) p2i_wf_d <= p2i_wf_d + 1;
+end
+final $display("[data_unit] wrflg coverage: refused writes with a kept copy %0d, other flags than the copy then there %0d", p2i_wf_n, p2i_wf_d);
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (wr_take) begin
+        wr_flags_r   <= {flags_backup[11], flags_backup[7:6], flags_backup[4], flags_backup[2], flags_backup[0]};
+        wr_flags_v_r <= flags_backup_active && !flags_backup_refresh && (older_loads_pending == 2'd0) && !flag2_older_p && !wrflg_off_sim;
+    end
+    if (!reset_n) wr_flags_v_r <= 1'b0;
+    wr_flags_back_r <= reset_n && wr_fault && wr_flags_v_r;
+end
 wire  flbk_restore = exec && dest == DEST_EFLAGS && source_field == SRC_FLAGSB;
 always_ff @(posedge clk) begin
     flags_backup_refresh <= reset_n && instr_start && !halted && !interrupt_entry;
     if (!reset_n) begin
         flags_backup_active <= 1'b0;
+    end else if (wr_flags_back_r) begin                                          // P2i Lab (wrflg)
+        flags_backup_active <= 1'b1;
     end else if (ifetch_page_fault) begin
         flags_backup_active <= 1'b1;
     end else if (interrupt_entry) begin
@@ -3036,6 +3072,8 @@ end
 always_ff @(posedge clk) begin
     if (!reset_n)
         flags_backup <= 32'd0;
+    else if (wr_flags_back_r)                                                    // P2i Lab (wrflg)
+        {flags_backup[11], flags_backup[7:6], flags_backup[4], flags_backup[2], flags_backup[0]} <= wr_flags_r;
     else if (ifetch_page_fault)
         flags_backup <= eflags;
     else if (interrupt_entry || flbk_restore)
@@ -3062,6 +3100,7 @@ logic [31:0] p2i_fb_ref = 32'd0;
 longint      p2i_fb_n = 0, p2i_fb_r = 0;
 always @(posedge clk) begin
     if (!reset_n) p2i_fb_ref <= 32'd0;
+    else if (wr_flags_back_r) {p2i_fb_ref[11], p2i_fb_ref[7:6], p2i_fb_ref[4], p2i_fb_ref[2], p2i_fb_ref[0]} <= wr_flags_r;
     else if (ifetch_page_fault) p2i_fb_ref <= eflags;
     else if (interrupt_entry || flbk_restore) ;
     else if ((instr_start && !halted) || flags_backup_refresh) p2i_fb_ref <= eflags_fwd;
@@ -3288,6 +3327,12 @@ alu alu_inst (
 wire [31:0] shvw_dst = shvw_format(shvw_dst_lo, shvw_dst_hi, dst_reg_sel_r[2], shift_data_size);
 wire [31:0] shvw_src = shvw_format(shvw_src_lo, shvw_src_hi, src_reg_sel_r[2], shift_data_size);
 // synthesis translate_off
+// (a shift of the one-byte opcodes has no source register: its /digit stands there, and may name the register of a routine's load)
+`ifdef P2I_CORE_FAST
+localparam P2I_SHVW_SRC1 = 1'b1;
+`else
+localparam P2I_SHVW_SRC1 = 1'b0;                        // (the 486 core reads neither register beside such a load: every word is compared)
+`endif
 `ifdef P2I_CORE_FAST
 // (oprsh) the words that take the shifter's halves: those that use its result or its state, and BSWAP
 wire    p2i_shvw_use = exec && ((shift_sigma_sel != 2'd0) || shift_is_shift2 || (aluop == ALUJMP_SHIFT1) || (dest == DEST_USTEP_BSWAP) ||
@@ -3303,7 +3348,7 @@ always @(posedge clk)
     if (reset_n) begin
         if (p2i_shvw_use &&
             ((shvw_dst !== read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size)) ||
-             (shvw_src !== read_gpr_load_forwarded(src_reg_sel_r, shift_data_size))))
+             ((shvw_src !== read_gpr_load_forwarded(src_reg_sel_r, shift_data_size)) && (instr.has_0f || !P2I_SHVW_SRC1))))
             $fatal(1, "P2I SHVW MISMATCH: dst r%0d %08x old %08x, src r%0d %08x old %08x, size %0d",
                    dst_reg_sel_r, shvw_dst, read_gpr_load_forwarded(dst_reg_sel_r, shift_data_size),
                    src_reg_sel_r, shvw_src, read_gpr_load_forwarded(src_reg_sel_r, shift_data_size),
@@ -3378,8 +3423,8 @@ always @(posedge clk)
             (p2i_shvw_use &&
              ((shvw_dst !== shvw_format(gpr_ex_view[{1'b0, dst_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, dst_reg_sel_r[1:0]}], dst_reg_sel_r[2],
                                         shift_data_size)) ||
-              (shvw_src !== shvw_format(gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}], src_reg_sel_r[2],
-                                        shift_data_size)))))
+              ((shvw_src !== shvw_format(gpr_ex_view[{1'b0, src_reg_sel_r[1:0]}], gpr_ex_view[{1'b1, src_reg_sel_r[1:0]}], src_reg_sel_r[2],
+                                         shift_data_size)) && (instr.has_0f || !P2I_SHVW_SRC1)))))
             $fatal(1, "P2I OPRLAST MISMATCH: source %02x %08x (%08x), ALU source %02x %08x (%08x), pending %b mode %0d OPR_R %08x",
                    source_live, source_value_live, p2i_ol_src(source_live), alu_source_live, alu_source_value_live,
                    p2i_ol_alu(alu_source_live), pend_mem_mask_r, recipe_memory_mode, opr_r);

@@ -658,45 +658,6 @@ wire        shifted_sign = data_size == 2'd0 ? shifted[7] :
                            data_size == 2'd1 ? shifted[15] : shifted[31];
 wire        shifted_next_sign = data_size == 2'd0 ? shifted[6] :
                                 data_size == 2'd1 ? shifted[14] : shifted[30];
-// Overflow is architecturally defined only for a count of one.  Right
-// operations use a barrel count of one, while left operations are represented
-// as a right shift by width-1.  Select fixed taps for those two cases instead
-// of routing the 64-bit barrel result back into the OF register.
-wire count1_barrel_right = count == 6'd1;
-wire count1_shifted_sign_right = data_size == 2'd0 ? shift_input[8] :
-                                     data_size == 2'd1 ? shift_input[16] :
-                                                         shift_input[32];
-wire count1_shifted_sign_left = data_size == 2'd0 ? shift_input[14] :
-                                    data_size == 2'd1 ? shift_input[30] :
-                                                        shift_input[62];
-wire count1_shifted_next_sign_right = data_size == 2'd0 ? shift_input[7] :
-                                          data_size == 2'd1 ? shift_input[15] :
-                                                              shift_input[31];
-wire count1_shifted_next_sign_left = data_size == 2'd0 ? shift_input[13] :
-                                         data_size == 2'd1 ? shift_input[29] :
-                                                             shift_input[61];
-wire count1_last_out_msb_right = data_size == 2'd0 ? shift_input[9] :
-                                    data_size == 2'd1 ? shift_input[17] :
-                                                        shift_input[33];
-wire count1_last_out_msb_left = data_size == 2'd0 ? shift_input[15] :
-                                   data_size == 2'd1 ? shift_input[31] :
-                                                       shift_input[63];
-wire count1_shifted_sign = count1_barrel_right ? count1_shifted_sign_right :
-                                                count1_shifted_sign_left;
-wire count1_shifted_next_sign = count1_barrel_right ?
-    count1_shifted_next_sign_right : count1_shifted_next_sign_left;
-wire count1_last_out_msb = count1_barrel_right ? count1_last_out_msb_right :
-                                                count1_last_out_msb_left;
-
-// synthesis translate_off
-always @(posedge clk)
-    if (reset_n && exec && is_shift2 && (count_raw_r == 5'd1) &&
-        ((count1_shifted_sign !== shifted_sign) ||
-         (count1_shifted_next_sign !== shifted_next_sign) ||
-         (count1_last_out_msb !== last_out_msb)))
-        $fatal(1, "count-one fixed shift taps disagree with barrel result");
-// synthesis translate_on
-
 assign result = overflow ? (is_sar ? sar_overflow_result : 32'd0) : shifted[31:0];
 // P2i Lab (sgovf): result = result_ovf ? {32{result_fill}} : result_barrel.
 assign result_barrel = shifted[31:0];
@@ -932,9 +893,7 @@ wire flags_cf_next = cf_g1 || cf_g2 || cf_g3;
 // (as fvraw does for the Z / S / P value), so that no LUT follows the barrel before a flop. CF: the
 // taps, last_out_lsb, the one-hot select terms and cf_c, registered on every SHIFT2 edge with a
 // nonzero count (E, the old flags_cf's only write): flags_cf is flags_cf_next on those values. OF:
-// on the old flags_of's writes, of_mode_r records the case (10 ROL, 01 RCL, 00 a count of one) and
-// of_early_r the count-of-one value; ROL / RCL also record the taps and data_size. Checks: SHFLAGS
-// (3) for CF, FLRAW for OF.
+// the same taps (shof, below). Checks: SHFLAGS (3) for CF, SHOF for OF.
 logic [6:0] fl_cf_tap_r;     // {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15], shifted[7], shifted[0]}
 logic       fl_cf_lsb_r;     // last_out_lsb
 logic [7:0] fl_cf_sel_r;     // {msb by ds2, ds1, ds0, sign by ds2, ds1, ds0, bit 0, last_out_lsb}
@@ -943,15 +902,27 @@ assign flags_cf = (fl_cf_sel_r[7] && fl_cf_tap_r[6]) || (fl_cf_sel_r[6] && fl_cf
                   (fl_cf_sel_r[5] && fl_cf_tap_r[4]) || (fl_cf_sel_r[4] && fl_cf_tap_r[3]) ||
                   (fl_cf_sel_r[3] && fl_cf_tap_r[2]) || (fl_cf_sel_r[2] && fl_cf_tap_r[1]) ||
                   (fl_cf_sel_r[1] && fl_cf_tap_r[0]) || (fl_cf_sel_r[0] && fl_cf_lsb_r) || fl_cf_c_r;
-logic [1:0] fl_of_mode_r;    // 10 ROL, 01 RCL, 00 a count-of-one case
-logic       fl_of_early_r;   // the count-of-one value
-logic [6:0] fl_of_tap_r;     // ROL / RCL: the same seven taps as fl_cf_tap_r
-logic [1:0] fl_of_ds_r;      // ROL / RCL: data_size
-wire fl_of_sign = (fl_of_ds_r == 2'd0) ? fl_of_tap_r[1] : (fl_of_ds_r == 2'd1) ? fl_of_tap_r[2] : fl_of_tap_r[3];
-wire fl_of_lom  = (fl_of_ds_r == 2'd0) ? fl_of_tap_r[4] : (fl_of_ds_r == 2'd1) ? fl_of_tap_r[5] : fl_of_tap_r[6];
-wire fl_of_b0   = fl_of_tap_r[0];
-assign flags_of = fl_of_mode_r[1] ? (fl_of_sign ^ fl_of_b0) :
-                  fl_of_mode_r[0] ? (fl_of_sign ^ fl_of_lom) : fl_of_early_r;
+// P2i Lab (shof, a correction, 2026-12-22): OF behind a shift or a rotate by more than one kept the value of an older instruction, and SAL
+// (the /6 encoding) never wrote it. Intel leaves it undefined for a count above one; the real 80386 writes it for every count but 0 (the
+// register forms of the SingleStepTests captures: 100 % of them by this rule), and later processors write it as well, so that a signed
+// jump behind "imul eax, ecx / sar eax, 16" went the wrong way only here. The rule is that of a count of one, on the result: to the left
+// (SHL SAL RCL SHLD) the sign xor CF, ROL the sign xor bit 0, to the right (SHR SAR ROR RCR SHRD) the sign xor the bit below it (0 for SAR
+// and for SHR by more than one). SHL by its whole width (a byte by 8, a word by 16) has CF in cf_c and an empty barrel. The taps are
+// those of CF, the bit below the sign is in the value of Z / S / P: all of them are written with every shift.
+// Check (simulation): "P2I SHOF", against the shift's own result. +p2i_shof_off (simulation only): the old rule for the write.
+logic shof_off_sim = 1'b0;
+logic p2i_of_keep_r = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_shof_off")) shof_off_sim = 1'b1;
+// synthesis translate_on
+logic       fl_of_right_r;   // to the right
+logic       fl_of_rol_r;     // ROL
+logic [1:0] fl_of_ds_r;      // data_size
+wire fl_of_sign = (fl_of_ds_r == 2'd0) ? fl_cf_tap_r[1] : (fl_of_ds_r == 2'd1) ? fl_cf_tap_r[2] : fl_cf_tap_r[3];
+wire fl_of_lom  = fl_cf_c_r || ((fl_of_ds_r == 2'd0) ? fl_cf_tap_r[4] : (fl_of_ds_r == 2'd1) ? fl_cf_tap_r[5] : fl_cf_tap_r[6]);
+wire fl_of_nxt  = (fl_of_ds_r == 2'd0) ? flags_value_r[6] : (fl_of_ds_r == 2'd1) ? flags_value_r[14] : flags_value_r[30];
+assign flags_of = fl_of_sign ^ (fl_of_right_r ? fl_of_nxt : fl_of_rol_r ? fl_cf_tap_r[0] : fl_of_lom);
+assign flags_we_of = !p2i_of_keep_r;
 
 // synthesis translate_off
 // P2i Lab: check of the flags_cf rewrite ("P2I SHFLAGS MISMATCH"). p2i_shflags_old is the old
@@ -1032,36 +1003,37 @@ end
 // synthesis translate_on
 
 // synthesis translate_off
-// P2i Lab: FLRAW check (flraw). p2i_fl_of_old is the old flags_of register, written by the old
-// statements on the same edges. From its first write on, every edge: flags_of must equal it.
-logic p2i_fl_of_old;
-logic p2i_fl_of_on = 1'b0;
-always @(posedge clk) begin
-    if (p2i_fl_of_on && (flags_of !== p2i_fl_of_old))
-        $fatal(1, "P2I FLRAW MISMATCH: flags_of %b, old register %b (mode %b early %b taps %b ds %0d)",
-               flags_of, p2i_fl_of_old, fl_of_mode_r, fl_of_early_r, fl_of_tap_r, fl_of_ds_r);
+// P2i Lab: SHOF check (shof). The rule on the shift's own result and carry, at every edge from the first shift on; a count of one must
+// also give what the manual defines: SHR the old sign, SAR 0. Coverage: shifts by more than one by operation, and those whose OF differs
+// from the flag that they left standing before.
+logic   p2i_of_exp = 1'b0, p2i_of_on = 1'b0;
+longint p2i_of_n [0:9];
+longint p2i_of_wide = 0;
+initial for (int k = 0; k < 10; k++) p2i_of_n[k] = 0;
+always @(posedge clk) begin : p2i_shof_check
+    logic s, n, c, v;
+    if (p2i_of_on && (flags_of !== p2i_of_exp))
+        $fatal(1, "P2I SHOF MISMATCH: flags_of %b, the result's %b (right %b rol %b taps %b c %b value %08x ds %0d)",
+               flags_of, p2i_of_exp, fl_of_right_r, fl_of_rol_r, fl_cf_tap_r, fl_cf_c_r, flags_value_r, fl_of_ds_r);
     if (reset_n && exec && is_shift2 && count_nonzero) begin
-        if (instr_is_shxd) begin
-            if (count_raw_r == 5'd1) begin
-                p2i_fl_of_old <= shift_right ? (count1_shifted_sign ^ count1_shifted_next_sign) :
-                                               (count1_shifted_sign ^ count1_last_out_msb);
-                p2i_fl_of_on <= 1'b1;
-            end
-        end else begin
-            if (count_raw_r == 5'd1)
-                case (operation)
-                    SHL: begin p2i_fl_of_old <= count1_shifted_sign ^ count1_last_out_msb; p2i_fl_of_on <= 1'b1; end
-                    SHR: begin p2i_fl_of_old <= low_sign; p2i_fl_of_on <= 1'b1; end
-                    SAR: begin p2i_fl_of_old <= 1'b0; p2i_fl_of_on <= 1'b1; end
-                    ROR,
-                    RCR: begin p2i_fl_of_old <= count1_shifted_sign ^ count1_shifted_next_sign; p2i_fl_of_on <= 1'b1; end
-                    default: ;
-                endcase
-            if (operation == ROL) begin p2i_fl_of_old <= shifted_sign ^ shifted[0]; p2i_fl_of_on <= 1'b1; end
-            if (operation == RCL) begin p2i_fl_of_old <= shifted_sign ^ last_out_msb; p2i_fl_of_on <= 1'b1; end
+        s = data_size == 2'd0 ? result[7] : data_size == 2'd1 ? result[15] : result[31];
+        n = data_size == 2'd0 ? result[6] : data_size == 2'd1 ? result[14] : result[30];
+        c = p2i_shflags_old;
+        v = instr_is_shxd ? (shift_right ? s ^ n : s ^ c) : operation[0] ? s ^ n : (operation == ROL) ? s ^ result[0] : s ^ c;
+        if (!instr_is_shxd && (count_raw_r == 5'd1) && (((operation == SHR) && (v !== low_sign)) || ((operation == SAR) && v)))
+            $fatal(1, "P2I SHOF MISMATCH: op %0d by one gives OF %b (the operand's sign %b)", operation, v, low_sign);
+        p2i_of_exp <= v;
+        p2i_of_on <= 1'b1;
+        if (count_raw_r != 5'd1) begin
+            p2i_of_n[instr_is_shxd ? {3'b100, shift_right} : {1'b0, operation}] <= p2i_of_n[instr_is_shxd ? {3'b100, shift_right} : {1'b0, operation}] + 1;
+            if (overflow) p2i_of_wide <= p2i_of_wide + 1;
         end
+        p2i_of_keep_r <= shof_off_sim && !((count_raw_r == 5'd1) ? (instr_is_shxd || (operation != SAL)) :
+                                           (!instr_is_shxd && ((operation == ROL) || (operation == RCL))));
     end
 end
+final $display("[shifter] shof coverage: by more than one ROL %0d ROR %0d RCL %0d RCR %0d SHL %0d SHR %0d SAL %0d SAR %0d SHLD %0d SHRD %0d, by the width or more %0d",
+               p2i_of_n[0], p2i_of_n[1], p2i_of_n[2], p2i_of_n[3], p2i_of_n[4], p2i_of_n[5], p2i_of_n[6], p2i_of_n[7], p2i_of_n[8], p2i_of_n[9], p2i_of_wide);
 // synthesis translate_on
 
 // SHIFT2 flags retire one cycle after the barrel operation. This keeps the
@@ -1079,66 +1051,15 @@ always_ff @(posedge clk) begin
             fv_size_r <= shift1_size;           // P2i Lab (sh1c): and the size of the value
 `endif
             flags_we_zsp <= set_zsp;
-            flags_we_of <= 1'b0;
             // P2i Lab (flraw): flags_cf_next's inputs (flags_cf is formed after these flops)
             fl_cf_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15], shifted[7], shifted[0]};
             fl_cf_lsb_r <= last_out_lsb;
             fl_cf_sel_r <= {cf_t_msb && cf_ds2, cf_t_msb && cf_ds1, cf_t_msb && cf_ds0,
                             cf_t_sg && cf_ds2, cf_t_sg && cf_ds1, cf_t_sg && cf_ds0, cf_t_s0, cf_t_lsb};
             fl_cf_c_r <= cf_c;
-            // P2i Lab (flraw): the old flags_of writes, recorded (flags_of is formed after these flops)
-            if (instr_is_shxd) begin
-                if (count_raw_r == 5'd1) begin
-                    flags_we_of <= 1'b1;
-                    fl_of_mode_r <= 2'b00;
-                    fl_of_early_r <= shift_right ?
-                        (count1_shifted_sign ^ count1_shifted_next_sign) :
-                        (count1_shifted_sign ^ count1_last_out_msb);
-                end
-            end else begin
-                if (count_raw_r == 5'd1) begin
-                    case (operation)
-                        SHL: begin
-                            flags_we_of <= 1'b1;
-                            fl_of_mode_r <= 2'b00;
-                            fl_of_early_r <= count1_shifted_sign ^
-                                             count1_last_out_msb;
-                        end
-                        SHR: begin
-                            flags_we_of <= 1'b1;
-                            fl_of_mode_r <= 2'b00;
-                            fl_of_early_r <= low_sign;
-                        end
-                        SAR: begin
-                            flags_we_of <= 1'b1;
-                            fl_of_mode_r <= 2'b00;
-                            fl_of_early_r <= 1'b0;
-                        end
-                        ROR,
-                        RCR: begin
-                            flags_we_of <= 1'b1;
-                            fl_of_mode_r <= 2'b00;
-                            fl_of_early_r <= count1_shifted_sign ^
-                                             count1_shifted_next_sign;
-                        end
-                        default: ;
-                    endcase
-                end
-                if (operation == ROL) begin
-                    flags_we_of <= 1'b1;
-                    fl_of_mode_r <= 2'b10;
-                    fl_of_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15],
-                                    shifted[7], shifted[0]};
-                    fl_of_ds_r <= data_size;
-                end
-                if (operation == RCL) begin
-                    flags_we_of <= 1'b1;
-                    fl_of_mode_r <= 2'b01;
-                    fl_of_tap_r <= {shifted[32], shifted[16], shifted[8], shifted[31], shifted[15],
-                                    shifted[7], shifted[0]};
-                    fl_of_ds_r <= data_size;
-                end
-            end
+            fl_of_right_r <= instr_is_shxd ? shift_right : operation[0];          // P2i Lab (shof)
+            fl_of_rol_r <= !instr_is_shxd && (operation == ROL);
+            fl_of_ds_r <= data_size;
         end
     end
 end
@@ -1182,7 +1103,7 @@ always @(posedge clk)
 //           {0, register} (SHR) or {sign, register} (SAR), packed at the operand size;
 //  (result) the barrel result is the instruction's;
 //  (flags)  on the next edge, the deferred flags and their write enables are the instruction's (CF;
-//           OF for ROL and for a count of 1; Z / S / P for the shifts);
+//           OF; Z / S / P for the shifts);
 // and on every edge:
 //  (size)   a flag retirement uses the size of the SHIFT2 that stored its value (+p2i_sh1c_brksize);
 //  (load)   no SHIFT1 or LDBS* word executes on a one-word shift's issue edge.
@@ -1272,7 +1193,7 @@ always @(posedge clk) begin
             end
             SHR:     begin
                 vcf = ((vc == 6'd0) || (vc > vw)) ? 1'b0 : vd[vc - 6'd1];
-                vof = vsg;
+                vof = vr[vw - 6'd1] ^ vr[vw - 6'd2];                     // (shof)
             end
             default: begin
                 vcf = (vc == 6'd0) ? 1'b0 : (vc >= vw) ? vsg : vd[vc - 6'd1];
@@ -1281,7 +1202,7 @@ always @(posedge clk) begin
         endcase
         p2i_sh1c_ret <= (vc != 6'd0);
         p2i_sh1c_wz <= vshf;
-        p2i_sh1c_wo <= (operation == ROL) || (vc == 6'd1);
+        p2i_sh1c_wo <= !shof_off_sim || (operation == ROL) || (vc == 6'd1);
         p2i_sh1c_cf <= vcf;
         p2i_sh1c_of <= vof;
         p2i_sh1c_zf <= (vr == 32'd0);

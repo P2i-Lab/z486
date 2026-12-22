@@ -61,6 +61,7 @@ module address_unit
     input  logic [3:0]  seg_sel,             // Segment selected by segmentation unit
     input  logic [31:0] seg_base_pending,    // Base for current relocation
     input  logic        eff_mask_pending,    // 32-bit effective-offset enable
+    input  logic        cur_addr32,          // P2i Lab (rmss, ipdsz): the same for the segment selected before this word (registers)
     // P2i Lab: the LAR / LLIM / LBAS readbacks of the microcode word's target, each valid in its
     // own word (segmentation_unit.sv, segsel)
     input  logic [31:0] lar_exec,
@@ -98,6 +99,13 @@ module address_unit
     output logic [31:0] lin_oth,
     output logic        ea_a16                 // the ModR/M address in D2 has 16 bits (a register)
 );
+
+logic       rmss_off_sim = 1'b0, ipdsz_off_sim = 1'b0;      // P2i Lab (rmss, ipdsz, below)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmss_off")) rmss_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_ipdsz_off")) ipdsz_off_sim = 1'b1;
+// synthesis translate_on
+wire        rm16 = !pe && rmss_off_sim;
 
 // P2i Lab (eaterm, timing only, 2026-12-17): the scale of each register's term, 0 for a base unless the SIB byte has no index
 logic [1:0] ea_scale_b_r;
@@ -428,7 +436,7 @@ always_comb begin
             exec_linear_a = ind_source_irf2 ? ind : source_value;
             exec_linear_b = jcc_word ? alu_value_hold : alu_value;
             if (ind_dest_class == INDDEST_DESSTK)
-                exec_linear_mask16 = !pe || !ss_stack32;
+                exec_linear_mask16 = rm16 || !ss_stack32;
             else if (ind_dest_class == INDDEST_DESCOD)
                 exec_linear_mask16 = !is_dword;
             else if (ind_dest_class == INDDEST_DESSEG)
@@ -443,7 +451,7 @@ always_comb begin
         INDOP_SRC: begin
             exec_linear_write = 1'b1;
             exec_linear_source = source_value;
-            if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
+            if (ind_dest_class == INDDEST_DESSTK && (rm16 || !ss_stack32))
                 exec_linear_source = {16'd0, source_value[15:0]};
             else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
                 exec_linear_source = {16'd0, source_value[15:0]};
@@ -509,6 +517,14 @@ always_ff @(posedge clk) begin
         ea <= branch_relative ? branch_target_eip : effective_addr;
 end
 
+// P2i Lab (rmss, 2026-12-22): the stack is 32 bits wide when its descriptor says so (B), in real mode too: a real processor keeps SS's
+// descriptor when it leaves protected mode, and a load of SS in real mode changes the base alone. The microcode's stack words took 16
+// bits in real mode, or 32 with an address-size prefix, which has no say in it, while PUSH and POP went by the B bit.
+// P2i Lab (ipdsz, 2026-12-22): IN+D steps through the stack, a table or an x87 image. It cut the next address to 16 bits by the stack's
+// B bit whatever it stepped through: with a 16-bit stack and a 32-bit address beyond 64 KB, FNSTENV, FNSAVE, FLDENV and FRSTOR left the
+// image after its pointers and went on at the address's low 16 bits. The segment selected last has the size (segmentation_unit.sv
+// addr_size). Both found by comparing with a real processor (tests/p2i/p2i_stkrm, p2i_img16). +p2i_rmss_off, +p2i_ipdsz_off
+// (simulation): as before.
 // P2i Lab: one shared IND adder for the three adding operations (timing study au-fwdmask-3):
 // IN=+ (PLUS_ALU), IN+= / WR_PLUS (PLUS) and IN+D / WR_STEP / RD_STEP (IN_PLUS_D). Operands
 // and 16-bit mask are selected from the registered microword fields ahead of the adder, and
@@ -537,15 +553,15 @@ wire [31:0] ind_add_b_early = ind_op_src ? 32'd0 : ind_op_ipd ? ind_delta : alu_
 wire [31:0] ind_add_b       = ind_add_b_alu ? alu_value : ind_add_b_early;
 wire [31:0] ind_add_sum = ind_add_a + ind_add_b;
 // P2i Lab: IN=+ masks only for the stack, code and segment destination classes (the old
-// eff_mask_pending default was never applied); IN+= in real mode with a 16-bit address; IN+D
-// in real mode with a 16-bit address, else by the stack's B bit (CS's under DESCSW).
-wire        ind_pa_m16   = (ind_dest_class == INDDEST_DESSTK) ? (!pe || !ss_stack32)
+// eff_mask_pending default was never applied); IN+= in real mode with a 16-bit address; IN+D with the address size of the segment
+// that it steps through (ipdsz).
+wire        ind_pa_m16   = (ind_dest_class == INDDEST_DESSTK) ? (rm16 || !ss_stack32)
                          : (ind_dest_class == INDDEST_DESCOD) ? !is_dword
                          : (ind_dest_class == INDDEST_DESSEG) ? !exec_addr32
                          : 1'b0;
-wire        ind_plus_m16 = !pe && !exec_addr32;
-wire        ind_ipd_m16  = !pe ? !exec_addr32 : !(descsw_mode ? cs_stack32 : ss_stack32);
-wire        ind_src_m16  = ((ind_dest_class == INDDEST_DESSTK) ? (!pe || !ss_stack32)
+wire        ind_plus_m16 = !pe && !(rmss_off_sim ? exec_addr32 : cur_addr32);
+wire        ind_ipd_m16  = ipdsz_off_sim ? (!pe ? !exec_addr32 : !(descsw_mode ? cs_stack32 : ss_stack32)) : !cur_addr32;
+wire        ind_src_m16  = ((ind_dest_class == INDDEST_DESSTK) ? (rm16 || !ss_stack32)
                          : (ind_dest_class == INDDEST_DESCOD) ? !is_dword : 1'b0) && !indsrc_break_sim;
 wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_op_src ? ind_src_m16 : ind_ipd_m16;
 
@@ -631,7 +647,7 @@ always_ff @(posedge clk) begin
                 operand1 = ind_source_irf2 ? ind : source_value;
                 operand2 = jcc_word ? alu_value_hold : alu_value;
                 if (ind_dest_class == INDDEST_DESSTK)
-                    mask16 = !pe || !ss_stack32;
+                    mask16 = rm16 || !ss_stack32;
                 else if (ind_dest_class == INDDEST_DESCOD)
                     mask16 = !is_dword;
                 else if (ind_dest_class == INDDEST_DESSEG)
@@ -646,7 +662,7 @@ always_ff @(posedge clk) begin
             INDOP_ALU2: exec_ind_ref_r <= alu_value;
             INDOP_SRC: begin
                 automatic logic [31:0] next_ind = source_value;
-                if (ind_dest_class == INDDEST_DESSTK && (!pe || !ss_stack32))
+                if (ind_dest_class == INDDEST_DESSTK && (rm16 || !ss_stack32))
                     next_ind = {16'd0, next_ind[15:0]};
                 else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
                     next_ind = {16'd0, next_ind[15:0]};
@@ -654,14 +670,13 @@ always_ff @(posedge clk) begin
             end
             INDOP_PLUS: begin
                 automatic logic [31:0] next_ind = ind + alu_value;
-                if (!pe && !exec_addr32)
+                if (ind_plus_m16)
                     next_ind = {16'd0, next_ind[15:0]};
                 exec_ind_ref_r <= next_ind;
             end
             INDOP_IN_PLUS_D: begin
                 automatic logic [31:0] next_ind = ind + ind_delta;
-                if (!pe ? !exec_addr32
-                        : !(descsw_mode ? cs_stack32 : ss_stack32))
+                if (ind_ipd_m16)
                     next_ind = {16'd0, next_ind[15:0]};
                 exec_ind_ref_r <= next_ind;
             end
@@ -709,9 +724,9 @@ wire [31:0] issue_stack_offset = instr.stack_dir
 // has the same low half; its high half is the base's, or that plus one when (SP - step) mod 2^16 + base[15:0] carries, that is:
 // the carry out of the adder's low half (its bit 16 without the operands' own), less the borrow of base[15:0] - step, plus the
 // pointer's (SP below the step): 0 or 1, so their exclusive or; it is taken where the 16-bit ModR/M forms' carry is. The stack
-// is 32 bits wide when its descriptor says so and, in real mode, the address size too, as before.
+// is 32 bits wide when its descriptor says so (in real mode, until rmss, the address size too).
 // Check "P2I EATERM" (below). +p2i_stkadd_break=N (simulation only, broken versions for it): 1, the pointer's borrow is not
-// counted; 2, a step of 2 counts as 4 (stk3); 3, real mode's address size is not looked at.
+// counted; 2, a step of 2 counts as 4 (stk3); 3 (with +p2i_rmss_off), real mode's address size is not looked at.
 logic [1:0] stkadd_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_stkadd_break=%d", stkadd_break_sim)) stkadd_break_sim = 2'd0;

@@ -60,12 +60,14 @@ module event_control
     // Segmentation and protection test unit
     input  seg_desc_t desc_cache [0:7],
     input  logic [31:0] desc_raw_hi,
+    input  logic desc_gate,          // P2i Lab (gatefl): the instruction's own descriptor is a 386 call gate
     input  logic tss_access_flag,
 
     // Fault requests (segmentation, paging, datapath)
     input  logic any_fault,
     input  logic any_fault_r,
     input  logic gp_fault_trigger,
+    input  logic rm_idt_fault,       // P2i Lab (rmidt): with gp_fault_trigger: a vector past the IDT's limit in real mode
     input  logic gp_fault_r,
     input  logic ss_segment_fault,
     input  logic ss_fault_r,
@@ -86,6 +88,7 @@ module event_control
     input  logic dbg_data_trap,      // an enabled data breakpoint matched in the last instruction
     input  logic dbg_data_trap_now,  // the same, counting this cycle's compare (JNOINT)
     input  logic dbg_exec_fault,     // an enabled instruction breakpoint at the next one, RF clear
+    input  logic dbg_armed_mode,     // P2i Lab (movsbp): a breakpoint is armed
 
     // FPU handshake
     input  logic x87_pereq,
@@ -114,6 +117,9 @@ module event_control
     output logic fault_suppress_delay_slot,
     output logic tf_active_r,
     output logic tf_trap_suppress_r,
+    output logic ss_hold_r,          // P2i Lab (sshold): MOV SS / POP SS in EX: nothing is taken at the boundary behind it
+    output logic uc_flt_entry,       // P2i Lab (fltend): a fault's entry (890; AAD for INT n's own #GP)
+    output logic uc_flt_r,           //   since that word, or since an event's entry, until the next instruction
     output logic [2:0] latched_pf_code,
     output logic [31:0] latched_pf_addr,
     output logic misc2_flag,
@@ -123,6 +129,47 @@ module event_control
     output logic [31:0] debug_ip,
     output logic triple_fault_reset
 );
+
+// P2i Lab (evfix, 2026-12-22): THE EVENTS AROUND A FAULT, A SINGLE STEP AND A BREAKPOINT. Found by running the same programs here and
+// on a later Intel processor; the Intel486 manual (9.3.4, 9.8, 11.3) agrees with it on each of them.
+//   errflg   An interrupt or a debug trap taken at the first instruction of a fault's handler pushed the fault's error code once more
+//            (its IRET then took it for EIP): the flag of SERRCF lived until the next instruction. An event's entry clears the
+//            sequencer's flags now.
+//   fltend   An instruction that faults raises neither its single step nor its data breakpoints: only the limit's faults, the page
+//            faults and #DE cancelled the step, nothing the breakpoints. Every fault passes 890 (INT n's own #GP: AAD): both end there.
+//   fetchord The page fault of the next instruction's fetch came in front of the single step, the data breakpoint or the interrupt of
+//            the boundary, and took the step with it (z486.sv: it waits for that boundary).
+//   repstep  A repeated string instruction under TF is stopped behind each element (it ran to its end). REP MOVS looks at the
+//            interrupts behind its second element only: 1FF leaves behind the first one (count_zero).
+//   rfkeep   RF stays set in the EFLAGS pushed by an event taken inside a string instruction (the 386's words 208-20C set it, the end
+//            of the instruction cleared it again; z486.sv).
+//   dword2   A data breakpoint in the second double word of an access was missed (z486.sv).
+//   sshold   MOV SS and POP SS hold back the breakpoints, the single step and NMI until the boundary behind the next instruction; the
+//            first of several in a row only (a later processor does the same).
+//   dr6      DR6 reads FFFF0FF0 with the bits that do not exist (the 80386EX's captures too).
+//   eipw     The EIP of an instruction above 64 KB in a 16-bit code segment is restored whole (it lost its upper half).
+//   ssflt    The end of a fault's or a debug trap's delivery starts no interrupt shadow for the MOV SS, POP SS or STI that is still in EX.
+//   nmikeep  An NMI that comes while another one's handler runs is kept (one of them) until that handler's IRET (interrupt_controller.sv).
+//   hlttf    HLT under TF ends at once: its single step is taken behind it (it waited for an interrupt; z486.sv).
+//   movsbp   With breakpoints armed REP MOVS leaves behind each element: 203 decides in the write's own clock, before its compare.
+// +p2i_evfix_off=MASK (hex, simulation only, to see the programs fail): bits 0 errflg, 1 fltend, 2 fetchord, 3 repstep, 4 rfkeep,
+// 5 dword2, 6 sshold, 7 dr6, 8 eipw, 9 ssflt, 10 nmikeep, 11 hlttf, 12 movsbp. Programs: tests/p2i/p2i_event*.
+logic [12:0] evfix_off_sim = 13'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_evfix_off=%h", evfix_off_sim)) evfix_off_sim = 13'd0;
+// synthesis translate_on
+assign uc_flt_entry = uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)) && !evfix_off_sim[1];
+always_ff @(posedge clk)
+    if (!reset_n || i_issue) uc_flt_r <= 1'b0;
+    else if (interrupt_entry || (uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)))) uc_flt_r <= 1'b1;
+// (repstep) TF stops this string instruction behind each element. JNOINT and its kind stand in the string routines and in the x87's
+// waiting loops (opcodes 9B and D8-DF: bit 5 clear), JCNTZ in 1FF for REP MOVS only.
+reg  rep_tf_r, movs_tf_r;
+wire movs_armed = dbg_armed_mode && (i.opcode[7:1] == 7'b1010010) && !evfix_off_sim[12];                  // (movsbp)
+always_ff @(posedge clk) begin
+    rep_tf_r  <= reset_n && uc_active && !i.has_0f && ((tf_trap_pending && i.opcode[5] && !evfix_off_sim[3]) || movs_armed);
+    movs_tf_r <= reset_n && uc_active && !i.has_0f && ((tf_trap_pending && (i.opcode[7:1] == 7'b1010010) && !evfix_off_sim[3]) || movs_armed);
+end
 
 wire x87_on = ENABLE_X87 && !x87_off;
 // A 486 with CR0.NE=0 freezes only at a waiting FP instruction: WAIT and
@@ -187,10 +234,17 @@ reg        gp_fault_double_r;
 reg        div_ovf_r;
 logic      dovst_break_sim = 1'b0;
 always_ff @(posedge clk) div_ovf_r <= reset_n && div_overflow && !dovst_break_sim;
+// P2i Lab (dblde, 2026-12-22): a divide error is a contributory event: a #TS, #NP, #SS or #GP met while it is delivered (its gate is empty,
+// not present, its code segment is refused...) makes a double fault. Its routine says so in its first word (824, SCNTFF), but that word
+// never ran: the redirect of a divide comes a clock earlier than the other faults', and the word stands where their delay slot is
+// suppressed (fault_suppress_delay_slot). The second fault was delivered in its turn. The delivery's state now takes it from div_ovf_r.
+// Found by comparing with a real processor (tests/p2i/p2i_dbl). +p2i_dblde_off (simulation): as before.
+logic      dblde_off_sim = 1'b0;
 wire       fd_fault    = gp_fault_trigger || page_fault || div_ovf_r;
 wire       fault_start = fd_fault && !fault_seen_r;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_dovst_break")) dovst_break_sim = 1'b1;
+initial if ($test$plusargs("p2i_dblde_off")) dblde_off_sim = 1'b1;
 // synthesis translate_on
 assign double_fault_start = (fault_delivery_state == FAULT_DELIVERING) &&
                                 fault_combine_active;
@@ -201,11 +255,28 @@ reg        misc1_flag;              // Set by SMISC1 {-33-}, tested by JMISC1 {-
 // misc2_flag: port
 reg        error_code_flag;         // Set by SERRCF {-36-}, tested by JNERRC {-56-}
 reg        interrupt_hw;            // Set for hardware interrupts, tested by JINTSW {-52-}
+// P2i Lab (callext, 2026-12-22): a CALL that meets a system descriptor says so in 5B9 (SINTHW), before it knows whether that is a gate,
+// a task gate or a TSS: a task entered by CALL is linked to its caller (755 and 787, JSTSKL). The same flag gave the EXT bit of the
+// error code (878, JEXTFT), "an event external to the program": a fault behind the gate (its target or its new stack not present,
+// outside their table, of a wrong type) was reported with EXT = 1. Intel's documents set it for interrupts and exceptions only, and
+// a later Intel processor pushes 0 there. The word now sets a flag of its own, for JSTSKL alone; 89E and AAB (a fault's or an
+// interrupt's delivery) set interrupt_hw as before. +p2i_callext_break (simulation only, a broken version): one flag, as before.
+reg        call_sys_flag;
+logic      callext_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_callext_break")) callext_break_sim = 1'b1;
+longint p2i_cx_n = 0;
+always @(posedge clk) if (reset_n && uc_exec && (uc_aluop == ALUJMP_SINTHW)) begin
+    if ((uc_dest == DEST_TMPH) !== (uc_addr == 12'h5B9))
+        $fatal(1, "P2I CALLEXT: SINTHW in word %03x, destination %02x", uc_addr, uc_dest);
+    if (uc_dest == DEST_TMPH) p2i_cx_n <= p2i_cx_n + 1;
+end
+final $display("[event_control] callext coverage: CALLs that met a system descriptor %0d", p2i_cx_n);
+// synthesis translate_on
 reg        task_saved_flag;         // STSKS/CTSKS latch: outgoing TSS has been saved during this switch
 reg        no_fault_flag;           // SNOFLT/JNOFLT: descriptor probes fail by clearing ZF, not raising #GP
 reg        rep_fault_flag;          // SREPF/CREPF/JREP: interrupted REP MOVS needs index/count correction
 // instr_eip_written: port
-reg        gate_in_progress;        // Prevent second LDTST (at 5C3) from re-triggering gate detection
 
 // LOOP/REP Condition Logic
 wire instr_is_loop = i.repeat_kind != REPEAT_KIND_REP;
@@ -220,7 +291,7 @@ wire loopne_condition = instr_is_loop ? (countr_will_be_nonzero && zf_check)
 always_comb begin
     seq_conditions = '0;
     seq_conditions.jncond = !condition_true(i.branch_condition, eflags_fwd);
-    seq_conditions.count_zero = (countr_masked == 32'h0);
+    seq_conditions.count_zero = (countr_masked == 32'h0) || movs_tf_r;            // P2i Lab (repstep): 1FF
     seq_conditions.count_nonzero = (countr_masked != 32'h0);
     seq_conditions.count_low_not_one = (countr_masked[3:0] != 4'h1);
     seq_conditions.count_not_one = (countr_masked != 32'h1);
@@ -234,6 +305,7 @@ always_comb begin
     seq_conditions.flags_backup_inactive = !flags_backup_active;
     seq_conditions.tss_access = tss_access_flag;
     seq_conditions.interrupt_hw = interrupt_hw;
+    seq_conditions.call_sys = call_sys_flag;
     seq_conditions.misc1 = misc1_flag;
     seq_conditions.task_unsaved = !task_saved_flag;
     seq_conditions.misc2 = misc2_flag;
@@ -245,7 +317,7 @@ always_comb begin
         (cpl <= EFLAGS[13:12] && (!vm || !i.port_io));
     // A data breakpoint stops a REP string after its iteration, as an
     // interrupt does (RPTI), and is taken at the following boundary.
-    seq_conditions.no_interrupt = !interrupt_pending && !dbg_data_trap_now;
+    seq_conditions.no_interrupt = !interrupt_pending && !dbg_data_trap_now && !rep_tf_r;      // (repstep)
     // The 386 microcode takes ERROR# as #MF (FPU_ERRORn). A 486 does that only
     // with CR0.NE; with NE=0 (DOS-compatible) the error goes out as FERR# to
     // IRQ13 and a waiting FP instruction freezes, taking interrupts, until
@@ -297,10 +369,36 @@ assign recipe_fallback_taken =
     (uc_exec && i_first &&
      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY) &&
      !x87_direct_taken) || rmw_fallback_delay_r;
-assign gate_detect_cond = pe && (uc_buscode == BUSOP_SDEL) &&
-                          !gate_in_progress && !desc_raw_hi[12] &&
-                          (desc_raw_hi[11:8] == 4'hC);
+// P2i Lab (gatefl): the type comes from protection.sv as one flag, that of the descriptor behind the last selector's test (it was
+// decoded here from the last descriptor ever tested). The gate's own target selector is tested (5C3) before the next SDEL word: the
+// flag needs no other memory of a gate in progress. SDEL words run in protected mode only.
+assign gate_detect_cond = (uc_buscode == BUSOP_SDEL) && desc_gate;
 assign gate_detect_now = uc_exec && gate_detect_cond;
+// synthesis translate_off
+// P2I GATEFL: the former condition, asked of a descriptor tested behind the last selector's test only
+logic p2i_gf_gip = 1'b0, p2i_gf_own = 1'b0;
+longint p2i_gf_n = 0, p2i_gf_old = 0;
+wire  p2i_gf_was = pe && (uc_buscode == BUSOP_SDEL) && !p2i_gf_gip && !desc_raw_hi[12] && (desc_raw_hi[11:8] == 4'hC);
+always @(posedge clk)
+    if (!reset_n) begin
+        p2i_gf_gip <= 1'b0;
+        p2i_gf_own <= 1'b0;
+    end else begin
+        if (uc_exec) begin
+            if ((uc_buscode == BUSOP_SDEL) && ((gate_detect_cond !== (p2i_gf_was && p2i_gf_own)) || (desc_gate && !pe)))
+                $fatal(1, "P2I GATEFL MISMATCH: the SDEL word %03x takes a call gate %b; before %b, its own descriptor %b (%08x, PE %b)",
+                       uc_addr, gate_detect_cond, p2i_gf_was, p2i_gf_own, desc_raw_hi, pe);
+            if (gate_detect_cond) p2i_gf_n <= p2i_gf_n + 1;
+            if (p2i_gf_was && !p2i_gf_own) p2i_gf_old <= p2i_gf_old + 1;
+            if ((uc_aluop == ALUJMP_PTOVRR) && pe) p2i_gf_own <= 1'b1;
+            else if ((uc_aluop == ALUJMP_PTSELE) || (uc_aluop == ALUJMP_PTSELA)) p2i_gf_own <= 1'b0;
+            if (uc_aluop == ALUJMP_PTSELE) p2i_gf_gip <= 1'b0;
+            if (p2i_gf_was) p2i_gf_gip <= 1'b1;
+        end
+        if (i_issue) p2i_gf_gip <= 1'b0;
+    end
+final $display("[event_control] gatefl coverage: call gates %0d, loads behind an older gate %0d", p2i_gf_n, p2i_gf_old);
+// synthesis translate_on
 
 // P2i Lab: no i_issue term (timing study 5, fe5-seqadv). seq_advance feeds only the
 // sequential step (uaddr + 1) of the microsequencer's uaddr_next, and pb_slot, a later
@@ -408,6 +506,8 @@ always_ff @(posedge clk) begin
              ((uc_addr == 12'h876) || (uc_addr == 12'hAA4) ||
               (uc_addr == UADDR_DIVIDE_ERROR) || (uc_addr == 12'h8EE)))
         deliv_class_r <= DCLS_CONTRIB;
+    else if (div_ovf_r && (deliv_class_r == DCLS_NONE) && !dblde_off_sim)     // (dblde)
+        deliv_class_r <= DCLS_CONTRIB;
 end
 
 // Interrupt paths clear delivery state only after committing handler CS/SS.
@@ -425,7 +525,7 @@ always_ff @(posedge clk) begin
         triple_fault_reset <= 1'b0;
 
         if (gp_fault_trigger)
-            gp_fault_double_r <= double_fault_start;
+            gp_fault_double_r <= double_fault_start || rm_idt_fault;           // (rmidt)
 
         if (uc_exec && uc_aluop == ALUJMP_SCNTFF)
             fault_combine_active <= 1'b1;
@@ -433,11 +533,11 @@ always_ff @(posedge clk) begin
         if (fault_start) begin
             case (fault_delivery_state)
                 FAULT_IDLE: begin
-                    fault_delivery_state <= FAULT_DELIVERING;
-                    fault_combine_active <= 1'b0;
+                    fault_delivery_state <= (gp_fault_trigger && rm_idt_fault) ? FAULT_DOUBLE : FAULT_DELIVERING;      // (rmidt)
+                    fault_combine_active <= div_ovf_r && !dblde_off_sim;       // (dblde)
                 end
                 FAULT_DELIVERING: begin
-                    if (fault_combine_active) begin
+                    if (fault_combine_active || (gp_fault_trigger && rm_idt_fault)) begin
                         fault_delivery_state <= FAULT_DOUBLE;
                         fault_combine_active <= 1'b0;
                     end
@@ -499,10 +599,10 @@ always_ff @(posedge clk) begin
         instr_eip_written <= 1'b0;
         dbg_first_done <= 1'b0;
         debug_ip <= 32'h0;
-        gate_in_progress <= 1'b0;
         interrupt_entry <= 1'b0;
         tf_active_r <= 1'b0;
         tf_trap_suppress_r <= 1'b0;
+        ss_hold_r <= 1'b0;
     end else begin
         if (!stall)
             interrupt_entry <= 1'b0;
@@ -523,9 +623,6 @@ always_ff @(posedge clk) begin
         end
 
         if (uc_exec) begin
-            if ((uc_aluop == ALUJMP_PTSELE) && gate_in_progress)
-                gate_in_progress <= 1'b0;
-
             if (i_rni && uc_active && !instr_eip_written && !any_fault) begin
                 if (branch_ustep_redirect)
                     debug_ip <= ea_reg;
@@ -540,9 +637,6 @@ always_ff @(posedge clk) begin
 
             if (i_rni && uc_active && instr_eip_written && !stall)
                 uc_active <= 1'b0;  // RPTI restart
-
-            if (gate_detect_now)
-                gate_in_progress <= 1'b1;
         end
 
         if (direct_wb_retire && uc_active && !instr_eip_written && !any_fault)
@@ -554,22 +648,25 @@ always_ff @(posedge clk) begin
         if (i_issue) begin
             uc_active <= 1'b1;
             tf_active_r <= EFLAGS[8];
+            ss_hold_r <= (i_bus.boundary_action == BOUNDARY_ACTION_LOAD_SS) && !ss_hold_r && !evfix_off_sim[6];     // (sshold)
             tf_trap_suppress_r <=
-                (i_bus.boundary_action == BOUNDARY_ACTION_LOAD_SS) ||
+                ((i_bus.boundary_action == BOUNDARY_ACTION_LOAD_SS) && !ss_hold_r) ||
                 (i_bus.boundary_action == BOUNDARY_ACTION_SOFT_INT) ||
                 ((i_bus.boundary_action == BOUNDARY_ACTION_INTO) && EFLAGS[11]);
             instr_eip_written <= 1'b0;
-            gate_in_progress <= 1'b0;
         end
 
         // A faulting instruction does not complete, so its single-step trap
         // is not taken: TF traps after the instruction re-executes. A fetch
         // fault belongs to an instruction that never issued and keeps the
         // previous one's trap.
-        if (gp_fault_trigger || data_page_fault || div_overflow) begin
+        if (gp_fault_trigger || data_page_fault || div_overflow || uc_flt_entry) begin      // (fltend)
             tf_active_r <= 1'b0;
             tf_trap_suppress_r <= 1'b0;
+            ss_hold_r <= 1'b0;
         end
+        if (interrupt_entry)
+            ss_hold_r <= 1'b0;
 
         if (q_flush && pe_mode_toggle_now)
             uc_active <= 1'b0;
@@ -623,12 +720,14 @@ always_ff @(posedge clk) begin
         misc2_flag <= 1'b0;
         error_code_flag <= 1'b0;
         interrupt_hw <= 1'b0;
+        call_sys_flag <= 1'b0;
     end else begin
-        if (i_issue && !halted) begin
+        if ((i_issue && !halted) || (interrupt_entry && !evfix_off_sim[0])) begin            // P2i Lab (errflg)
             misc1_flag <= 1'b0;
             misc2_flag <= 1'b0;
             error_code_flag <= 1'b0;
             interrupt_hw <= 1'b0;
+            call_sys_flag <= 1'b0;
         end
         if (uc_exec) begin
             case (uc_aluop)
@@ -636,7 +735,8 @@ always_ff @(posedge clk) begin
                 ALUJMP_SMISC2: misc2_flag <= 1'b1;
                 ALUJMP_CMISC2: misc2_flag <= 1'b0;
                 ALUJMP_SERRCF: error_code_flag <= 1'b1;
-                ALUJMP_SINTHW: interrupt_hw <= 1'b1;
+                ALUJMP_SINTHW: if ((uc_dest == DEST_TMPH) && !callext_break_sim) call_sys_flag <= 1'b1;             // (callext) 5B9
+                               else interrupt_hw <= 1'b1;
                 default: ;
             endcase
         end
@@ -658,8 +758,8 @@ always @(posedge clk) begin
         if (uc_exec && uc_aluop == ALUJMP_SCNTFF) p2i_dv_act <= 1'b1;
         if (any_fault && !p2i_dv_seen)
             case (p2i_dv_st)
-                FAULT_IDLE: begin p2i_dv_st <= FAULT_DELIVERING; p2i_dv_act <= 1'b0; end
-                FAULT_DELIVERING: if (p2i_dv_act) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
+                FAULT_IDLE: begin p2i_dv_st <= (gp_fault_trigger && rm_idt_fault) ? FAULT_DOUBLE : FAULT_DELIVERING; p2i_dv_act <= div_overflow && !dblde_off_sim; end
+                FAULT_DELIVERING: if (p2i_dv_act || (gp_fault_trigger && rm_idt_fault)) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
                 default: ;
             endcase
         if (uc_double_now) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
@@ -675,6 +775,15 @@ always @(posedge clk) begin
     end
 end
 final $display("[event_control] dovst coverage: divide overflows %0d, states compared %0d", p2i_dv_n, p2i_dv_cmp);
+// P2I RMIDT: that fault stands alone, at the vector's read or behind it, and nothing but the delivery of an interrupt selects the IDT in real mode
+int         p2i_rmidt_n = 0;
+always @(posedge clk)
+    if (reset_n && gp_fault_trigger && rm_idt_fault) begin
+        p2i_rmidt_n <= p2i_rmidt_n + 1;
+        if (page_fault || div_ovf_r || (uc_addr != 12'h8A6))
+            $fatal(1, "P2I RMIDT MISMATCH: a vector past the IDT's limit at word %03x (page fault %b, divide %b)", uc_addr, page_fault, div_ovf_r);
+    end
+final $display("[event_control] rmidt coverage: vectors past the IDT's limit in real mode %0d", p2i_rmidt_n);
 // synthesis translate_on
 
 endmodule

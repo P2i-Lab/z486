@@ -11,6 +11,23 @@ function automatic logic [15:0] pla_entry_lookup(
         13'b?010110010?01: pla_entry_lookup = 16'b0000001110010001; // 0F 26 /3 MOV TR3,rd
         13'b?010110111?01: pla_entry_lookup = 16'b0000001110110110; // 0F 24 /3 MOV rd,TR3
         13'b?11001101?010: pla_entry_lookup = 16'b0000101010010111; // CD INT n, real mode / V86 -> A97
+        13'b?00000111?110: pla_entry_lookup = 16'b0011101101101111; // POP ES / DS / FS / GS, protected mode -> B6F
+        13'b?00011111?110: pla_entry_lookup = 16'b0011101101101111; // POP ES / DS / FS / GS, protected mode -> B6F
+        13'b?10100001?111: pla_entry_lookup = 16'b0011101101101111; // POP ES / DS / FS / GS, protected mode -> B6F
+        13'b?10101001?111: pla_entry_lookup = 16'b0011101101101111; // POP ES / DS / FS / GS, protected mode -> B6F
+        13'b?00010111?110: pla_entry_lookup = 16'b0011101110001111; // POP SS, protected mode -> B8F
+        13'b?00000111000?: pla_entry_lookup = 16'b0000101101100000; // MOV ES / DS / FS / GS,r, protected mode -> B60
+        13'b?00011111000?: pla_entry_lookup = 16'b0000101101100000; // MOV ES / DS / FS / GS,r, protected mode -> B60
+        13'b?0010?111000?: pla_entry_lookup = 16'b0000101101100000; // MOV ES / DS / FS / GS,r, protected mode -> B60
+        13'b?00000111010?: pla_entry_lookup = 16'b0001101101100111; // MOV ES / DS / FS / GS,m, protected mode -> B67
+        13'b?00011111010?: pla_entry_lookup = 16'b0001101101100111; // MOV ES / DS / FS / GS,m, protected mode -> B67
+        13'b?0010?111010?: pla_entry_lookup = 16'b0001101101100111; // MOV ES / DS / FS / GS,m, protected mode -> B67
+        13'b?00010111000?: pla_entry_lookup = 16'b0000101110000000; // MOV SS,r, protected mode -> B80
+        13'b?00010111010?: pla_entry_lookup = 16'b0001101110000111; // MOV SS,m, protected mode -> B87
+        13'b?00???001010?: pla_entry_lookup = 16'b0001101110010111; // LES, protected mode -> B97
+        13'b?00???001000?: pla_entry_lookup = 16'b0000100000101011; // LES r, protected mode -> #UD
+        13'b?00???111110?: pla_entry_lookup = 16'b0001101110100001; // LDS, protected mode -> BA1
+        13'b?00???111100?: pla_entry_lookup = 16'b0000100000101011; // LDS r, protected mode -> #UD
         // ---- end 486 patches ----
         // Entries with zero output
         13'b?000000001?01: pla_entry_lookup = 16'b0000000000000000;
@@ -569,7 +586,6 @@ function automatic logic [6:0] pla_group_lookup(
         11'b?_00001001_?_0: pla_group_lookup = 7'b1000000;
         11'b?_00001010_?_0: pla_group_lookup = 7'b1000001;
         11'b?_00001011_?_0: pla_group_lookup = 7'b1000001;
-        11'b?_00001111_?_0: pla_group_lookup = 7'b1000000;
         11'b?_00010000_?_0: pla_group_lookup = 7'b1000000;
         11'b?_00010001_?_0: pla_group_lookup = 7'b1000000;
         11'b?_00010010_?_0: pla_group_lookup = 7'b1000001;
@@ -626,8 +642,10 @@ function automatic logic [6:0] pla_group_lookup(
         11'b?_10001111_?_0: pla_group_lookup = 7'b1010000;
         11'b?_11000000_?_0: pla_group_lookup = 7'b1011000;
         11'b?_11000001_?_0: pla_group_lookup = 7'b1011000;
-        11'b?_11000100_?_0: pla_group_lookup = 7'b1111001;
-        11'b?_11000101_?_0: pla_group_lookup = 7'b1111010;
+        11'b?_11000100_0_0: pla_group_lookup = 7'b1111001;
+        11'b?_11000100_1_0: pla_group_lookup = 7'b1000010;
+        11'b?_11000101_0_0: pla_group_lookup = 7'b1111010;
+        11'b?_11000101_1_0: pla_group_lookup = 7'b1001111;
         11'b?_11000110_?_0: pla_group_lookup = 7'b1010001;
         11'b?_11000111_?_0: pla_group_lookup = 7'b1010001;
         11'b?_11010000_?_0: pla_group_lookup = 7'b1011001;
@@ -721,6 +739,18 @@ function automatic logic [15:0] pla_group_entry_lookup(
         13'b?101110001101: pla_group_entry_lookup = 16'b0000100111000111;
         13'b?010110010?01: pla_group_entry_lookup = 16'b0000001110010001;
         13'b?010110111?01: pla_group_entry_lookup = 16'b0000001110110110;
+        13'b?00000111000?: pla_group_entry_lookup = 16'b0000101101100000;
+        13'b?00011111000?: pla_group_entry_lookup = 16'b0000101101100000;
+        13'b?0010?111000?: pla_group_entry_lookup = 16'b0000101101100000;
+        13'b?00000111010?: pla_group_entry_lookup = 16'b0001101101100111;
+        13'b?00011111010?: pla_group_entry_lookup = 16'b0001101101100111;
+        13'b?0010?111010?: pla_group_entry_lookup = 16'b0001101101100111;
+        13'b?00010111000?: pla_group_entry_lookup = 16'b0000101110000000;
+        13'b?00010111010?: pla_group_entry_lookup = 16'b0001101110000111;
+        13'b?00???001010?: pla_group_entry_lookup = 16'b0001101110010111;
+        13'b?00???001000?: pla_group_entry_lookup = 16'b0000100000101011;
+        13'b?00???111110?: pla_group_entry_lookup = 16'b0001101110100001;
+        13'b?00???111100?: pla_group_entry_lookup = 16'b0000100000101011;
         13'b?000000001?01: pla_group_entry_lookup = 16'b0000000000000000;
         13'b?0001?0001?01: pla_group_entry_lookup = 16'b0000000000000000;
         13'b?001?00001?01: pla_group_entry_lookup = 16'b0000000000000000;

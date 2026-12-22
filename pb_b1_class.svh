@@ -24,7 +24,6 @@ function automatic logic [3:0] pb_b1_class(input logic has_0f,
         13'b0_00001100_???_?: pb_b1_class = 4'b1000;
         13'b0_00001101_???_?: pb_b1_class = 4'b1000;
         13'b0_00001110_???_?: pb_b1_class = 4'b1010;
-        13'b0_00001111_???_0: pb_b1_class = 4'b1000;
         13'b0_00010000_???_0: pb_b1_class = 4'b1100;
         13'b0_00010001_???_0: pb_b1_class = 4'b1100;
         13'b0_00010010_???_0: pb_b1_class = 4'b1100;

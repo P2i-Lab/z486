@@ -214,6 +214,7 @@ typedef struct packed {
     logic flags_backup_inactive;
     logic tss_access;
     logic interrupt_hw;
+    logic call_sys;             // P2i Lab (callext)
     logic misc1;
     logic task_unsaved;
     logic misc2;
@@ -1197,6 +1198,7 @@ localparam [11:0] UADDR_FPU_STORE_TAIL = 12'h57B;  // Final 16-bit word of an m8
 localparam [11:0] UADDR_RPTI_RNI       = 12'h20F;  // REP interrupt restart boundary
 localparam [11:0] UADDR_PAGE_FAULT     = 12'h8E9;  // #PF(14) - page fault
 localparam [11:0] UADDR_INVALID_LOCK   = 12'h82B;  // #UD for invalid LOCK usage
+localparam [11:0] UADDR_ESC_UD         = 12'hBAB;  // P2i Lab (escud): an ESC opcode that is no instruction: #NM, else #UD
 localparam [11:0] UADDR_BSWAP          = 12'h9C4;  // Optimizer-owned 486 BSWAP entry
 localparam [11:0] UADDR_XADD_R         = 12'h9D9;  // Optimizer-owned 486 XADD r,r
 localparam [11:0] UADDR_XADD_M         = 12'h9DC;  // Optimizer-owned 486 XADD m,r
@@ -1439,6 +1441,35 @@ endfunction
 // LOCK prefix validation
 // LOCK is valid if and only if: instruction performs read-modify-write on memory operand
 // Returns 1 if LOCK prefix is INVALID (should trigger #UD)
+// P2i Lab (escud, 2026-12-22): the ESC encodings that are no instruction of a 486 (opcode 2:0, ModR/M). "An undefined ESC opcode will
+// cause an Illegal Opcode exception (interrupt vector 6)" (Intel486 Programmer's Reference Manual, 25.1); a later processor does so too,
+// but for those it has given a meaning since (FCMOVcc, F(U)COMI(P), FISTTP). They ran as FNOP here, and DB /6 with a memory operand left
+// the machine waiting for a store's data. The copies that every x87 executes stay instructions (D9 D8-DF, DC D0-DF, DD C8-CF, DE D0-D7,
+// DF C0-DF), and so do FNENI, FNDISI and FNSETPM (DB E0, E1, E4).
+function automatic logic esc_undefined(input logic [2:0] op, input logic [7:0] m);
+    logic [2:0] g, r;
+    g = m[5:3];
+    r = m[2:0];
+    if (m[7:6] != 2'b11)
+        case (op)
+            3'd1:    esc_undefined = (g == 3'd1);
+            3'd3:    esc_undefined = (g == 3'd1) || (g == 3'd4) || (g == 3'd6);
+            3'd5:    esc_undefined = (g == 3'd1) || (g == 3'd5);
+            3'd7:    esc_undefined = (g == 3'd1);
+            default: esc_undefined = 1'b0;
+        endcase
+    else
+        case (op)
+            3'd1:    esc_undefined = ((g == 3'd2) && (r != 3'd0)) || ((g == 3'd4) && r[1]) || ((g == 3'd5) && (r == 3'd7));
+            3'd2:    esc_undefined = !((g == 3'd5) && (r == 3'd1));
+            3'd3:    esc_undefined = !((g == 3'd4) && (!r[2] || (r[1:0] == 2'b00)));
+            3'd5:    esc_undefined = (g[2:1] == 2'b11);
+            3'd6:    esc_undefined = (g == 3'd3) && (r != 3'd1);
+            3'd7:    esc_undefined = g[2] && !((g == 3'd4) && (r == 3'd0));
+            default: esc_undefined = 1'b0;
+        endcase
+endfunction
+
 function automatic logic check_lock_invalid(
     input [1:0] rep_lock,
     input       has_0f,

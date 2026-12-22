@@ -64,6 +64,7 @@ module microsequencer
     input  logic [11:0] prot_redirect_target,
     input  logic        ldf_ret,              // P2i Lab: this protection redirect returns to the caller
     input  logic        ldf_w_ret,            // P2i Lab: this word (5D5) returns to the caller
+    input  logic        ldf_end,              // P2i Lab (seg1): this word (A8E) ends the instruction, though it holds no RNI
     input  logic        recipe_redirect_valid,
     input  logic [11:0] recipe_redirect_target,
     input  logic        set_rpl_redirect,
@@ -174,7 +175,7 @@ wire flow_return = uc_exec && (uc_aluop == ALUJMP_RETURN);
 // P2i Lab (x87rf1): rni_kill voids the RNI of a one-word x87 overlay that falls back (z486.sv)
 wire rni_base_nk = (((uc_opcode == 3'b000) || (uc_opcode == 3'b010)) &&
                     !jump_taken_prev) ||
-                   ((uc_opcode == 3'b001) && jump_taken_prev);
+                   ((uc_opcode == 3'b001) && jump_taken_prev) || ldf_end;      // (seg1)
 wire rni_base = rni_base_nk && !rni_kill;
 assign i_rni = rni_base || jcc_fold_active || branch_ustep_rni ||
                load_wb_retire;
@@ -523,6 +524,11 @@ initial if ($test$plusargs("p2i_rnislot_off")) rnislot_off_sim = 1'b1;
 // synthesis translate_on
 wire  rni_in_slot = i_rni_delay && !rnislot_off_sim;
 
+logic selw_off_sim = 1'b0;             // P2i Lab (selw, z486.sv)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_selw_off")) selw_off_sim = 1'b1;
+// synthesis translate_on
+
 // Sequencer state updates retain the original in-block priority. RNI delay
 // cancellation is last so a page fault cannot expose a stale delay slot.
 always_ff @(posedge clk) begin
@@ -547,7 +553,8 @@ always_ff @(posedge clk) begin
             uc_addr <= pb_slot ? pb_entry_r : uc_addr_mem;
             // The m80 store tail executes after a dword-stride loop, but its
             // immutable `wr W` word writes only the final two bytes.
-            uc_force_word <= uc_addr_mem == UADDR_FPU_STORE_TAIL;
+            // P2i Lab (selw, z486.sv): so does PUSH of a segment register, whose only word is its first one (09B).
+            uc_force_word <= (uc_addr_mem == UADDR_FPU_STORE_TAIL) || (pb_slot && (pb_entry_r == 12'h09B) && !selw_off_sim);
             // P2i Lab: PREF_OPR (CALL / JMP r/m) flushes as PREF does; its own bit selects
             // the restart address CS:OPR_R (z486.sv pf_other_addr).
             uc_ctl_pref <= (rom_q_early[5:0] == BUSOP_PREF) ||
@@ -613,7 +620,7 @@ function automatic logic reljump_condition(
         ALUJMP_JINTSW: reljump_condition = !c.interrupt_hw;
         ALUJMP_JMISC1: reljump_condition = c.misc1;
         ALUJMP_JEXTFT: reljump_condition = c.interrupt_hw;
-        ALUJMP_JSTSKL: reljump_condition = !c.misc1 && !c.interrupt_hw;
+        ALUJMP_JSTSKL: reljump_condition = !c.misc1 && !c.interrupt_hw && !c.call_sys;                                          // (callext)
         ALUJMP_JNTSKS: reljump_condition = c.task_unsaved;
         ALUJMP_JMISC2: reljump_condition = c.misc2;
         ALUJMP_JNERRC: reljump_condition = c.no_error_code;

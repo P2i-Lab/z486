@@ -594,6 +594,10 @@ module tb_protected_mode #(
 
     // Test result tracking
     reg [7:0] test_status = 8'h00;  // 0x00=running, 0x01=pass, 0xFF=fail
+    // P2i Lab: the words that a program sends to port E4, their number and sum. A program's description may demand them (sim_plusargs
+    // "e4_words=N", "e4_sum=HEX"): they are then the ones that the same program gave on a real Intel processor.
+    int unsigned e4_n = 0, e4_nwant = 0;
+    logic [31:0] e4_s = 32'd0, e4_want = 32'd0;
     reg [31:0] test_data = 32'h0;
     reg test_done = 0;
     longint vipt_ea_interlock_cycles = 0;
@@ -793,7 +797,17 @@ module tb_protected_mode #(
                 if (port == 16'h00E0) begin
                     test_status <= dout[7:0];
                     if (dout[7:0] == 8'h01) begin
-                        if (($test$plusargs("expect_vipt_ea_interlock") &&
+                        if ($value$plusargs("e4_sum=%h", e4_want) && $value$plusargs("e4_words=%d", e4_nwant) &&
+                            ((e4_s != e4_want) || (e4_n != e4_nwant))) begin
+                            test_status <= 8'hFF;
+                            $display("");
+                            $display("========================================");
+                            $display("  TEST FAILED!");
+                            $display("  Words on port E4: %0d, sum %08x; a real processor's: %0d, sum %08x", e4_n, e4_s, e4_nwant, e4_want);
+                            $display("  Total cycles: %0d", cycle);
+                            $display("========================================");
+                            test_done <= 1;
+                        end else if (($test$plusargs("expect_vipt_ea_interlock") &&
                              (vipt_ea_interlock_cycles == 0)) ||
                             ($test$plusargs("expect_vipt_store_replay") &&
                              ((vipt_store_wait_issues == 0) ||
@@ -855,6 +869,8 @@ module tb_protected_mode #(
                 // Data port (0xE4) - debug/verification data
                 if (port == 16'h00E4) begin
                     test_data <= dout;
+                    e4_n = e4_n + 1;
+                    e4_s = ({e4_s[26:0], e4_s[31:27]} ^ dout) * 32'h2C9277B5 + 32'h0000003D;
                     if ($test$plusargs("trace_io"))
                         $display("TEST DATA: 0x%08X", dout);
                 end
@@ -1746,9 +1762,9 @@ module tb_protected_mode #(
 
             // Trace microcode execution
             if ($test$plusargs("trace_ucode") && !dut.stall)
-                $display("UCODE pc=%03h dest=%02h src=%02h bus=%02h aluop=%02h SIGMA=%08h ESP=%08h IND=%08h CS=%04h wdata=%08h",
+                $display("UCODE pc=%03h dest=%02h src=%02h bus=%02h aluop=%02h SIGMA=%08h ESP=%08h IND=%08h CS=%04h wdata=%08h cyc=%0d run=%b",
                          dut.uc_addr, dut.uc_dest, dut.uc_source, dut.uc_buscode, dut.uc_aluop,
-                         dut.SIGMA, dut.ESP, dut.IND, dut.CS, dut.mem_wdata);
+                         dut.SIGMA, dut.ESP, dut.IND, dut.CS, dut.mem_wdata, cycle, dut.uc_exec);
 
             // Trace paging
             if ($test$plusargs("trace_paging") && dut.mem_req_upcoming)

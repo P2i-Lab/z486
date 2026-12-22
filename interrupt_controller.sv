@@ -12,6 +12,7 @@ module interrupt_controller
     input  logic       iflag,
     input  logic       i_rni,
     input  logic       shadow_start,
+    input  logic       ss_hold,            // P2i Lab (sshold): MOV SS / POP SS in EX: NMI waits too
     input  logic       uc_exec,
     input  logic [6:0] uc_aluop,
     input  logic       nmi_accept_boundary,
@@ -22,13 +23,27 @@ module interrupt_controller
 );
 
 logic intr_latch_inhibit;
+logic popfint_break_sim = 1'b0;
+// synthesis translate_off
+initial popfint_break_sim = $test$plusargs("p2i_popfint_break");
+// synthesis translate_on
 logic nmi_pending;
 logic nmi_blocked;
 logic nmi_prev;
 
-wire nmi_edge = nmi && !nmi_prev && !nmi_blocked;
+// P2i Lab (nmikeep, 2026-12-22): an NMI that comes while another one's handler runs was lost. One is kept until the handler's IRET
+// (80386 and 486 data sheets; a later processor does it). +p2i_evfix_off=400 (simulation only): as before.
+logic nmikeep_off_sim = 1'b0;
+// synthesis translate_off
+logic [12:0] evfix_off_sim = 13'd0;
+initial begin
+    if (!$value$plusargs("p2i_evfix_off=%h", evfix_off_sim)) evfix_off_sim = 13'd0;
+    nmikeep_off_sim = evfix_off_sim[10];
+end
+// synthesis translate_on
+wire nmi_edge = nmi && !nmi_prev && !(nmi_blocked && nmikeep_off_sim);
 
-assign nmi_request_active = nmi_pending || nmi_edge;
+assign nmi_request_active = (nmi_pending || nmi_edge) && !nmi_blocked && !ss_hold;
 assign interrupt_pending = nmi_request_active || (intr_pending && iflag);
 
 always_ff @(posedge clk) begin
@@ -48,8 +63,12 @@ always_ff @(posedge clk) begin
         // external request is deasserted.
         if (!intr)
             intr_latch_inhibit <= 1'b0;
-        if (intr && iflag && !intr_latch_inhibit)
-            intr_pending <= 1'b1;
+        // P2i Lab (popfint): INTR was only latched while IF was 1, so that after a POPF that sets IF the waiting interrupt was
+        // seen one instruction late, or never when that instruction was a CLI. The request is now registered whatever IF is (each
+        // use looks at IF). While IF = 1 it is held until the acknowledge, as before; while IF = 0 it follows INTR, so that
+        // a request that is masked at the controller in the meantime leaves no interrupt behind.
+        intr_pending <= (intr && !intr_latch_inhibit && (iflag || !popfint_break_sim)) ||
+                        (intr_pending && (iflag || popfint_break_sim));
 
         if (shadow_start)
             inhibit_interrupts <= 1'b1;

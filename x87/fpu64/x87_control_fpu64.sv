@@ -569,8 +569,14 @@ wire [2:0] tx_entry_bytes = tx_img ? ((tx_idx < 5'd7) ? 3'd2 : 3'd4)
                                    : ((tx_left >= 7'd4) ? 3'd4 : 3'd2);
 // The seven entries of an environment: control, status and tag word in the low word, then
 // the four pointer slots, which the 80386 fills itself.
+// P2i Lab (x87img): the upper halves of the first three are ones, as an 80486 stores them (scripts/ucode_optimize.py, 40E; a 32-bit
+// image only: the CPU stores the low halves of a 16-bit one). +p2i_x87img_off (simulation): zeros, as before.
+logic x87img_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x87img_off")) x87img_off_sim = 1'b1;
+// synthesis translate_on
 wire [31:0] tx_entry_data = !tx_img           ? f_st_data :
-                            (tx_idx < 5'd3)   ? {16'h0, f_st_data[15:0]} :
+                            (tx_idx < 5'd3)   ? {{16{!x87img_off_sim}}, f_st_data[15:0]} :
                             (tx_idx < 5'd7)   ? 32'h0 : f_st_data;
 wire [2:0] tx_request_bytes = transfer_byte_count(read_req_be);
 wire       tx_entry_consumed = ({1'b0, tx_off} + {1'b0, tx_request_bytes}) >= {1'b0, tx_entry_bytes};

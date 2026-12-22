@@ -67,6 +67,9 @@ def casez_eval(pats, addr: int, width: int) -> int:
 #   DA        integer m32 x87 forms, row shared with D8 (direct m32 load)
 SPLIT_GROUPS = {(0, 0x82): 0x3D, (1, 0x12): 0x3E, (1, 0x13): 0x3E,
                 (0, 0xDA): 0x3F}
+# P2i Lab (seg1): LES and LDS take rows of their own in protected mode (the PE=1 lanes); real and V86 mode keep the 80386's row, whose
+# routine asks for the mode itself. ENTRY_PATCHES has the contents of these rows, for the memory and the register form.
+SPLIT_PE1 = {(0, 0xC4): 0x02, (0, 0xC5): 0x0F}
 
 
 def build_group_entry_rom(group_map, group_entry_pats, row_source):
@@ -124,6 +127,26 @@ ENTRY_PATCHES = [
     # P2i Lab: INT n on the PE=0 lane (real mode and V86) enters a shorter routine at A97
     # instead of 7FD (the IOPL test, then straight to the V86 split and the IDT read).
     ("?11001101?010", UADDR_INT_RM, "CD INT n, real mode / V86 -> A97"),
+    # P2i Lab (seg1): a segment register loaded in protected mode enters its caller in line (ucode_optimize.py B60-BAA).
+    # The PE lane is protected mode without V86; the group row 0E is MOV sreg's own in that lane, the rows 02 and 0F those of LES and
+    # LDS (SPLIT_PE1). The upper digit is the entry's kind, as in the rows they replace.
+    ("?00000111?110", 0x3B6F, "POP ES / DS / FS / GS, protected mode -> B6F"),
+    ("?00011111?110", 0x3B6F, "POP ES / DS / FS / GS, protected mode -> B6F"),
+    ("?10100001?111", 0x3B6F, "POP ES / DS / FS / GS, protected mode -> B6F"),
+    ("?10101001?111", 0x3B6F, "POP ES / DS / FS / GS, protected mode -> B6F"),
+    ("?00010111?110", 0x3B8F, "POP SS, protected mode -> B8F"),
+    ("?00000111000?", 0x0B60, "MOV ES / DS / FS / GS,r, protected mode -> B60"),
+    ("?00011111000?", 0x0B60, "MOV ES / DS / FS / GS,r, protected mode -> B60"),
+    ("?0010?111000?", 0x0B60, "MOV ES / DS / FS / GS,r, protected mode -> B60"),
+    ("?00000111010?", 0x1B67, "MOV ES / DS / FS / GS,m, protected mode -> B67"),
+    ("?00011111010?", 0x1B67, "MOV ES / DS / FS / GS,m, protected mode -> B67"),
+    ("?0010?111010?", 0x1B67, "MOV ES / DS / FS / GS,m, protected mode -> B67"),
+    ("?00010111000?", 0x0B80, "MOV SS,r, protected mode -> B80"),
+    ("?00010111010?", 0x1B87, "MOV SS,m, protected mode -> B87"),
+    ("?00???001010?", 0x1B97, "LES, protected mode -> B97"),
+    ("?00???001000?", UADDR_UD, "LES r, protected mode -> #UD"),
+    ("?00???111110?", 0x1BA1, "LDS, protected mode -> BA1"),
+    ("?00???111100?", UADDR_UD, "LDS r, protected mode -> #UD"),
 ]
 PATCH_BEGIN = "        // ---- 486 patches (scripts/gen_pla_group.py ENTRY_PATCHES) ----"
 PATCH_END = "        // ---- end 486 patches ----"
@@ -185,6 +208,9 @@ def main():
         assert row_source.setdefault(new_row, source) == source, \
             f"split row {new_row:#x} has two source rows"
         group_map[key] = {mode: new_row for mode in group_map[key]}
+    for key, new_row in SPLIT_PE1.items():
+        assert new_row not in used_rows and new_row not in row_source, f"split row {new_row:#x} is in use"
+        group_map[key] = {(d, pe): new_row if pe else row for (d, pe), row in group_map[key].items()}
     # Emit: one casez line per (has_0f, opcode), split by data32/pe only when
     # the row differs.  Address format: {data32, opcode[7:0], pe, has_0f}.
     lines = []
@@ -288,7 +314,7 @@ def main():
         group_map, group_entry_pats, row_source)
     rom_out = CORE / "pla_group_base.hex"
     rom_out.write_text("".join(f"{entry:04x}\n" for entry in group_entry_rom))
-    assert sum(group_entry_valid) == 944 + 16 * len(row_source)
+    assert sum(group_entry_valid) == 944 + 16 * (len(row_source) + len(SPLIT_PE1))
     checked = mismatches = 0
     for has_0f in (0, 1):
         for opcode in range(256):
@@ -309,6 +335,8 @@ def main():
                         checked += 1
                         is_group = (first >> 6) == 0
                         want = SPLIT_GROUPS.get((has_0f, opcode), first & 0x3F)
+                        if pe:
+                            want = SPLIT_PE1.get((has_0f, opcode), want)
                         if bool(grp_valid) != is_group or \
                                 (is_group and grp != want):
                             mismatches += 1

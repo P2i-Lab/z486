@@ -163,8 +163,11 @@ initial if (!$value$plusargs("p2i_len15_break=%d", len15_break_sim)) len15_break
 logic [1:0]  prefix_rep_lock;
 logic        prefix_lock;        // P2i Lab: F0 seen, whatever REP / REPNE came after it
 logic        lockbr_off_sim = 1'b0;   // P2i Lab (lockbr): see build_struct_work
+logic        escud_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_lockbr_off")) lockbr_off_sim = 1'b1;
+// P2i Lab (escud): +p2i_escud_off (simulation) lets the undefined ESC opcodes run as before (z486_pkg.sv esc_undefined).
+initial if ($test$plusargs("p2i_escud_off")) escud_off_sim = 1'b1;
 // synthesis translate_on
 logic [2:0]  prefix_seg;
 reg         code32_r;     // Local CS.D copy; frontend flush hides its one-cycle update latency.
@@ -382,6 +385,26 @@ always @(posedge clk)
     end
 final $display("[decoder] entals coverage: wait1 %0d st8 %0d sw3 %0d st4 %0d m64x %0d rf1 %0d", p2i_als_n[0], p2i_als_n[1], p2i_als_n[2],
                p2i_als_n[3], p2i_als_n[4], p2i_als_n[5]);
+`endif
+// synthesis translate_on
+
+// synthesis translate_off
+`ifdef X87_FPU64
+// P2i Lab (escud): "P2I ESCUD" (simulation): the undefined ESC opcodes (z486_pkg.sv esc_undefined) are those that the FPU's decoder puts in
+// no class, but for FNOP, FNENI, FNDISI and FNSETPM; the count shows that some were met.
+wire [3:0] p2i_eu_cls;
+wire [10:0] p2i_eu_fop = {opcode[2:0], modrm};
+longint    p2i_eu_n = 0;
+fpu_decode p2i_eu_dec (.fop(p2i_eu_fop), .cls(p2i_eu_cls), .sub(), .mfmt(), .dest_sti(), .rev(), .pops(), .nowait(), .ctrl());
+wire       p2i_eu_ref = (p2i_eu_cls == 4'd0) && (p2i_eu_fop != 11'h1D0) && (p2i_eu_fop != 11'h3E0) && (p2i_eu_fop != 11'h3E1) &&
+                        (p2i_eu_fop != 11'h3E4);
+always @(posedge clk)
+    if (reset_n && d1_handoff && !q_flush && !prefix_0f && !prefix_lock && (opcode[7:3] == 5'b11011) && !escud_off_sim) begin
+        if ((struct_work.entry.entry_point == UADDR_ESC_UD) !== p2i_eu_ref)
+            $fatal(1, "P2I ESCUD MISMATCH: %02x %02x enters at %03x, class %0d of the FPU", opcode, modrm, struct_work.entry.entry_point, p2i_eu_cls);
+        if (p2i_eu_ref) p2i_eu_n <= p2i_eu_n + 1;
+    end
+final $display("[decoder] escud coverage: undefined ESC opcodes %0d", p2i_eu_n);
 `endif
 // synthesis translate_on
 
@@ -1843,6 +1866,7 @@ task automatic build_struct_work(
     logic        instr_fmul;                 // P2i Lab (fmul): IMUL / MUL at the fast routines
     logic [11:0] entry_fmul;                 // P2i Lab (fmul): their entry, from opcode and mod
     logic        instr_loop1;                // P2i Lab (loop1): LOOP at B5B, JCXZ at B5D
+    logic        instr_escud;                // P2i Lab (escud): an ESC opcode that is no instruction
     logic        is_setcc;
     logic        is_movzx_movsx;
     logic        is_movzx_word;
@@ -2033,9 +2057,13 @@ task automatic build_struct_work(
         // P2i Lab: PUSHA and POPA keep their stack flags and take another routine.
         // P2i Lab (entals): the tables' routine here; the one that takes its place goes beside it, chosen outside this task
         w.entry.entry_point = entry_final[11:0];
+        // P2i Lab (escud): an undefined ESC opcode makes the x87's #NM test, then raises #UD. No recipe, no overlay: no command goes to
+        // the FPU, whose pointers and pending error stay as they are (a pending error does not come first).
+        instr_escud = !prefix_0f && (opcode[7:3] == 5'b11011) && esc_undefined(opcode[2:0], modrm) && !escud_off_sim;
         oth_go = invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg || instr_invd ||
-                 instr_pusha || instr_popa || instr_popsr_rm || instr_lxs_rm || instr_sh1w || instr_fmul || instr_loop1;
+                 instr_pusha || instr_popa || instr_popsr_rm || instr_lxs_rm || instr_sh1w || instr_fmul || instr_loop1 || instr_escud;
         oth_ep = invalid_lock ? UADDR_INVALID_LOCK :
+                 instr_escud ? UADDR_ESC_UD :
                  (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
                      ? entry_486 :
                  instr_pusha ? UADDR_PUSHA486 :
@@ -2053,7 +2081,7 @@ task automatic build_struct_work(
         // read the carry flag (reads_carry); the operand-byte bit is the
         // opcode's.
         rom_recipe = recipe_id_decode(entry_final[ENTRY_SLOT_BITS-1:16]);
-        w.entry.recipe = (prefix_rep_lock == PREFIX_NOREPLOCK)
+        w.entry.recipe = ((prefix_rep_lock == PREFIX_NOREPLOCK) && !instr_escud)
                        ? rom_recipe.meta : '0;
         w.entry.recipe.reads_flags = w.entry.recipe.reads_flags ||
             ((prefix_rep_lock == PREFIX_NOREPLOCK) && rom_recipe.reads_carry &&
@@ -2078,9 +2106,9 @@ task automatic build_struct_work(
         end
         w.entry.loop1 = instr_loop1;
 `endif
-        w.entry.recipe_early = invalid_lock ? RECIPE_EARLY_SEQ :
+        w.entry.recipe_early = (invalid_lock || instr_escud) ? RECIPE_EARLY_SEQ :
                                instr_loop1 ? RECIPE_EARLY_BRANCH : rom_recipe.early;       // (P2i Lab, loop1)
-        w.entry.ucode_action = invalid_lock ? RECIPE_ACTION_NONE : rom_recipe.action;
+        w.entry.ucode_action = (invalid_lock || instr_escud) ? RECIPE_ACTION_NONE : rom_recipe.action;
         // BSWAP has a fixed r32 operand even in a 16-bit code segment.
         if (instr_bswap)
             w.entry.data32 = 1'b1;

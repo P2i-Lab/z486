@@ -10,9 +10,8 @@
 //   DC D8+i FCOMP3, DE D0+i FCOMP5             = FCOMP ST(i)
 //   DF C0+i FFREEP                             = FFREE ST(i), then pop
 // The 387 and 486 run DB E0 (FNENI), DB E1 (FNDISI) and DB E4 (FNSETPM) as
-// FNOP. The other reserved encodings are treated as FNOP too, and the reserved
-// memory forms do not access memory (as in the 486SX phase of CMD_fpu); what a
-// real 486 does with them is not documented.
+// FNOP. The other reserved encodings do not come here: the CPU raises #UD
+// (P2i Lab, escud, 2026-12-22: z486_pkg.sv esc_undefined).
 
 module fpu_decode (
     input      [10:0] fop,

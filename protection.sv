@@ -69,6 +69,7 @@ module protection_unit
     // Protection-owned architectural and pipeline state
     output       [31:0] protun_value,
     output       [31:0] desc_raw_hi,
+    output              desc_gate,        // P2i Lab (gatefl): the descriptor tested behind the last selector's test is a 386 call gate
     output        [1:0] descriptor_dpl_live,
     output              test_inflight,
     output              result_now,
@@ -191,6 +192,18 @@ wire       descriptor_low16_nonzero = is_ptovrr ? |opr_r[15:0] :
 
 assign protun_value = protun_r;
 assign desc_raw_hi = desc_raw_hi_r;
+// P2i Lab (gatefl, 2026-12-22): a far JMP or CALL whose selector names a 386 call gate is recognised at its SDEL word (event_control.sv,
+// gate_detect_cond) by the type of the descriptor just tested. That type was read from desc_raw_hi, which keeps the last descriptor
+// tested by any instruction: behind a LAR, LSL, VERR or VERW of a call gate, the load of a null selector, which reads no descriptor,
+// took itself for a call through that gate, and LES, LDS, LFS or LGS left 0 in the offset register. The type is now a flag of its
+// own, set by the descriptor's test and cleared by the test of a selector, which every load begins with. Check "P2I GATEFL"
+// (event_control.sv). +p2i_gatefl_break (simulation only, a broken version for it): a selector's test does not clear it.
+logic       desc_gate_r;
+logic       gatefl_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_gatefl_break")) gatefl_break_sim = 1'b1;
+// synthesis translate_on
+assign desc_gate = desc_gate_r;
 assign descriptor_dpl_live = descriptor_dpl;
 assign test_inflight = test_inflight_r;
 assign result_now = result_valid && test_inflight_r;
@@ -1441,8 +1454,8 @@ always_comb begin
     // wholly within its table (the GDT, or the LDT; a null LDT holds none)
     // takes the selector fault 85D -- #GP(selector), #TS(selector) in a task
     // switch -- before any other verdict, as in Intel's segment-load,
-    // far-transfer and task-switch pseudo-code; the descriptor read already
-    // issued is dropped by the redirect. A null selector keeps its own path;
+    // far-transfer and task-switch pseudo-code; its descriptor is not read
+    // (selrd, below). A null selector keeps its own path;
     // LAR/LSL/VERR/VERW clear ZF instead (TST_SEL_LLVV above).
     if (s1_sel_test && s1_selector_oob && !p) begin
         case (s1_test_const)
@@ -1502,6 +1515,34 @@ always_ff @(posedge clk) begin
         s2_test_const <= s1_test_const;
     end
 end
+
+// P2i Lab (selrd, 2026-12-22): a selector that its test refuses (null, outside its table, of a wrong privilege) reads no descriptor.
+// The verdict comes in the clock of the word that reads the descriptor's high dword, two words behind the test: that read went out,
+// and when the descriptor's page was not there its page fault was taken in place of the refusal: #PF where Intel's pseudo-code has
+// #GP(selector), or the end of a null selector's load. The refusal is known one clock before, at the output of the first stage: it
+// enters the register that takes the bus operation of a redirect's delay slot (redirect_prev_bus), one word earlier. The return to
+// an outer level (686, the one redirect of a selector's test that goes on with the descriptor) keeps its read. Check "P2I SELRD".
+// +p2i_selrd_break (simulation only, a broken version for it): the read goes out.
+logic       selrd_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_selrd_break")) selrd_break_sim = 1'b1;
+// synthesis translate_on
+wire        sel_refused_ns = s1_valid && s1_sel_test && (pla_test_addr != 12'h000) && !pla_test_cpl_transition && !selrd_break_sim;
+// synthesis translate_off
+logic       p2i_sr_v;                      // the second stage holds a selector's test that refuses
+longint     p2i_sr_n = 0;
+always_ff @(posedge clk)
+    if (!reset_n) p2i_sr_v <= 1'b0;
+    else if (pipe_en) p2i_sr_v <= s1_valid && s1_sel_test && (pla_test_addr != 12'h000) && (pla_test_addr != 12'h686);
+always @(posedge clk)
+    if (reset_n && p2i_sr_v && redirect_taken) begin
+        if (!redirect_prev_bus_r)
+            $fatal(1, "P2I SELRD: the selector %04x is refused (test %02x, to %03x) and the word in the ROM register keeps its bus operation",
+                   selector_q, s2_test_const, s2_jump_addr);
+        p2i_sr_n <= p2i_sr_n + 1;
+    end
+final $display("[protection] selrd coverage: selectors refused, their descriptor not read %0d", p2i_sr_n);
+// synthesis translate_on
 
 // Registered outputs (from Stage 2)
 assign jump_addr      = s2_jump_addr;
@@ -1581,6 +1622,7 @@ always_ff @(posedge clk) begin
     if (!reset_n) begin
         protun_r <= 32'h0;
         desc_raw_hi_r <= 32'h0;
+        desc_gate_r <= 1'b0;
         saved_test_const_r <= 6'h0;
         test_inflight_r <= 1'b0;
         redirect_prev_r <= 1'b0;
@@ -1597,6 +1639,10 @@ always_ff @(posedge clk) begin
                     saved_test_const_r <= uc_alu_src;
                 if (is_ptovrr)
                     desc_raw_hi_r <= opr_r;
+                if (is_ptovrr)                                                                                   // (gatefl)
+                    desc_gate_r <= !opr_r[12] && (opr_r[11:8] == 4'hC);
+                else if (((uc_aluop == ALUJMP_PTSELE) || (uc_aluop == ALUJMP_PTSELA)) && !gatefl_break_sim)
+                    desc_gate_r <= 1'b0;
             end
 
             if (test_en)
@@ -1611,8 +1657,8 @@ always_ff @(posedge clk) begin
             // slot of FSAVE's (42E in real and V86 mode, 435 in protected mode) writes the last
             // pointer word of the FNSTENV / FNSAVE image (the FDP high word, the FDS), which was
             // lost. FRSTOR's delay slots (49A, 4A6) have no bus operation.
-            redirect_prev_bus_r <= redirect_taken && (s2_test_const != FPU_FSAVE) &&
-                                   (s2_test_const != FPU_FRSTOR);
+            redirect_prev_bus_r <= (redirect_taken && (s2_test_const != FPU_FSAVE) &&
+                                    (s2_test_const != FPU_FRSTOR)) || sel_refused_ns;                            // (selrd)
         end
     end
 end

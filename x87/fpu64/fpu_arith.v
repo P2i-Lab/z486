@@ -359,11 +359,13 @@ end
 // 1 the carry out of S_ADD keeps the exponent, 2 the compare in S_SETUP inverts "less",
 // 3 S_TOINT does not negate a negative integer
 reg       r16_off_sim = 1'b0;
+reg       prempd_off_sim = 1'b0;        // P2i Lab (prempd): +p2i_prempd_off (simulation): the pseudo-denormal stays one
 reg [1:0] r16_break_sim = 2'd0;
 // synthesis translate_off
 integer r16_bv;
 initial begin
     if ($test$plusargs("p2i_r16_off")) r16_off_sim = 1'b1;
+    if ($test$plusargs("p2i_prempd_off")) prempd_off_sim = 1'b1;
     if ($value$plusargs("p2i_r16_break=%d", r16_bv)) r16_break_sim = r16_bv[1:0];
 end
 // synthesis translate_on
@@ -1387,7 +1389,9 @@ always @(posedge clk) begin
                         state  <= S_OUT;
                     end else if (ca_zero || cb_inf) begin
                         // 0 rem b, a rem inf: a unchanged, quotient 0
-                        r_exp <= { 3'd0, r_ea };
+                        // (P2i Lab, prempd: a pseudo-denormal, exponent field 0 with the integer bit set, comes out with exponent 1:
+                        // no 486 instruction generates one)
+                        r_exp <= { 3'd0, r_ea[14:1], (X[66] && !prempd_off_sim) ? r_ea_b0 : r_ea[0] };
                         f_de  <= s_de;
                         r_qv  <= 1'b1;
                         state <= S_OUT;

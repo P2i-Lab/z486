@@ -612,6 +612,102 @@ PATCHES = [
     Patch(0x58E, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
     Patch(0x596, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
     Patch(0x5A0, "segment load: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+    # P2i Lab (selrd, 2026-12-22): a null selector loads its segment without a read (592: the GDT's entry 0 was read, for nothing, on the
+    # paging unit's slow path; 6DD, LLDT, likewise): Intel's pseudo-code reads no descriptor there.
+    Patch(0x592, "null selector: no read", fields=dict(bus=0x3F)),
+    Patch(0x6DD, "LLDT, null selector: no read", fields=dict(bus=0x3F)),
+    # P2i Lab (seg1, 2026-12-22): a segment register loaded in protected mode: MOV, POP, LDS, LES. The callers had their selector's
+    # test in the delay slot of the LCALL, and LDD486 (A88-A8B) read the descriptor's high dword in a word of its own. Here each caller
+    # is in line with the first words of LDD486 and its LCALL stands in the word of that read; it enters LDD486 at A8B, the read of
+    # the low dword, which carries the descriptor's test. The verdict on the selector arrives in the LCALL's word, as it did in A89:
+    # a null selector goes to 592, whose RETURN takes the address that the LCALL has just kept; a fault does not return. The entries
+    # (gen_pla_group.py) are those of protected mode: the callers with a memory operand and POP lose their LJMPP, LDS and LES the word
+    # of the selector's read, as their real-mode copies (B00-B0D). B60-B7F: the callers whose last word may be the delay slot of the
+    # load's carrying word (z486.sv ldf_end).
+    Patch(0xB60, "MOV sreg,r: the segment (SPTR), DLY", copy_from=0x580, fresh=True),
+    Patch(0xB61, "MOV sreg,r: SLCTR <- the selector, its test", copy_from=0x582, fresh=True),
+    Patch(0xB62, "MOV sreg,r: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB63, "MOV sreg,r: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB64, "MOV sreg,r: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB65, "MOV sreg,r: the selector, the limit, RNI", copy_from=0x583, fresh=True),
+    Patch(0xB66, "MOV sreg,r: its delay slot", copy_from=0x584, fresh=True),
+    Patch(0xB67, "MOV sreg,m: RD_WORD the selector", copy_from=0x00F,
+          fields=dict(aluop=0x7F, src=0x3F, alusrc=0x3F), fresh=True),
+    Patch(0xB68, "MOV sreg,m: the segment (SPTR), DLY", copy_from=0x010, fresh=True),
+    Patch(0xB69, "MOV sreg,m: SLCTR <- the selector, its test", copy_from=0x58B,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xB6A, "MOV sreg,m: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB6B, "MOV sreg,m: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB6C, "MOV sreg,m: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB6D, "MOV sreg,m: the selector, the limit, RNI", copy_from=0x583, fresh=True),
+    Patch(0xB6E, "MOV sreg,m: its delay slot", copy_from=0x584, fresh=True),
+    Patch(0xB6F, "POP sreg: eSP, RD_WORD the selector", copy_from=0x0A7, fresh=True),
+    Patch(0xB70, "POP sreg: the segment (SPTR), DLY", copy_from=0x0A9, fresh=True),
+    Patch(0xB71, "POP sreg: SLCTR <- the selector, its test", copy_from=0x58B,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xB72, "POP sreg: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB73, "POP sreg: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB74, "POP sreg: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB75, "POP sreg: the selector, the limit, RNI", copy_from=0x583, fresh=True),
+    Patch(0xB76, "POP sreg: its delay slot", copy_from=0x584, fresh=True),
+    Patch(0xB80, "MOV SS,r: the segment (SPTR), DLY", copy_from=0x585, fresh=True),
+    Patch(0xB81, "MOV SS,r: SLCTR <- the selector, its test", copy_from=0x587, fresh=True),
+    Patch(0xB82, "MOV SS,r: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB83, "MOV SS,r: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB84, "MOV SS,r: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB85, "MOV SS,r: the selector, the limit, the end that holds the interrupts", copy_from=0x588, fresh=True),
+    Patch(0xB86, "MOV SS,r: its delay slot", copy_from=0x589, fresh=True),
+    Patch(0xB87, "MOV SS,m: RD_WORD the selector", copy_from=0x00B,
+          fields=dict(aluop=0x7F, src=0x3F, alusrc=0x3F), fresh=True),
+    Patch(0xB88, "MOV SS,m: the segment (SPTR), DLY", copy_from=0x00C, fresh=True),
+    Patch(0xB89, "MOV SS,m: SLCTR <- the selector, its test", copy_from=0x58F,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xB8A, "MOV SS,m: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB8B, "MOV SS,m: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB8C, "MOV SS,m: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB8D, "MOV SS,m: the selector, the limit, the end that holds the interrupts", copy_from=0x588, fresh=True),
+    Patch(0xB8E, "MOV SS,m: its delay slot", copy_from=0x589, fresh=True),
+    Patch(0xB8F, "POP SS: eSP, RD_WORD the selector", copy_from=0x0A2, fresh=True),
+    Patch(0xB90, "POP SS: the segment (SPTR), DLY", copy_from=0x0A4, fresh=True),
+    Patch(0xB91, "POP SS: SLCTR <- the selector, its test", copy_from=0x58F,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xB92, "POP SS: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB93, "POP SS: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB94, "POP SS: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB95, "POP SS: the selector, the limit, the end that holds the interrupts", copy_from=0x588, fresh=True),
+    Patch(0xB96, "POP SS: its delay slot", copy_from=0x589, fresh=True),
+    Patch(0xB97, "LES: RD the offset", copy_from=0x0C2, fresh=True),
+    Patch(0xB98, "LES: IND += operand size, DLY (the offset commits)", copy_from=0x0C3, fresh=True),
+    Patch(0xB99, "LES: TMPD <- the offset, RD_WORD the selector", copy_from=0x0C5,
+          fields=dict(bus=0x15), fresh=True),
+    Patch(0xB9A, "LES: the segment (SPTR), DLY", copy_from=0x595, fresh=True),
+    Patch(0xB9B, "LES: SLCTR <- the selector, its test", copy_from=0x597,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xB9C, "LES: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xB9D, "LES: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xB9E, "LES: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xB9F, "LES: ES <- the selector, the limit, RNI", copy_from=0x598, fresh=True),
+    Patch(0xBA0, "LES: SRCREG <- the offset in the delay slot", copy_from=0x599, fresh=True),
+    Patch(0xBA1, "LDS: RD the offset", copy_from=0x0BB, fresh=True),
+    Patch(0xBA2, "LDS: IND += operand size, DLY (the offset commits)", copy_from=0x0BC, fresh=True),
+    Patch(0xBA3, "LDS: TMPD <- the offset, RD_WORD the selector", copy_from=0x0BE,
+          fields=dict(bus=0x15), fresh=True),
+    Patch(0xBA4, "LDS: the segment (SPTR), DLY", copy_from=0x59F, fresh=True),
+    Patch(0xBA5, "LDS: SLCTR <- the selector, its test", copy_from=0x5A1,
+          fields=dict(sub=0), fresh=True),
+    Patch(0xBA6, "LDS: IND = selector + 4 (A88)", copy_from=0x5C9, fresh=True),
+    Patch(0xBA7, "LDS: RD_D the high dword (A89), LCALL A8B", copy_from=0x581,
+          fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07), fresh=True),
+    Patch(0xBA8, "LDS: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB, fresh=True),
+    Patch(0xBA9, "LDS: DS <- the selector, the limit, RNI", copy_from=0x5A2, fresh=True),
+    Patch(0xBAA, "LDS: SRCREG <- the offset in the delay slot", copy_from=0x5A3, fresh=True),
     # P2i Lab, 15 December: the CS load of a far JMP, CALL and RETF / IRET through LDD486 too
     # (one word less). A8B has subcode 11 where 5CD has 01 (UNL), which no predecode reads.
     # The return to an outer level (686) still enters 5C9's copy at 5CE.
@@ -1090,6 +1186,50 @@ PATCHES = [
     Patch(0x471, "FLDENV/FRSTOR probe: the image's last byte (was 2 bytes short)",
           fields=dict(alusrc=0x0C)),
 
+    # P2i Lab (cr0, 2026-12-23): MOV CR0 with NW = 1 and CD = 0 is a general protection fault on a 486 (Intel, Architecture Compatibility:
+    # "loading CR0 with CD = 0 and NW = 1 causes a #GP(0)"); the 386's words refuse PG = 1 with PE = 0 only (COUNTR = {PE, PG}, 35E-363).
+    # A second test of the same form, of {CD, NW}, follows it: 17 clocks, those of the 486's manual.
+    Patch(0x362, "MOV CR0: LJUMP BBD", copy_from=0x82B, fields=dict(src=0x2E, alusrc=0x3D)),
+    Patch(0x363, "MOV CR0: the barrel for {CD, NW} (35E, three places), in the jump's delay slot", copy_from=0x35E, fields=dict(alusrc=0x25)),
+    Patch(0xBBD, "MOV CR0: JCNT1 BC5 (PG without PE)", copy_from=0x363, fields=dict(alusrc=0x07), fresh=True),
+    Patch(0xBBE, "MOV CR0: TMPB turned left by three (35F)", copy_from=0x35F, fresh=True),
+    Patch(0xBBF, "MOV CR0: {CD, NW} (360)", copy_from=0x360, fresh=True),
+    Patch(0xBC0, "MOV CR0: COUNTR <- SIGMA (361)", copy_from=0x361, fresh=True),
+    Patch(0xBC1, "MOV CR0: DLY", copy_from=0x458, fresh=True),
+    Patch(0xBC2, "MOV CR0: JCNT1 BC5 (NW without CD)", copy_from=0x363, fresh=True),
+    Patch(0xBC3, "MOV CR0: PASS TMPB, RNI (364)", copy_from=0x364, fresh=True),
+    Patch(0xBC4, "MOV CR0: CR0 <- SIGMA (365)", copy_from=0x365, fresh=True),
+    Patch(0xBC5, "MOV CR0: LJUMP 85D (366)", copy_from=0x366, fresh=True),
+    Patch(0xBC6, "MOV CR0: error code 0 (367)", copy_from=0x367, fresh=True),
+    # P2i Lab (escud, 2026-12-22): an ESC opcode that is no instruction (z486_pkg.sv esc_undefined; decoder.sv gives this entry): the
+    # x87 routines' #NM test (TS or EM), then the invalid-opcode fault. The LJUMP stands behind the delay slot of the test's redirect.
+    Patch(0xBAB, "undefined ESC: #NM test (3CD)", copy_from=0x3CD, fresh=True),
+    Patch(0xBAC, "undefined ESC: DLY", copy_from=0x458, fresh=True),
+    Patch(0xBAD, "undefined ESC: DLY (the test's redirect)", copy_from=0x458, fresh=True),
+    Patch(0xBAE, "undefined ESC: DLY (its delay slot)", copy_from=0x458, fresh=True),
+    Patch(0xBAF, "undefined ESC: LJUMP 890 (82B)", copy_from=0x82B, fresh=True),
+    Patch(0xBB0, "undefined ESC: vector 6 (82C)", copy_from=0x82C, fresh=True),
+    # P2i Lab (x87img, 2026-12-22): the reserved halves of a 32-bit FNSTENV / FNSAVE image are ones on a 486 (Linux's math-emu, written
+    # against a real 80486: "an 80486 sets nearly all of the reserved bits to 1"; a later processor does the same): the control, status
+    # and tag words' (x87_control_fpu64.sv), FDS' in protected mode (here: TMPC, 435) and, in real and V86 mode, those of the words that
+    # hold bits 15:0 of FIP and FDP (here: TMPB, 426, and TMPG, 42C; the 80386 wrote bits 31:16 of the addresses there, which the image
+    # also holds in their own words). FLDENV and FRSTOR look at none of them. A 16-bit image does not store them.
+    Patch(0x40E, "FNSTENV/FNSAVE: LJMPP to the protected-mode tail through BB1 (was 42F)", fields=dict(src=0x2E, alusrc=0x31)),
+    Patch(0xBB1, "FNSTENV/FNSAVE (protected): FDS | FFFF0000h", copy_from=0x428, fields=dict(src=0x0C, alusrc=0x27), fresh=True),
+    Patch(0xBB2, "FNSTENV/FNSAVE (protected): TMPC <- SIGMA", copy_from=0x3FB, fresh=True),
+    Patch(0xBB3, "FNSTENV/FNSAVE (protected): LJUMP 430", copy_from=0x82B, fields=dict(src=0x10, alusrc=0x30), fresh=True),
+    Patch(0xBB4, "FNSTENV/FNSAVE (protected): FIP (42F), the delay slot", copy_from=0x42F, fresh=True),
+    Patch(0x41F, "FNSTENV/FNSAVE (real/V86): LJUMP BB5 (420 in its delay slot writes a TMPD that BB6 writes again)", copy_from=0x82B,
+          fields=dict(src=0x2E, alusrc=0x35)),
+    Patch(0xBB5, "FNSTENV/FNSAVE (real/V86): FIP 31:16 (41F)", copy_from=0x41F, fresh=True),
+    Patch(0xBB6, "FNSTENV/FNSAVE (real/V86): TMPD <- SIGMA (420)", copy_from=0x420, fresh=True),
+    Patch(0xBB7, "FNSTENV/FNSAVE (real/V86): FIP | FFFF0000h", copy_from=0x428, fields=dict(src=0x0B, alusrc=0x27), fresh=True),
+    Patch(0xBB8, "FNSTENV/FNSAVE (real/V86): TMPB <- SIGMA", copy_from=0x420, fields=dict(dst=0x0B), fresh=True),
+    Patch(0xBB9, "FNSTENV/FNSAVE (real/V86): FDP | FFFF0000h", copy_from=0x428, fields=dict(src=0x12, alusrc=0x27), fresh=True),
+    Patch(0xBBA, "FNSTENV/FNSAVE (real/V86): TMPG <- SIGMA", copy_from=0x420, fields=dict(dst=0x12), fresh=True),
+    Patch(0xBBB, "FNSTENV/FNSAVE (real/V86): LJUMP 422", copy_from=0x82B, fields=dict(src=0x10, alusrc=0x22), fresh=True),
+    Patch(0xBBC, "FNSTENV/FNSAVE (real/V86): 0:TMPD shifted (421), the delay slot", copy_from=0x421, fresh=True),
+
     # AAD's final ADC must behave as ADD regardless of the incoming carry.
     # Mark its preceding barrel step explicitly instead of recognizing opcode
     # D5 inside the data unit's shared SHIFT implementation.
@@ -1508,8 +1648,12 @@ ENTRY_ACTIONS = {
 # rule but are not listed (str-p1 does not cover them; str-p3 rewrites 235-243). Never list a
 # SCAS read whose next word writes EDI (str-p3's 23A / 23B).
 # P2i Lab (fmv): and B49, the first read of REP MOVS's short loop (bus RD_FMV, ALU ADD: SIGMA only).
-RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E, 0xB49)
+# P2i Lab (seg1, 2026-12-22): and the first read of a descriptor, its high dword (A89, 5CA, and the callers in line, where the LCALL
+# stands in the read's word: the next word is its delay slot): the next word waits for the data and takes 4 off IND, nothing else.
+RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E, 0xB49,
+                         0xA89, 0x5CA, 0xB63, 0xB6B, 0xB73, 0xB83, 0xB8B, 0xB93, 0xB9D, 0xBA7)
 RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC, RS_BUS_RD_FMV = 0x3F, 0x16, 0x25, 0x21
+RS_BUS_RD_D, RS_BUS_IND_PLUS, RS_ALU_LCALL, RS_ALUSRC_NEG4 = 0x07, 0x1F, 0x70, 0x37      # P2i Lab (seg1)
 RS_DEST_SCRATCH = (0x60, 0x5D, 0x0C, 0x7F)   # DES_ES, DES_OS, TMPC, none
 RS_ALU_ADD, RS_ALU_NOPMOVE, RS_ALU_DECNTR = 0x0C, 0x7F, 0x3F
 RS_SRC_OPR_R, RS_ALUSRC_OPR_R = 0x2D, 0x0F
@@ -1519,19 +1663,24 @@ def resolve_scratch_problems(words: list[int], addr: int) -> list[str]:
     """Why the read at addr may not let its next word run in its resolve cycle (empty: it may)."""
     rd, nxt, prev = words[addr], words[addr + 1], words[addr - 1]
     problems = []
-    if get_field(rd, "bus") not in (RS_BUS_RD, RS_BUS_RD_FMV):
+    descr = get_field(rd, "bus") == RS_BUS_RD_D          # P2i Lab (seg1)
+    if get_field(rd, "bus") not in (RS_BUS_RD, RS_BUS_RD_FMV, RS_BUS_RD_D):
         problems.append("the word is not a RD")
     if get_field(rd, "op") != 7:
         problems.append("the read has an RNI or RPT op")
     if get_field(rd, "aluop") not in ((RS_ALU_ADD,) if get_field(rd, "bus") == RS_BUS_RD_FMV
+                                      else (RS_ALU_NOPMOVE, RS_ALU_LCALL) if descr
                                       else (RS_ALU_NOPMOVE, RS_ALU_DECNTR)):
         problems.append("the read's ALU field may jump")
     if get_field(prev, "aluop") not in (RS_ALU_ADD, RS_ALU_NOPMOVE):
         problems.append("the word before the read may jump (the read would be a delay slot)")
     if get_field(nxt, "op") != 7:
         problems.append("the next word has an RNI, RPT or WIO op")
-    if get_field(nxt, "bus") not in (RS_BUS_NONE, RS_BUS_IND_SRC):
+    if get_field(nxt, "bus") not in ((RS_BUS_IND_PLUS,) if descr else (RS_BUS_NONE, RS_BUS_IND_SRC)):
         problems.append("the next word has a bus operation")
+    if descr and (get_field(nxt, "aluop") != RS_ALU_NOPMOVE or get_field(nxt, "alusrc") != RS_ALUSRC_NEG4 or
+                  get_field(nxt, "sub") != 0 or get_field(nxt, "dst") != 0x7F or get_field(nxt, "src") != 0x3F):
+        problems.append("the word behind a descriptor's read is not DLY, IND -= 4 alone")
     if get_field(nxt, "dst") not in RS_DEST_SCRATCH:
         problems.append("the next word writes more than IND's segment, TMPC or nothing")
     if get_field(nxt, "aluop") not in (RS_ALU_ADD, RS_ALU_NOPMOVE):

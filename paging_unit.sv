@@ -244,7 +244,8 @@ typedef enum logic [3:0] {
     PG_CROSS_WAIT2,      // Second half sent to BIU, waiting for completion
     PG_PF_WALKING,       // Page walk for prefetch TLB miss
     PG_PF_LOOKUP,        // Wait for lookup slot before prefetch launch
-    PG_PF_BIU_WAIT       // Prefetch BIU read in progress
+    PG_PF_BIU_WAIT,      // Prefetch BIU read in progress
+    PG_XPW_BACK          // P2i Lab (xpw): both pages of a write are good: back to the first one's lookup
 } pg_state_t;
 
 pg_state_t state;
@@ -517,9 +518,22 @@ assign pf_ack_bypass = ((state == PG_PF_BIU_WAIT) || pf_fast_pending) &&
 
 wire idle_mem_crossing = mem_crossing;       // P2i Lab (crossel): from z486.sv, checked there
 wire idle_io_crossing = mem_is_io && idle_mem_crossing;
+// P2i Lab (xpw, 2026-12-22): a write whose operand goes on in the next page first looks at both pages, as a check-only request does, and
+// is made afterwards. Its first half was written before the second page was looked at: when that page refused (read only, or not there),
+// the instruction started again behind the page fault and read its own first half back. A read-modify-write then changed those bytes
+// twice (ADD, INC, XCHG ... on a page that is copied when it is written), and so did a MOVS onto itself. Found by the random programs
+// that also run on the PC's own processor (tests/p2i/p2i_xpw).
+// +p2i_xpw_break (simulation only, a broken version for the check "P2I XPW"): no look.
+reg  xpw_ok_r;                      // the look is over: both pages take the write
+logic xpw_break_sim = 1'b0;
+// synthesis translate_off
+initial xpw_break_sim = $test$plusargs("p2i_xpw_break");
+// synthesis translate_on
+wire xpw_look = req_is_write && req_crossing && (req_linear2[12] ^ req_linear[12]) && pg_enable && !xpw_ok_r && !xpw_break_sim;
+wire req_look = req_check_only || xpw_look;
 // P2i Lab: one pulse per data access that crosses a doubleword boundary: the one-cycle
 // handoff between its halves. Port I/O and check-only requests are not memory operands.
-assign mem_cross_event = (state == PG_CROSS_PREP2) && !req_is_io && !req_check_only;
+assign mem_cross_event = (state == PG_CROSS_PREP2) && !req_is_io && !req_look;
 wire [31:0] idle_request_linear = idle_inta_req ? mem_inta_addr : linear_addr;
 wire idle_x87_io_req = mem_is_io &&
                        (idle_request_linear[31:3] == 29'h1000_001f) &&
@@ -535,11 +549,11 @@ wire req_cross_page = req_linear2[12] ^ req_linear[12];
 wire req_perm_fault = pg_enable && tlb_refused;                       // (tlbway)
 wire [31:0] req_mem_phys = pg_enable ? {tlb_physical_addr[31:12], req_linear[11:0]} : req_linear;
 wire req_mem_dcache_candidate = (state == PG_MEM_TLB) && req_can_translate &&
-                                !req_perm_fault && !req_check_only &&
+                                !req_perm_fault && !req_look &&
                                 cache_lookup_granted;
 // P2i Lab (tlbway): the request of the TLB cycle is accepted by the data cache or, in the VGA aperture, by the bus: what they can
 // take does not depend on it. A write ends when it is accepted.
-wire rq_tlb     = (state == PG_MEM_TLB) && !req_check_only;
+wire rq_tlb     = (state == PG_MEM_TLB) && !req_look;                 // (xpw)
 wire rq_lin_dev = is_device_page(req_linear[31:12]);
 wire rq_rdy_v   = req_is_write ? dcache_rdy_xwr : dcache_rdy_x;
 wire rq_rdy_c   = dcache_req_mmio ? dcache_rdy_x : req_is_write ? dcache_rdy_wr : dcache_rdy_rd;
@@ -554,7 +568,7 @@ assign mem_write_dly_grace = (state == PG_MEM_TLB) && req_is_write && write_will
 assign mem_write_wait = req_is_write && !mem_write_dly_grace &&
                         (state == PG_MEM_TLB   || state == PG_WALKING     ||
                          state == PG_CROSS_WAIT1 || state == PG_CROSS_PREP2 ||
-                         state == PG_CROSS_TLB2  || state == PG_CROSS_WALK2);
+                         state == PG_CROSS_TLB2  || state == PG_CROSS_WALK2 || state == PG_XPW_BACK);
 wire posted_write_isw = (state == PG_MEM_TLB) ? req_is_write : dcache_req_write_r;
 wire dcache_posted_write_done = (dcache_req_valid_r || req_mem_dcache_candidate) &&
                                 posted_write_isw && dcache_req_accepted && dcache_req_complete;
@@ -873,7 +887,7 @@ wire idle_mem_precheck_capture = idle_mem_precheck && !mem_is_io;
 wire idle_pf_lookup_capture = pg_enable && idle_pf_req && !pf_tlb_match;
 wire walk_cross_lookup_load = (state == PG_WALKING) &&
                               walk_done && !walk_fault &&
-                              req_check_only && req_crossing;
+                              req_look && req_crossing;                                 // (xpw)
 wire cross2_lookup_load = (state == PG_CROSS_PREP2);
 
 logic        tlb_lookup_addr_load;
@@ -891,6 +905,9 @@ always_comb begin
     end else if (walk_cross_lookup_load || cross2_lookup_load) begin
         tlb_lookup_addr_load = 1'b1;
         tlb_lookup_addr_next = req_linear2;
+    end else if (state == PG_XPW_BACK) begin                                           // (xpw)
+        tlb_lookup_addr_load = 1'b1;
+        tlb_lookup_addr_next = req_linear;
     end
 end
 
@@ -1285,6 +1302,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         req_crossing <= 1'b0;
         req_linear2 <= 32'h0;
         req_check_only <= 1'b0;
+        xpw_ok_r <= 1'b0;
         cr2_reg <= 32'h0;
         walk_request <= 1'b0;
         walk_biu_pending <= 1'b0;
@@ -1504,7 +1522,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                 if (req_perm_fault) begin
                     raise_perm_fault(req_linear, req_is_write, slow_is_user_mode);
                 end else if (req_can_translate) begin
-                    if (req_check_only) begin
+                    if (req_look) begin                                // (xpw)
                         // P2i Lab (cwx, 2026-12-11): a check that crosses a doubleword goes through
                         // PG_CROSS_PREP2, which loads the second half's address into the TLB lookup
                         // (cross2_lookup_load), as a write's second half does. Straight to
@@ -1569,7 +1587,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                 if (walk_done) begin
                     if (walk_fault) begin
                         raise_walk_fault(req_linear, walk_fault_code);
-                    end else if (req_check_only) begin
+                    end else if (req_look) begin                       // (xpw)
                         if (req_crossing) begin
                             state <= PG_CROSS_TLB2;
                         end else begin
@@ -1633,6 +1651,9 @@ always_ff @(posedge clk or negedge reset_n) begin
                 end else if (tlb_ok_mem || tlb_ok_vga) begin                                          // (tlbway)
                     if (req_check_only) begin
                         complete_mem_request();
+                    end else if (xpw_look) begin                       // (xpw)
+                        xpw_ok_r <= 1'b1;
+                        state <= PG_XPW_BACK;
                     end else if (cache_lookup_granted) begin
                         emit_second_half(tlb_physical_addr);
                         state <= PG_CROSS_WAIT2;
@@ -1654,6 +1675,9 @@ always_ff @(posedge clk or negedge reset_n) begin
                         raise_walk_fault(req_linear2, walk_fault_code);
                     end else if (req_check_only) begin
                         complete_mem_request();
+                    end else if (xpw_look) begin                       // (xpw)
+                        xpw_ok_r <= 1'b1;
+                        state <= PG_XPW_BACK;
                     end else if (cache_lookup_granted) begin
                         automatic logic [31:0] phys2 = {walk_result_pfn, req_linear2[11:0]};
                         emit_second_half(phys2);
@@ -1676,6 +1700,9 @@ always_ff @(posedge clk or negedge reset_n) begin
                 if (dcache_rq_done_mem)                                // (walkend)
                     complete_mem_request();
             end
+
+            // P2i Lab (xpw): the lookup register takes the first page again (tlb_lookup_addr_load); the write follows as before.
+            PG_XPW_BACK: state <= PG_MEM_TLB;
 
             PG_PF_WALKING: begin
                 if (walker_issue_ready && cache_lookup_granted)
@@ -1736,6 +1763,7 @@ task automatic latch_mem_request(input [31:0] addr, input crossing);
     req_offset <= addr[1:0];
     req_crossing <= crossing;
     req_check_only <= mem_check_only;
+    xpw_ok_r <= 1'b0;                                                                  // (xpw)
     req_linear2 <= {addr[31:2] + 30'd1, 2'b00};
     req_is_io <= 1'b0;
 endtask
@@ -1900,6 +1928,29 @@ always @(posedge clk) begin
         p2i_ro_pre_n <= p2i_ro_pre_n + 1;
 end
 final $display("[paging_unit] reqoff coverage: edges presenting a pretranslated read %0d", p2i_ro_pre_n);
+// synthesis translate_on
+
+// synthesis translate_off
+// P2I XPW: the first half of a write that goes on in the next page, paging on: that page has been looked at; and its second half is
+// not refused any more. Coverage: such writes, those refused at the second page, looks that walked for it.
+longint p2i_xpw_n = 0, p2i_xpw_f = 0, p2i_xpw_w = 0;
+wire    p2i_xpw_wr = req_is_write && !req_check_only && !req_is_io && req_crossing && req_cross_page && pg_enable;
+always @(posedge clk) if (reset_n) begin
+    if ((state == PG_CROSS_PREP2) && p2i_xpw_wr && !xpw_look) begin
+        p2i_xpw_n <= p2i_xpw_n + 1;
+        if (!xpw_ok_r)
+            $fatal(1, "P2I XPW: a write at %08x wrote its first half before its second page was looked at", req_linear);
+    end
+    if (((state == PG_CROSS_TLB2) || (state == PG_CROSS_WALK2)) && p2i_xpw_wr) begin
+        if ((state == PG_CROSS_TLB2) ? tlb_refused : (walk_done && walk_fault)) begin
+            p2i_xpw_f <= p2i_xpw_f + 1;
+            if (!xpw_look)
+                $fatal(1, "P2I XPW: a write at %08x was refused at its second page behind its first half", req_linear);
+        end
+        if ((state == PG_CROSS_WALK2) && walk_done) p2i_xpw_w <= p2i_xpw_w + 1;
+    end
+end
+final $display("[paging_unit] xpw coverage: writes into two pages %0d, refused at the second %0d, walks for it %0d", p2i_xpw_n, p2i_xpw_f, p2i_xpw_w);
 // synthesis translate_on
 
 // synthesis translate_off
