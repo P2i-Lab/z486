@@ -64,6 +64,7 @@ module paging_unit
     input        [31:0] pretrans_phys,     //   at this physical address
     input        [31:0] idle_req_addr,     // P2i Lab (reqadr): the address a request would have now (registers; below)
     input        [1:0]  cpl,               // Current privilege level
+    input        [1:0]  pf_cpl,            // P2i Lab (pfcpl): the code's, for the fetches
     input               mem_is_io,         // This request is IO (skip translation)
     input        [3:0]  mem_be,            // Pre-computed byte enables (for IO and non-crossing mem)
 
@@ -301,7 +302,7 @@ paging_tlb tlb_inst (
     .req_user       (req_cpl == 2'd3),       // P2i Lab (tlbway)
     .req_write      (req_is_write),
     .req_wp         (wp_enable),
-    .pf_at_user     (cpl == 2'd3),
+    .pf_at_user     (pf_cpl == 2'd3),
     .ok_mem         (tlb_ok_mem),
     .ok_vga         (tlb_ok_vga),
     .refused        (tlb_refused),
@@ -478,7 +479,7 @@ wire live_store_posts = !pg_enable;
 reg  write_will_post; // registered live_store_posts, valid in the PG_MEM_TLB cycle
 
 // Prefetch is always a read at the current CPL, so only the U/S check matters.
-wire pf_tlb_user_ok = (cpl != 2'd3) || tlb_user;
+wire pf_tlb_user_ok = (pf_cpl != 2'd3) || tlb_user;
 
 reg [31:0] req_linear;       // Linear address
 reg [1:0]  req_op_size;      // Operand size
@@ -584,7 +585,7 @@ reg [19:0] pf_xlat_vpn;
 reg [19:0] pf_xlat_pfn;
 reg        pf_xlat_user;
 wire pf_xlat_hit = !fast_off && pf_xlat_valid && (pf_xlat_vpn == pf_linear_addr[31:12]) &&
-                   ((cpl != 2'd3) || pf_xlat_user);
+                   ((pf_cpl != 2'd3) || pf_xlat_user);
 wire fast_pf_candidate = idle_pf_req && cache_lookup_granted &&
                          (!pg_enable || pf_xlat_hit ||
                           (pf_tlb_match && tlb_ok_pf));              // (tlbway)
@@ -618,7 +619,7 @@ reg         p2i_pgc_v = 1'b0, p2i_pgc_x = 1'b0;
 longint     p2i_pgc_n = 0, p2i_pgc_xn = 0;
 always @(posedge clk) begin
     p2i_pgc_v <= reset_n && (state == PG_IDLE) && idle_pf_req && !idle_mem_capture && !fast_pf_candidate && pg_enable && pf_tlb_match && tlb_hit;
-    p2i_pgc_ref <= {(cpl == 2'd3), 1'b0, 1'b1, pf_linear_addr};
+    p2i_pgc_ref <= {(pf_cpl == 2'd3), 1'b0, 1'b1, pf_linear_addr};
     p2i_pgc_x <= reset_n && (state == PG_IDLE) && idle_mem_req && mem_is_io && idle_io_crossing;
     if (reset_n && p2i_pgc_v) p2i_pgc_n <= p2i_pgc_n + 1;
     if (reset_n && p2i_pgc_x) p2i_pgc_xn <= p2i_pgc_xn + 1;
@@ -1465,7 +1466,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                 // +p2i_pgcap_break (simulation only, a broken version for it): they are left as they were.
                 if (idle_pf_req && !pgcap_break_sim) begin
                     pf_fault_addr <= pf_linear_addr;
-                    pf_fault_code <= {(cpl == 2'd3), 1'b0, 1'b1};
+                    pf_fault_code <= {(pf_cpl == 2'd3), 1'b0, 1'b1};
                 end
                 if (idle_pf_req && !idle_mem_capture) begin
                     if (fast_pf_candidate) begin
@@ -1479,7 +1480,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                         // TLB miss: start page walk for prefetch
                         // For prefetch walks, use supervisor read permissions
                         req_is_write <= 1'b0;
-                        req_cpl <= cpl;
+                        req_cpl <= pf_cpl;
                         walk_request <= 1'b1;
                         state <= PG_PF_WALKING;
                     end

@@ -549,6 +549,8 @@ localparam [3:0] SEG_IO  = 4'd7;  // IO pseudo-segment for I/O operations
 localparam [3:0] SEG_TR  = 4'd8;  // Task Register segment for TSS access
 localparam [3:0] SEG_LDT = 4'd9;  // LDT Register descriptor cache
 localparam [3:0] SEG_GDT = 4'd10; // GDT/LDT/SDT descriptor table access (base=0, IND has full linear addr)
+localparam [3:0] SEG_DSEGS = 4'd13; // P2i Lab (v86a): ES DS FS GS, for a SAR word alone
+localparam [3:0] SEG_ALL = 4'd14;   // P2i Lab (v86a): ES CS SS DS FS GS, for a SAR or SLIM word alone
 localparam [3:0] SEG_NONE = 4'd15; // No segment target (use desc_write_seg fallback)
 
 // Segmentation unit command encoding
@@ -961,6 +963,8 @@ localparam DEST_USTEP_X87_STORE2 = 7'h73; // P2i Lab: x87 m64 store overlay: sec
 localparam DEST_USTEP_X87_STATUS = 7'h74; // P2i Lab: FNSTSW AX overlay: status word into OPR_R
 localparam DEST_USTEP_X87_LDCW = 7'h75;   // P2i Lab: FLDCW overlay: command and OPR_R to the x87
 localparam DEST_USTEP_X87_LOAD3 = 7'h76;  // P2i Lab: x87 m80 load overlay: wait for the third double word
+localparam DEST_DES_ALL = 7'h77;         // P2i Lab (v86a): the descriptor registers of ES CS SS DS FS GS together (SAR, SLIM)
+localparam DEST_DATASEGS = 7'h79;        // P2i Lab (v86a): ES DS FS GS together: the selectors, and with SAR the access rights
 localparam DEST_LATTTF = 7'h78;  // Faulting linear address (page fault)
 localparam DEST_PFERRC = 7'h7A;  // Page fault error code
 localparam DEST_PDBR = 7'h7B;    // Page directory base register (CR3) for LPCR reads
@@ -1711,6 +1715,8 @@ function automatic [3:0] resolve_seg_target(input [6:0] dest, input [2:0] seg_se
         DEST_DESCOD:            resolve_seg_target = SEG_CS;
         DEST_DESSTK:            resolve_seg_target = SEG_SS;
         DEST_DES_IO:            resolve_seg_target = SEG_IO;
+        DEST_DES_ALL:           resolve_seg_target = SEG_ALL;                   // (v86a)
+        DEST_DATASEGS:          resolve_seg_target = SEG_DSEGS;
         DEST_SEGREG, DEST_DES_SR: resolve_seg_target = {1'b0, seg_sel};
         DEST_IRF: begin
             case (countr)

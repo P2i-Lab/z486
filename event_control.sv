@@ -241,6 +241,10 @@ always_ff @(posedge clk) div_ovf_r <= reset_n && div_overflow && !dovst_break_si
 // suppressed (fault_suppress_delay_slot). The second fault was delivered in its turn. The delivery's state now takes it from div_ovf_r.
 // Found by comparing with a real processor (tests/p2i/p2i_dbl). +p2i_dblde_off (simulation): as before.
 logic      dblde_off_sim = 1'b0;
+logic      privdf_off_sim = 1'b0;                 // (privdf)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_privdf_off")) privdf_off_sim = 1'b1;
+// synthesis translate_on
 wire       fd_fault    = gp_fault_trigger || page_fault || div_ovf_r;
 wire       fault_start = fd_fault && !fault_seen_r;
 // synthesis translate_off
@@ -485,7 +489,8 @@ wire fault_delivery_done = uc_exec &&
 // and restores EIP, ESP and EFLAGS as for a hardware #DF (875, the delay slot, only adds to
 // SIGMA), or, while #DF is being delivered, requests the reset of a shutdown. deliv_class_r is
 // the class being delivered: set by the words that begin delivering a contributory fault or a
-// page fault (876, the tail's SCNTFF; AA4, the private #GP of INT n; 824, #DE; 8EE, #PF) or #DF
+// page fault (876, the tail's SCNTFF; AA4, the private #GP of INT n; 824, #DE; 8EE, #PF; 844, the #GP
+// of a privileged instruction, P2i Lab, privdf, 2026-12-23: +p2i_privdf_off, simulation: not that one) or #DF
 // (83F), cleared when the delivery is done (as below) or at the next instruction. SCNTFF alone
 // does not tell the class: the NMI (83C) and the task switch (9B2) execute it too. Once a
 // shutdown has been requested (shutdown_r, until the reset the board then gives), 874 asks for
@@ -505,7 +510,7 @@ always_ff @(posedge clk) begin
     else if (uc_exec && (uc_addr == UADDR_DOUBLE_FAULT))
         deliv_class_r <= DCLS_DOUBLE;
     else if (uc_exec && (deliv_class_r == DCLS_NONE) &&
-             ((uc_addr == 12'h876) || (uc_addr == 12'hAA4) ||
+             ((uc_addr == 12'h876) || (uc_addr == 12'hAA4) || ((uc_addr == 12'h844) && !privdf_off_sim) ||
               (uc_addr == UADDR_DIVIDE_ERROR) || (uc_addr == 12'h8EE)))
         deliv_class_r <= DCLS_CONTRIB;
     else if (div_ovf_r && (deliv_class_r == DCLS_NONE) && !dblde_off_sim)     // (dblde)

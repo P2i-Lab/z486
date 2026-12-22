@@ -844,7 +844,17 @@ wire [2:0]   wb_idx  = wc_sdx ? desc_index(desc_write_seg)
                      : wc_sbrm ? exec_seg_target[2:0] : desc_index(wb_tgt);
 wire         wb_val  = wc_sdx ? 1'b1
                      : wc_sbrm ? (exec_seg_target[2:0] < 3'd6) : desc_target_valid(wb_tgt);
-wire [7:0]   wb_sel  = wb_val ? (8'h01 << wb_idx) : 8'h00;
+// P2i Lab (v86a, 2026-12-23): SAR and SLIM may write the six segment registers at once (IRETD to virtual mode), SAR the four data ones (the
+// entry from there to level 0). +p2i_v86a_break=N (simulation only, broken versions for the checks): 1 GS is left out, 2 CS.
+wire         wb_all  = (exec_seg_target == SEG_ALL);
+wire         wb_dsg  = (exec_seg_target == SEG_DSEGS);
+logic [1:0]  v86a_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_v86a_break=%d", v86a_break_sim)) v86a_break_sim = 2'd0;
+// synthesis translate_on
+wire [7:0]   wb_sel  = (wb_val ? (8'h01 << wb_idx) : 8'h00) |
+                       {2'b00, (wb_all || wb_dsg) && (v86a_break_sim != 2'd1), {2{wb_all || wb_dsg}}, wb_all, wb_all && (v86a_break_sim != 2'd2),
+                        wb_all || wb_dsg};
 wire         wg_bh   = wc_sbrm || wc_sdeh || wc_desc || wc_null;
 wire         wg_bl   = wc_sbrm || wc_sdes || wc_desc || wc_null;
 wire         wg_lh   = wc_slim || (wc_sdeh && (segwb_break_sim != 2'd3)) || wc_desc || wc_null;
@@ -1004,8 +1014,8 @@ end
 final $display("[segmentation] ssroom coverage: words that write a descriptor %0d, words in the clock of an issue %0d", p2i_ssroom_n,
                p2i_ssroom_i);
 // synthesis translate_on
-wire         ssr_tgt_ss = (effective_target(exec_seg_target) == SEG_SS);
-wire         ssr_tgt_ds = (effective_target(exec_seg_target) == SEG_DS);
+wire         ssr_tgt_ss = (effective_target(exec_seg_target) == SEG_SS) || wb_all;                  // (v86a)
+wire         ssr_tgt_ds = (effective_target(exec_seg_target) == SEG_DS) || wb_all || wb_dsg;
 wire         ssr_w_slim = wc_slim && ssr_tgt_ss;                                   // (segcmd)
 wire         ssr_w_dv2  = (wc_sar || wc_sdeh) && ssr_tgt_ss;
 wire         ssr_w_sdel = wc_sdel && (desc_write_seg == SEG_SS);
@@ -1040,11 +1050,11 @@ always_comb begin
     ss_room_wr_thr = ss_room_hold;
     case (exec_seg_cmd)
         SEG_CMD_SAR: begin              // G
-            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
             ss_room_wr_thr = ss_room_thr(exec_seg_data[7], desc_cache[2].limit);
         end
         SEG_CMD_SLIM: begin             // limit
-            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ss_room_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
             ss_room_wr_thr = ss_room_thr(desc_cache[2].G, exec_seg_data[19:0]);
         end
         SEG_CMD_SDEH: begin             // G and limit[19:16]
@@ -1163,17 +1173,17 @@ always_comb begin
     dsf_val = dsf_hold;
     case (exec_seg_cmd)
         SEG_CMD_SAR: begin              // G, D_B, seg_type
-            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
             ssf_val = flat_ss_f(exec_seg_data[7], exec_seg_data[6], desc_cache[2].limit,
                                 exec_seg_data[11:8]);
-            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS) || (exec_seg_target == SEG_ALL) || (exec_seg_target == SEG_DSEGS);
             dsf_val = flat_ds_f(exec_seg_data[7], desc_cache[3].limit, exec_seg_data[11:8]);
         end
         SEG_CMD_SLIM: begin             // limit
-            ssf_wr = (effective_target(exec_seg_target) == SEG_SS);
+            ssf_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
             ssf_val = flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, exec_seg_data[19:0],
                                 desc_cache[2].seg_type);
-            dsf_wr = (effective_target(exec_seg_target) == SEG_DS);
+            dsf_wr = (effective_target(exec_seg_target) == SEG_DS) || (exec_seg_target == SEG_ALL) || (exec_seg_target == SEG_DSEGS);
             dsf_val = flat_ds_f(desc_cache[3].G, exec_seg_data[19:0], desc_cache[3].seg_type);
         end
         SEG_CMD_SDEH: begin             // G, D_B and limit[19:16]
@@ -1520,6 +1530,12 @@ always_ff @(posedge clk) begin
                     desc_cache_ref[sar_idx].D_B      <= seg_data[6];
                     desc_cache_ref[sar_idx].A        <= seg_data[8];
                 end
+                for (int k = 0; k < 6; k++)                                                   // (v86a)
+                    if ((seg_target == SEG_ALL) || ((seg_target == SEG_DSEGS) && (k != 1) && (k != 2))) begin
+                        {desc_cache_ref[k].P, desc_cache_ref[k].DPL, desc_cache_ref[k].S, desc_cache_ref[k].seg_type} <= seg_data[15:8];
+                        {desc_cache_ref[k].G, desc_cache_ref[k].D_B} <= seg_data[7:6];
+                        desc_cache_ref[k].A <= seg_data[8];
+                    end
             end
 
             SEG_CMD_SLIM: begin
@@ -1527,6 +1543,7 @@ always_ff @(posedge clk) begin
                 slim_seg = effective_target(seg_target);
                 if (desc_target_valid(slim_seg))
                     desc_cache_ref[desc_index(slim_seg)].limit <= seg_data[19:0];
+                for (int k = 0; k < 6; k++) if (seg_target == SEG_ALL) desc_cache_ref[k].limit <= seg_data[19:0];           // (v86a)
             end
 
             SEG_CMD_SDEH: begin

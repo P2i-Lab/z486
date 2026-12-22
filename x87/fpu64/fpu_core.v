@@ -36,8 +36,10 @@
 //     a signaling NaN (the x87 NaN rules then apply to it); a denormal m32 / m64
 //     operand gives DE by the rules of fpu_arith (none with a NaN, an invalid
 //     operand or a division by zero, as a real x87);
-//   - FLD m32 / m64 of a denormal with DE unmasked: nothing is pushed (DE is a
-//     "before" exception, 486 manual 16.2.4 and 19); an x87 of today pushes the value;
+//   - FLD m32 / m64 of a denormal with DE unmasked: the value is pushed all the same
+//     (fldde, 2026-12-23: so does an x87 of today, and Linux's emulator, which was
+//     compared with real 80486s; the 486 manual, 16.2.4 and 19, says of any denormal
+//     operand that the stack stays as it was). +p2i_fldde_off: nothing pushed, as before;
 //   - D9 D8+i (FSTP1, undocumented): FSTP ST(i) without the stack underflow check, an
 //     empty ST(0) is only popped (a real x87); the other aliases behave as named;
 //   - FLD ST(i), FST ST(i), FXCH, FCHS, FABS copy NaNs as they are (no IE);
@@ -524,7 +526,9 @@ end
 // before its destination is checked, 4 the write-back of S_CVTW ignores an unmasked IE / DE)
 reg       r21_off_sim = 1'b0;
 reg [2:0] r21_break_sim = 3'd0;
+reg       fldde_off_sim = 1'b0;      // (fldde)
 // synthesis translate_off
+initial if ($test$plusargs("p2i_fldde_off")) fldde_off_sim = 1'b1;
 integer r21_bv;
 initial begin
     if ($test$plusargs("p2i_r21_off")) r21_off_sim = 1'b1;
@@ -2986,9 +2990,8 @@ always @(posedge clk) begin : fsm_main
                 if (im) begin
                     top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_pick = WD_INDEF; empty[nt] <= 1'b0;
                 end
-            end else if (((a_ie && !im) || (a_de && !dm)) && (r21_break_sim != 3'd4)) begin
-                // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0
-                // (nothing pushed; see S_WB)
+            end else if (((a_ie && !im) || (a_de && !dm && fldde_off_sim)) && (r21_break_sim != 3'd4)) begin
+                // signaling NaN (IE) of FLD m32/m64, unmasked: stop, C1 = 0 (nothing pushed; see S_WB)
                 if (a_ie && !im) flags_n[0] = 1'b1; else flags_n[1] = 1'b1;
                 cc[1] <= 1'b0;
             end else begin
@@ -3562,10 +3565,8 @@ always @(posedge clk) begin : fsm_main
                     if (im) begin
                         top <= nt; ram_we <= 1'b1; ram_wa <= nt; wd_old = WD_INDEF; empty[nt] <= 1'b0;
                     end
-                end else if ((cvt_fl[0] && !im) || (cvt_fl[1] && !dm)) begin
-                    // signaling NaN (IE) or denormal (DE) of FLD m32/m64, unmasked: stop, C1 = 0.
-                    // DE is a "before" exception on the 486 (manual 16.2.4, 19): nothing is
-                    // pushed; an x87 of today pushes the value
+                end else if ((cvt_fl[0] && !im) || (cvt_fl[1] && !dm && fldde_off_sim)) begin
+                    // signaling NaN (IE) of FLD m32/m64, unmasked: stop, C1 = 0 (a denormal: fldde, above)
                     if (cvt_fl[0] && !im) flags_n[0] = 1'b1; else flags_n[1] = 1'b1;
                     cc[1] <= 1'b0;
                 end else begin

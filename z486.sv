@@ -427,6 +427,18 @@ reg  tl_user_r;
 always_ff @(posedge clk) tl_user_r <= (cpl == 2'd3);
 `endif
 
+// P2i Lab (pfcpl, 2026-12-23): the level that a code fetch's page is checked at is the code's. The paging unit took the data side's for
+// both: level 0 while a descriptor or a TSS is read, while a gate pushes onto the inner stack, and from the entry to virtual-8086 mode to
+// the end of its IRETD. A fetch that asked for its translation just then was let into a page of the system: the first instructions behind
+// a RETF or an IRETD to level 3 or to virtual mode, the target of a jump decoded meanwhile, the next page behind a segment load. A real
+// processor refuses it (#PF, error code 5). +p2i_pfcpl_off (simulation only): as before.
+wire [1:0] pg_cpl_data;
+logic pfcpl_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_pfcpl_off")) pfcpl_off_sim = 1'b1;
+// synthesis translate_on
+wire [1:0] pf_cpl = pfcpl_off_sim ? pg_cpl_data : cpl;
+
 wire [2:0] latched_pf_code;  // Latched page fault error code (for LPCR microcode access)
 wire [31:0] latched_pf_addr;  // Latched faulting linear address (for LPCR microcode access)
 
@@ -1729,7 +1741,7 @@ prefetch prefetch_inst (
     .spec_drop(spec_owner_release),
     .tl_user(tl_user_r ^ tluser_break_sim),                        // P2i Lab (tluser)
     .tl_user_now(cpl == 2'd3),
-    .tl_puser((ucrd_slow_submit ? ucrd_cpl_r : pg_cpl) == 2'd3),
+    .tl_puser(pf_cpl == 2'd3),                                     // P2i Lab (pfcpl)
     .tl_kill_all(pf_tl_kill_all),
     .bjh_ridx(pf_bjh_ridx),
     .dtc_ra(dtc_ra), .dtc_rel(dtc_rel), .dtc_t(dtc_t), .dtc_hit(dtc_hit),       // P2i Lab (dtc)
@@ -4036,6 +4048,7 @@ always_ff @(posedge clk)
 wire implicit_supervisor = mem_is_dtable || (mem_seg_sel == SEG_TR) ||
                            descsw_mode || (vm && !vm_at_issue);
 assign pg_cpl = implicit_supervisor ? 2'b00 : cpl;
+assign pg_cpl_data = ucrd_slow_submit ? ucrd_cpl_r : pg_cpl;   // P2i Lab (pfcpl): the data side's
 
 // Registered fault redirect state.
 reg         gp_fault_r;
@@ -4172,6 +4185,13 @@ reg  [3:0]  dbg_data_match_r;                // data matches since the instructi
 logic [3:0] dbg_data_match_now;
 logic [3:0] dbg_exec_match_next;
 wire  [3:0] dbg_enabled = {DR7[7] | DR7[6], DR7[5] | DR7[4], DR7[3] | DR7[2], DR7[1] | DR7[0]};
+// P2i Lab (dbmis, 2026-12-23): the byte enables of a double word are all four wherever it starts: those in front of its address do not count
+// (a breakpoint on byte x stopped a MOV EAX,[x+1]). +p2i_dbmis_off (simulation only): as before. Program tests/p2i/p2i_dbmis.
+logic       dbmis_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dbmis_off")) dbmis_off_sim = 1'b1;
+// synthesis translate_on
+wire  [3:0] dbg_acc_from = dbmis_off_sim ? 4'b1111 : (4'b1111 << dbg_acc_addr_r[1:0]);
 always_comb begin
     for (int n = 0; n < 4; n++) begin
         logic [1:0] rw, len;
@@ -4180,7 +4200,7 @@ always_comb begin
         dbg_data_match_now[n] = dbg_acc_valid_r &&
             ((rw == 2'b11) || ((rw == 2'b01) && dbg_acc_write_r)) &&
             (dbg_acc_addr_r[31:2] == DR03[n][31:2]) &&
-            |(dbg_acc_be_r & dbg_range_be(len, DR03[n][1:0]));
+            |(dbg_acc_be_r & dbg_acc_from & dbg_range_be(len, DR03[n][1:0]));                   // (dbmis)
         dbg_exec_match_next[n] = (rw == 2'b00) &&
             (dbg_lin_r[31:2] == DR03[n][31:2]) &&
             |(dbg_range_be(2'b00, dbg_lin_r[1:0]) & dbg_range_be(len, DR03[n][1:0]));
@@ -4863,7 +4883,8 @@ paging_unit paging_inst (
                          (vipt_slow_submit && vipt_slow_phys_ok_r)),
     .pretrans_phys      (ucrd_slow_submit ? ucrd_phys_r : vipt_slow_phys_r),
     .idle_req_addr      (ucrd_slow_req_r ? ucrd_phys_r : vipt_slow_addr_owned ? vipt_slow_phys_r : ind_linear),      // P2i Lab (reqadr)
-    .cpl                (ucrd_slow_submit ? ucrd_cpl_r : pg_cpl),
+    .cpl                (pg_cpl_data),
+    .pf_cpl             (pf_cpl),          // P2i Lab (pfcpl)
     .mem_is_io          (paging_owned_submit ? 1'b0 : mem_is_io),
     .mem_be             (mem_be_now),
     .fast_off           (hardwired_off),
@@ -6665,7 +6686,7 @@ wire        xl_pf_word = uc_ctl_pref && !uc_pref_suppress_prev &&
                          (((uc_addr[11:7] == 5'd0) && (uc_addr[6:0] != 7'h5E)) ||       // near (05E: a LOOP that does not jump)
                           (uc_addr[11:5] == 7'h17) ||                                   // 2ED, 2F1: far, the same level
                           (uc_addr[11:6] == 6'h2F) || (uc_addr == 12'hAF3) ||           // (far1: BCF, BDE, BEB, BF9; AF3)
-                          (uc_addr == 12'h635) ||                                       // to an inner level
+                          (uc_addr == 12'h635) || (uc_addr == 12'hA25) ||               // to an inner level (A25: from virtual mode)
                           (uc_addr == 12'h8D8) || (uc_addr == 12'hA92));                // INT and IRET, the same level
 wire [31:0] xl_off     = i_first ? TMPeIP : IND;
 wire        xl_beyond  = (xl_off > cs_limit_eff) && !xferlim_off_sim;
@@ -6829,6 +6850,48 @@ always @(posedge clk) if (reset_n && uc_exec) begin
 end
 final $display("[z486] retcpl coverage: faults' entries in protected mode %0d, levels put back %0d", p2i_rc_n, p2i_rc_back);
 // synthesis translate_on
+// synthesis translate_off
+// P2I V86A (v86a): the words that write several segment registers at once: ACC (SAR) and ACE (SLIM) with VM = 1, all six then hold the
+// 80386's constant E200h (present, level 3, writable) and 64 KB; A27 (SAR) with VM = 0, the four data ones then not present.
+logic [11:0] p2i_va_r = 12'h0;
+int          p2i_va_n [0:2] = '{default: 0};
+always @(posedge clk) begin
+    p2i_va_r <= (reset_n && uc_exec && ((uc_seg_target == 4'd14) || (uc_seg_target == 4'd13))) ? uc_addr : 12'h0;
+    if (reset_n && uc_exec && ((uc_seg_target == 4'd14) || (uc_seg_target == 4'd13))) begin
+        if (!(pe && (((uc_addr == 12'hACC) && (uc_buscode == BUSOP_SAR) && vm && (uc_dest == DEST_DES_ALL)) ||
+                     ((uc_addr == 12'hACE) && (uc_buscode == BUSOP_SLIM) && vm && (uc_dest == DEST_DES_ALL)) ||
+                     ((uc_addr == 12'hA27) && (uc_buscode == BUSOP_SAR) && !vm && (uc_dest == DEST_DATASEGS)))))
+            $fatal(1, "P2I V86A MISMATCH: the word %03x (bus %02x, dest %02x) with PE %b VM %b", uc_addr, uc_buscode, uc_dest, pe, vm);
+        p2i_va_n[(uc_addr == 12'hACC) ? 0 : (uc_addr == 12'hACE) ? 1 : 2] <= p2i_va_n[(uc_addr == 12'hACC) ? 0 : (uc_addr == 12'hACE) ? 1 : 2] + 1;
+    end
+    for (int k = 0; k < 6; k++) begin
+        if (reset_n && (p2i_va_r == 12'hACC) && ({desc_cache[k].P, desc_cache[k].DPL, desc_cache[k].S, desc_cache[k].seg_type, desc_cache[k].G, desc_cache[k].D_B} !== 10'h388))
+            $fatal(1, "P2I V86A MISMATCH: the access rights of segment %0d behind ACC", k);
+        if (reset_n && (p2i_va_r == 12'hACE) && (desc_cache[k].limit != 20'h0FFFF))
+            $fatal(1, "P2I V86A MISMATCH: the limit of segment %0d behind ACE is %05x", k, desc_cache[k].limit);
+        if (reset_n && (p2i_va_r == 12'hA27) && (k != 1) && (k != 2) && desc_cache[k].P)
+            $fatal(1, "P2I V86A MISMATCH: segment %0d is present behind A27", k);
+    end
+end
+final $display("[z486] v86a coverage: returns to virtual mode %0d (limits %0d), entries from there to an inner level %0d", p2i_va_n[0], p2i_va_n[1], p2i_va_n[2]);
+// synthesis translate_on
+// P2i Lab (vmcs, 2026-12-23): in virtual-8086 mode CS is a paragraph's number: its two low bits are no level. An event from there to an
+// inner level writes the new level into them (62B); and a fault met on the way put SS's DPL there (891: 3), as it does for a selector.
+// The frame of that fault, and with it the return from its handler, held a CS 1 to 3 paragraphs off. The bits are kept when a delivery
+// begins (8B4) and 891 puts them back. The saved flags (VM) are looked at with 891 itself: 892 uses them up. +p2i_vmcs_off (simulation
+// only): as before.
+reg  [1:0] cs_lo_r;
+reg        fe_s1_r, fe_s2_r;            // 891, for a fault on the way out of virtual mode, in the protection unit's two stages
+logic      vmcs_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_vmcs_off")) vmcs_off_sim = 1'b1;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    if (uc_exec && (uc_addr == 12'h8B4)) cs_lo_r <= CS[1:0];
+    if (!reset_n)          {fe_s2_r, fe_s1_r} <= 2'b00;
+    else if (prot_pipe_en) {fe_s2_r, fe_s1_r} <= {fe_s1_r, uc_exec && (uc_addr == 12'h891) && flags_backup_active && FLAGSB[17]};
+end
+wire [1:0] cs_back = (fe_s2_r && !vmcs_off_sim) ? cs_lo_r : prot_transition.copy_dpl;
 // GPR and internal registers
 always_ff @(posedge clk) begin
     automatic logic [31:0] external_dest_value;
@@ -6905,6 +6968,12 @@ always_ff @(posedge clk) begin
             DEST_DS: DS <= external_dest_value[15:0];
             DEST_FS: FS <= external_dest_value[15:0];
             DEST_GS: GS <= external_dest_value[15:0];
+            DEST_DATASEGS: begin                                                                 // P2i Lab (v86a)
+                ES <= external_dest_value[15:0];
+                DS <= external_dest_value[15:0];
+                FS <= external_dest_value[15:0];
+                GS <= external_dest_value[15:0];
+            end
             DEST_LDTR: begin
                 LDTR <= external_dest_value[15:0];
                 ldt_null_r <= (external_dest_value[15:2] == 14'b0);
@@ -6944,7 +7013,7 @@ always_ff @(posedge clk) begin
 
         // COPY_STACK_DPL: commit the transition DPL to CS[1:0]; behind such a commit, at a fault's entry, the stack's DPL (retcpl).
         if (prot_transition.copy_stack_dpl && (prot_transition.active || retcpl_r))
-            CS[1:0] <= prot_transition.copy_dpl;
+            CS[1:0] <= cs_back;                                                                  // (vmcs)
 
         // WRITE_RPL: write new CPL into SLCTR[1:0] from loaded CS descriptor's DPL
         if (prot_transition.write_rpl)
