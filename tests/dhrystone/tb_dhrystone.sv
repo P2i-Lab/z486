@@ -67,6 +67,7 @@ module tb_dhrystone;
 `endif
         .clk(clk),
         .reset_n(reset_n),
+        .ram_size(2'd0),                      // P2i Lab (ramin): 16 MB
         .addr(read_addr),
         .be(read_be),
 `ifdef DHRY_INTERNAL_CPU_CACHE

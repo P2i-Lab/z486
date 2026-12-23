@@ -803,8 +803,8 @@ end
 //=============================================================================
 // P2i Lab (segwb, 2026-12-16): one write bus for the eight descriptor registers: one index, one
 // value per field, one write enable per group of fields, instead of a choice between every source
-// in front of every bit of every register. The commands (the microcode word's own; at an issue the
-// command is INIT_SEG, which writes no descriptor, so the issue only kills the write):
+// in front of every bit of every register. The commands (the microcode word's own; no word with one of them
+// runs in the clock of an issue: ssroom, wbgo below):
 //   SBRM  real-mode load: base = selector x 16 (a load of CS also clears D). Limit and granularity
 //         are NOT reset, thus preserving "unreal mode". Its target is ES..GS.
 //   SAR   access rights; SLIM limit; SDEH the descriptor's bytes 5-7; DESC the whole descriptor:
@@ -828,13 +828,17 @@ logic       sdehar_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_sdehar_break")) sdehar_break_sim = 1'b1;
 // synthesis translate_on
-// P2i Lab (seg1): +p2i_ldfend_break=2 (z486.sv): DESC leaves the limit's low bits to the word behind, which an issue kills.
+// P2i Lab (seg1): +p2i_ldfend_break=2 (z486.sv): DESC leaves the limit's low bits to the word behind, void then (ldf_eslot_r).
 logic       ldfend2_break_sim = 1'b0;
 // synthesis translate_off
 logic [1:0] ldfend_break_v;
 initial if ($value$plusargs("p2i_ldfend_break=%d", ldfend_break_v)) ldfend2_break_sim = (ldfend_break_v == 2'd2);
 // synthesis translate_on
-wire         wb_go   = au_exec && !au_instr_issue;
+// P2i Lab (wbgo, timing only, 2026-12-23): it was au_exec && !au_instr_issue. The issue, one of the last signals of the clock, went to the
+// enables of all these registers at the other side of the chip, and says nothing: no word that writes a descriptor or a table's base
+// or limit runs in the clock of an issue (ssroom, below). Check "P2I SSROOM", now for every such word. +p2i_wbgo_break (z486.sv, simulation
+// only, a broken version for it): the word in the delay slot behind a segment load writes too.
+wire         wb_go   = au_exec;
 wire         wc_sbrm, wc_sar, wc_slim, wc_sdeh, wc_sdes, wc_sdel, wc_desc;        // P2i Lab (segcmd): not from the command's number
 assign       {wc_desc, wc_sbrm, wc_sar, wc_slim, wc_sdeh, wc_sdes, wc_sdel} = exec_seg_go;
 wire         wb_null = (slctr[15:2] == 14'b0);
@@ -971,7 +975,7 @@ end
 // with a register, {ss_room_tv, ss_room_t} = ss_room_thr(G, limit) = {L >= 16, L - 16} of the
 // SS entry, with no adder after ESP. The register is loaded on every edge with ss_room_thr of
 // the value desc_cache[2] takes on that edge. The writers of desc_cache[2].G / .limit (the block
-// above) are the reset and, under au_exec && !au_instr_issue, the microcode word's SAR / SLIM /
+// above) are the reset and, under au_exec, the microcode word's SAR / SLIM /
 // SDEH / DESC aimed at SS (effective_target; SAR and SLIM also at the six segments at once, SEG_ALL,
 // v86a) and SDEL with desc_write_seg = SS. ss_room_thr is
 // applied to each writer's value and the late select comes last; with no write, to the entry
@@ -1001,17 +1005,16 @@ wire  [16:0] ss_room_hold = ss_room_thr(desc_cache[2].G, desc_cache[2].limit);
 // arms come last (the late operand), the rest is a kept node; with no write, the hold.
 // P2i Lab (ssroom, timing only, 2026-12-18): the issue stood in front of these thresholds and flags, one of the last signals of the
 // clock. No word that writes a descriptor runs in the clock of an issue: the words that end an instruction and hold such a command
-// are the microcode's own, behind which an instruction issues in the delay slot at the earliest, and the one slot word with a
-// segment command (71C, LDSG) writes none. Check "P2I SSROOM"; the values: "P2I SSRT MISMATCH" below.
+// are the microcode's own, behind which an instruction issues in the delay slot at the earliest, and the slot words with a
+// segment command (B65, B6D and B75: SDEL behind the word that has written the whole descriptor) are void (ldf_eslot_r, z486.sv). Check "P2I SSROOM"; the values: "P2I SSRT MISMATCH" below.
 wire         ssr_exec   = au_exec;
 // synthesis translate_off
 longint p2i_ssroom_n = 0, p2i_ssroom_i = 0;
 always @(posedge clk) if (reset_n) begin
-    if (au_exec && (wc_slim || wc_sar || wc_sdeh || wc_sdel || wc_desc)) begin
+    if (au_exec && ((exec_seg_go != 7'd0) || (exec_seg_cmd == SEG_CMD_SBAS) || (exec_seg_cmd == SEG_CMD_SLIM_TABLE))) begin      // (wbgo)
         p2i_ssroom_n <= p2i_ssroom_n + 1;
         if (au_instr_issue)
-            $fatal(1, "P2I SSROOM: a word that writes a descriptor (%b%b%b%b%b) runs in the clock of an issue", wc_slim, wc_sar, wc_sdeh,
-                   wc_sdel, wc_desc);
+            $fatal(1, "P2I SSROOM: a word that writes a descriptor (%b, command %0d) runs in the clock of an issue", exec_seg_go, exec_seg_cmd);
     end
     if (au_exec && au_instr_issue) p2i_ssroom_i <= p2i_ssroom_i + 1;
 end
@@ -1096,8 +1099,8 @@ end
 //     ds_flat   = G && &limit && (seg_type[3] || !seg_type[2])          of desc_cache[DS]
 // (page-granular, 4 GB limit, not expand-down). Both are registers, loaded on every edge with the
 // flag of the value desc_cache[2] / [3] takes on that edge, as ss_room_t above. The writers of
-// G / D_B / limit / seg_type (the desc_cache block) are the reset and, under au_exec &&
-// !au_instr_issue, SAR (G, D_B, seg_type), SLIM (limit), SDEH (G, D_B, limit[19:16]) and DESC (the
+// G / D_B / limit / seg_type (the desc_cache block) are the reset and, under au_exec,
+// SAR (G, D_B, seg_type), SLIM (limit), SDEH (G, D_B, limit[19:16]) and DESC (the
 // whole entry) aimed at the entry by effective_target, and SDES (seg_type) and SDEL (null selector:
 // the null descriptor, G = 0; else limit[15:0]) with desc_write_seg = the entry (desc_index(t) is 2
 // only for SEG_SS, 3 only for SEG_DS). SBRM, SBAS, SLIM_TABLE and the DPL transitions touch none of

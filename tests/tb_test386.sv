@@ -35,6 +35,7 @@ module tb_test386;
     ) dut (
         .clk(clk),
         .reset_n(reset_n),
+        .ram_size(2'd0),                      // P2i Lab (ramin): 16 MB
         .addr(addr),
         .be(be),
         .burstcount(burstcount),

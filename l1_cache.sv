@@ -15,6 +15,7 @@ module l1_cache #(
 ) (
     input         clk,
     input         reset,
+    input   [2:0] ramin,       // P2i Lab (ramin): {1, the installed RAM: 16, 32, 64, 128 MB}: no line beyond it is kept (z486_pkg.sv)
 
     // CPU side — physical address request/response.
     input  [31:0] cpu_addr,    // physical byte address; the cache indexes off the
@@ -180,11 +181,15 @@ wire shared_resolve_a = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_a[31:13] == 
 wire shared_resolve_b = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_b[31:13] == 19'h67);
 wire shared_resolve = vipt_sel_a ? shared_resolve_a : shared_resolve_b;
 // Device pages (z486_pkg::is_device_page): VGA window A0000-BFFFF and the SVGA linear
-// framebuffer 0F800000.
+// framebuffer 0F800000. P2i Lab (ramin): and all that is beyond the installed RAM, where the framebuffer
+// lies too. A probe's miss there starts no line fill either (vipt_fill_start_now; it tested the VGA window alone).
+function automatic logic beyond_ram(input logic [31:22] a, input logic [2:0] r);       // (z486_pkg::page_beyond_ram)
+    beyond_ram = r[2] ? ((|a[31:27]) || (a[26] && !(&r[1:0])) || (a[25] && !r[1]) || (a[24] && !(|r[1:0]))) : (a == 10'h03E);
+endfunction
 wire vipt_vga_a = (vipt_resolve_phys_a[31:17] == 15'h5);
 wire vipt_vga_b = (vipt_resolve_phys_b[31:17] == 15'h5);
-wire vipt_lfb_a = (vipt_resolve_phys_a[31:22] == 10'h03E);
-wire vipt_lfb_b = (vipt_resolve_phys_b[31:22] == 10'h03E);
+wire vipt_out_a = beyond_ram(vipt_resolve_phys_a[31:22], ramin);
+wire vipt_out_b = beyond_ram(vipt_resolve_phys_b[31:22], ramin);
 wire request_uncacheable = !cache_enable || cpu_uncacheable || shared_request;
 `ifdef VERILATOR
 // Simulation harness switch: a loaded snapshot whose BIOS keeps state in its
@@ -714,17 +719,17 @@ final $display("[l1_cache] vwsel coverage: direct hits %0d, with a racing store'
 // P2i Lab: the hit without vipt_resolve_valid (vipt_resolve_hit_core), for the direct load's EX
 // hit in data_access, whose own terms already hold the EX part of resolve_valid (the segment
 // fault cone then stays off that hit). vipt_resolve_hit is the same AND, regrouped.
-// P2i Lab (tlbsel): the terms of each address, selected last; device pages: vipt_vga_a/b, vipt_lfb_a/b.
+// P2i Lab (tlbsel): the terms of each address, selected last; device pages: vipt_vga_a/b, vipt_out_a/b.
 assign vipt_resolve_hit_core = cache_enable &&
-    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_lfb_a && (|vipt_hit_vec_a))
-                : (!shared_resolve_b && !vipt_vga_b && !vipt_lfb_b && (|vipt_hit_vec_b)));
+    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_out_a && (|vipt_hit_vec_a))
+                : (!shared_resolve_b && !vipt_vga_b && !vipt_out_b && (|vipt_hit_vec_b)));
 assign vipt_resolve_hit = vipt_resolve_valid && vipt_resolve_hit_core;
 // synthesis translate_off
 // P2i Lab: the old expression of vipt_resolve_hit, every cycle out of reset ("P2I WBTOK MISMATCH").
 wire p2i_wbtok_l1_hit_old = vipt_resolve_valid && cache_enable &&
                             !shared_resolve &&
                             (vipt_resolve_phys_addr[31:17] != 15'h5) &&
-                            (vipt_resolve_phys_addr[31:22] != 10'h03E) &&
+                            !beyond_ram(vipt_resolve_phys_addr[31:22], ramin) &&
                             (|vipt_hit_vec);
 always @(posedge clk)
     if (!reset && (vipt_resolve_hit !== p2i_wbtok_l1_hit_old))
@@ -763,10 +768,23 @@ wire fill_ends_now = FILLNEXT && !fillnext_off_sim && (state == S_FILL) && mem_r
 wire fill_open_now = !cpu_valid_nf && (((state == S_IDLE) && ready_r && !probe_in_fill_r) ||          // (fsnf)
                                        (fill_ends_now && (!probe_in_fill_r || (fillnext_break_sim == 4'd2))));
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
-                           (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(|vipt_hit_vec_a))
-                                       : (!shared_resolve_b && !vipt_vga_b && !(|vipt_hit_vec_b))) &&
+                           (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(vipt_out_a && ramin[2]) && !(|vipt_hit_vec_a))
+                                       : (!shared_resolve_b && !vipt_vga_b && !(vipt_out_b && ramin[2]) && !(|vipt_hit_vec_b))) &&
                            fill_open_now;
 assign vipt_fill_start = vipt_fill_start_now;
+// synthesis translate_off
+// "P2I RAMIN" (ramin): no line is ever filled that the RAM does not hold
+longint p2i_rin_n = 0, p2i_rin_l = 0;
+logic   p2i_rin_on = 1'b1;
+initial if ($test$plusargs("p2i_ramin_off")) p2i_rin_on = 1'b0;
+always @(posedge clk) if (!reset && p2i_rin_on) begin
+    if ((state == S_FILL) && ((fill_line[31:17] == 15'h5) || beyond_ram(fill_line[31:22], {1'b1, ramin[1:0]})))
+        $fatal(1, "P2I RAMIN: a line at %08x is filled, beyond the RAM (size code %0d) or in the VGA window", {fill_line, 4'd0}, ramin[1:0]);
+    if (vipt_resolve_valid && vipt_resolve_fill && beyond_ram(vipt_resolve_phys_addr[31:22], {1'b1, ramin[1:0]})) p2i_rin_n <= p2i_rin_n + 1;
+    if (vipt_fill_start_now) p2i_rin_l <= p2i_rin_l + 1;
+end
+final $display("[l1_cache] ramin coverage: probes beyond the RAM %0d (with paging off or a class not yet told), lines filled at a probe %0d", p2i_rin_n, p2i_rin_l);
+// synthesis translate_on
 // synthesis translate_off
 // P2I FSNF: no probe's miss resolves in the clock in which a direct store is refused by its segment check
 always @(posedge clk)
@@ -2006,9 +2024,10 @@ wire [3:0] p2i_ts_hit_vec = ~fill_probe_mask_r & {
 wire p2i_ts_shared = ENABLE_SHARED_MAILBOX && (vipt_resolve_phys_addr[31:13] == 19'h67);
 wire p2i_ts_hit_core = cache_enable && !p2i_ts_shared &&
                        (vipt_resolve_phys_addr[31:17] != 15'h5) &&
-                       (vipt_resolve_phys_addr[31:22] != 10'h03E) && (|p2i_ts_hit_vec);
+                       !beyond_ram(vipt_resolve_phys_addr[31:22], ramin) && (|p2i_ts_hit_vec);
 wire p2i_ts_fill_start = vipt_resolve_valid && vipt_resolve_fill && cache_enable && !p2i_ts_shared &&
                          (vipt_resolve_phys_addr[31:17] != 15'h5) &&
+                         !(ramin[2] && beyond_ram(vipt_resolve_phys_addr[31:22], ramin)) &&
                          !(|p2i_ts_hit_vec) && fill_open_now;
 wire p2i_ts_store_eq = (req_addr_r[31:2] == vipt_resolve_phys_addr[31:2]);
 wire p2i_ts_patch_eq = (patch_fwd_addr_r == vipt_resolve_phys_addr[SET_MSB:BYTE_OFFSET_BITS]);

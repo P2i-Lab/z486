@@ -31,6 +31,11 @@ module tb_protected_mode #(
     wire [31:0] dout;       // Data output from CPU
     wire        valid, write, io;
     reg  [31:0] din;        // Data input to CPU
+    // P2i Lab (ramin): the memory's own output, as the whole machine gives it beside din (DIN_MEM = 1): the same dword in the clock in
+    // which one comes from the RAM, nonsense in every other clock and for every other answer (I/O, the VGA window, beyond the memory)
+    reg         din_ram_r = 1'b0;
+    wire [31:0] din_mem = (resp_valid && din_ram_r) ? din : (din ^ 32'h5AC3_96F1);
+    reg   [1:0] ram_size_tb = (MEM_SIZE > 32'h0400_0000) ? 2'd3 : (MEM_SIZE > 32'h0200_0000) ? 2'd2 : (MEM_SIZE > 32'h0100_0000) ? 2'd1 : 2'd0;
     reg         ready;
     reg         resp_valid;
     reg  [31:0] dma_addr = 32'h0;               // P2i Lab (dmafill): +dma_period, at the end
@@ -45,7 +50,8 @@ module tb_protected_mode #(
         .ENABLE_X87(ENABLE_X87),
         .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
         .DCACHE_SET_BITS(DCACHE_SET_BITS),
-        .DCACHE_LINE_WRAP(DCACHE_LINE_WRAP)
+        .DCACHE_LINE_WRAP(DCACHE_LINE_WRAP),
+        .DIN_MEM(1)
     ) dut (
         .clk(clk),
         .reset_n(reset_n),
@@ -53,6 +59,8 @@ module tb_protected_mode #(
         .be(be),
         .burstcount(burstcount),
         .line_read(),
+        .ram_size(ram_size_tb),
+        .din_mem(din_mem),
         .din(din),
         .line_din(128'd0),
         .dout(dout),
@@ -658,6 +666,19 @@ module tb_protected_mode #(
     // (the MiSTer SDRAM takes 6 to 7 core cycles per dword; default 1: a write every cycle).
     int mem_wr_latency = 1;
     bit mem_wrap_writes = 1'b0;     // P2i Lab: +mem_wrap_writes (the memory writes below)
+    // P2i Lab (ramin): +mem_open: the machine has 64 MB, of which the first MEM_SIZE bytes and the last page are kept here; everywhere else
+    // reads give all ones and writes are lost
+    bit mem_open = 1'b0;
+    reg [7:0] mem_top [0:4095];
+    initial for (int i = 0; i < 4096; i++) mem_top[i] = 8'h00;
+    function automatic logic [31:0] open_word(input logic [31:0] a);
+        if (a[31:12] == 20'h03FFF) open_word = {mem_top[a[11:0] + 12'd3], mem_top[a[11:0] + 12'd2], mem_top[a[11:0] + 12'd1], mem_top[a[11:0]]};
+        else if (a >= MEM_SIZE)    open_word = 32'hFFFFFFFF;
+        else                       open_word = {mem[a+3], mem[a+2], mem[a+1], mem[a+0]};
+    endfunction
+    function automatic logic is_ram(input logic [31:0] a);          // (what din_mem shows as it is)
+        is_ram = (a < (mem_open ? 32'h0400_0000 : MEM_SIZE)) && (a[31:17] != 15'h5);
+    endfunction
     int wr_wait_count = 0;
     longint wr_count = 0, wr_blocked = 0;
     wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending ||
@@ -690,15 +711,19 @@ module tb_protected_mode #(
         // Handle pending read with latency countdown, then return one DWORD per cycle.
         if (inta_resp_pending) begin
             resp_valid <= 1'b1;
+            din_ram_r <= 1'b0;                                      // (ramin)
             din <= inta_resp_data;
             inta_resp_pending <= 1'b0;
         end else if (rd_wait_count != 0) begin
             rd_wait_count <= rd_wait_count - 1;
         end else if (rd_remaining != 8'd0) begin
             reg [31:0] byte_addr;
+            reg [31:0] rd_open;
             byte_addr = rd_line
                 ? {rd_byte_addr[31:4], rd_byte_addr[3:2] + rd_index[1:0], 2'b00}
                 : rd_byte_addr + {22'd0, rd_index, 2'b00};
+            din_ram_r <= !rd_io_pending && is_ram(byte_addr);        // (ramin)
+            rd_open = open_word(byte_addr);
             if (byte_addr >= MEM_SIZE)
                 byte_addr = byte_addr & (MEM_SIZE - 1);
 
@@ -706,6 +731,8 @@ module tb_protected_mode #(
             rd_wait_count <= mem_beat_gap;
             if (rd_io_pending) begin
                 din <= (rd_byte_addr[15:0] == 16'h00FC) ? cycle : 32'hFFFFFFFF;
+            end else if (mem_open) begin
+                din <= rd_open;
             end else begin
                 din <= {mem[byte_addr+3], mem[byte_addr+2],
                         mem[byte_addr+1], mem[byte_addr+0]};
@@ -762,7 +789,10 @@ module tb_protected_mode #(
 
                 if (!io) begin
                     reg [31:0] byte_addr;
+                    reg [31:0] rd_open1;
                     byte_addr = {addr, 2'b00};
+                    if (mem_latency <= 1) din_ram_r <= is_ram(byte_addr);      // (ramin)
+                    rd_open1 = open_word(byte_addr);
 
                     if (byte_addr >= MEM_SIZE)
                         byte_addr = byte_addr & (MEM_SIZE - 1);
@@ -773,13 +803,14 @@ module tb_protected_mode #(
                                   mem[byte_addr+1], mem[byte_addr+0]});
                     if (mem_latency <= 1) begin
                         resp_valid <= 1'b1;
-                        din <= {mem[byte_addr+3], mem[byte_addr+2],
-                                mem[byte_addr+1], mem[byte_addr+0]};
+                        din <= mem_open ? rd_open1 : {mem[byte_addr+3], mem[byte_addr+2],
+                                                      mem[byte_addr+1], mem[byte_addr+0]};
                     end
                 end else if (mem_latency <= 1) begin
                     // Port 0xFC reads the testbench cycle counter so directed
                     // programs can assert instruction intervals.
                     resp_valid <= 1'b1;
+                    din_ram_r <= 1'b0;                              // (ramin)
                     din <= ({addr[15:2], 2'b00} == 16'h00FC) ? cycle : 32'hFFFFFFFF;
                 end
                 rd_remaining <= (mem_latency <= 1 && burst_len > 8'd1) ?
@@ -959,6 +990,9 @@ module tb_protected_mode #(
                 if (mem_wrap_writes && (byte_addr >= MEM_SIZE))
                     byte_addr = byte_addr & (MEM_SIZE - 1);
 
+                if (mem_open && (byte_addr[31:12] == 20'h03FFF)) begin          // (ramin)
+                    for (int b = 0; b < 4; b++) if (be[b]) mem_top[byte_addr[11:0] + b[11:0]] <= dout[8*b +: 8];
+                end
                 if (byte_addr < MEM_SIZE) begin
                     if (be[0]) mem[byte_addr+0] <= dout[7:0];
                     if (be[1]) mem[byte_addr+1] <= dout[15:8];
@@ -1166,6 +1200,8 @@ module tb_protected_mode #(
         void'($value$plusargs("mem_beat_gap=%d", mem_beat_gap));
         void'($value$plusargs("mem_wr_latency=%d", mem_wr_latency));
         mem_wrap_writes = $test$plusargs("mem_wrap_writes");
+        mem_open = $test$plusargs("mem_open");
+        if (mem_open) ram_size_tb = 2'd2;
         if ($value$plusargs("mem_latency=%d", mem_latency))
             $display("[TB] Memory latency: %0d cycles", mem_latency);
         if ($test$plusargs("continue_on_hlt"))

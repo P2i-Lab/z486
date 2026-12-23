@@ -89,6 +89,7 @@ module tb_memory_order;
         .reset_n(reset_n),
         .a20_enable(1'b1),
         .cache_enable(cache_on),
+        .ramin(3'b111),                            // P2i Lab (ramin): 128 MB
         .device_mmio_enable(1'b1),
         .device_mmio_base(32'hd000_0000),
 

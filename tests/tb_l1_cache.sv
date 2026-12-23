@@ -64,6 +64,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
     ) dut (
         .clk(clk),
         .reset(reset),
+        .ramin(3'b111),                            // P2i Lab (ramin): 128 MB
 
         .cpu_addr(cpu_addr),
         .cpu_preread_offset(cpu_addr[11:0]),

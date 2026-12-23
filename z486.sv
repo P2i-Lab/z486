@@ -16,7 +16,7 @@ module z486
     parameter ICACHE_SET_BITS = 7,   // icache size: 7 = 8KB, 8 = 16KB
     parameter ENABLE_X87 = 0,
     parameter ENABLE_DEVICE_MMIO = 0,
-    parameter DIN_MEM = 0,           // P2i Lab (dinmem): 1, the system gives the memory's own answer apart, on din_mem
+    parameter DIN_MEM = 0,           // P2i Lab (dinmem): 1, the system gives the memory's own answer apart, on din_mem (ram_size must be right)
     parameter [31:0] DEVICE_MMIO_MASK = 32'hff00_0000,
     parameter [6:0] CLOCK_RATE_MHZ = 7'd85
 )
@@ -25,6 +25,7 @@ module z486
     input              reset_n,
     input              device_mmio_enable,
     input      [31:0]  device_mmio_base,
+    input       [1:0]  ram_size,    // P2i Lab (ramin): the installed RAM, 0 to 3 = 16, 32, 64, 128 MB: nothing beyond it is cached
 
     // 32-bit bus interface (ready/valid handshake)
     output     [31:2]  addr,        // Physical address [31:2]
@@ -44,7 +45,7 @@ module z486
     output     [12:10] req_src_dl,
     output     [12:10] req_src_il,
     input      [31:0]  din,         // Data input
-    input      [31:0]  din_mem,     // P2i Lab (dinmem): the same, straight from the memory, in the clocks in which a cache line's dwords come (DIN_MEM)
+    input      [31:0]  din_mem,     // P2i Lab (dinmem): the same, straight from the memory, in the clocks in which a data cache line's dwords come (DIN_MEM)
     input      [127:0] line_din,    // Complete aligned cache-line response
     output     [31:0]  dout,        // Data output
     output             valid,       // Request valid (held until ready)
@@ -255,6 +256,9 @@ wire [31:0]  fast_opr_data;
 wire [31:0]  fast_opr_live;             // P2i Lab (oprone)
 wire [3:0]   fast_opr_lg;
 wire [31:0]  fast_opr_oth;
+wire [3:0]   fast_opr_dg;               // P2i Lab (dinopr)
+wire [31:0]  fast_opr_din;
+wire         fast_opr_junk;
 wire         vipt_load_alu_dst_capture;
 wire [31:0]  vipt_load_alu_dst_capture_data;
 wire         vipt_load_capx;                     // P2i Lab (wbcap)
@@ -614,6 +618,7 @@ wire        dcache_rq_tlb;
 wire [31:12] dcache_rq_tlb_frame, dcache_rq_oth_frame;
 wire        dcache_rdy_rd, dcache_rdy_wr, dcache_rdy_x, dcache_rdy_xwr, dcache_req_mmio, dcache_rq_reg_acc, dcache_rq_done;
 wire        dcache_rq_done_mem;                      // P2i Lab (walkend)
+wire        dcache_rq_end_o;                         // P2i Lab (msend)
 wire        dcache_req_accepted;
 wire        dcache_req_complete;
 wire        dcache_read_complete;
@@ -1499,6 +1504,36 @@ wire [31:4] pf_flush_next_line;     // P2i Lab (fl16): pf_flush_addr[31:4] + 1, 
 // answer: a register here, a clock later, gives every access the gate that it had. The target lines' event (spkill_a20_r) goes with it.
 `Z486_KEEP reg a20_r;
 always_ff @(posedge clk) a20_r <= a20_enable;
+// P2i Lab (ramin, 2026-12-23): the installed RAM's size goes to every place that tells a page's class (z486_pkg.sv is_device_page): what
+// lies beyond it is never kept in the data cache. Checks "P2I RAMIN" (l1_cache.sv) and "P2I DINSRC" (below). +p2i_ramin_off (simulation):
+// as before, the frame buffer alone. +p2i_ramin_break=N (simulation only, broken versions): the old class remains 1, in the cache's own
+// test of a probe's address; 2, in the TLB and the paging unit; 3, in the direct stores (same words, other clocks: such a store finds no line
+// in the cache and goes out all the same).
+logic       ramin_off_sim = 1'b0;
+logic [1:0] ramin_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_ramin_off")) ramin_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_ramin_break=%d", ramin_break_sim)) ramin_break_sim = 2'd0;
+end
+// synthesis translate_on
+`Z486_KEEP reg [1:0] ram_size_r;             // (a setting of the board: a register of the core's own behind its long wires)
+always @(posedge clk) ram_size_r <= ram_size;
+wire  [2:0] ramin_dc = {!ramin_off_sim && (ramin_break_sim != 2'd1), ram_size_r};
+wire  [2:0] ramin_pg = {!ramin_off_sim && (ramin_break_sim != 2'd2), ram_size_r};
+wire  [2:0] ramin_da = {!ramin_off_sim && (ramin_break_sim != 2'd3), ram_size_r};
+// synthesis translate_off
+// "P2I DINSRC": the Fast core takes a missing dword from the memory's own output (dinmem, dinopr): it must be the system's answer
+longint p2i_dsrc_n = 0, p2i_dsrc_x = 0;
+always @(posedge clk) if (reset_n && (DIN_MEM != 0)) begin
+    if (dcache_fill_now && dcache_vipt_fill_resp_valid && (din_mem !== din))
+        $fatal(1, "P2I DINSRC MISMATCH: a line's dword comes, the system says %08x, the memory's output %08x", din, din_mem);
+    if (dcache_fill_now && dcache_vipt_fill_resp_valid) p2i_dsrc_n <= p2i_dsrc_n + 1;
+    if (resp_valid && (din_mem !== din)) p2i_dsrc_x <= p2i_dsrc_x + 1;
+end
+final if (DIN_MEM != 0)
+    $display("[z486] dinsrc coverage: dwords taken from the memory's output %0d, answers of the system that are not on it %0d", p2i_dsrc_n, p2i_dsrc_x);
+// synthesis translate_on
 memory #(
     .PROTECT_UMA_ROM(PROTECT_UMA_ROM),
     .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
@@ -1516,6 +1551,7 @@ memory #(
     .x87_off(x87_off),
     .device_mmio_enable(device_mmio_enable),
     .device_mmio_base(device_mmio_base),
+    .ramin(ramin_dc),                            // P2i Lab (ramin)
 
     .dcache_req_valid(dcache_req_valid),
     .dcache_req_phys_addr_raw(dcache_req_phys_addr_raw),
@@ -1555,6 +1591,7 @@ memory #(
     .dcache_req_accepted(dcache_req_accepted),
     .dcache_req_complete(dcache_req_complete),
     .dcache_rq_done_mem(dcache_rq_done_mem),         // P2i Lab (walkend)
+    .dcache_rq_end_o(dcache_rq_end_o),               // P2i Lab (msend)
     .dcache_read_complete(dcache_read_complete),
     .dcache_rdata(dcache_rdata),
     .dcache_rd_sink(dcache_rd_sink),
@@ -2174,13 +2211,39 @@ wire        d2_tl_ask = d2_resident && d2_push &&
                         ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
                         !hardwired_off && !d2_spec_sent_r && !ret_open_r;
 assign pf_tl_rd    = d2_tl_ask && !(pf_spec_owner_r && !branch_ustep_exec);
-assign pf_spec_req = d2_tl_ask && !eip_write_now && !(pf_spec_owner_r && !spec_owner_release);
 `else
-assign pf_spec_req = d2_resident && d2_push &&
-                     ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
-                     !hardwired_off && !d2_spec_sent_r && !eip_write_now &&
-                     !(pf_spec_owner_r && !spec_owner_release);
+wire        d2_tl_ask = d2_resident && d2_push &&
+                        ((i_bus.rel_branch_kind != REL_BRANCH_NONE) || d2_ret_pred) &&
+                        !hardwired_off && !d2_spec_sent_r;
 `endif
+// P2i Lab (specst, timing only, 2026-12-23): THE REQUEST FOR A TARGET LINE, THE STALL IN ITS LAST GATE. It was d2_tl_ask && !eip_write_now &&
+// !(pf_spec_owner_r && !spec_owner_release), and both of these wait for uc_exec: the stall, then two gates, then this one, then the
+// prefetch unit at the other side of the chip: the slowest path of two compiles out of eight. Stalled, neither the word in EX writes EIP
+// nor does a branch give up its line: what is left is spec_st; not stalled, spec_go, and no taken branch. Check "P2I SPECST" (simulation):
+// the former expression in every clock. +p2i_specst_break=N (simulation only, broken versions for it): 1, a stalled word that writes EIP
+// stops the request; 2, a taken branch does not.
+logic [1:0] specst_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_specst_break=%d", specst_break_sim)) specst_break_sim = 2'd0;
+// synthesis translate_on
+wire        eip_dest_ns = uc_exec_ns && ((uc_dest == DEST_EIP) || (uc_dest == DEST_eIP) || (uc_dest == DEST_IP) || (uc_dest == DEST_USTEP_RPTI_EIP));
+`Z486_KEEP_NODE wire spec_st = d2_tl_ask && !pf_spec_owner_r && !ret_wb && !((specst_break_sim == 2'd1) && eip_dest_ns);
+`Z486_KEEP_NODE wire spec_go = d2_tl_ask && !ret_wb && !eip_dest_ns && !(pf_spec_owner_r && !(branch_ustep_rni && uc_exec_ns));
+assign pf_spec_req = stall_k ? spec_st : (spec_go && !(branch_redirect_ns && (specst_break_sim != 2'd2)));
+// synthesis translate_off
+longint p2i_sst_n = 0, p2i_sst_e = 0, p2i_sst_b = 0;
+wire    p2i_spec_old = d2_tl_ask && !eip_write_now && !(pf_spec_owner_r && !spec_owner_release);
+always @(posedge clk) if (reset_n) begin
+    if (pf_spec_req !== p2i_spec_old)
+        $fatal(1, "P2I SPECST MISMATCH: a target line asked for %b, before %b (stall %b owner %b, word %03x)", pf_spec_req, p2i_spec_old, stall_k,
+               pf_spec_owner_r, uc_addr);
+    if (pf_spec_req && stall_k) p2i_sst_n <= p2i_sst_n + 1;
+    if (d2_tl_ask && stall_k && eip_dest_ns) p2i_sst_e <= p2i_sst_e + 1;
+    if (d2_tl_ask && branch_redirect_ns) p2i_sst_b <= p2i_sst_b + 1;
+end
+final $display("[z486] specst coverage: lines asked for in a stall %0d, beside a stalled word that writes EIP %0d, beside a taken branch %0d",
+               p2i_sst_n, p2i_sst_e, p2i_sst_b);
+// synthesis translate_on
 // A RET checks its prediction when its probe resolves in EX.
 // P2i Lab: a 16-bit RET loads a word, in its byte lane.
 wire [31:0] ret_ex_shifted = dcache_vipt_resolve_data >> {vipt_load_ex_r.lane, 3'b000};
@@ -2790,16 +2853,17 @@ endfunction
 
 // Predecode from uc_next (the microword that becomes uc next cycle); register on
 // the same enable as uc so dly_gpr_*_pre_r tracks decode_dly_gpr(uc_dest).
-// P2i Lab: decoded from each ROM port's word, pb_slot selecting last (exact: both calls read the
-// same current-cycle state, and uc_next = pb_slot ? uc_next_b : uc_next_a).
-wire [5:0] dly_gpr_pre   = pb_slot ? decode_dly_gpr(uc_next_b[30:24])
-                                   : decode_dly_gpr(uc_next_a[30:24]);
+// P2i Lab (dlyw, timing only, 2026-12-23): FROM PORT A'S WORD ALONE. These registers count only while a delay slot runs its word
+// (dly_gpr_live), and that word always comes from port A: port B gives the first word of an instruction, which takes a dead slot's place (as it
+// issues: then no delay slot follows; or without an issue: then the slot is stale, recipe_slot_stale, and nobody reads these registers),
+// comes behind a delay slot, or finds the sequencer idle. pb_slot, which waits for the x87 unit's
+// answer to a direct load, chose between the two ports' decodes here: the slowest path of one compile. Check "P2I DLYW" (simulation): in
+// every clock with a live slot, what the former choice gave. +p2i_dlyw_break (simulation only, a broken version for it): port B's word.
+logic dlyw_break_sim = 1'b0;
 // synthesis translate_off
-always @(posedge clk)
-    if (reset_n && (dly_gpr_pre !== decode_dly_gpr(uc_next[30:24])))
-        $fatal(1, "P2I PBSLOT MISMATCH: dly_gpr_pre %02x old %02x (pb_slot %0d uc_addr %03x)",
-               dly_gpr_pre, decode_dly_gpr(uc_next[30:24]), pb_slot, uc_addr);
+initial if ($test$plusargs("p2i_dlyw_break")) dlyw_break_sim = 1'b1;
 // synthesis translate_on
+wire [5:0] dly_gpr_pre   = decode_dly_gpr(dlyw_break_sim ? uc_next_b[30:24] : uc_next_a[30:24]);
 reg        dly_gpr_we_pre_r;
 reg [2:0]  dly_gpr_sel_pre_r;
 reg [1:0]  dly_gpr_mode_pre_r;
@@ -2824,6 +2888,20 @@ always @(posedge clk)
         (dly_gpr_w_pre_r !== ({4{dly_gpr_we_pre_r}} & {dly_gpr_mode_pre_r == FWD_D, dly_gpr_mode_pre_r != FWD_BLO,
                                                        dly_gpr_mode_pre_r != FWD_BHI, dly_gpr_mode_pre_r == FWD_BHI})))
         $fatal(1, "P2I EAHIT MISMATCH: the delay slot writes %b, its mode %0d (write %b)", dly_gpr_w_pre_r, dly_gpr_mode_pre_r, dly_gpr_we_pre_r);
+reg [5:0] p2i_dlyw_r;                    // (dlyw) the former choice
+longint   p2i_dlyw_n = 0, p2i_dlyw_b = 0;
+always @(posedge clk) begin
+    if (!reset_n) p2i_dlyw_r <= {4'd0, FWD_D};
+    else if (microcode_rom_ce) p2i_dlyw_r <= decode_dly_gpr(uc_next[30:24]);
+    if (reset_n && dly_gpr_live) begin
+        p2i_dlyw_n <= p2i_dlyw_n + 1;
+        if ({dly_gpr_we_pre_r, dly_gpr_sel_pre_r, dly_gpr_mode_pre_r} !== p2i_dlyw_r)
+            $fatal(1, "P2I DLYW MISMATCH: the delay slot's word %03x writes %b %0d %0d, before %b %0d %0d", uc_addr, dly_gpr_we_pre_r, dly_gpr_sel_pre_r,
+                   dly_gpr_mode_pre_r, p2i_dlyw_r[5], p2i_dlyw_r[4:2], p2i_dlyw_r[1:0]);
+    end
+    if (reset_n && microcode_rom_ce && pb_slot && (decode_dly_gpr(uc_next_a[30:24]) != decode_dly_gpr(uc_next_b[30:24]))) p2i_dlyw_b <= p2i_dlyw_b + 1;
+end
+final $display("[z486] dlyw coverage: clocks of a live delay slot %0d, port B's word loaded with another write %0d", p2i_dlyw_n, p2i_dlyw_b);
 // synthesis translate_on
 
 // Delay-slot GPR write descriptor (a stale recipe slot word writes nothing).
@@ -3678,14 +3756,19 @@ logic [1:0] segcmd_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_segcmd_break=%d", segcmd_break_sim)) segcmd_break_sim = 2'd0;
 // synthesis translate_on
+logic       wbgo_break_sim = 1'b0;                          // P2i Lab (wbgo, segmentation_unit.sv)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_wbgo_break")) wbgo_break_sim = 1'b1;
+// synthesis translate_on
 assign uc_seg_go = {ldf_tail_word, {6{!ldf_tail_word}} & uc_seg_wc &
                                    {(!pe || vm) && (segcmd_break_sim != 2'd1), 2'b11,
-                                    {3{pe && (!gate_detect_cond || (segcmd_break_sim == 2'd2))}} & {2'b11, !ldf_eslot_r}}};      // (seg1)
+                                    {3{pe && (!gate_detect_cond || (segcmd_break_sim == 2'd2))}} & {2'b11, !ldf_eslot_r || wbgo_break_sim}}};      // (seg1)
 // synthesis translate_off
 longint p2i_sgc_n = 0;
 always @(posedge clk) if (reset_n) begin
-    if (uc_seg_go !== {uc_seg_cmd == SEG_CMD_DESC, uc_seg_cmd == SEG_CMD_SBRM, uc_seg_cmd == SEG_CMD_SAR, uc_seg_cmd == SEG_CMD_SLIM,
-                       uc_seg_cmd == SEG_CMD_SDEH, uc_seg_cmd == SEG_CMD_SDES, uc_seg_cmd == SEG_CMD_SDEL})
+    if (!wbgo_break_sim &&
+        (uc_seg_go !== {uc_seg_cmd == SEG_CMD_DESC, uc_seg_cmd == SEG_CMD_SBRM, uc_seg_cmd == SEG_CMD_SAR, uc_seg_cmd == SEG_CMD_SLIM,
+                        uc_seg_cmd == SEG_CMD_SDEH, uc_seg_cmd == SEG_CMD_SDES, uc_seg_cmd == SEG_CMD_SDEL}))
         $fatal(1, "P2I SEGCMD MISMATCH: word %03x writes %b, command %0d (bus code %02x destination %02x)", uc_addr, uc_seg_go, uc_seg_cmd,
                uc_buscode, uc_dest);
     if (uc_exec && (uc_seg_go != 7'd0)) p2i_sgc_n <= p2i_sgc_n + 1;
@@ -4604,6 +4687,7 @@ data_access data_access_inst (
     .vipt_tlb_dirty(vipt_tlb_dirty),
     .vipt_tlb_hit(vipt_tlb_hit),
     .vipt_tlb_is_vga_mem(vipt_tlb_is_vga_mem),
+    .ramin(ramin_da),                            // P2i Lab (ramin)
     .vipt_tlb_phys_addr(vipt_tlb_phys_addr),
     .vipt_tlb_pfn_addr(vipt_tlb_pfn_addr),   // P2i Lab (tlbsel)
     .vipt_tlb_linear_q(vipt_tlb_linear_q),
@@ -4669,6 +4753,7 @@ data_access data_access_inst (
     .fast_opr_live(fast_opr_live),      // P2i Lab (oprone)
     .fast_opr_lg(fast_opr_lg),
     .fast_opr_oth(fast_opr_oth),
+    .fast_opr_dg(fast_opr_dg), .fast_opr_din(fast_opr_din), .fast_opr_junk(fast_opr_junk),      // P2i Lab (dinopr)
     .vipt_load_alu_dst_capture(vipt_load_alu_dst_capture),
     .vipt_load_alu_dst_capture_data(vipt_load_alu_dst_capture_data),
     .vipt_load_capx(vipt_load_capx),                        // P2i Lab (wbcap)
@@ -4901,11 +4986,15 @@ paging_unit paging_inst (
     .vipt_tlb_user      (vipt_tlb_user),
     .vipt_tlb_dirty     (vipt_tlb_dirty),
     .vipt_tlb_is_vga_mem(vipt_tlb_is_vga_mem),
+    .ramin              (ramin_pg),              // P2i Lab (ramin)
     .fast_opr_commit    (fast_opr_commit || x87_store_opr_commit),
     .fast_opr_data      (x87_store_opr_commit ? x87_store_opr_data : fast_opr_data),
     .fast_opr_live      (fast_opr_live),      // P2i Lab (oprone)
     .fast_opr_lg        (x87_store_opr_commit ? 4'd0 : fast_opr_lg),
     .fast_opr_oth       (x87_store_opr_commit ? x87_store_opr_data : fast_opr_oth),
+    .fast_opr_dg        (x87_store_opr_commit ? 4'd0 : fast_opr_dg),      // P2i Lab (dinopr)
+    .fast_opr_din       (fast_opr_din),
+    .fast_opr_junk      (fast_opr_junk && !x87_store_opr_commit),
 
     // Prefetch (toggle protocol)
     .pf_req_toggle      (pf_req_toggle),
@@ -4960,8 +5049,11 @@ paging_unit paging_inst (
     .dcache_req_accepted(dcache_req_accepted),
     .dcache_req_complete(dcache_req_complete),
     .dcache_rq_done_mem(dcache_rq_done_mem),         // P2i Lab (walkend)
+    .dcache_rq_end_o(dcache_rq_end_o),               // P2i Lab (msend)
     .dcache_read_complete(dcache_read_complete),
     .dcache_rdata       (dcache_rdata),
+    .dcache_wr_ready    (dcache_wr_ready),           // P2i Lab (msend)
+    .dcache_st_take     (fast_store_valid),
     // P2i Lab: dcache_rdata's pieces (the same nets bus_unit selects from), for OPR_R
     .dcache_rd_sink     (dcache_rd_sink),
     .x87_sink_en        ((ENABLE_X87 != 0) && x87_off),   // P2i Lab (sinkloc)
@@ -5305,6 +5397,8 @@ always @(posedge clk) if (reset_n) begin
     if (i_issue && !iss_sup)
         $fatal(1, "P2I SGSUP MISMATCH: op %02x issues at word %03x, which does not belong to it", i_bus.opcode, uc_addr);
     if (data_unit_inst.sg_we && data_unit_inst.sgx_odd && !any_fault) p2i_sgs_seen[uc_addr] <= 1'b1;
+    if (hardwired_control_inst.x87sl_ok_r && hardwired_control_inst.dsl_rni && !hardwired_control_inst.dsl_x87 && data_unit_inst.sg_we)
+        $fatal(1, "P2I SGSUP MISMATCH: the word %03x of an x87 instruction that keeps its slot writes SIGMA", uc_addr);      // (sgx87)
     if (data_unit_inst.p2i_sigsel_dead && !any_fault &&
         ((uc_exec && (((uc_source == SRC_SIGMA) && !p2i_sgs_sh1) || ((uc_alu_src == ALUSRC_SIGMA) && (uc_aluop != ALUJMP_NOPMOVE) &&
           (uc_aluop[6:3] != 4'b1110)) || uc_fmv_rd || uc_fmv_wr)) ||       // (a long jump's target bits)
@@ -6302,38 +6396,53 @@ wire [31:0] issue_target_sum = issue_on_eip_word ? issue_target_sum_b : spec_tar
 assign issue_target_eip = i_bus.data32 ? issue_target_sum : {16'h0, issue_target_sum[15:0]};
 
 // EIP (Instruction Pointer)
+// P2i Lab (eiplast, timing only, 2026-12-23): THE ISSUE IN THE LAST GATE OF EIP. In order of priority EIP takes a taken branch's target, a
+// return's, the next instruction's start at an issue, or what a word writes. The issue is the latest signal of the clock (the answers of the
+// x87 unit, of the interrupts and of the address split end in it) and stood three gates in front of the register: the slowest path of one
+// compile. The two values (eip_seq at an issue, eip_oth otherwise) are now made side by side. An issue means that nothing stalls, so beside it
+// a branch jumps exactly when it would if nothing stalled (branch_redirect_ns). Check "P2I EIPLAST" (simulation): the former choice in
+// every clock. +p2i_eiplast_break=N (simulation only, broken versions for it): 1, a halted processor goes on; 2, a word's write is lost.
+logic [1:0] eiplast_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_eiplast_break=%d", eiplast_break_sim)) eiplast_break_sim = 2'd0;
+// synthesis translate_on
+// An issue can land on a control transfer's final word (issue_start is the target).
+// P2i Lab: the sequential EIP keeps its carry out of bit 15 in a 16-bit code segment;
+// the instruction that starts beyond the limit raises #GP at its issue.
+`Z486_KEEP_NODE wire [31:0] eip_seq = issue_start + {27'b0, i_bus.length};
+// Microcode destination write to EIP. DEST_EIP: P2i Lab (eipw, 2026-12-22): an instruction's start (TMPeIP) is whole: a 16-bit code
+// segment may go on above 64 KB. DEST_IP: always 16-bit.
+wire        eip_uc_we   = ((uc_dest == DEST_EIP) || (uc_dest == DEST_eIP) || (uc_dest == DEST_IP) || (uc_dest == DEST_USTEP_RPTI_EIP)) &&
+                          (eiplast_break_sim != 2'd2);
+wire        eip_uc_full = ((uc_dest == DEST_EIP) || (uc_dest == DEST_USTEP_RPTI_EIP)) ? (D || ((uc_source == SRC_TMPeIP) && !evfix_off_sim[8]))
+                                                                                      : ((uc_dest == DEST_eIP) && is_dword);
+wire [31:0] eip_uc_val  = {eip_source_value[31:16] & {16{eip_uc_full}}, eip_source_value[15:0]};
+`Z486_KEEP_NODE wire [31:0] eip_oth = branch_ustep_redirect ? ea_reg : ret_wb ? vipt_load_wb_target_r : (uc_exec && eip_uc_we) ? eip_uc_val : EIP;
+wire        eip_seq_no  = branch_redirect_ns || ret_wb || (halted && (eiplast_break_sim != 2'd1));
+wire [31:0] eip_next    = (i_issue && !eip_seq_no) ? eip_seq : eip_oth;
 always_ff @(posedge clk) begin
-    if (!reset_n) begin
+    if (!reset_n)
         EIP <= 32'h0000FFF0;  // 386 reset vector offset
-    end else if (branch_ustep_redirect) begin
-        EIP <= ea_reg;
-    end else if (ret_wb) begin
-        EIP <= vipt_load_wb_target_r;
-    end else if (i_issue && !halted /*&& (~uc_active || i_rni_delay)*/) begin
-        // An issue can land on a control transfer's final word (issue_start is the target).
-        // P2i Lab: the sequential EIP keeps its carry out of bit 15 in a 16-bit code segment;
-        // the instruction that starts beyond the limit raises #GP at its issue.
-        EIP <= issue_start + {27'b0, i_bus.length};
-    end else if (uc_exec && (uc_dest == DEST_EIP || uc_dest == DEST_eIP ||
-                            uc_dest == DEST_IP || uc_dest == DEST_USTEP_RPTI_EIP)) begin
-        // Microcode destination write to EIP.
-        if (uc_dest == DEST_EIP || uc_dest == DEST_USTEP_RPTI_EIP) begin
-            // P2i Lab (eipw, 2026-12-22): an instruction's start (TMPeIP) is whole: a 16-bit code segment may go on above 64 KB
-            if (D || ((uc_source == SRC_TMPeIP) && !evfix_off_sim[8]))
-                EIP <= eip_source_value;
-            else
-                EIP <= {16'h0, eip_source_value[15:0]};
-        end else if (uc_dest == DEST_eIP) begin
-            if (is_dword)
-                EIP <= eip_source_value;
-            else
-                EIP <= {16'h0, eip_source_value[15:0]};
-        end else begin
-            // DEST_IP: always 16-bit
-            EIP <= {16'h0, eip_source_value[15:0]};
-        end
-    end
+    else
+        EIP <= eip_next;
 end
+// synthesis translate_off
+longint p2i_epl_n = 0, p2i_epl_x = 0;
+wire [31:0] p2i_eip_old = branch_ustep_redirect ? ea_reg : ret_wb ? vipt_load_wb_target_r :
+                          (i_issue && !halted) ? issue_start + {27'b0, i_bus.length} :
+                          !(uc_exec && ((uc_dest == DEST_EIP) || (uc_dest == DEST_eIP) || (uc_dest == DEST_IP) || (uc_dest == DEST_USTEP_RPTI_EIP))) ? EIP :
+                          (((uc_dest == DEST_EIP) || (uc_dest == DEST_USTEP_RPTI_EIP)) ? (D || ((uc_source == SRC_TMPeIP) && !evfix_off_sim[8]))
+                                                                                       : ((uc_dest == DEST_eIP) && is_dword)) ? eip_source_value :
+                          {16'h0, eip_source_value[15:0]};
+always @(posedge clk) if (reset_n) begin
+    if (eip_next !== p2i_eip_old)
+        $fatal(1, "P2I EIPLAST MISMATCH: EIP takes %08x, before %08x (issue %b branch %b return %b halted %b, word %03x)", eip_next, p2i_eip_old,
+               i_issue, branch_ustep_redirect, ret_wb, halted, uc_addr);
+    if (i_issue) p2i_epl_n <= p2i_epl_n + 1;
+    if (i_issue && eip_seq_no) p2i_epl_x <= p2i_epl_x + 1;
+end
+final $display("[z486] eiplast coverage: issues %0d, beside a jump, a return or a halt %0d", p2i_epl_n, p2i_epl_x);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab: check of callm (CALL [m] / JMP [m] restart the prefetch at CS:OPR_R, bus code
@@ -6468,11 +6577,14 @@ wire                 opsz_ce  = !stall_k || opslast_break_sim;
                                        opsz_decode ? op_size_src_decode : op_size;
 `Z486_KEEP_NODE wire [1:0] ssz_exec  = !uc_exec_ns ? srcreg_size : opsz_const ? opsz_constv :
                                        opsz_decode ? srcreg_size_src_decode : srcreg_size;
-wire [1:0] opsz_src_d = opsz_iss ? i_bus.operand_size : opsz_exec;
-wire [1:0] opsz_du_d  = opsz_iss ? i_bus.operand_size : opsz_exec;
-wire [1:0] opsz_sh_d  = opsz_iss ? i_bus.operand_size : (opsz_break_sim == 2'd2) ? op_size : opsz_exec;
-wire [1:0] opsz_rd_d  = opsz_iss ? i_bus.operand_size : opsz_exec;
-wire [1:0] opsz_dw_d  = (opsz_iss && (opsz_break_sim != 2'd1)) ? i_bus.operand_size : opsz_exec;
+// P2i Lab (opszk, timing only, 2026-12-23): kept nodes, and one more for op_size itself: Quartus had made one gate of the equal ones,
+// beside the shifter's copy, and the issue went there and back to op_size, five nanoseconds of wire.
+`Z486_KEEP_NODE wire [1:0] opsz_op_d  = opsz_iss ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_src_d = opsz_iss ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_du_d  = opsz_iss ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_sh_d  = opsz_iss ? i_bus.operand_size : (opsz_break_sim == 2'd2) ? op_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_rd_d  = opsz_iss ? i_bus.operand_size : opsz_exec;
+`Z486_KEEP_NODE wire [1:0] opsz_dw_d  = (opsz_iss && (opsz_break_sim != 2'd1)) ? i_bus.operand_size : opsz_exec;
 wire [1:0] ssz_src_d  = opsz_iss ? i_bus.source_size  : ssz_exec;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
@@ -6485,7 +6597,7 @@ always_ff @(posedge clk) begin
         op_size_dw <= 2'd1;
         srcreg_size_src <= 2'd1;
     end else if (opsz_ce) begin                                    // (opslast)
-        op_size <= opsz_src_d;
+        op_size <= opsz_op_d;               // (opszk)
         srcreg_size <= ssz_src_d;
         op_size_src <= opsz_src_d;
         op_size_du <= opsz_du_d;

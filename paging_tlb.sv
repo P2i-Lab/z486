@@ -10,6 +10,7 @@ module paging_tlb
 (
     input               clk,
     input               reset_n,
+    input         [2:0] ramin,          // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
 
     // Registered lookup interface (combinational output)
     input        [31:0] linear_addr,
@@ -18,7 +19,7 @@ module paging_tlb
     output reg          writable,       // Combined PDE & PTE R/W
     output reg          user,           // Combined PDE & PTE U/S
     output reg          dirty,          // D bit from PTE
-    output              is_vga_mem,     // Physical address is in A0000-BFFFF
+    output              is_vga_mem,     // Physical address is a device page's (A0000-BFFFF, beyond the RAM)
     // P2i Lab (tlbway, timing only, 2026-12-17): the rights of the registered request tested in each way beside its tag compare, so
     // that the way that matches selects the answer last. Its number selected the entry's bits first, and the paging unit tested
     // them behind that: nine LUTs from the lookup address to the request, with the cache, the walker and OPR_R behind them.
@@ -280,14 +281,14 @@ always_ff @(posedge clk) begin
         vipt_tlb[update_vpn[7:0]] <= {vipt_epoch, update_vpn[19:8], update_pfn,
                                       update_writable, update_user,
                                       update_dirty,
-                                      is_device_page(update_pfn)};
+                                      is_device_page(update_pfn, ramin)};
     else if (vipt_refill_write)
         vipt_tlb[vipt_refill_index] <= {vipt_epoch, vipt_refill_linear[31:20],
                                         vipt_refill_pfn,
                                         vipt_refill_writable,
                                         vipt_refill_user,
                                         vipt_refill_dirty,
-                                        is_device_page(vipt_refill_pfn)};
+                                        is_device_page(vipt_refill_pfn, ramin)};
     else if (vipt_scrub_write)
         vipt_tlb[vipt_scrub_index] <= {VIPT_EPOCH_INVALID, 36'd0};
 end
@@ -420,7 +421,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             writable_q[update_set][victim_way] <= update_writable;
             user_q[update_set][victim_way]     <= update_user;
             dirty_q[update_set][victim_way]    <= update_dirty;
-            vga_mem[update_set][victim_way]    <= is_device_page(update_pfn);
+            vga_mem[update_set][victim_way]    <= is_device_page(update_pfn, ramin);
             case (victim_way)
                 2'd0: begin plru[update_set][0] <= 1'b1; plru[update_set][1] <= 1'b1; end
                 2'd1: begin plru[update_set][0] <= 1'b1; plru[update_set][1] <= 1'b0; end

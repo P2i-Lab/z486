@@ -205,8 +205,24 @@ wire [31:0] ea_add_a = ea_base_sum;
 ea_scale32 ea_scale_sum (.v(ea_index_sum), .s(ea_scale_s), .y(ea_add_b));
 assign ea_partial = ea_partial_r;
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
-wire [31:0] effective_addr = ea_is_16bit_r
-                           ? {16'd0, ea_offset_full[15:0]} : ea_offset_full;
+// P2i Lab (eahi, timing only, 2026-12-23): in the 16-bit form the two terms come without their bits 31:16 (linsel, below), so that
+// nothing stands above the sum's carry, bit 16: only that bit asks the form. It was one gate behind the adder for sixteen bits, on the
+// slowest path of a compile (a register just written, the index, its scale, the sum, IND). Check "P2I EAHI" (simulation).
+// +p2i_eahi_break (simulation only, a broken version for it): bit 16 does not ask either.
+logic eahi_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_eahi_break")) eahi_break_sim = 1'b1;
+// synthesis translate_on
+wire [31:0] effective_addr = {ea_offset_full[31:17], ea_offset_full[16] && (!ea_is_16bit_r || eahi_break_sim), ea_offset_full[15:0]};
+// synthesis translate_off
+longint p2i_eahi_n = 0;
+always @(posedge clk) if (reset_n && !$isunknown({ea_add_a, ea_add_b, ea_is_16bit_r})) begin
+    if (effective_addr !== (ea_is_16bit_r ? {16'd0, ea_offset_full[15:0]} : ea_offset_full))
+        $fatal(1, "P2I EAHI MISMATCH: %08x, the sum %08x (16-bit form %b)", effective_addr, ea_offset_full, ea_is_16bit_r);
+    if (ea_is_16bit_r && ea_offset_full[16]) p2i_eahi_n <= p2i_eahi_n + 1;
+end
+final $display("[address_unit] eahi coverage: clocks with a 16-bit sum of 10000h and more %0d", p2i_eahi_n);
+// synthesis translate_on
 // P2i Lab (lin-fuse, timing study 5 lt5-1): base + a + b in one carry chain, written base first
 // so that synthesis does not build it on ea_offset_full (kept for effective_addr):
 // (s + a + b) mod 2^32 is the old ea_offset_full + issue_seg_base.

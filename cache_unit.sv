@@ -19,6 +19,7 @@ module cache_unit
     input  logic reset_n,
     input  logic a20_enable,
     input  logic cache_enable,          // Dev menu: L1 caches on
+    input  logic [2:0] ramin,           // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
     input  logic device_mmio_enable,
     input  logic [31:0] device_mmio_base,
 
@@ -373,6 +374,7 @@ l1_cache #(
 ) dcache_inst (
     .clk(clk),
     .reset(!reset_n),
+    .ramin(ramin),                           // P2i Lab (ramin)
     .cpu_addr(dcache_cpu_addr),
     .cpu_preread_offset(dcache_cpu_preread_offset),
     .cpu_preread_priority(dcache_cpu_preread_priority),

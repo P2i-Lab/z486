@@ -16,6 +16,7 @@ module memory #(
     input              reset_n,
     input              a20_enable,
     input              cache_enable,  // Dev menu: L1 caches on
+    input       [2:0]  ramin,         // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
     input              x87_off,       // Dev menu: no coprocessor
     input              device_mmio_enable,
     input      [31:0]  device_mmio_base,
@@ -59,6 +60,7 @@ module memory #(
     output             dcache_rq_reg_acc,
     output             dcache_rq_done,
     output             dcache_rq_done_mem,  // P2i Lab (walkend)
+    output             dcache_rq_end_o,     // P2i Lab (msend)
     output             dcache_req_accepted, // Request ownership transferred
     output             dcache_req_complete, // Read or write operation completed
     output             dcache_read_complete, // Read data is valid this cycle
@@ -201,6 +203,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .reset_n(reset_n),
     .a20_enable(a20_enable),
     .cache_enable(cache_enable),
+    .ramin(ramin),                               // P2i Lab (ramin)
     .device_mmio_enable(device_mmio_enable),
     .device_mmio_base(device_mmio_base),
     // Paging unit: demand data request (physical address, before A20 masking)
@@ -339,6 +342,7 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_rq_reg_acc(dcache_rq_reg_acc),
     .dcache_rq_done(dcache_rq_done),
     .dcache_rq_done_mem(dcache_rq_done_mem),
+    .dcache_rq_end_o(dcache_rq_end_o),
     .dcache_req_is_x87(dcache_req_is_x87),
     .dcache_req_accepted(dcache_req_accepted),
     .dcache_req_complete(dcache_req_complete),

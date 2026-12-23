@@ -44,6 +44,7 @@ module tb_z486 #(
     ) dut (
         .clk(clk),
         .reset_n(reset_n),
+        .ram_size(2'd0),                      // P2i Lab (ramin): 16 MB
         .addr(addr),
         .be(be),
         .burstcount(burstcount),
@@ -222,12 +223,15 @@ module tb_z486 #(
             // Posted stores and direct VGA/device writes may retire before
             // they reach that RAM, so wait for both paths to drain.
             #1;
+            // P2i Lab: a store of the instruction under test may still be on its way to the queue
+            repeat (24) @(posedge clk);
+            #1;
             k = 0;
             while (k < 64 &&
                    (dut.memory_inst.cache_unit_inst.dcache_inst.storeq_count != 0 ||
                     dut.memory_inst.cache_unit_inst.dcache_inst.storeq_draining ||
                     dut.memory_inst.cache_unit_inst.dcache_inst.mem_valid_r ||
-                    dut.memory_inst.bus_unit_inst.dcache_direct_req ||
+                    dut.memory_inst.bus_unit_inst.ext_direct_req || dut.memory_inst.bus_unit_inst.vwq_busy ||      // (P2i Lab)
                     (dut.memory_inst.ext_valid_r &&
                      dut.memory_inst.bus_unit_inst.ext_write_r))) begin
                 @(posedge clk);

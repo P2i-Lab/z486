@@ -65,6 +65,7 @@ module data_access
     input  logic                    vipt_tlb_dirty,
     input  logic                    vipt_tlb_hit,
     input  logic                    vipt_tlb_is_vga_mem,
+    input  logic [2:0]              ramin,                        // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
     input  logic [31:0]             vipt_tlb_phys_addr,
     input  logic [31:0]             vipt_tlb_pfn_addr,            // P2i Lab (tlbsel): the sidecar's PFN address
     input  logic [31:0]             vipt_tlb_linear_q,            // P2i Lab (tlbsel): the sidecar preread's linear address
@@ -134,6 +135,9 @@ module data_access
     output logic [31:0]             fast_opr_live,           // P2i Lab (oprone): the resolving dword's bytes in OPR_R's places
     output logic [3:0]              fast_opr_lg,             //   the bytes that take it
     output logic [31:0]             fast_opr_oth,            //   the other bytes, 0 where it is taken
+    output logic [3:0]              fast_opr_dg,             // P2i Lab (dinopr): the bytes that take the dword that the memory gives in this clock
+    output logic [31:0]             fast_opr_din,            //   its bytes in OPR_R's places
+    output logic                    fast_opr_junk,           //   (simulation) nothing comes in this clock
     output logic                    vipt_load_alu_dst_capture,
     output logic [31:0]             vipt_load_alu_dst_capture_data,
     output logic                    vipt_load_capx,          // P2i Lab (wbcap): the capture is the EX token's (its dword: the L1's)
@@ -2368,7 +2372,39 @@ wire [1:0]  oo_n3 = oo_lane + 2'd3;
 assign      fast_opr_live = {oo_byte(dcache_vipt_resolve_data, oo_n3), oo_byte(dcache_vipt_resolve_data, {!oo_lane[1], oo_lane[0]}),
                              oo_byte(dcache_vipt_resolve_data, oo_n1), oo_byte(dcache_vipt_resolve_data, oo_lane)};
 wire [31:0] oo_xa   = format_hardwired_load(ucrd_xa_r, ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
-wire [31:0] oo_fill = format_hardwired_load(dcache_vipt_fill_resp_data, ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
+// P2i Lab (dinopr, timing only, 2026-12-23): OPR_R'S BYTES FROM A MISSING DWORD IN THE CLOCK IN WHICH THE MEMORY GIVES IT. They came through
+// the system's selects, the store queue's bytes, the choice between this dword and a kept one, the operand's placing and the choices of
+// fast_opr_oth: nine gates behind the memory chip's register, which stands at the chip's edge: of all paths the one most often among the
+// slowest (four compiles of seven). Now, as for dinmem, the memory's own output has one gate that places it (fast_opr_din: byte k + lane,
+// on the lane's registers) and one that joins it (paging_unit.sv), for the bytes of fast_opr_dg; fast_opr_oth keeps the rest of
+// such a read: the store queue's bytes, or the kept dword. Check: "P2I OPRONE" in the clocks in which the dword comes. +p2i_dinopr_break=N
+// (simulation only, broken versions for it): 1, the store queue's bytes are not looked at; 2, the memory's output beside a kept dword too.
+logic [1:0] dinopr_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_dinopr_break=%d", dinopr_break_sim)) dinopr_break_sim = 2'd0;
+// synthesis translate_on
+wire        of_wait = oo_uc && !ucrd_held_r && !ucrd_xb_r && ucrd_fill_wait_r;         // the word is a fill's dword
+wire        of_now  = of_wait && (dcache_fill_now || (dinopr_break_sim == 2'd2));      // ...which the memory gives in this clock
+wire [1:0]  of_n0   = ucrd_linear_r[1:0];
+wire [1:0]  of_n1   = ucrd_linear_r[1:0] + 2'd1;
+wire [1:0]  of_n2   = {!ucrd_linear_r[1], ucrd_linear_r[0]};
+wire [1:0]  of_n3   = ucrd_linear_r[1:0] + 2'd3;
+wire [3:0]  of_szm  = (ucrd_size_r == 2'd0) ? 4'b0001 : (ucrd_size_r == 2'd1) ? 4'b0011 : 4'b1111;
+wire [3:0]  of_sq   = {dcache_fill_sq_be[of_n3], dcache_fill_sq_be[of_n2], dcache_fill_sq_be[of_n1], dcache_fill_sq_be[of_n0]};
+`Z486_KEEP_NODE wire [31:0] of_din = {oo_byte(dcache_fill_din, of_n3), oo_byte(dcache_fill_din, of_n2),
+                                      oo_byte(dcache_fill_din, of_n1), oo_byte(dcache_fill_din, of_n0)};
+assign      fast_opr_din  = of_din;
+wire [31:0] of_keep = !dcache_fill_now ? dcache_fill_dout_r :
+                      dcache_fill_sq_data & {{8{dcache_fill_sq_be[3]}}, {8{dcache_fill_sq_be[2]}}, {8{dcache_fill_sq_be[1]}}, {8{dcache_fill_sq_be[0]}}};
+wire [31:0] oo_fill = format_hardwired_load(of_keep, ucrd_linear_r[1:0], ucrd_size_r, LOAD_RESULT_COPY);
+// synthesis translate_off
+longint p2i_dno_n = 0, p2i_dno_k = 0, p2i_dno_s = 0;
+always @(posedge clk) if (reset_n && of_wait && dcache_vipt_fill_resp_valid && fast_opr_commit) begin
+    p2i_dno_n <= p2i_dno_n + 1;
+    if (!dcache_fill_now) p2i_dno_k <= p2i_dno_k + 1; else if (dcache_fill_sq_be != 4'd0) p2i_dno_s <= p2i_dno_s + 1;
+end
+final $display("[data_access] dinopr coverage: missing dwords into OPR_R %0d, kept ones %0d, with the store queue's bytes %0d", p2i_dno_n, p2i_dno_k, p2i_dno_s);
+// synthesis translate_on
 wire [31:0] oo_rest = ucrd_held_r ? ucrd_held_data_r
                     : oo_uc ? (ucrd_xb_r ? oo_xa : ucrd_fill_wait_r ? oo_fill : 32'd0)
                     : rd_fast_xm_r ? rd_fast_xop : 32'd0;
@@ -2384,6 +2420,8 @@ always_comb begin
 end
 assign fast_opr_lg  = oo_old ? 4'd0 : oo_g;
 assign fast_opr_oth = oo_old ? fast_opr_data : oo_rest;
+assign fast_opr_dg  = oo_old ? 4'd0 : ({4{of_now}} & of_szm & (4'b1111 >> ucrd_linear_r[1:0]) & ~(of_sq & {4{dinopr_break_sim != 2'd1}}));      // (dinopr)
+assign fast_opr_junk = of_wait && !dcache_vipt_fill_resp_valid;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         rd_fast_hold_r <= 1'b0;
@@ -2761,15 +2799,15 @@ initial if (!$value$plusargs("p2i_owntwo_break=%d", owntwo_break_sim)) owntwo_br
 wire        st_own = (owntwo_break_sim == 2'd3) ? !lin_own : lin_own;
 `Z486_KEEP_NODE wire st_pg_iss = (sidecar_page == lin_iss[31:12]) && st_own;
 `Z486_KEEP_NODE wire st_pg_exe = (sidecar_page == lin_exe[31:12]) && !st_own;
-`Z486_KEEP_NODE wire st_dev_iss = is_device_page(lin_iss[31:12]) && st_own;
-`Z486_KEEP_NODE wire st_dev_exe = is_device_page(lin_exe[31:12]) && !st_own;
+`Z486_KEEP_NODE wire st_dev_iss = is_device_page(lin_iss[31:12], ramin) && st_own;
+`Z486_KEEP_NODE wire st_dev_exe = is_device_page(lin_exe[31:12], ramin) && !st_own;
 `Z486_KEEP_NODE wire st_end_iss = (&lin_iss[11:2]) && st_own;
 `Z486_KEEP_NODE wire st_end_exe = (&lin_exe[11:2]) && !st_own;
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && (^{ind_linear, lin_iss, lin_exe, lin_own, sidecar_page} !== 1'bx) &&
         ({st_pg_iss || st_pg_exe, st_dev_iss || st_dev_exe, st_end_iss || st_end_exe} !==
-         {sidecar_page == ind_linear[31:12], is_device_page(ind_linear[31:12]), &ind_linear[11:2]}))
+         {sidecar_page == ind_linear[31:12], is_device_page(ind_linear[31:12], ramin), &ind_linear[11:2]}))
         $fatal(1, "P2I OWNTWO MISMATCH: a store's page %b%b device %b%b end %b%b at %08x (kept page %05x)", st_pg_iss, st_pg_exe, st_dev_iss,
                st_dev_exe, st_end_iss, st_end_exe, ind_linear, sidecar_page);
 // synthesis translate_on

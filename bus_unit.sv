@@ -39,6 +39,7 @@ module bus_unit
     output logic dcache_rq_reg_acc,         //   the registered request is accepted
     output logic dcache_rq_done,            //   the request in service ends
     output logic dcache_rq_done_mem,        //   (walkend) the same for a request that is not for the x87's ports
+    output logic dcache_rq_end_o,           //   (msend) dcache_rq_done but for a write that the data cache takes
     input  logic dcache_req_is_x87,
     output logic dcache_req_accepted,
     output logic dcache_req_complete,
@@ -313,6 +314,8 @@ assign dcache_rq_done_mem = dcache_cpu_resp_valid || direct_rd_resp_now || (ext_
                             rq_reg_vpush || (rq_reg_cc && dcache_rq_reg_wr && dcache_rdy_wr && !walkend_break_sim);
 assign dcache_rq_done    = dcache_cpu_resp_valid || direct_rd_resp_now || (ext_cpu_direct_accept && ext_write_r) ||
                            rq_reg_vpush || (rq_reg_cc && dcache_rq_reg_wr && dcache_rdy_wr) || x87_req_complete || x87_sink;
+assign dcache_rq_end_o   = dcache_cpu_resp_valid || direct_rd_resp_now || (ext_cpu_direct_accept && ext_write_r) ||
+                           rq_reg_vpush || x87_req_complete || x87_sink;                                       // P2i Lab (msend)
 wire normal_req_complete = dcache_cpu_resp_valid ||
                            (normal_cache_req && dcache_req_write &&
                             dcache_cpu_wr_ready && !fast_store_valid) ||

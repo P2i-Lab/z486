@@ -1735,8 +1735,20 @@ endfunction
 // Device (uncached, direct) physical pages: the VGA window A0000-BFFFF and
 // the 4 MB SVGA linear framebuffer at 0F800000 (248 MB, where ao486 exposes
 // its DDR3 framebuffer and UniVBE finds the ET4000/W32 linear aperture).
-function automatic logic is_device_page(input logic [19:0] pfn);
-    is_device_page = (pfn[19:5] == 15'h5) || (pfn[19:10] == 10'h03E);
+// P2i Lab (ramin, 2026-12-23): AND EVERY PAGE BEYOND THE INSTALLED RAM, the frame buffer among them. A PC's board asserts KEN# for its
+// own RAM alone: a 486 reads any other address from the bus every time. Here a line of an address without memory (all ones) was kept
+// and written to like any other: a program that looks for memory by reading a place, writing it and reading it back found some up to
+// 4 GB once it had read there. Two more faults had the same cause: with paging off the first read of each line of the frame buffer
+// started a line fill, which the system answers with all ones; and the Fast core takes a missing dword from the RAM's own output
+// (dinmem, dinopr; DIN_MEM = 1), which gives no such line: the instruction behind the load, or a string or stack read, got what the RAM
+// had given before. ramin = {1, the RAM's size: 0 to 3 = 16, 32, 64, 128 MB} (z486.sv). The BIOS's copy below 4 GB is beyond it too:
+// its reads go to the memory one by one. Checks: P2I RAMIN (l1_cache.sv), P2I DINSRC (z486.sv). +p2i_ramin_off (simulation): as before.
+function automatic logic page_beyond_ram(input logic [19:0] pfn, input logic [2:0] ramin);
+    page_beyond_ram = ramin[2] ? ((|pfn[19:15]) || (pfn[14] && !(&ramin[1:0])) || (pfn[13] && !ramin[1]) || (pfn[12] && !(|ramin[1:0])))
+                               : (pfn[19:10] == 10'h03E);
+endfunction
+function automatic logic is_device_page(input logic [19:0] pfn, input logic [2:0] ramin);
+    is_device_page = (pfn[19:5] == 15'h5) || page_beyond_ram(pfn, ramin);
 endfunction
 
 // P2i Lab (d2pre, timing only, 2026-12-17): what the decision to issue asks of the instruction in D2 beside its data. It was

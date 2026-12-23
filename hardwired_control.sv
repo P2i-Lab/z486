@@ -163,7 +163,17 @@ wire [2:0] pred2_widx = (recipe_state.commit_sel == RECIPE_COMMIT_SIGSRC)
     : wide_widx(exec_instr.dst_reg_sel, op_size == 2'd0);
 wire ea2_conflict = ea_conflict(pred2_we, pred2_widx, issue_ea, issue_instr, 1'b0);
 
-wire mem_set = recipe_rni && uc_exec &&
+// P2i Lab (hazns, timing only, 2026-12-23): whether the word in EX starts a deferred load or shift asked uc_exec, so the stall stood four
+// gates in front of the slot registers (pb_b1_ok_r and its companions, the slowest path of one compile), which are loaded only when nothing
+// stalls: the same question as if nothing stalled (uc_exec_ns). Everything that reads mem_set and shift_set ends in those registers
+// (pbn_safe, pbn_safe_m, head_issue_safe, the B1m and x87 rules). Check "P2I HAZNS" (without a stall uc_exec and uc_exec_ns are
+// one: it guards the definition, no more). +p2i_hazns_break (simulation only, a broken
+// version for it): a word that does not run counts too.
+logic hazns_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_hazns_break")) hazns_break_sim = 1'b1;
+// synthesis translate_on
+wire mem_set = recipe_rni && (uc_exec_ns || hazns_break_sim) &&
                (recipe_state.commit_sel == RECIPE_COMMIT_MEM);
 wire mem_hazard = mem_set || mem_commit.valid;
 wire [2:0] mem_hreg = mem_set ? exec_instr.dst_reg_sel : mem_commit.dst;
@@ -184,7 +194,17 @@ wire [2:0] issue_load_widx = wide_widx(issue_load_dst,
                                       !issue_load_is_movx &&
                                       (issue_instr.operand_size == 2'd0));
 
-wire shift_set = recipe_rni && uc_exec && (recipe_state.commit_sel == RECIPE_COMMIT_SHIFT);
+wire shift_set = recipe_rni && (uc_exec_ns || hazns_break_sim) && (recipe_state.commit_sel == RECIPE_COMMIT_SHIFT);      // (hazns)
+// synthesis translate_off
+longint p2i_hzn_n = 0;
+always @(posedge clk) if (reset_n) begin
+    if (!stall && ((mem_set !== (recipe_rni && uc_exec && (recipe_state.commit_sel == RECIPE_COMMIT_MEM))) ||
+                   (shift_set !== (recipe_rni && uc_exec && (recipe_state.commit_sel == RECIPE_COMMIT_SHIFT)))))
+        $fatal(1, "P2I HAZNS MISMATCH: a deferred load %b, shift %b, the word runs %b", mem_set, shift_set, uc_exec);
+    if (stall && (mem_set || shift_set)) p2i_hzn_n <= p2i_hzn_n + 1;
+end
+final $display("[hardwired_control] hazns coverage: stalled clocks with a deferred load or shift in EX %0d", p2i_hzn_n);
+// synthesis translate_on
 wire shift_hazard = shift_set || shift_commit.valid;
 wire [2:0] shift_hreg = shift_set ? exec_instr.dst_reg_sel : shift_commit.dst;
 wire [1:0] shift_hsize = shift_set ? op_size : shift_commit.size;
@@ -888,9 +908,19 @@ always @(posedge clk)
 // registered eligibility, a complete payload, and no pending interrupt, trap
 // or throttle. A stall freezes the ROM output; a fault suppresses the slot.
 // So a word that is loaded but not issued never runs its bus operation.
+logic sgx87_brk_sim = 1'b0;                                                          // (sgx87)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sgsup_break=3")) sgx87_brk_sim = 1'b1;
+// synthesis translate_on
 wire pb_b1_ready = pb_b1_ok && d2_push && pb_load_ready && !throttle_hold &&
                    !interrupt_pending && !trap_active && !single_step && !disabled;
-assign pb_dead_ok = pb_dead_slot && pb_b1_ok;                                        // P2i Lab (sgsup)
+// P2i Lab (sgsup; sgx87, timing only, 2026-12-23): this answer only chooses SIGMA's value (z486.sv iss_sup). Whether an x87 instruction
+// gives its last clock in this one came five gates behind the x87's own state, and nine more follow: the slowest path of a compile.
+// The register that allows it (x87sl_ok_r) is enough here: it stands from the issue of an x87 instruction of the two entries B30 (registers)
+// and 9C5 (m32), direct or not, to its end, waits included, and none of their words (B30, 9C5, 9C6) writes SIGMA. Checks: P2I SGSUP (also
+// this very statement), P2I SIGMA5. +p2i_sgsup_break=3 (simulation only, a broken version): the x87's slot is not seen.
+assign pb_dead_ok = pb_b1_ok && ((dsl_rni && (dsl_own || (x87sl_ok_r && !sgx87_brk_sim))) ||
+                                 (load_wb_retire && dsl_own) || dsl_jcc || pb_load_slot_r || (x87sl_ok_r && (rnidk_break_sim == 2'd2)));
 assign pb_slot = pb_valid &&
                  ((pb_dead_slot && pb_b1_ready) || i_rni_delay || !uc_active);
 

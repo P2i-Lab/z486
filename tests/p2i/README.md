@@ -404,8 +404,7 @@ x87, Linux's emulator (arch/x86/math-emu, compared by its author with real 80486
 words it demands are the real processor's or ours, and why the others differ. The test bench checks them: `e4_words=N` and
 `e4_sum=HEX` in a program's `sim_plusargs` are the number and the sum of the words of port E4 (`tb_protected_mode.sv`).
 
-Each of these programs fails on a core without the correction it is named after (the switch in brackets, simulation only);
-no switch makes `p2i_cgpg`, `p2i_pfpf`, `p2i_x87wait` and `p2i_xwrap3` fail:
+Each of these programs fails on a core without the correction it is named after (the switch in brackets, simulation only):
 
 - Faults around segment loads and far transfers: `p2i_segold` (`+p2i_gatefl_break`, `+p2i_selrd_break`, `+p2i_irfptr_break`), `p2i_old2`
   (`+p2i_callext_break`, `+p2i_sdehar_break`, `+p2i_retcpl_break`), `p2i_selw`, `p2i_selw2` (`+p2i_selw_off`), `p2i_xferlim` to
@@ -421,6 +420,6 @@ no switch makes `p2i_cgpg`, `p2i_pfpf`, `p2i_x87wait` and `p2i_xwrap3` fail:
   `p2i_nmihold`, `p2i_sshold`, `p2i_rfstr`, `p2i_rfstep`, `p2i_hlttf`, `p2i_drfix`, `p2i_dbacc` to `p2i_dbacc3`, `p2i_dbstr`, `p2i_dbpf`
   (`+p2i_evfix_off=MASK`), `p2i_rmwbp` (`+p2i_armrmw_off`), `p2i_dbmis`, `p2i_dbmis2` (`+p2i_dbmis_off`).
 - x87: `p2i_xwrap` to `p2i_xwrap5`, `p2i_xlimits` (`+p2i_xwrap_off`), `p2i_x87ops`, `p2i_x87opm`, `p2i_x87db6` (`+p2i_escud_off`), `p2i_x87env`,
-  `p2i_img16` (`+p2i_x87img_off`), `p2i_x87fylz` (`+p2i_prempd_off`), `p2i_x87dnl` (`+p2i_fldde_off`), `p2i_x87wait`.
+  `p2i_img16` (`+p2i_x87img_off`), `p2i_x87fylz`, `p2i_x87dnl` (`+p2i_fldde_off`), `p2i_x87wait`.
 - `p2i_segld`, `p2i_segld1`, `p2i_segld2` (`gen_p2i_segld.py`): the instruction right behind a load of a segment register, 635 pairs;
   `p2i_ldsles_rm_dr`, `p2i_ldsles_v86_dr` (`gen_p2i_dr.py`): LDS and LES of real and virtual-8086 mode with a debug register armed.

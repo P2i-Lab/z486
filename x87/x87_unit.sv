@@ -582,7 +582,21 @@ always_ff @(posedge clk)
 // FIST, FISTP m32 (DB /2, /3); P2i Lab (fist64): FISTP m64 (DF /7)
 wire         st_int     = ((direct_fop[10:8] == 3'b011) && (direct_fop[5:3] != 3'd7)) ||
                           ((direct_fop[10:8] == 3'b111) && (direct_fop[5:3] == 3'd7));
-wire         st_early   = p3st_r && (!st_int || umx3st_break_sim) && !posted_pending && !dcmd_pending_r;
+// P2i Lab (stint, timing only, 2026-12-23): st_int is decoded from the instruction in execution, in front of the store's release, of the
+// stall and of the flush: the slowest path of a compile. It is a register loaded with direct_st_r. Check "P2I STINT". +p2i_stint_break
+// (simulation only, a broken version for it): an integer store is taken for a float one.
+logic        st_int_r;
+logic        stint_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_stint_break")) stint_break_sim = 1'b1;
+longint      p2i_sti_n = 0;
+always @(posedge clk) if (reset_n && direct_st_r) begin
+    if (st_int) p2i_sti_n <= p2i_sti_n + 1;
+    if (st_int_r !== st_int) $fatal(1, "P2I STINT MISMATCH: an integer store %b, the instruction %03x", st_int_r, direct_fop);
+end
+final $display("[x87_unit] stint coverage: clocks of integer stores %0d", p2i_sti_n);
+// synthesis translate_on
+wire         st_early   = p3st_r && (!st_int_r || umx3st_break_sim) && !posted_pending && !dcmd_pending_r;
 wire         st_wait    = direct_st_r && st_umx_r && !st_rel_r;
 assign       st_release = st_wait && error_n &&
                           ((spec_res && (!spec_stop || umxst_break_sim)) || st_early);
@@ -1354,6 +1368,8 @@ always_ff @(posedge clk) begin
             // 0 at every issue then: a register form ends once the bridge has its command.)
             // (umx2: under an unmasked exception too, with no error pending: the store waits)
             direct_st_r         <= st_launch;
+            st_int_r            <= (((iss_fop[10:8] == 3'b011) && (iss_fop[5:3] != 3'd7)) ||      // P2i Lab (stint)
+                                    ((iss_fop[10:8] == 3'b111) && (iss_fop[5:3] == 3'd7))) && !stint_break_sim;
             spec_pending_r      <= ST_SPEC && st_launch && !st_iss;    // (st4: st_iss)
             st_umx_r            <= !direct_st_ok;
             st_rel_r            <= 1'b0;
