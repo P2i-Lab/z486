@@ -154,7 +154,9 @@ module event_control
 //   hlttf    HLT under TF ends at once: its single step is taken behind it (it waited for an interrupt; z486.sv).
 //   movsbp   With breakpoints armed REP MOVS leaves behind each element: 203 decides in the write's own clock, before its compare.
 // +p2i_evfix_off=MASK (hex, simulation only, to see the programs fail): bits 0 errflg, 1 fltend, 2 fetchord, 3 repstep, 4 rfkeep,
-// 5 dword2, 6 sshold, 7 dr6, 8 eipw, 9 ssflt, 10 nmikeep, 11 hlttf, 12 movsbp. Programs: tests/p2i/p2i_event*.
+// 5 dword2, 6 sshold, 7 dr6, 8 eipw, 9 ssflt, 10 nmikeep, 11 hlttf, 12 movsbp. Programs in tests/p2i: p2i_evorder, p2i_evframe, p2i_evtf,
+// p2i_evtf1, p2i_evtflim, p2i_evbp, p2i_nmihold, p2i_sshold, p2i_rfstr, p2i_rfstep, p2i_dbacc to p2i_dbacc3, p2i_dbstr, p2i_dbpf, p2i_ip16,
+// p2i_ip16b, p2i_hlttf, p2i_drfix. For ssflt, hlttf and movsbp no 486 source is known: there the later processor alone is followed.
 logic [12:0] evfix_off_sim = 13'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_evfix_off=%h", evfix_off_sim)) evfix_off_sim = 13'd0;
@@ -239,7 +241,7 @@ always_ff @(posedge clk) div_ovf_r <= reset_n && div_overflow && !dovst_break_si
 // not present, its code segment is refused...) makes a double fault. Its routine says so in its first word (824, SCNTFF), but that word
 // never ran: the redirect of a divide comes a clock earlier than the other faults', and the word stands where their delay slot is
 // suppressed (fault_suppress_delay_slot). The second fault was delivered in its turn. The delivery's state now takes it from div_ovf_r.
-// Found by comparing with a real processor (tests/p2i/p2i_dbl). +p2i_dblde_off (simulation): as before.
+// Found by comparing with a real processor (tests/p2i: p2i_dblmat, p2i_dblde). +p2i_dblde_off (simulation): as before.
 logic      dblde_off_sim = 1'b0;
 logic      privdf_off_sim = 1'b0;                 // (privdf)
 // synthesis translate_off

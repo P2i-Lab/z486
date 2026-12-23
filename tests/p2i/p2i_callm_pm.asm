@@ -16,9 +16,9 @@
 ;       saved ESP - ESP before (0: nothing pushed), CR2, the push slot below ESP at the fault
 ;       (5A5A5A5Ah: nothing written), then runs of the target after the restart, its return
 ;       address and the bytes pushed
-;   318 (target beyond the CS limit): class (1: #GP on the CALL as a 486 does; 2: #GP at the
-;       target's issue after the push, the pre-existing z486 deviation, unchanged by this
-;       change), fault count, error code, saved EIP, saved ESP - ESP before
+;   318 (target beyond the CS limit): class (1: #GP on the CALL, ESP as before it, as a 486 and a
+;       real i5 do; 2: #GP at the target's issue after the push, what this core did until December
+;       2026), fault count, error code, saved EIP, saved ESP - ESP before
 ;   end 7FF: error count, first failing case
 ; Judged here (Intel486 PRM: CALL / JMP near absolute indirect; Protected-mode exceptions #GP(0)
 ; for a memory operand beyond the segment limit, #SS(0) for a stack beyond its limit, #PF(fault
@@ -503,9 +503,7 @@ lim_back:                           ; back in the flat code segment, ESP as befo
     mov eax, [V(f_esp)]
     cmp eax, [V(sp_before)]
     jne lim_c2
-    cmp dword [V(f_slot)], SENT
-    jne lim_c2
-    mov ecx, 1                      ; #GP on the CALL, nothing pushed (Intel486 PRM)
+    mov ecx, 1                      ; #GP on the CALL, ESP as before (Intel486 PRM); the address may stand below ESP (i5)
     jmp lim_class
 lim_c2:
     cmp dword [V(f_eip)], lim_target

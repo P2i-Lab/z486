@@ -320,6 +320,9 @@ logic      xwrap_off_sim = 1'b0;                         // P2i Lab (xwrap, z486
 // synthesis translate_off
 initial if ($test$plusargs("p2i_xwrap_off")) xwrap_off_sim = 1'b1;
 // synthesis translate_on
+// A 16-bit address at the end of 64 KB, in a segment whose limit is above FFFFh, goes on beyond 64 KB: a later processor does the same for
+// every operand of up to 8 bytes. That one cuts the address of the later pieces of a 10-byte operand and of the images to 16 bits; here
+// they go on in line too (nothing is known of a 486 there; tests/p2i/p2i_xwrap5).
 wire       init_esc32 = init_esc && !xwrap_off_sim;
 logic      rmss_off_sim = 1'b0;                          // P2i Lab (rmss, address_unit.sv)
 // synthesis translate_off
@@ -969,7 +972,8 @@ end
 // SS entry, with no adder after ESP. The register is loaded on every edge with ss_room_thr of
 // the value desc_cache[2] takes on that edge. The writers of desc_cache[2].G / .limit (the block
 // above) are the reset and, under au_exec && !au_instr_issue, the microcode word's SAR / SLIM /
-// SDEH / DESC aimed at SS (effective_target) and SDEL with desc_write_seg = SS. ss_room_thr is
+// SDEH / DESC aimed at SS (effective_target; SAR and SLIM also at the six segments at once, SEG_ALL,
+// v86a) and SDEL with desc_write_seg = SS. ss_room_thr is
 // applied to each writer's value and the late select comes last; with no write, to the entry
 // itself (the register's own value in hardware; it also takes up a testbench write to
 // desc_cache[2] one edge later).
@@ -1030,8 +1034,8 @@ wire  [16:0] ssr_v_desc = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
 // P2i Lab (ssrlate, timing only, 2026-12-17): SAR, SLIM and SDEH carry dest_value, the last value of the clock, and the
 // threshold's subtraction stood behind it. Behind such a write the flags say "no" for one clock (no room, not flat: the
 // microcode's own path, with its check) and take the entry's new value on the next edge, as they do whenever nothing is
-// written. No instruction can issue in that clock: of the 57 words with these commands only three end an instruction, and
-// those write ES (65A, AE1) or the LDT (6DE). Checks: "P2I SSRLATE" here and in z486.sv (nothing that reads the flags
+// written. No instruction can issue in that clock: of the words with these commands only two end an instruction, and
+// those write ES (65A, which nothing reaches any more) or the LDT (6DE). Checks: "P2I SSRLATE" here and in z486.sv (nothing that reads the flags
 // issues then).
 // +p2i_ssrlate_break=1 (simulation only): the flags keep the old entry's value in that clock.
 logic        ssrlate_break_sim = 1'b0;

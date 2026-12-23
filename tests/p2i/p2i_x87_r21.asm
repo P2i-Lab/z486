@@ -4,7 +4,7 @@
 ; Fast with every exception masked, each one is taken in the last state of the one before (the
 ; next instruction in S_CVTW reads the register written in that cycle); then the stack and status
 ; words are stored and compared with the values of a 486 x87. Also: FBLD of -0, a stack overflow
-; on FILD (masked: the indefinite), a denormal FLD m32 with DE unmasked (a 486 pushes nothing),
+; on FILD (masked: the indefinite), a denormal FLD m32 with DE unmasked (pushed all the same),
 ; an integer operand of an arithmetic instruction (FIADD, which keeps S_RD0W).
 ; Status port E0: 01 pass, FF fail (port E4 then: the index of the first wrong double word, its
 ; value, low word first, then the expected value).
@@ -108,12 +108,13 @@ start:
     fstp dword [di + 12]
     add di, 16
 
-    ; 7: FLD m32 of a denormal with DE unmasked: nothing pushed (486), DE and ES
+    ; 7: FLD m32 of a denormal with DE unmasked: DE and ES, and the value is pushed (a real 80486 by the notes of Linux's x87 emulator,
+    ;    and a real i5; until December 2026 nothing was pushed)
     fninit
     fldcw [cw_dm0]
     fld dword [c7]              ; 7
     fdiv st0, st0               ; 1
-    fld dword [den]             ; (stops: 1)
+    fld dword [den]             ; d 1 (stops the next one)
     fnstsw ax
     and ax, 0x3A7F
     movzx eax, ax
@@ -221,7 +222,7 @@ expect  dd 7.0, 1.0, 3.0                        ; 1
         dd 25.0, 0x80000000, 1.0                ; 4
         dd 0x3A41, 0xFFC00000                   ; 5
         dd 0x2802, 0x00000001, 0x00000001, 1.0  ; 6
-        dd 0x3802, 1.0                          ; 7
+        dd 0x3002, 0x00000001                   ; 7
         dd 0x00000000, 0x3FF00000, 2.0, 1.0     ; 8
         dd 1.0, 8.0                             ; 9
         dd 6.0                                  ; 10

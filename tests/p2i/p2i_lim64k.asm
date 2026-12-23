@@ -5,10 +5,9 @@
 ; operations in memory, PUSH, MOVZX, CMP with an immediate, x87 loads and stores, of 1, 2, 4 and 8 bytes, with a 16-bit address (the upper half of
 ; the register is not zero) and a 32-bit one. An access faults (#GP(0)) exactly when one of its bytes is outside the segment: its
 ; first or its last byte beyond the limit or beyond 4 GB (expand-up), at or below the limit or beyond FFFFh or 4 GB (expand-down). The
-; offset of a 16-bit address plus the size does not wrap at 64 KB: a dword at FFFFh reaches 10002h. Only the second half of a
-; quadword has an address of its own, which wraps (as the selector of a far pointer does on a real 386EX; for the x87's operands
-; no measurement is known): a quadword at FFFCh takes its second half at 0. The program works out what is expected with the
-; arithmetic instructions, and checks the fault, the register loaded and the memory written.
+; offset of a 16-bit address plus the size does not wrap at 64 KB: a dword at FFFFh reaches 10002h, a quadword at FFFCh reaches 10003h,
+; as on a real Intel processor (i5, December 2026; until then the quadword's second half was taken at 0). The program works out what
+; is expected with the arithmetic instructions, and checks the fault, the register loaded and the memory written.
 ; Port E4: a checksum of the faults and the number of accesses; or the limit, the kind of descriptor (0 up, 1 down, 2 down with B),
 ; the offset, the instruction's number, fault taken (1) or not, EAX, the two dwords in memory. Status port E0: 01, or F1 at the first
 ; difference.
@@ -108,25 +107,8 @@ next_stub:
     mov [OFF2], edx
     mov edx, [esi + 8]                      ; expected: does it fault ?
     mov dword [EXPF], 1
-    cmp edx, 8
-    jne .one
-    cmp dword [esi + 24], 0
-    je .one
-    and dword [OFF2], 0xFFFF
-    mov edx, 4                              ; a quadword with a 16-bit address: its two halves
     call outside
     jc .known
-    push eax
-    mov eax, [OFF2]
-    mov edx, 4
-    call outside
-    pop eax
-    jc .known
-    jmp .fits
-.one:
-    call outside
-    jc .known
-.fits:
     mov dword [EXPF], 0
 .known:
     mov edi, eax

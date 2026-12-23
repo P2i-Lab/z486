@@ -54,10 +54,12 @@ start:
     jne .fail_4
 
     ; DR6/DR7 use dedicated microcode destinations and readback paths.
+    ; P2i Lab: DR6's bits that do not exist read as FFFF0FF0h (bit 12 as 0),
+    ; as in the captures of a real 80386EX and on a later Intel processor.
     mov eax, 0x13579BDF
     mov dr6, eax
     mov ecx, dr6
-    cmp ecx, eax
+    cmp ecx, 0xFFFF8FFF
     jne .fail_5
 
     ; Keep breakpoint enables and GD clear; bit 10 is the inert fixed-one bit.

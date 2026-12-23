@@ -295,8 +295,8 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   for the same rule is `programs/len15_gp_limit`.
 - `p2i_lim64k.asm`, `.json`: segment limits around 64 KB (and 0, 1, 3, 7FFFh), expand-up and expand-down, against 42
   instructions with 32-bit and 16-bit addresses at the limit and at FFFCh-FFFFh: the fault or the data expected is worked
-  out by the program itself (the second half of a quadword with a 16-bit address at FFFCh is expected at 0: what the core
-  does; no measurement of a real processor is known for it).
+  out by the program itself (a quadword with a 16-bit address at FFFCh reaches 10003h, as on a real Intel processor; until
+  December 2026 its second half was taken at 0).
 - `p2i_ldcw.asm`, `.json`: FLDCW (x87_unit.sv, cw4) against a longer way to the same control word (FWAIT, FNSTENV, the
   word written into the image, FLDENV): 24 sequences with 4 pairs of words, every exception masked or not: rounding and
   precision of what follows, divisions in flight, one behind the other, an exception that the word unmasks, stores before
@@ -384,3 +384,43 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   with a change of speed now and then: both must let the same instructions go. `+p2i_thr_break` stops it.
 
 Copy the files into `programs/` and run `./test_protected_mode.py NAME` on the x87 bench.
+
+## Programs compared with a real processor (December 2026)
+
+`realcpu/` runs a program of this bench on the processor of the computer it is started on, through Linux's KVM, from exactly the
+state in which the bench starts it (memory, registers, segment registers, tables). The words it writes on port E4 are then
+compared with ours. The reference used here is an Intel Core i5-13400F.
+
+- `realcpu/kvmcfg.py PROGRAMS_DIR OUT_DIR NAME...` makes `NAME.cfg` and `NAME.img` from a program's `.json` and `.bin`;
+  `realcpu/run_real.sh DIR` runs them all (`kvmrun.c`) and leaves `NAME.w` (the words) and `NAME.end` (how it ended).
+- `realcpu/handprog.py NAME BODY OUT_DIR` puts a few cases (`BEGIN`, `TRY instruction`, `OUTR register`, `DESC`, `GATE`) into the
+  skeleton of `p2i_segold`: protected mode, level 0, flat data, a page table at 1000h, every fault noted and stepped over.
+- `realcpu/gen_sysrand.py SEED DIR [NOPS] verb` writes a random program on segments, gates, levels, virtual-8086 mode, pages, stacks
+  and strings; `realcpu/cmp_words.py OURS REAL PROGRAM.asm` compares its two runs operation by operation and counts apart what a
+  386 or a 486 is known to do in another way than a later processor (its head lists these classes).
+
+A later processor is not a 486. Where they differ, the 486's manuals, the captures of a real 80386EX (SingleStepTests) and, for the
+x87, Linux's emulator (arch/x86/math-emu, compared by its author with real 80486s) decide. The head of each program says whether the
+words it demands are the real processor's or ours, and why the others differ. The test bench checks them: `e4_words=N` and
+`e4_sum=HEX` in a program's `sim_plusargs` are the number and the sum of the words of port E4 (`tb_protected_mode.sv`).
+
+Each of these programs fails on a core without the correction it is named after (the switch in brackets, simulation only);
+no switch makes `p2i_cgpg`, `p2i_pfpf`, `p2i_x87wait` and `p2i_xwrap3` fail:
+
+- Faults around segment loads and far transfers: `p2i_segold` (`+p2i_gatefl_break`, `+p2i_selrd_break`, `+p2i_irfptr_break`), `p2i_old2`
+  (`+p2i_callext_break`, `+p2i_sdehar_break`, `+p2i_retcpl_break`), `p2i_selw`, `p2i_selw2` (`+p2i_selw_off`), `p2i_xferlim` to
+  `p2i_xferlim3` (`+p2i_xferlim_off`), `p2i_cgpg`, `p2i_retord` (`+p2i_retord_off`), `p2i_retseg` (`+p2i_segok_break`), `p2i_descwp`
+  (`+p2i_ldtwr_off`, `+p2i_accw_off`).
+- Virtual-8086 mode and pages of the system: `p2i_v86in`, `p2i_v86out` (`+p2i_v86a_break=1|2`, `+p2i_vmcs_off`, `+p2i_privdf_off`), `p2i_fsup`
+  (`+p2i_pfcpl_off`).
+- Faults inside faults: `p2i_dblmat`, `p2i_dblde` (`+p2i_dblde_off`), `p2i_pfpf`, `p2i_evframe`, `p2i_rmsh`.
+- Data accesses: `p2i_xpw` (`+p2i_xpw_break`), `p2i_wrflg` (`+p2i_wrflg_off`), `p2i_ldlim`, `p2i_ldlim2`, `p2i_ldlimvm` (`+p2i_ldlim_off`), `p2i_pfgp`
+  (`+p2i_pfgp_off`), `p2i_stkrm`, `p2i_stkrm2` (`+p2i_rmss_off`), `p2i_ip16`, `p2i_ip16b`, `p2i_rmidt` (`+p2i_rmidt_off`), `p2i_cr0`
+  (`+p2i_cr0_off`), `p2i_shof` (`+p2i_shof_off`).
+- Interrupts, single step and breakpoints: `p2i_popfint` (`+p2i_popfint_break`), `p2i_evorder`, `p2i_evtf`, `p2i_evtf1`, `p2i_evtflim`, `p2i_evbp`,
+  `p2i_nmihold`, `p2i_sshold`, `p2i_rfstr`, `p2i_rfstep`, `p2i_hlttf`, `p2i_drfix`, `p2i_dbacc` to `p2i_dbacc3`, `p2i_dbstr`, `p2i_dbpf`
+  (`+p2i_evfix_off=MASK`), `p2i_rmwbp` (`+p2i_armrmw_off`), `p2i_dbmis`, `p2i_dbmis2` (`+p2i_dbmis_off`).
+- x87: `p2i_xwrap` to `p2i_xwrap5`, `p2i_xlimits` (`+p2i_xwrap_off`), `p2i_x87ops`, `p2i_x87opm`, `p2i_x87db6` (`+p2i_escud_off`), `p2i_x87env`,
+  `p2i_img16` (`+p2i_x87img_off`), `p2i_x87fylz` (`+p2i_prempd_off`), `p2i_x87dnl` (`+p2i_fldde_off`), `p2i_x87wait`.
+- `p2i_segld`, `p2i_segld1`, `p2i_segld2` (`gen_p2i_segld.py`): the instruction right behind a load of a segment register, 635 pairs;
+  `p2i_ldsles_rm_dr`, `p2i_ldsles_v86_dr` (`gen_p2i_dr.py`): LDS and LES of real and virtual-8086 mode with a debug register armed.
