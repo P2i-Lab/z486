@@ -14,7 +14,7 @@
     "GS": "0x0010"
   },
   "d_init": 1,
-  "cycles": 600000,
+  "cycles": 1500000,
   "seg_cache": {
     "CS": {
       "base": "0x00010000",

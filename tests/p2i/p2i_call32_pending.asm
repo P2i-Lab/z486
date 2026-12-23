@@ -24,7 +24,7 @@ org 0
 l:  mov ss, si
     mov sp, 2
     pop di
-    o32 call f5
+    call dword f5
     cmp ax, 0x5A5A
     je ok
     inc bx

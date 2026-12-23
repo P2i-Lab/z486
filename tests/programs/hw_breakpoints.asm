@@ -1,7 +1,8 @@
 ; hw_breakpoints.asm - debug-register breakpoints (486 PRM chapter 11)
 ;
 ; Instruction breakpoints are faults: #DB before the instruction, DR6 Bn,
-; the pushed EFLAGS has RF so IRETD resumes it without a second fault. Data
+; the pushed EFLAGS has RF as it was (0): the handler sets it there, and IRETD
+; resumes the instruction without a second fault (P2i Lab, dbrf). Data
 ; breakpoints are traps after the accessing instruction (exact: the 486 slows
 ; down while any Ln/Gn is set); a REP string stops after the iteration that hit
 ; and resumes. DR6 reports every breakpoint whose condition holds, enabled or
@@ -57,8 +58,8 @@ bp_exec:
     jne fail
     test dword [log_dr6], 1         ; B0
     jz fail
-    test dword [log_flags], RF_FLAG ; pushed EFLAGS has RF
-    jz fail
+    test dword [log_flags], RF_FLAG ; the pushed EFLAGS has no RF (P2i Lab, dbrf)
+    jnz fail
     cmp ebx, 1                      ; the instruction ran once
     jne fail
 
@@ -164,7 +165,7 @@ clear_log:
     ret
 
 ; #DB: log DR6, the pushed EIP/EFLAGS and ECX; clear DR6 and TF; optionally
-; disarm. An instruction-breakpoint return relies on the pushed RF.
+; disarm. It sets RF in the pushed EFLAGS, for an instruction breakpoint.
 db_handler:
     push eax
     mov eax, dr6
@@ -182,6 +183,7 @@ db_handler:
     mov dr7, eax
 .keep:
     and dword [esp + 12], ~TF_FLAG
+    or dword [esp + 12], RF_FLAG
     pop eax
     iretd
 

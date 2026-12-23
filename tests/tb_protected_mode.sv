@@ -666,18 +666,18 @@ module tb_protected_mode #(
     // (the MiSTer SDRAM takes 6 to 7 core cycles per dword; default 1: a write every cycle).
     int mem_wr_latency = 1;
     bit mem_wrap_writes = 1'b0;     // P2i Lab: +mem_wrap_writes (the memory writes below)
-    // P2i Lab (ramin): +mem_open: the machine has 64 MB, of which the first MEM_SIZE bytes and the last page are kept here; everywhere else
-    // reads give all ones and writes are lost
+    // P2i Lab (ramin): +mem_open: the machine has 64 MB (+ram_size=N: 16 MB << N), of which the first MEM_SIZE bytes and the last page are kept
+    // here; everywhere else reads give all ones and writes are lost
     bit mem_open = 1'b0;
     reg [7:0] mem_top [0:4095];
     initial for (int i = 0; i < 4096; i++) mem_top[i] = 8'h00;
     function automatic logic [31:0] open_word(input logic [31:0] a);
-        if (a[31:12] == 20'h03FFF) open_word = {mem_top[a[11:0] + 12'd3], mem_top[a[11:0] + 12'd2], mem_top[a[11:0] + 12'd1], mem_top[a[11:0]]};
+        if (a[31:12] == ((20'h01000 << ram_size_tb) - 20'd1)) open_word = {mem_top[a[11:0] + 12'd3], mem_top[a[11:0] + 12'd2], mem_top[a[11:0] + 12'd1], mem_top[a[11:0]]};
         else if (a >= MEM_SIZE)    open_word = 32'hFFFFFFFF;
         else                       open_word = {mem[a+3], mem[a+2], mem[a+1], mem[a+0]};
     endfunction
     function automatic logic is_ram(input logic [31:0] a);          // (what din_mem shows as it is)
-        is_ram = (a < (mem_open ? 32'h0400_0000 : MEM_SIZE)) && (a[31:17] != 15'h5);
+        is_ram = (a < (32'h0100_0000 << ram_size_tb)) && (a[31:17] != 15'h5);
     endfunction
     int wr_wait_count = 0;
     longint wr_count = 0, wr_blocked = 0;
@@ -990,7 +990,7 @@ module tb_protected_mode #(
                 if (mem_wrap_writes && (byte_addr >= MEM_SIZE))
                     byte_addr = byte_addr & (MEM_SIZE - 1);
 
-                if (mem_open && (byte_addr[31:12] == 20'h03FFF)) begin          // (ramin)
+                if (mem_open && (byte_addr[31:12] == ((20'h01000 << ram_size_tb) - 20'd1))) begin          // (ramin)
                     for (int b = 0; b < 4; b++) if (be[b]) mem_top[byte_addr[11:0] + b[11:0]] <= dout[8*b +: 8];
                 end
                 if (byte_addr < MEM_SIZE) begin
@@ -1202,6 +1202,7 @@ module tb_protected_mode #(
         mem_wrap_writes = $test$plusargs("mem_wrap_writes");
         mem_open = $test$plusargs("mem_open");
         if (mem_open) ram_size_tb = 2'd2;
+        void'($value$plusargs("ram_size=%d", ram_size_tb));
         if ($value$plusargs("mem_latency=%d", mem_latency))
             $display("[TB] Memory latency: %0d cycles", mem_latency);
         if ($test$plusargs("continue_on_hlt"))

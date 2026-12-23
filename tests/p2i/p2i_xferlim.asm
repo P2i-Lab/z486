@@ -1,6 +1,5 @@
 ; p2i_xferlim: near transfers whose target lies beyond the code segment's limit: the fault belongs to the transfer, which changes nothing (xferlim).
-; The words demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases a 1b 2e (hexadecimal): LOOP on itself leaves ECX
-; decremented here.
+; The words demanded are a real Intel processor's (i5, /dev/kvm). Cases a 1b 2e (hexadecimal): the count of a refused LOOP (loopcx).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

@@ -1,5 +1,6 @@
 ; p2i_evbp: breakpoints with a handler that sets RF itself (rfkeep). The words demanded are ours; those of a real Intel processor (i5, /dev/kvm)
-; differ in cases 1 2 4 5 6 18 (hexadecimal): an instruction breakpoint's frame has RF = 1 here, as the 486's manual says.
+; differ in cases 4 5 6 18 (hexadecimal): DR6 shows a breakpoint that is not enabled too (486 manual, 11.2.3), and a data breakpoint's trap does not
+; show the next instruction's breakpoint. The frame of an instruction breakpoint holds RF = 0, as there (dbrf).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

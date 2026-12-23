@@ -316,7 +316,8 @@ always_ff @(posedge clk) begin
     bm_rd_v      <= reset_n && normal_cache_req && !dcache_req_write && dcache_cpu_ready &&
                     !fast_store_valid;
     bm_rd_line   <= dcache_req_phys_addr[31:4];
-    bm_rd2_v     <= reset_n && dcache_vipt_resolve_valid && !dcache_vipt_is_device_mmio;
+    bm_rd2_v     <= reset_n && dcache_vipt_resolve_valid && !dcache_vipt_is_device_mmio &&
+                    !page_beyond_ram(dcache_vipt_resolve_phys_addr[31:12], ramin);      // (ramin: counted once, as an access around the L1)
     bm_rd2_line  <= dcache_vipt_resolve_phys_addr[31:4];
     bm_wr_v      <= reset_n && (fast_store_accepted ||
                                 (normal_cache_req && dcache_req_write && dcache_cpu_wr_ready &&

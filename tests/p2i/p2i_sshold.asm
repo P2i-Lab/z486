@@ -1,6 +1,5 @@
 ; p2i_sshold: what holds back the debug exceptions behind a load of SS; traps next to other events; DR7 behind task switches (sshold). The words
-; demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases 5 6 7 c (hexadecimal): KVM runs task switches and MOV SS under TF
-; its own way.
+; demanded are a real Intel processor's (i5, /dev/kvm).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

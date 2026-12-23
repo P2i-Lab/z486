@@ -1,6 +1,5 @@
 ; p2i_evtflim: TF = 1 or a data breakpoint, and the next instruction beyond the code segment's limit: the trap comes first (fltend). The words
-; demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases 7 f (hexadecimal): an instruction breakpoint's RF, as in
-; p2i_evorder.
+; demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases 7 f (hexadecimal): the PF that IMUL leaves (undefined).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

@@ -327,7 +327,7 @@ body:
     LV3 %1, %2, call 0xA3:0
     LV3 %1, %2, int 0x30
     LV3 %1, %2, call 0x1B:cg0
-    LV3 %1, %2, o16 call 0x93:0
+    LV3 %1, %2, call word 0x93:0
 %endmacro
     SET 0x23, 0x35000                       ; all there
     PG 0x34, 6                              ; the page below the stack is absent

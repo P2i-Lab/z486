@@ -117,6 +117,7 @@ z486 #(
 ) cpu (
     .clk(clk),
     .reset_n(reset_n),
+    .ram_size(2'd0),                    // P2i Lab (ramin): nothing beyond 16 MB
     .addr(cpu_addr),
     .be(cpu_be),
     .burstcount(cpu_burstcount),

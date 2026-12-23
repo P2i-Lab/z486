@@ -347,8 +347,8 @@ xgo:
     X1 %1, {a32 push es}
     X1 %1, {enter 4, 0}
     X1 %1, {a32 enter 4, 0}
-    X1 %1, {enterd 4, 0}
-    X1 %1, {a32 enterd 4, 0}
+    X1 %1, {o32 enter 4, 0}
+    X1 %1, {a32 o32 enter 4, 0}
     X1 %1, {enter 4, 1}
     X1 %1, {a32 enter 4, 1}
     X1 %1, {enter 4, 2}
@@ -372,8 +372,8 @@ xgo:
     X1 %1, {a32 pop es}
     X1 %1, {leave}
     X1 %1, {a32 leave}
-    X1 %1, {leaved}
-    X1 %1, {a32 leaved}
+    X1 %1, {o32 leave}
+    X1 %1, {a32 o32 leave}
     X1 %1, Q01
     X1 %1, Q02
 %endmacro

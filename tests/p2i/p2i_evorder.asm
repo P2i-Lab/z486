@@ -1,7 +1,7 @@
 ; p2i_evorder: which event comes first at a boundary: single step, interrupt, breakpoints, a page fault of the next instruction's fetch; a fault
 ; behind MOV SS; single steps of repeated strings (evfix). The words demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases
-; 7 14 15 (hexadecimal): an instruction breakpoint's frame has RF = 1 here, as the 486's manual says (11.3.1.1), and a data breakpoint's trap is
-; reported before the next instruction's breakpoint.
+; 14 15 (hexadecimal): a data breakpoint's trap is reported before the next instruction's breakpoint. The frame of an instruction breakpoint holds
+; RF = 0, as there (dbrf).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

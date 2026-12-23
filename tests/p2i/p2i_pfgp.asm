@@ -1,6 +1,5 @@
 ; p2i_pfgp: an instruction, or a transfer's target, beyond the code segment's limit right behind a store that still waits for its page (pfgp). The
-; words demanded are ours; those of a real Intel processor (i5, /dev/kvm) differ in cases 11 27 3d 3e 53 69 ed (hexadecimal): LOOP leaves ECX
-; decremented here.
+; words demanded are a real Intel processor's (i5, /dev/kvm). Cases 11 27 3d 3e 53 69 ed (hexadecimal): the count of a refused LOOP (loopcx).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

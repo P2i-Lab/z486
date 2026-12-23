@@ -32,7 +32,8 @@ module event_control
     input  logic i_rni,
     input  logic i_rni_delay,
     input  logic direct_wb_retire,
-    input  logic rmw_fallback_delay_r,
+    input  logic rmw_fb_go_r,        // P2i Lab (rmwfb): the two steps of a direct RMW that falls back (data_access.sv)
+    input  logic rmw_fb_step_r,
     input  logic throttle_parked_r,
     input  logic x87_direct_taken,   // the x87 overlay went direct at issue
 
@@ -70,8 +71,10 @@ module event_control
     input  logic gp_fault_trigger,
     input  logic rm_idt_fault,       // P2i Lab (rmidt): with gp_fault_trigger: a vector past the IDT's limit in real mode
     input  logic gp_fault_r,
+    input  logic xl_cnt_r,           // P2i Lab (loopcx, z486.sv): it is that of a LOOP that has counted
+    input  logic xl_cx,              // (a clock before, with gp_fault_trigger) in CX
     input  logic ss_segment_fault,
-    input  logic ss_fault_r,
+    input  logic [2:0] flt_entry_r,  // P2i Lab (tssflt): bits 5 to 3 of the fault's entry
     input  logic page_fault,
     input  logic data_page_fault,     // the executing instruction's access (not a fetch)
     input  logic [2:0] pg_fault_code,
@@ -165,6 +168,16 @@ assign uc_flt_entry = uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)) 
 always_ff @(posedge clk)
     if (!reset_n || i_issue) uc_flt_r <= 1'b0;
     else if (interrupt_entry || (uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)))) uc_flt_r <= 1'b1;
+// P2i Lab (dbtf, 2026-12-23): opcode F1 (by 93C) and a move to or from a debug register under DR7.GD (by 3A4) enter the debug exception's
+// routine from inside their own instruction, and so does the T bit of a new TSS (by 7E1 and 941). With TF set the step of that instruction was
+// still due, and a second #DB stopped the handler at its first instruction. F1 leaves none, as INT n does (found by comparing with a later
+// Intel processor); GD is a fault (fltend); the T bit's trap and the step belong to one boundary, which has one #DB. 943 is the first word
+// that all of them run; a #DB taken at a boundary runs it too, its step already ended. +p2i_dbtf_off (simulation only): as before.
+logic dbtf_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dbtf_off")) dbtf_off_sim = 1'b1;
+// synthesis translate_on
+wire  uc_db_entry = uc_exec && (uc_addr == 12'h943) && !dbtf_off_sim;
 // (repstep) TF stops this string instruction behind each element. JNOINT and its kind stand in the string routines and in the x87's
 // waiting loops (opcodes 9B and D8-DF: bit 5 clear), JCNTZ in 1FF for REP MOVS only.
 reg  rep_tf_r, movs_tf_r;
@@ -298,7 +311,7 @@ wire loopne_condition = instr_is_loop ? (countr_will_be_nonzero && zf_check)
 always_comb begin
     seq_conditions = '0;
     seq_conditions.jncond = !condition_true(i.branch_condition, eflags_fwd);
-    seq_conditions.count_zero = (countr_masked == 32'h0) || movs_tf_r;            // P2i Lab (repstep): 1FF
+    seq_conditions.count_zero = (countr_masked == 32'h0) || movs_tf_r;            // P2i Lab (repstep): 1FF (792 asks "not 1", not this one)
     seq_conditions.count_nonzero = (countr_masked != 32'h0);
     seq_conditions.count_low_not_one = (countr_masked[3:0] != 4'h1);
     seq_conditions.count_not_one = (countr_masked != 32'h1);
@@ -337,8 +350,31 @@ always_comb begin
     seq_conditions.segs_ok = segs_ok;                                                                                       // (far2)
 end
 
+// P2i Lab (tsksv, 2026-12-23): STSKS says that the outgoing task has been saved, so that a fault in the middle of its switch whose handler is
+// another task does not save it again (74C, JNTSKS). Only the switch itself cleared it: behind a switch that a fault had ended, the next JMP,
+// CALL or interrupt to a task did not save the task it left. It now ends with the instruction or the delivery, as the other flags of the
+// microcode do; but not when the switch had come as far as word 750. From there on TR's descriptor register is the new task's while TR still
+// names the old one: a switch started again (a page of the new TSS was not there) would write the old task's state into the new TSS. The
+// flag then stays, as before, until a switch is complete or LTR has run (CTSKS: 78B, 791, 6C8). +p2i_tsksv_off (simulation): as before.
+// +p2i_tsksv_break (simulation, a broken version): the flag ends with every delivery (crcr_rst2).
+logic tsksv_off_sim = 1'b0;
+logic tsksv_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_tsksv_off")) tsksv_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_tsksv_break")) tsksv_break_sim = 1'b1;
+// synthesis translate_on
+reg task_tr_new_r;                   // TR's descriptor register is the new task's
+always_ff @(posedge clk)
+    if (!reset_n)
+        task_tr_new_r <= 1'b0;
+    else if (uc_exec) begin
+        if (uc_addr == 12'h750)
+            task_tr_new_r <= !tsksv_break_sim;
+        else if (uc_aluop == ALUJMP_CTSKS)
+            task_tr_new_r <= 1'b0;
+    end
 always_ff @(posedge clk) begin
-    if (!reset_n) begin
+    if (!reset_n || (i_rni_delay && !task_tr_new_r && !tsksv_off_sim)) begin
         task_saved_flag <= 1'b0;
     end else if (uc_exec) begin
         if (uc_aluop == ALUJMP_STSKS)
@@ -376,7 +412,7 @@ end
 assign recipe_fallback_taken =
     (uc_exec && i_first &&
      (i.ucode_action == RECIPE_ACTION_X87_OVERLAY) &&
-     !x87_direct_taken) || rmw_fallback_delay_r;
+     !x87_direct_taken) || rmw_fb_go_r;
 // P2i Lab (gatefl): the type comes from protection.sv as one flag, that of the descriptor behind the last selector's test (it was
 // decoded here from the last descriptor ever tested). The gate's own target selector is tested (5C3) before the next SDEL word: the
 // flag needs no other memory of a gate in progress. SDEL words run in protected mode only.
@@ -418,7 +454,7 @@ final $display("[event_control] gatefl coverage: call gates %0d, loads behind an
 // -> M10K address register). Checked below and in microsequencer.sv ("P2I SEQADV MISMATCH").
 assign seq_advance = (((uc_exec |
                         direct_wb_retire) |
-                       (fault_suppress_delay_slot & !stall)) &
+                       ((fault_suppress_delay_slot | rmw_fb_step_r) & !stall)) &
                       !halted && !repeat_active);
 
 // synthesis translate_off
@@ -426,7 +462,7 @@ assign seq_advance = (((uc_exec |
 // so the new step must be the old one; in an issue cycle microsequencer.sv checks that the ROM
 // address does not depend on the step. Both sides read the current inputs only.
 wire p2i_seq_adv_old = (((i_issue | uc_exec | direct_wb_retire) |
-                         (fault_suppress_delay_slot & !stall)) & !halted && !repeat_active);
+                         ((fault_suppress_delay_slot | rmw_fb_step_r) & !stall)) & !halted && !repeat_active);
 always @(posedge clk)
     if (reset_n && !i_issue && (seq_advance !== p2i_seq_adv_old))
         $fatal(1, "P2I SEQADV MISMATCH: seq_advance %b old %b outside an issue cycle (uc_exec %b wb_retire %b fsds %b stall %b halted %b repeat %b uc_addr %03x)",
@@ -440,10 +476,12 @@ always_comb begin
     seq_fault_redirect = '0;
     if (gp_fault_r) begin
         seq_fault_redirect.valid = 1'b1;
+        // P2i Lab (tssflt, z486.sv): 85B #GP(0), 863 #SS(0), 853 #TS(TR), 84B #SS(TMP_TR)
         seq_fault_redirect.target = gp_fault_double_r ? UADDR_DOUBLE_FAULT :
-                                    (ss_fault_r ? UADDR_STACK_FAULT :
-                                                  UADDR_GENERAL_FAULT1);
+                                    {UADDR_GENERAL_FAULT1[11:6], flt_entry_r, UADDR_GENERAL_FAULT1[2:0]};
     end
+    if (xl_cnt_r)                                       // P2i Lab (loopcx): 65B or 63F: the count is given back, then 85B
+        seq_fault_redirect.target[11:9] = 3'b011;
     if (page_fault) begin
         seq_fault_redirect.valid = 1'b1;
         seq_fault_redirect.target = double_fault_start
@@ -534,7 +572,7 @@ always_ff @(posedge clk) begin
         triple_fault_reset <= 1'b0;
 
         if (gp_fault_trigger)
-            gp_fault_double_r <= double_fault_start || rm_idt_fault;           // (rmidt)
+            gp_fault_double_r <= double_fault_start || rm_idt_fault || xl_cx;             // (rmidt; loopcx: 63F, not 83F)
 
         if (uc_exec && uc_aluop == ALUJMP_SCNTFF)
             fault_combine_active <= 1'b1;
@@ -669,7 +707,7 @@ always_ff @(posedge clk) begin
         // is not taken: TF traps after the instruction re-executes. A fetch
         // fault belongs to an instruction that never issued and keeps the
         // previous one's trap.
-        if (gp_fault_trigger || data_page_fault || div_overflow || uc_flt_entry) begin      // (fltend)
+        if (gp_fault_trigger || data_page_fault || div_overflow || uc_flt_entry || uc_db_entry) begin      // (fltend, dbtf)
             tf_active_r <= 1'b0;
             tf_trap_suppress_r <= 1'b0;
             ss_hold_r <= 1'b0;

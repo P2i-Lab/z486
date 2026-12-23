@@ -350,10 +350,19 @@ wire ea_b2i = d2_ea.s2b && (d2_ea.scale != 2'd0) && (eaterm_break_sim != 4'd3); 
 wire [10:0] ear_ref = {(|d2_ea.base_sel) && !ea_b2i, onehot_idx(d2_ea.base_sel), (|d2_ea.index_sel) || ((|d2_ea.base_sel) && ea_b2i),
                        ea_b2i ? onehot_idx(d2_ea.base_sel) : onehot_idx(d2_ea.index_sel), d2_ea.scale, d2_ea.is16};
 longint p2i_eaidx_n = 0;
-always @(posedge clk) if (reset_n && d2_start) begin
-    if (ear !== ear_ref)
-        $fatal(1, "P2I EAIDX MISMATCH: %b, before %b (selects %02x %02x, kept %b)", ear, ear_ref, d2_ea.base_sel, d2_ea.index_sel, d2_kept);
-    if (d2_kept && (ear_kept !== ear_d1)) p2i_eaidx_n <= p2i_eaidx_n + 1;
+// (crmod, decoder.sv: a MOV of CRn, DRn or TRn has no address. When its mod and r/m read as those of an address, the bytes behind it are
+// taken here for a SIB byte and a displacement, for nothing. Its opcode is seen in D2, a clock later, and so is the outcome of this compare.)
+wire         p2i_noea = instr.has_0f && (instr.opcode[7:3] == 5'b00100);
+logic        p2i_eaidx_bad_r = 1'b0;
+logic [10:0] p2i_eaidx_new_r, p2i_eaidx_old_r;
+always @(posedge clk) begin
+    p2i_eaidx_bad_r <= reset_n && d2_start && (ear !== ear_ref);
+    p2i_eaidx_new_r <= ear;
+    p2i_eaidx_old_r <= ear_ref;
+    if (reset_n && p2i_eaidx_bad_r && !p2i_noea)
+        $fatal(1, "P2I EAIDX MISMATCH: %b, before %b (in D2: opcode %02x modrm %02x sib %02x)", p2i_eaidx_new_r, p2i_eaidx_old_r,
+               instr.opcode, instr.modrm, instr.sib);
+    if (reset_n && d2_start && d2_kept && (ear_kept !== ear_d1)) p2i_eaidx_n <= p2i_eaidx_n + 1;
 end
 final $display("[address_unit] eaidx coverage: addresses of kept targets %0d", p2i_eaidx_n);
 // synthesis translate_on
@@ -838,7 +847,7 @@ wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(issue_stack_offset)
 longint p2i_et_n = 0, p2i_et_x_n = 0, p2i_et_s_n = 0;
 always @(posedge clk)
     if (reset_n && !$isunknown({p2i_et_sum, p2i_et_lin, ea_add_a, ea_add_b, issue_mem_linear})) begin
-        if (instr_issue && instr.has_modrm && !instr.has_moffs &&                                         // (eadisp: where it counts)
+        if (instr_issue && instr.has_modrm && !instr.has_moffs && !p2i_noea &&                            // (eadisp, crmod: where it counts)
             ((p2i_et_sum[15:0] !== ea_offset_full[15:0]) || (!ea_is_16bit_r && (p2i_et_sum !== ea_offset_full))))      // (linsel)
             $fatal(1, "P2I EATERM MISMATCH: offset %08x, before %08x (base %b %08x index %b %08x scale %0d to the base %b disp %08x split %b)",
                    ea_offset_full, p2i_et_sum, ea_base.valid, ea_base_value, ea_index.valid, ea_index_value, p2i_et_scale_r,

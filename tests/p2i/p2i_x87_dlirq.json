@@ -13,6 +13,6 @@
     "GS": 0
   },
   "d_init": 0,
-  "cycles": 600000,
+  "cycles": 1000000,
   "page_tables": []
 }

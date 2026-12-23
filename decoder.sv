@@ -181,6 +181,16 @@ wire [7:0] modrm  = k1q[15:8];
 wire [7:0] sib_b  = k1q[23:16];
 wire       data32 = code32_r ^ prefix_66;
 wire       addr32 = code32_r ^ prefix_67;
+// P2i Lab (crmod, 2026-12-23): MOV to and from CRn, DRn and TRn (0F 20-26) names registers whatever its mod field says: no SIB byte and no
+// displacement follow. They were counted, and the next instruction was taken 1 to 5 bytes too far. The Intel 386 and 486 do not look at mod
+// (tests on both, told in QEMU's translate.c; the 80386's layout table gives these opcodes a code of their own, B44 in pla_control.svh), nor
+// does a later processor. Bit 3 of the length table, "a SIB byte or a displacement can follow", is 0 for them now, and the structure decode
+// asks it. Their address, of no use, is formed as before. +p2i_crmod_off (simulation only): as before.
+logic      crmod_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_crmod_off")) crmod_off_sim = 1'b1;
+// synthesis translate_on
+wire [3:0] crmod_was = {crmod_off_sim && prefix_0f && (opcode[7:3] == 5'b00100) && !(opcode[2] && opcode[0]), 3'b000};
 // A decode-ROM slot: {recipe ID, 80386 PLA bits 15:12, effective entry}
 // (scripts/gen_recipe_rom.py).
 localparam int ENTRY_SLOT_BITS = 16 + RECIPE_ID_BITS;
@@ -769,7 +779,7 @@ initial if (!$value$plusargs("p2i_rawend_break=%d", rawend_break_sim)) rawend_br
                                       k1q_avail >= 6'd11, k1q_avail >= 6'd10, k1q_avail >= 6'd9, k1q_avail >= 6'd8,
                                       k1q_avail >= 6'd7, k1q_avail >= 6'd6, k1q_avail >= 6'd5, k1q_avail >= 6'd4,
                                       k1q_avail >= 6'd3, k1q_avail >= 6'd2, k1q_avail >= 6'd1, 1'b1};
-wire [3:0] advsum_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]);             // (advsum, below)
+wire [3:0] advsum_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]) | crmod_was; // (advsum, below)
 wire       raw_fit  = (handoff_work.lit2_kind == LIT_NONE) || (handoff_lit_size <= 4'd4) || (rawend_break_sim == 2'd1);
 wire [3:0] raw_end2 = handoff_work.body_len[3:0] - {1'b0, handoff_work.lit2_size};
 // P2i Lab (rawe2, timing only, 2026-12-20): two literals of more than four bytes are a displacement and an immediate behind a ModR/M
@@ -1175,7 +1185,9 @@ end
 // Phase A = fields as handed off; phase B = field A captured (workB holds
 // the merged entry), literal window advanced by lit1_size.
 reg            d2_phaseB;
-decoder_work_t workB;
+// synthesis translate_off
+decoder_work_t workB;                       // P2i Lab (lits, below): the former form, for its check
+// synthesis translate_on
 
 wire [2:0] sizeA    = skel.lit1_size;
 wire [2:0] sizeB    = skel.lit2_size;
@@ -1196,9 +1208,6 @@ assign k2p_off = resident_lit_off;
 // D1 carries raw bytes, not parsed literals. D2 selects the literal start from
 // the registered window; the second field uses the live literal port only when
 // both fields do not fit in this 32-bit view.
-decoder_work_t capA;
-decoder_work_t capAB;
-decoder_work_t capB;
 wire [31:0] skel_raw_lit_win =
     skel_raw_lit_off_r == 2'd0 ? skel_lit_r :
     skel_raw_lit_off_r == 2'd1 ? {skel_raw_hi_r[7:0],  skel_lit_r[31:8]}  :
@@ -1216,6 +1225,36 @@ assign      moffs_lit = mofflit_break_sim ? skel_lit_r : skel_lit_win;
 wire [31:0] winB = (sizeA == 3'd1) ? { 8'h00, skel_lit_win[31:8]}  :
                    (sizeA == 3'd2) ? {16'h0,  skel_lit_win[31:16]} :
                    (sizeA == 3'd3) ? {24'h0,  skel_lit_win[31:24]} : 32'h0;
+// P2i Lab (lits, space only, 2026-12-23): THE LITERALS OF THE INSTRUCTION IN D2. Three readers of the window stood here, each with a whole entry
+// behind it. Two are enough: the literal at the window's start (the first one, or in phase B the second) and the second behind the first.
+// An immediate is one of them, the first one kept over phase B, or what D1 put there (MOV CRn's ModR/M byte). A displacement is asked of the
+// entry only without a ModR/M byte (a branch, ENTER, a far pointer: address_unit.sv takes skel_disp_r): it is the first literal, whose low
+// bytes the second one replaces, if there is one. Check "P2I LITS" (simulation), in every clock with an instruction in D2, against the former
+// form, kept there. +p2i_lits_break=N (simulation only, broken versions for it): 1, the second one is not extended; 2, a far pointer's
+// selector does not replace the offset's low bytes; 3, phase B loses the first immediate.
+logic [1:0] lits_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_lits_break=%d", lits_break_sim)) lits_break_sim = 2'd0;
+// synthesis translate_on
+reg  [31:0] lts_kept_r;                     // phase B: the first literal
+wire [31:0] lts_v1 = literal_value(skel_lit_win, d2_phaseB ? skel.lit2_size : skel.lit1_size,
+                                   d2_phaseB ? skel.lit2_sign_extend : skel.lit1_sign_extend);
+wire [31:0] lts_v2 = literal_value(winB, skel.lit2_size, skel.lit2_sign_extend && (lits_break_sim != 2'd1));
+wire        lts_2  = d2_phaseB || skel.fields_fit;                                      // the second literal can be read
+wire        lts_i1 = (d2_phaseB ? skel.lit2_kind : skel.lit1_kind) == LIT_IMM;
+wire        lts_i2 = !d2_phaseB && skel.fields_fit && (skel.lit2_kind == LIT_IMM);
+wire        lts_ik = !lts_i1 && !lts_i2 && d2_phaseB && (lits_break_sim != 2'd3);
+wire        lts_i0 = !lts_i1 && !lts_i2 && !d2_phaseB;
+wire [31:0] lts_imm = ({32{lts_i1}} & lts_v1) | ({32{lts_i2}} & lts_v2) | ({32{lts_ik}} & lts_kept_r) | ({32{lts_i0}} & skel.entry.immediate);
+wire        lts_d0 = lts_2 && (skel.lit2_kind == LIT_DISP) && (lits_break_sim != 2'd2);  // the displacement's first byte is the second literal's
+wire        lts_d1 = lts_d0 && skel.lit2_size[1];                                       //   and its second one (a selector)
+wire [31:0] lts_dk = d2_phaseB ? lts_kept_r : lts_v1;
+wire [15:0] lts_dn = d2_phaseB ? lts_v1[15:0] : lts_v2[15:0];
+wire [31:0] lts_disp = {lts_dk[31:16], lts_d1 ? lts_dn[15:8] : lts_dk[15:8], lts_d0 ? lts_dn[7:0] : lts_dk[7:0]};
+// synthesis translate_off
+decoder_work_t capA;
+decoder_work_t capAB;
+decoder_work_t capB;
 always_comb begin
     capA  = capture_literal(skel, skel_lit_win,
                             skel.lit1_kind, skel.lit1_size,
@@ -1226,6 +1265,7 @@ always_comb begin
                             workB.lit2_kind, workB.lit2_size,
                             workB.lit2_sign_extend, workB.lit2_mirror_disp);
 end
+// synthesis translate_on
 
 wire       finishing = d2_phaseB || skel.fields_fit;
 wire [3:0] need_now  = d2_phaseB ? {1'b0, sizeB} :
@@ -1247,13 +1287,33 @@ wire d1_bytes_blocked = !skel_v && !consume_prefix && !consume_0f &&
 wire d2_bytes_blocked = skel_v && !d2_window_valid && !bytes_ok;
 assign fetch_blocked = d1_bytes_blocked || d2_bytes_blocked;
 
-decoder_work_t d2_final;
+// synthesis translate_off
+decoder_work_t d2_final;                    // (lits: the former form)
 always_comb begin
     d2_final = d2_phaseB ? capB :
                !has_litA ? skel :
                !has_litB ? capA :
                skel.fields_fit ? capAB : capA;
 end
+longint p2i_lts_n[5];
+initial for (int k = 0; k < 5; k++) p2i_lts_n[k] = 0;
+always @(posedge clk) begin
+    if (d2_stepA) workB <= capA;
+    if (reset_n && skel_v) begin
+        if ((lts_imm !== d2_final.entry.immediate) || (!skel.entry.has_modrm && (lts_disp !== d2_final.entry.displacement)))
+            $fatal(1, "P2I LITS MISMATCH: immediate %08x, before %08x, displacement %08x, before %08x (0f %b op %02x modrm %b %02x, literals %0d:%0d %0d:%0d, phase B %b, fit %b)",
+                   lts_imm, d2_final.entry.immediate, lts_disp, d2_final.entry.displacement, skel.entry.has_0f, skel.entry.opcode, skel.entry.has_modrm,
+                   skel.entry.modrm, skel.lit1_kind, skel.lit1_size, skel.lit2_kind, skel.lit2_size, d2_phaseB, skel.fields_fit);
+        if (i_issue && has_litA) p2i_lts_n[0] <= p2i_lts_n[0] + 1;
+        if (i_issue && lts_i2) p2i_lts_n[1] <= p2i_lts_n[1] + 1;
+        if (i_issue && d2_phaseB) p2i_lts_n[2] <= p2i_lts_n[2] + 1;
+        if (i_issue && lts_d0 && !d2_phaseB) p2i_lts_n[3] <= p2i_lts_n[3] + 1;
+        if (i_issue && lts_d0 && d2_phaseB) p2i_lts_n[4] <= p2i_lts_n[4] + 1;
+    end
+end
+final $display("[decoder] lits coverage: issues with a literal %0d, a second immediate beside the first literal %0d, phase B %0d, ENTER or a 16-bit far pointer %0d, a 32-bit one %0d",
+               p2i_lts_n[0], p2i_lts_n[1], p2i_lts_n[2], p2i_lts_n[3], p2i_lts_n[4]);
+// synthesis translate_on
 
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
@@ -1265,10 +1325,10 @@ always_ff @(posedge clk or negedge reset_n) begin
     end else if (d2_done) begin
         d2_phaseB <= 1'b0;
     end else if (d2_stepA) begin
-        workB <= capA;
         d2_phaseB <= 1'b1;
     end
 end
+always_ff @(posedge clk) if (d2_stepA) lts_kept_r <= lts_imm;                           // (lits; used in phase B only)
 
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
@@ -1359,6 +1419,7 @@ assign d2_disp = skel_disp_r;
 longint p2i_ead_n = 0, p2i_ead_b_n = 0, p2i_ead_l_n = 0;
 always @(posedge clk) begin
     if (reset_n && skel_v && d2_window_valid && skel.entry.has_modrm && !skel.entry.has_moffs &&
+        !(skel.entry.has_0f && (skel.entry.opcode[7:3] == 5'b00100)) &&                    // (crmod: no address)
         (skel_disp_r !== d2_final.entry.displacement))
         $fatal(1, "P2I EADISP MISMATCH: displacement %08x, the instruction's %08x (opcode %02x modrm %02x sib %02x, 32-bit %b, phase B %b)",
                skel_disp_r, d2_final.entry.displacement, skel.entry.opcode, skel.entry.modrm, skel.entry.sib, skel.entry.addr32, d2_phaseB);
@@ -1380,8 +1441,8 @@ always_comb begin
     // entry out of the phase-B mux so its EA and recipe controls remain direct
     // registered skeleton outputs.
     push_entry = skel.entry;
-    push_entry.immediate = d2_final.entry.immediate;
-    push_entry.displacement = d2_final.entry.displacement;
+    push_entry.immediate = lts_imm;                                                     // (lits)
+    push_entry.displacement = lts_disp;
     // Literals do not affect recipe register dependencies. Use the registered
     // D1 skeleton so a second literal phase cannot enter this hazard path.
     push_entry.recipe_gpr_read_mask = recipe_read_mask(skel.entry) |
@@ -1733,10 +1794,17 @@ initial if ($test$plusargs("p2i_bjh_flip")) bjh_flip_sim = 1'b1;
 wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) :
                    njcc_row ? (njcc_brk2_sim ? k1q[23] : (data32 ? k1q[47] : k1q[31])) :
                    (bjcc_break_sim ? k1q[14] : k1q[15]);
-logic [1:0] bjh_ctr [0:63];
-initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd2;      // weakly taken at power-up
-always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= bjh_wctr;
-wire [1:0] d1_bjh_ctr = bjh_ctr[bjh_ridx];
+// P2i Lab (bjhram, space only, 2026-12-23): the counters stand in a memory block of the device (MLAB, read without a clock, as the TLB's
+// copies in paging_tlb.sv) instead of 128 registers with their 64:1 selects. Bit 1 is kept inverted: the block starts at zero, which is
+// then "weakly taken", as before. In the clock behind a counter's write its read is not timed against that write (no_rw_check): it may give
+// either value there. It is a hint, it changes the prefetch's timing only.
+`Z486_DISTRIBUTED_RAM logic [1:0] bjh_ctr [0:63];
+// synthesis translate_off
+initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd0;      // weakly taken at power-up
+// synthesis translate_on
+always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= {!bjh_wctr[1], bjh_wctr[0]};
+wire [1:0] d1_bjh_raw = bjh_ctr[bjh_ridx];
+wire [1:0] d1_bjh_ctr = {!d1_bjh_raw[1], d1_bjh_raw[0]};
 wire d1_is_jcc = (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC);
 wire d1_bjh_nt = !bjh_off_sim && (d1_bjh_ctr[1] == bjh_flip_sim);
 wire d1_jcc_back = !bjcc_off_sim && d1_is_jcc && d1_jcc_sign && !d1_bjh_nt;
@@ -2133,9 +2201,13 @@ task automatic build_struct_work(
                             ? (opcode[0] ? 2'd1 : 2'd0)
                             : w.entry.operand_size;
 
+        // P2i Lab (crmod): len_opc[3] is has_modrm but for 0F 20-26
+        len_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32, modrm[5] | modrm[4]) | crmod_was;
+        has_sib = len_opc[3] && addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100);
+        disp_size = (len_opc[3] && !has_sib) ? modrm_disp_size(addr32, modrm, 8'h00, 1'b0) : 3'd0;
+        w.entry.has_sib = has_sib;
+        w.need_sib = has_sib;
         if (has_modrm) begin
-            has_sib = addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100);
-            disp_size = has_sib ? 3'd0 : modrm_disp_size(addr32, modrm, 8'h00, 1'b0);
             s_len = 3'd2;
 
             unique case (ctl_bits[11:10])
@@ -2158,10 +2230,8 @@ task automatic build_struct_work(
             // the 386 loads with the ModRM byte.
             if (prefix_0f && opcode[7:3] == 5'b00100)
                 w.entry.immediate = {24'h0, modrm};
-            w.entry.has_sib = has_sib;
             w.entry.sib = 8'h00;
             w.entry.imm_size = imm_total_size;
-            w.need_sib = has_sib;
             w.pending_imm_size = has_sib ? imm_total_size : 3'd0;
             w.pending_imm_sign_extend = has_sib ? imm_sign_extend : 1'b0;
             select_register_fields(prefix_0f, opcode, 1'b1, modrm,
@@ -2188,8 +2258,6 @@ task automatic build_struct_work(
                 end
             end
         end else begin
-            has_sib = 1'b0;
-            disp_size = 3'd0;
             if (njcc_row) s_len = 3'd2;             // P2i Lab (njcc): both opcode bytes
             select_register_fields(prefix_0f, opcode, 1'b0, 8'h00,
                                    w.entry.src_reg_sel, w.entry.dst_reg_sel);
@@ -2254,8 +2322,6 @@ task automatic build_struct_work(
         // from one flat table and the displacement from the raw ModR/M bits,
         // in parallel, then add once. entry.length keeps the serial terms;
         // the handoff check ties the two in simulation.
-        len_opc = d1_length_lookup(prefix_0f, opcode, data32, addr32,
-                                   modrm[5] | modrm[4]);
         len_disp = (addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100))
                  ? 3'd0 : modrm_disp_size(addr32, modrm, 8'h00, 1'b0);
         w.body_len = {2'b00, len_opc[2:0]} +

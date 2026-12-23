@@ -1,6 +1,5 @@
 ; p2i_evtf1: the single-step trap behind each kind of instruction: EIP, EFLAGS, ESP, DR6 (repstep, sshold). The words demanded are ours; those of a
-; real Intel processor (i5, /dev/kvm) differ in cases 2a 2b 2c 2f 30 34 (hexadecimal): INT n behind MOV SS, OUTS (KVM runs it in software) and the T
-; bit of a task.
+; real Intel processor (i5, /dev/kvm) differ in cases 2a 2b 2c 2f 30 34 (hexadecimal): INT n behind MOV SS, OUTS and WBINVD (KVM runs both in software).
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

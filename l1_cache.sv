@@ -190,7 +190,15 @@ wire vipt_vga_a = (vipt_resolve_phys_a[31:17] == 15'h5);
 wire vipt_vga_b = (vipt_resolve_phys_b[31:17] == 15'h5);
 wire vipt_out_a = beyond_ram(vipt_resolve_phys_a[31:22], ramin);
 wire vipt_out_b = beyond_ram(vipt_resolve_phys_b[31:22], ramin);
-wire request_uncacheable = !cache_enable || cpu_uncacheable || shared_request;
+// P2i Lab (a20vga, 2026-12-23): the class of a page is told from its address before the A20 mask: with A20 off, 001A0000h to 001BFFFFh passed for RAM,
+// while the memory was asked for the VGA window, and the line was kept (all ones, instead of the picture's bytes). The address here is behind
+// the mask. No other request is changed: the window's own pages are devices already. +p2i_a20vga_off (simulation): as before.
+logic a20vga_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_a20vga_off")) a20vga_off_sim = 1'b1;
+// synthesis translate_on
+wire vga_request = (cpu_addr[31:17] == 15'h5) && !a20vga_off_sim;
+wire request_uncacheable = !cache_enable || cpu_uncacheable || shared_request || vga_request;
 `ifdef VERILATOR
 // Simulation harness switch: a loaded snapshot whose BIOS keeps state in its
 // shadow (SeaBIOS runs interrupt handlers on a stack at 0xE0000-0xEFFFF)
@@ -720,9 +728,13 @@ final $display("[l1_cache] vwsel coverage: direct hits %0d, with a racing store'
 // hit in data_access, whose own terms already hold the EX part of resolve_valid (the segment
 // fault cone then stays off that hit). vipt_resolve_hit is the same AND, regrouped.
 // P2i Lab (tlbsel): the terms of each address, selected last; device pages: vipt_vga_a/b, vipt_out_a/b.
+// P2i Lab (hitfar, timing only, 2026-12-23): no line beyond the RAM is ever kept (ramin), so only an address of 128 MB or more, which the tags
+// do not tell from the RAM's, can hit by mistake: the size and bits 26:24 are left to the start of a fill. Check "P2I WBTOK" (the whole test).
+wire vipt_far_a = ramin[2] ? (|vipt_resolve_phys_a[31:27]) : vipt_out_a;
+wire vipt_far_b = ramin[2] ? (|vipt_resolve_phys_b[31:27]) : vipt_out_b;
 assign vipt_resolve_hit_core = cache_enable &&
-    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_out_a && (|vipt_hit_vec_a))
-                : (!shared_resolve_b && !vipt_vga_b && !vipt_out_b && (|vipt_hit_vec_b)));
+    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_far_a && (|vipt_hit_vec_a))
+                : (!shared_resolve_b && !vipt_vga_b && !vipt_far_b && (|vipt_hit_vec_b)));
 assign vipt_resolve_hit = vipt_resolve_valid && vipt_resolve_hit_core;
 // synthesis translate_off
 // P2i Lab: the old expression of vipt_resolve_hit, every cycle out of reset ("P2I WBTOK MISMATCH").
@@ -775,10 +787,10 @@ assign vipt_fill_start = vipt_fill_start_now;
 // synthesis translate_off
 // "P2I RAMIN" (ramin): no line is ever filled that the RAM does not hold
 longint p2i_rin_n = 0, p2i_rin_l = 0;
-logic   p2i_rin_on = 1'b1;
-initial if ($test$plusargs("p2i_ramin_off")) p2i_rin_on = 1'b0;
-always @(posedge clk) if (!reset && p2i_rin_on) begin
-    if ((state == S_FILL) && ((fill_line[31:17] == 15'h5) || beyond_ram(fill_line[31:22], {1'b1, ramin[1:0]})))
+logic   p2i_rin_off_sim = 1'b0;            // (a name in _sim: a saved state of the whole-system simulator does not bring its own)
+initial if ($test$plusargs("p2i_ramin_off")) p2i_rin_off_sim = 1'b1;
+always @(posedge clk) if (!reset && !p2i_rin_off_sim) begin
+    if ((state == S_FILL) && ((fill_line[31:17] == 15'h5) || ({fill_line, 4'd0} >= (32'h0100_0000 << ramin[1:0]))))     // (by arithmetic: not the function that decides)
         $fatal(1, "P2I RAMIN: a line at %08x is filled, beyond the RAM (size code %0d) or in the VGA window", {fill_line, 4'd0}, ramin[1:0]);
     if (vipt_resolve_valid && vipt_resolve_fill && beyond_ram(vipt_resolve_phys_addr[31:22], {1'b1, ramin[1:0]})) p2i_rin_n <= p2i_rin_n + 1;
     if (vipt_fill_start_now) p2i_rin_l <= p2i_rin_l + 1;

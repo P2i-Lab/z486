@@ -1,6 +1,5 @@
 ; p2i_rfstr: RF in the flags pushed by interrupts and traps inside a string instruction (rfkeep). The words demanded are ours; those of a real Intel
-; processor (i5, /dev/kvm) differ in cases c 12 13 14 15 19 (hexadecimal): a later processor cuts its fast strings elsewhere, and DR7's fixed bits
-; differ.
+; processor (i5, /dev/kvm) differ in cases 12 13 14 15 19 (hexadecimal): there DR7 reads back bit 10 as 1 and bits 12, 14 and 15 as 0.
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0

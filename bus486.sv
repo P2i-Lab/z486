@@ -38,6 +38,7 @@
 // behind) plus the wait charged in the cycle before. A wait is the time from that place to the
 // moment the bus delivers; it is charged to the pacer like an instruction's clocks. The video
 // memory window (A0000h-BFFFFh) is never cacheable; z486 sends its accesses around the L1
+// (as those to addresses without RAM, ramin, 2026-12-23, which are charged like the video memory's: on a real board nothing answers there)
 // (unc_*).
 //
 // Units: 1/256 clock of the 486 core (the pacer counts 1/65536 half clocks: >> 9), 22 bits

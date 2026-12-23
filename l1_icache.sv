@@ -70,7 +70,14 @@ wire [SET_BITS-1:0] patch_set = patch_addr[SET_MSB:SET_LSB];
 wire [WORD_OFFSET_BITS-1:0] patch_word = patch_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
 // The prefetcher consumes whole 16-byte lines, so an uncacheable fetch reads
 // the full line like a fill and delivers it without installing it.
-wire cpu_uncacheable = !cache_enable ||
+// P2i Lab (icfar, 2026-12-23): the tags hold 27 address bits (128 MB). A fetch above them took the code of the RAM 128 MB (or a multiple)
+// below, and left its own line there, for ever (INVD empties nothing here): such a fetch neither hits nor stays. Between the RAM's end and
+// 128 MB a kept line does no harm: nothing is written there, and all ones is what the memory answers. +p2i_icfar_off (simulation): as before.
+logic icfar_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_icfar_off")) icfar_off_sim = 1'b1;
+// synthesis translate_on
+wire cpu_uncacheable = !cache_enable || ((|cpu_addr[31:27]) && !icfar_off_sim) ||
                       (ENABLE_SHARED_MAILBOX && (cpu_addr[31:13] == 19'h67));
 reg  fill_uncached_r;                  // the current fill must not install
 

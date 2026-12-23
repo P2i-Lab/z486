@@ -616,10 +616,10 @@ function automatic seg_desc_t seg_desc_real_mode_code(input [15:0] selector);
     return desc;
 endfunction
 
-// CS descriptor at 386 reset - base is hardwired to FFFF0000h (not F0000h!)
-function automatic seg_desc_t seg_desc_reset_cs();
+// CS descriptor at 386 reset - base is hardwired to FFFF0000h (not F0000h!), or as the system tells (romlow, z486.sv)
+function automatic seg_desc_t seg_desc_reset_cs(input logic [31:0] base);
     seg_desc_t desc;
-    desc.base       = 32'hFFFF0000;                   // Reset: base is FFFF0000h
+    desc.base       = base;
     desc.limit      = 20'hFFFF;                       // Reset: limit is 64KB
     desc.seg_type   = 4'b1010;                        // Code, readable
     desc.S          = 1'b1;
@@ -813,7 +813,7 @@ localparam ALUJMP_JNFLGB = 7'h58;    // JNFLGB: Jump if flags backup NOT active
 localparam ALUJMP_JREP = 7'h59;      // Jump when interrupted REP MOVS needs state correction
 localparam ALUJMP_JNO = 7'h5C;       // JNO: Jump if Not Overflow (OF=0) - used by INTO
 localparam ALUJMP_JNC = 7'h5D;       // JNC: Jump if Not Carry (CF=0)
-localparam ALUJMP_JSEGOK = 7'h5E;    // P2i Lab (far2): no data segment has to be emptied (was JICEWT, the ICE's wait branch)
+localparam ALUJMP_JSEGOK = 7'h5E;    // P2i Lab (far2): no data segment has to be emptied (was JICEWT, the ICE's wait branch); (tsslim) the TSS is long enough
 localparam ALUJMP_JNOINT = 7'h5F;    // JNOINT: Jump if no interrupt pending (always taken in our impl)
 localparam ALUJMP_STSSAF = 7'h30;  // Set TSS access flag; also clears stack push mode
 localparam ALUJMP_CTSSAF = 7'h3A;  // Clear TSS access flag
@@ -1192,6 +1192,8 @@ localparam int UCODE_ROM_DEPTH = 3072;   // P2i Lab: A00-BFF added for the x87 m
 
 localparam [11:0] UADDR_GENERAL_FAULT1 = 12'h85B;  // #GP(0) - sets SIGMA=4, error code=0
 localparam [11:0] UADDR_STACK_FAULT    = 12'h863;  // #SS(0) - sets SIGMA=3, error code=0
+localparam [11:0] UADDR_TSS_FAULT      = 12'h853;  // P2i Lab (tssflt): #TS(TR), sets SIGMA=1: the address differs from 85B in bits 5 to 3 only
+localparam [11:0] UADDR_INNER_STACK    = 12'h84B;  // P2i Lab (tssflt): #SS(TMP_TR), sets SIGMA=3: the same
 localparam [11:0] UADDR_DIVIDE_ERROR   = 12'h824;  // #DE(0) - divide error (vector 0)
 localparam [11:0] UADDR_DOUBLE_FAULT   = 12'h83F;  // #DF - vector 8, zero error code
 localparam [11:0] UADDR_HARDWARE_IRQ   = 12'h82D;  // INTR handler entry point

@@ -16,6 +16,7 @@ module interrupt_controller
     input  logic       uc_exec,
     input  logic [6:0] uc_aluop,
     input  logic       nmi_accept_boundary,
+    input  logic       xfer_undo,          // P2i Lab (xlevt, z486.sv): the event just taken becomes the fault of the transfer before it
     output logic       intr_pending,
     output logic       nmi_request_active,
     output logic       interrupt_pending,
@@ -89,6 +90,11 @@ always_ff @(posedge clk) begin
 
         if (nmi_accept_boundary)
             nmi_pending <= 1'b0;
+        // P2i Lab (xlevt): an NMI taken there was not delivered (its first word, SETNMI, stands in EX): it waits for the next boundary
+        if (xfer_undo && (uc_aluop == ALUJMP_SETNMI)) begin
+            nmi_blocked <= 1'b0;
+            nmi_pending <= 1'b1;
+        end
     end
 end
 

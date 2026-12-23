@@ -369,8 +369,11 @@ PATCHES = [
           copy_from=0x2ED),
     Patch(0x2EC, "real-mode far tail: IND = the new IP", copy_from=0x2F0),
     Patch(0x2ED, "real-mode far tail: eIP, PREF", copy_from=0x2F1),
-    Patch(0x2EE, "real-mode far tail: SIGMA -> CS + RNI", copy_from=0x2F3),
-    Patch(0x2EF, "real-mode far tail: PROTUN <- 0 in the RNI delay slot", copy_from=0x2F2),
+    # P2i Lab (fartail, 2026-12-23): in the 80386's order, PROTUN and then CS. A target beyond the segment's limit faults in the clock
+    # behind 2ED (xferlim, z486.sv): 2EE still runs then, 2EF does not. With CS in 2EE the #GP(0) of a refused JMP, CALL or RET FAR of
+    # real or virtual-8086 mode held the new CS beside the instruction's own IP (a real 80386's captures 66CA, 66CB: its own CS).
+    Patch(0x2EE, "real-mode far tail: PROTUN <- 0, RNI", copy_from=0x2F2, fields=dict(op=0, sub=3)),
+    Patch(0x2EF, "real-mode far tail: SIGMA -> CS, DLY, in the RNI delay slot", copy_from=0x2F3, fields=dict(op=7, sub=0)),
     Patch(0x2FA, "RETF (real mode): jump to the tail at 2EB, no LLIM",
           fields=dict(dst=0x7F, alusrc=0x30, bus=0x3F)),
 
@@ -509,6 +512,16 @@ PATCHES = [
     Patch(0xA79, "JMP [m]: eIP <- the target, RNI", copy_from=0x068, fields=dict(src=0x2D)),
     Patch(0xA7A, "JMP [m]: the delay slot", copy_from=0x069),
 
+    # P2i Lab (loopnj, 2026-12-23): a LOOP, LOOPE or LOOPNE that does not jump wrote its own end into eIP, like a jump: with a 16-bit
+    # operand size (66h in a 32-bit segment) an EIP above 64 KB lost its upper half. The manual gives it no EIP to write, and EIP holds
+    # the next instruction's address since the issue. The words 05B and 05C, which it shared with the LOOP that jumps, are left out.
+    # The former words are the 386's own: a 386 very probably does cut EIP there. That a 486 does not rests on its manual's pseudo-code and
+    # on a later Intel processor; no 386 capture and no 486 measurement decides it. Real mode and virtual-8086 mode reach the case too: a
+    # LOOP whose last byte lies at FFFFh went on at 0, and gives #GP(0) now (p2i_loopnjr, p2i_loopnjv).
+    Patch(0x05D, "LOOP, no jump: IND = EIP, whole; JMP 071", fields=dict(dst=0x7F, alusrc=0x13)),
+    Patch(0x05E, "LOOP, no jump: PREF; RNI", fields=dict(op=1)),
+    Patch(0x071, "LOOP, no jump: eCX <- COUNTR in the RNI delay slot (05C)", copy_from=0x05C, fields=dict(op=7)),
+
     # P2i Lab: POP ES / POP DS in real mode, entered by the decoder when CR0.PE is clear:
     # 0A7-0AB without the jump to the protected-mode routine (0A8).
     Patch(0xA80, "POP sreg (real mode): eSP, RD_WORD", copy_from=0x0A7),
@@ -643,7 +656,7 @@ PATCHES = [
     Patch(0xB2C, "LTR: WR the busy bit (6CB)", copy_from=0x6CB, fields=dict(op=7), fresh=True),
     Patch(0xB2D, "LTR: LJUMP 5D7, the rest of the tail", copy_from=0x5D1, fields=dict(src=0x17, alusrc=0x17), fresh=True),
     Patch(0xB2E, "LTR: DLY", copy_from=0x458, fresh=True),
-    Patch(0x6C8, "LTR: TR <- the selector, SDEL, RNI", fields=dict(op=0)),
+    Patch(0x6C8, "LTR: TR <- the selector, SDEL, RNI; CTSKS (tsksv, event_control.sv)", fields=dict(op=0, aluop=0x3B)),
     Patch(0x6C9, "LTR: its delay slot", fields=dict(dst=0x7F, src=0x3F, aluop=0x7F, alusrc=0x3F, bus=0x3F)),
     Patch(0x6DD, "LLDT, null selector: no read", fields=dict(bus=0x3F)),
     # P2i Lab (seg1, 2026-12-22): a segment register loaded in protected mode: MOV, POP, LDS, LES. The callers had their selector's
@@ -864,6 +877,18 @@ PATCHES = [
     Patch(0xAF7, "IRET, NT set: LJUMP 65C, the return to another task", copy_from=0x808,
           fields=dict(src=0x19, alusrc=0x1C), fresh=True),
     Patch(0xAF8, "IRET, NT set: delay slot", copy_from=0x20E, fresh=True),
+    # P2i Lab (loopcx, 2026-12-23, the Fast core): the #GP(0) of a LOOP on one word whose target lies beyond the limit (z486.sv, event_control.sv)
+    # enters here, at 63F for a count in CX and at 65B for one in ECX: the count is given back, then the fault goes on. They are dead words (the
+    # 80386's end of an IRET to virtual-8086 mode, 63F-65B, is AC0-AD5 here), and their addresses are 83F's and 85B's but for the three upper
+    # bits. The delay slot of 65B is another routine's word: it writes TMPD and COUNTR, which are not needed yet.
+    Patch(0x65B, "refused LOOP, ECX: LJUMP 641", copy_from=0x85B, fields=dict(src=0x19, alusrc=0x01)),
+    Patch(0x63F, "refused LOOP, CX: JMP 642", copy_from=0x05B, fields=dict(dst=0x7F, src=0x3F, alusrc=0x02, sub=3)),
+    Patch(0x640, "refused LOOP, CX: BITS16 (delay slot)", copy_from=0x8EC, fields=dict(aluop=0x25)),
+    Patch(0x641, "refused LOOP, ECX: BITS32", copy_from=0x8EC),
+    Patch(0x642, "refused LOOP: COUNTR = 1, IRF's number of (E)CX", copy_from=0x8EC, fields=dict(aluop=0x3E, alusrc=0x30)),
+    Patch(0x643, "refused LOOP: SIGMA = ECX + 1", copy_from=0x882, fields=dict(src=0x01)),
+    Patch(0x644, "refused LOOP: LJUMP 85B", copy_from=0x85B, fields=dict(alusrc=0x1B)),
+    Patch(0x645, "refused LOOP: IRF <- SIGMA, a word or a double word (delay slot)", copy_from=0x2F3, fields=dict(dst=0x39, op=7)),
     # P2i Lab (far2, 2026-12-23): RETF AND IRET TO AN OUTER LEVEL, 49 words before: CS and SS loaded in line with LDD486, and the four
     # data segments, which the 80386 looks at one by one (16 words), looked at together: JSEGOK (event_control.sv) jumps when none of
     # them has to be emptied. The order is the real processors' (a later Intel, program h_ord): CS, the reads of ESP and SS, the
@@ -947,6 +972,61 @@ PATCHES = [
     Patch(0x2F6, "JMP far [m]: CS is the target", fields=dict(dst=0x61)),
     Patch(0x2F7, "JMP far [m]: the class of its test", fields=dict(aluop=0x67, alusrc=0x12)),
     Patch(0x2F8, "JMP far [m], protected mode: BC9", fields=dict(src=0x2F, alusrc=0x09)),
+
+    # P2i Lab (io4, 2026-12-23): the I/O permission map, read for IN, OUT, INS and OUTS at a level above IOPL and in virtual-8086 mode. A double
+    # word looked at the bits of the first three of its four ports: the 80386's own words make the mask as 2 * size - 1 (1, 3, 7). The
+    # manuals of the 386 and of the 486 want all four bits clear, and later processors look at the four (ca_ioba, ca_iob); what an Intel486
+    # does is not known. The mask is now "size" ones shifted out of FFFFFFFFh (1, 3, Fh), in the same words and clocks. All its bits lie in
+    # the two bytes that are read. With a 286 TSS (2CD jumps) the mask itself, never 0, goes to the test at 2D3: refused, as before.
+    Patch(0x2C2, "I/O map: TMPB <- the port; the shift by the size of the transfer", fields=dict(aluop=0x7B, alusrc=0x39)),
+    Patch(0x2C4, "I/O map: SIGMA = a one for each port: 1, 3, Fh", fields=dict(src=0x3F, aluop=0x10, alusrc=0x38)),
+    Patch(0x2CE, "I/O map: SIGMA = these ones", fields=dict(aluop=0x15)),
+    # P2i Lab (tss16, 2026-12-23): the offset of the map's word in the TSS, base + port / 8, is cut to 16 bits in every mode. A base above DFFFh
+    # (FFFFh is an old way to say "no map") then takes the permission from the start of the TSS and no limit refuses it. Intel says so of the
+    # Intel486, whose TSS is a 16-bit segment (Architecture Compatibility, "Differences in I/O Map Base Addresses"), and asks for DFFFh at most
+    # on every 80386 (C0 sheet); a Pentium refuses. 16-bit and virtual-8086 code did it already (segmentation_unit.sv, eff_offset), 32-bit code
+    # did not (ca_iobb, ca_iob2). No clock more (one more when the map's word misses the TLB or the cache, its read starts one word later):
+    # the AND that made port modulo 8 is not needed, the shift of a byte (LDBSLM) counts so by itself.
+    Patch(0x2CA, "I/O map: SIGMA = the map's base + port / 8", fields=dict(aluop=0x0C, alusrc=0x0C)),
+    Patch(0x2CB, "I/O map: SIGMA = its 16 low bits", fields=dict(dst=0x7F, aluop=0x08, alusrc=0x36, bus=0x3F, sub=3)),
+    Patch(0x2CC, "I/O map: IND <- that offset; byte size for 2CF and 2D0", fields=dict(dst=0x69, src=0x1E, aluop=0x24, alusrc=0x3F, bus=0x25, sub=0)),
+    Patch(0x2CD, "I/O map: read the word there; a 286 TSS has no map", fields=dict(bus=0x15)),
+    Patch(0x2CF, "I/O map: the ones go up by port modulo 8", fields=dict(aluop=0x79, alusrc=0x0B)),
+    # P2i Lab (tssdsc, 2026-12-23): a task switch by JMP or IRET ends the busy state of the task it leaves: 78E reads the high dword of its
+    # descriptor, 790 clears bit 9, 791 writes it back. The 80386 does this with a word. Here the store behind a step of four writes four
+    # bytes, and since selw (z486.sv, 2026-12-22) the read took two: the upper half came back as 0, bits 31:24 of the TSS's base with it. A
+    # task whose TSS lies above 16 MB (Linux 2.0: C0000000h and up) was lost at its first switch. 78E now reads four bytes (crA_j5).
+    Patch(0x78E, "TSS descriptor of the old task: read its high dword, 32 bits", fields=dict(bus=0x17)),
+    # P2i Lab (tssldt, 2026-12-23): the first store of the outgoing state into a 286 TSS, DS at 28h, wrote four bytes: the last step of IND was
+    # still the 4 of 74B, and a store of a selector is as wide as that step. The LDT's selector behind it (2Ah), a static field, became 0:
+    # a 286 task left by JMP, CALL, INT or IRETD had no LDT the next time. The address is now made as 29h - 1, a step of one: two bytes (crA_j5).
+    Patch(0x72D, "leave a 286 task: IND <- 29h - 1, STSKS", fields=dict(src=0x14, alusrc=0x34, bus=0x26)),
+    # P2i Lab (cr3sw, 2026-12-23): a task switch loads CR3 when paging is on and the new value is another one. The difference went to COUNTR
+    # and 792 (JCNTZ) tested it, but that test sees 16 bits when the instruction's address size is 16: from 16-bit code, from virtual-8086
+    # code (INT, a fault or an interrupt through a task gate) or with a 67h prefix, a CR3 that differed by a multiple of 64 KB was not
+    # loaded, and the new task ran with the old one's pages (crA_j4). The difference is now tested by a carry, all its 32 bits: 782 adds
+    # FFFFFFFFh (paging on) or 0, 784 jumps when there is no carry, else 786 sets COUNTR, which 778 has cleared, to 1. So that the carry has
+    # its place the word with the T bit is read first. The same number of words; one clock less when CR3 stays, one more for a 286 TSS.
+    Patch(0x779, "load a task: a 286 TSS goes on at 783", fields=dict(alusrc=0x09)),
+    Patch(0x77C, "load a task: IND <- the word with the T bit (780)", copy_from=0x780),
+    Patch(0x77D, "load a task: TMPC <- the new CR3; read the T bit", copy_from=0x77F, fields=dict(aluop=0x7F, alusrc=0x3F, bus=0x15)),
+    Patch(0x77E, "load a task: IND <- CR3 (77D), behind the read", copy_from=0x77D, fields=dict(sub=0)),
+    Patch(0x77F, "load a task: SIGMA = the T bit (783)", copy_from=0x783),
+    Patch(0x780, "load a task: TMPE <- the T bit (784)", copy_from=0x784),
+    Patch(0x781, "load a task: SIGMA = the old CR3 - the new one", fields=dict(dst=0x7F, src=0x2E, aluop=0x0E, alusrc=0x0C, bus=0x3F, sub=3)),
+    Patch(0x782, "load a task: carry = paging is on and they differ", fields=dict(dst=0x7F, src=0x1E, aluop=0x0C, alusrc=0x0B, bus=0x3F, sub=3)),
+    Patch(0x783, "load a task: TMPeSP <- ESP (785)", copy_from=0x785),
+    Patch(0x784, "load a task: no carry: 787", fields=dict(dst=0x7F, src=0x3F, aluop=0x5D, alusrc=0x02, bus=0x3F, sub=3)),
+    Patch(0x785, "load a task: delay slot: TMPeIP <- EIP; FLGSBA (786)", copy_from=0x786),
+    Patch(0x786, "load a task: COUNTR = 1: 792 loads CR3", fields=dict(dst=0x7F, src=0x3F, aluop=0x3E, alusrc=0x30, bus=0x3F, sub=3)),
+    # 792 asks "not 1" instead of "0" (COUNTR is 0 or 1 there): with a breakpoint armed MOVS forces the condition "0" (movsbp, event_control.sv),
+    # so a fault or a debug exception of MOVS that went through a task gate kept the old task's CR3 (p2i_tskmovs).
+    Patch(0x792, "load a task: COUNTR is not 1: CR3 stays", fields=dict(aluop=0x49)),
+    # P2i Lab (tsknul, 2026-12-23): a new TSS with a null selector (LDT, DS, ES, FS, GS). 7E5 and 7E6 are the 386's locked way to give a refused
+    # descriptor back as it was read. Since selrd (protection.sv, 2026-12-22) a refused selector's descriptor is not read, and 7E6 stored what
+    # an older read had left over bytes 4 to 7 of the GDT's entry 0, where programs may keep data (p2i_tsknul, p2i_tsknul2). Nothing is stored now:
+    # the descriptor of a refused selector has not changed.
+    Patch(0x7E6, "load a task: a selector is refused: its descriptor is not written", fields=dict(bus=0x3F, sub=3)),
 
     # D8 m32 arithmetic and D9 /0 FLD use a paging-owned demand read and post
     # the completed operand directly to the integrated x87. Dynamic CR0/x87
@@ -1300,6 +1380,54 @@ PATCHES = [
     # addresses in the CPU control path.
     Patch(0x20D, "RPTI restart: TMPeIP -> restart EIP and prefetch",
           fields=dict(dst=DEST_USTEP_RPTI_EIP)),
+
+    # P2i Lab (tssflt, 2026-12-23): two more entries for the limit faults (z486.sv), in dead words (the 80386's page fault, 849-856: 8E9 here):
+    # 853 #TS(TR) for the running task's TSS, 84B #SS(TMP_TR) for the stack of an inner level. 853 asks TR itself: the word that reads the inner
+    # stack's pointer (602) also loads TMP_TR, and does not run when it waits for the memory in the clock of its fault. 84E is the microcode's
+    # own #TS(TMP_TR), for 749 and A6D.
+    # P2i Lab (tsslim, 2026-12-23): A TASK SWITCH LOOKS AT THE NEW TSS'S LIMIT BEFORE IT CHANGES ANYTHING, as the documents want it (step 2): 747 and
+    # 669, JSEGOK (z486.sv tss_short), else #TS(the new TSS). The 80386's microcode meets the limit when it reads the new state: the new TSS
+    # busy, the old state saved. An IRET has filled TR's descriptor register by then: A6A-A6E fill it again from the GDT (an entry that somebody
+    # has changed since LTR is refused there: the fault then names TR, not the new TSS; two errors of the system at once). The words 669-66B
+    # were the ICE's, 71F-723 and 747-749 are packed, 723 is there for the clocks. 722 is free.
+    Patch(0x84B, "no room on the stack of an inner level: SIGMA = its selector (86A)", copy_from=0x86A),
+    Patch(0x84C, "no room on the stack of an inner level: LJUMP 874 (868)", copy_from=0x868),
+    Patch(0x84D, "no room on the stack of an inner level: the error code, #SS (86C)", copy_from=0x86C),
+    Patch(0x84E, "the new TSS is too short: SIGMA = its selector (86A)", copy_from=0x86A),
+    Patch(0x84F, "the new TSS is too short: LJUMP 874 (868)", copy_from=0x868),
+    Patch(0x850, "the new TSS is too short: the error code, #TS (869)", copy_from=0x869),
+    Patch(0x853, "beyond the limit of the TSS: SIGMA = TR's selector (86A)", copy_from=0x86A, fields=dict(src=0x29)),
+    Patch(0x854, "beyond the limit of the TSS: LJUMP 874 (868)", copy_from=0x868),
+    Patch(0x855, "beyond the limit of the TSS: the error code, #TS (869)", copy_from=0x869),
+    Patch(0x720, "task gate: LJUMP 747", copy_from=0x722,
+          fields=dict(alusrc=0x07)),
+    Patch(0x721, "task gate: delay slot: SIGMA = the high dword, busy (720)", copy_from=0x720),
+    Patch(0x723, "the old task is saved: a word that does nothing (the clocks stay the same)",
+          fields=dict(dst=0x7F, src=0x3F, aluop=0x7F, alusrc=0x3F)),
+    Patch(0x73F, "the old task is saved: LCALL 723",
+          fields=dict(alusrc=0x23)),
+    Patch(0x661, "IRET to another task, the old one is saved: LCALL 723",
+          fields=dict(alusrc=0x23)),
+    Patch(0x747, "JMP, CALL, INT to a task: the new TSS is long enough: 74A",
+          fields=dict(aluop=0x5E, alusrc=0x02)),
+    Patch(0x748, "JMP, CALL, INT to a task: delay slot: TMPD <- TMPG (748, 749)", copy_from=0x749,
+          fields=dict(src=0x12)),
+    Patch(0x749, "JMP, CALL, INT to a task: the new TSS is too short: LJUMP 84E", copy_from=0x722,
+          fields=dict(src=0x21, alusrc=0x0E)),
+    Patch(0x669, "IRET to another task: the new TSS is long enough: 66C",
+          fields=dict(dst=0x7F, src=0x3F, aluop=0x5E, alusrc=0x02)),
+    Patch(0x66A, "IRET to another task: delay slot",
+          fields=dict(dst=0x7F, src=0x3F, aluop=0x7F, alusrc=0x3F)),
+    Patch(0x66B, "IRET to another task: the new TSS is too short: LJUMP A6A", copy_from=0x722,
+          fields=dict(src=0x29, alusrc=0x2A)),
+    Patch(0xA6A, "IRET, the new TSS is too short: TR's descriptor register again (665)", copy_from=0x665, fresh=True),
+    Patch(0xA6B, "IRET, the new TSS is too short: LCALL 5C9 (666)", copy_from=0x666, fresh=True),
+    Patch(0xA6C, "IRET, the new TSS is too short: SLCTR <- TR, its test (667)", copy_from=0x667,
+          fields=dict(src=0x29, sub=3), fresh=True),
+    Patch(0xA6D, "IRET, the new TSS is too short: LJUMP 84E", copy_from=0x722,
+          fields=dict(src=0x21, alusrc=0x0E), fresh=True),
+    Patch(0xA6E, "IRET, the new TSS is too short: delay slot: SDEL (668); TMP_TR <- its selector", copy_from=0x668,
+          fields=dict(dst=0x13, src=0x12), fresh=True),
 
     # A task switch establishes CPL from the incoming CS selector. Ordinary
     # protected-mode CS writes retain the current RPL, so distinguish this
@@ -1927,7 +2055,8 @@ def resolve_scratch_problems(words: list[int], addr: int) -> list[str]:
 
 # P2i Lab (far2): JSEGOK jumps when a return to an outer level leaves the data segments as they are. Its code was JICEWT's, which never
 # jumped: seven words of the 80386 carried it.
-JSEGOK, JSEGOK_WORDS = 0x5E, (0x695,)
+# (tsslim) 669 and 747: a new TSS that is long enough; the words in front of them (668, 746, 721) must have bit 7 of their address clear (z486.sv segs_ok_r).
+JSEGOK, JSEGOK_WORDS = 0x5E, (0x669, 0x695, 0x747)
 
 
 def validate_resolve_scratch(words: list[int]) -> None:

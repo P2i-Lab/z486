@@ -5,6 +5,9 @@
 `include "z486_platform.svh"
 module prefetch
     import z486_pkg::*;
+#(
+    parameter [31:0] RESET_CS_BASE = 32'hFFFF_0000                   // P2i Lab (romlow, z486.sv)
+)
 (
     input             clk,
     input             reset_n,
@@ -877,6 +880,58 @@ always_comb begin
     end
 end
 
+// P2i Lab (pqen, space only, 2026-12-23): the queue's registers. Every bit chose among the word itself, the fetched line, the target line and
+// (Fast core) the kept lines: two gates a bit. A word is written only when it takes a line, by an enable of its own, and then a bit chooses
+// among the lines alone, in one gate, two bits in one ALM. What stands at a word that is not written does not matter. Check "P2I PQEN"
+// (simulation): in every clock the word that the queue holds next is queue_next's, the former one. +p2i_pqen_break=N (simulation only,
+// broken versions for it): 1, a fill writes the words in front of its first one too; 2, a flush that misses writes the queue;
+// 3, a flush takes the line from the cache though the target line has landed.
+logic [1:0] pqen_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pqen_break=%d", pqen_break_sim)) pqen_break_sim = 2'd0;
+// synthesis translate_on
+wire         pq_hit = spec_line_match || spec_data_now || (pqen_break_sim == 2'd2);     // of a flush: the target's line is here
+`ifdef P2I_CORE_FAST
+wire         pq_tl  = q_flush && tl_hit_t;                                              // ...it is a kept one
+wire         pq_ln  = q_flush && (spec_valid || (winsh_break_sim == 4'd3)) && (pqen_break_sim != 2'd3);     // ...or has landed before (hitline)
+`else
+wire         pq_ln  = q_flush && !spec_data_now && (pqen_break_sim != 2'd3);
+`endif
+logic [7:0]  pq_en;
+logic [31:0] pq_d [7:0];
+always_comb
+    for (int k = 0; k < 8; k++) begin
+`ifdef P2I_CORE_FAST
+        pq_en[k] = q_flush ? pq_hit
+`else
+        pq_en[k] = q_flush ? (pq_hit && (k < 4) && (2'(k) >= spec_off[3:2]))
+`endif
+                           : (good_ack && (pf_wptr[2] == (k >= 4)) && ((2'(k) >= pf_fetch_word_start) || (pqen_break_sim == 2'd1)));
+        pq_d[k]  =
+`ifdef P2I_CORE_FAST
+                   pq_tl ? ((k < 4) ? line_word(tl_q0[127:0], 2'(k)) : line_word(tl_q1[127:0], 2'(k))) :
+`endif
+                   pq_ln ? line_word(spec_line, 2'(k)) : line_word(pf_rdata, 2'(k));
+    end
+always_ff @(posedge clk)
+    for (int k = 0; k < 8; k++)
+        if (pq_en[k]) prefetch_queue[k] <= pq_d[k];
+// synthesis translate_off
+longint p2i_pqen_n[3];
+initial for (int k = 0; k < 3; k++) p2i_pqen_n[k] = 0;
+always @(posedge clk) if (reset_n) begin
+    for (int k = 0; k < 8; k++)
+        if ((pq_en[k] ? pq_d[k] : prefetch_queue[k]) !== queue_next[k])
+            $fatal(1, "P2I PQEN MISMATCH: word %0d of the queue next %08x, before %08x (enable %b, flush %b hit %b, ack %b)", k,
+                   pq_en[k] ? pq_d[k] : prefetch_queue[k], queue_next[k], pq_en[k], q_flush, pq_hit, good_ack);
+    if (fill_commit) p2i_pqen_n[0] <= p2i_pqen_n[0] + 1;
+    if (spec_flush_hit) p2i_pqen_n[1] <= p2i_pqen_n[1] + 1;
+    if (spec_flush_hit && !spec_data_now) p2i_pqen_n[2] <= p2i_pqen_n[2] + 1;
+end
+final $display("[z486] pqen coverage: fills %0d, flushes whose line was here %0d, of them kept or landed before %0d", p2i_pqen_n[0], p2i_pqen_n[1],
+               p2i_pqen_n[2]);
+// synthesis translate_on
+
 // synthesis translate_off
 reg PF_CUR = 1'b0;
 initial if ($test$plusargs("pf_cur")) PF_CUR = 1'b1;
@@ -1490,7 +1545,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         pf_fault_code_r <= 3'b000;
         pf_fault_addr_r <= 32'h0;
         pf_drop_inflight <= 1'b0;
-        pf_fetch_addr <= 32'hFFFF_FFF0;  // Reset vector, cache-line aligned
+        pf_fetch_addr <= {RESET_CS_BASE[31:16], 16'hFFF0};  // Reset vector, cache-line aligned (romlow)
         pf_req_toggle <= 1'b0;
         pf_redirect_queued <= 1'b0;
         pf_ack_prev <= 1'b0;
@@ -1511,9 +1566,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         pf_byte_offset <= byte_offset_next;
         k1p_word <= k1p_word_next;
         k1p_boff <= k1p_boff_next;
-        k1q_r <= k1q_next;
-        for (int k = 0; k < 8; k++)
-            prefetch_queue[k] <= queue_next[k];
+        k1q_r <= k1q_next;                              // (the queue's words: pqen, above)
 
         // The landed line dies with a store to it.
         if (tl_kall_r || tl_k_st1)
@@ -1831,7 +1884,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         pf_fault_code_r <= 3'b000;
         pf_fault_addr_r <= 32'h0;
         pf_drop_inflight <= 1'b0;
-        pf_fetch_addr <= 32'hFFFF_FFF0;  // Reset vector, cache-line aligned
+        pf_fetch_addr <= {RESET_CS_BASE[31:16], 16'hFFF0};  // Reset vector, cache-line aligned (romlow)
         pf_req_toggle <= 1'b0;
         pf_linear_addr <= 32'h0;
         pf_redirect_queued <= 1'b0;
@@ -1856,9 +1909,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         pf_byte_offset <= byte_offset_next;
         k1p_word <= k1p_word_next;
         k1p_boff <= k1p_boff_next;
-        k1q_r <= k1q_next;
-        for (int k = 0; k < 8; k++)
-            prefetch_queue[k] <= queue_next[k];
+        k1q_r <= k1q_next;                              // (the queue's words: pqen, above)
 
         if (q_flush) begin
             pf_fetch_addr <= {pf_flush_addr[31:4], 4'b0000};

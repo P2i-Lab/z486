@@ -61,28 +61,39 @@ module dsp_mul (
     wire signed [33:0] p16 = a16_s * b16_s;
 
     // 32-bit: the four partial products are summed in two stages, each a
-    // DSP multiply plus one 64-bit add: the start cycle forms the low pair
-    // (p0 + p1 << 16) and the high pair (p2 << 16 + p3 << 32), the next cycle
+    // DSP multiply plus one add: the start cycle forms the middle pair
+    // (p1 + p2) beside the outer pair (p0, p3 << 32), the next cycle
     // adds them.
     reg [1:0] cycle_count;
     reg [63:0] acc;
-    reg [63:0] part_lo;
-    reg [63:0] part_hi;
+    // P2i Lab (mulmid, space only, 2026-12-23): the two middle products (of a low and a high half) are added first, a sum that a DSP block
+    // forms behind its two multipliers, and the two outer ones stand side by side: one addition of 48 bits is left where three stood.
+    // Check "P2I MULMID" (simulation) against the product of the operands. +p2i_mulmid_break (simulation only, a broken version for it):
+    // the middle sum's sign is lost.
+    reg signed [34:0] mid;                  // p1 + p2
+    reg [63:0] outer;                       // p3 << 32 | p0
+    logic mulmid_break_sim = 1'b0;
+    // synthesis translate_off
+    initial if ($test$plusargs("p2i_mulmid_break")) mulmid_break_sim = 1'b1;
+    // synthesis translate_on
+    wire signed [34:0] mid_c = p1 + p2;
+    wire [47:0] mid_x  = {{13{mid[34] && !mulmid_break_sim}}, mid};
+    wire [63:0] mm_sum = {outer[63:16] + mid_x, outer[15:0]};
 
     always_ff @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             cycle_count <= 2'd0;
             acc <= 64'd0;
-            part_lo <= 64'd0;
-            part_hi <= 64'd0;
+            mid <= 35'sd0;
+            outer <= 64'd0;
             active <= 1'b0;
         end else if (start && cycle_count == 2'd0 && op_size == 2'd2) begin
-            part_lo <= {32'd0, p0[31:0]} + {{16{p1[33]}}, p1, 16'b0};
-            part_hi <= {{16{p2[33]}}, p2, 16'b0} + {p3[31:0], 32'b0};
+            mid <= mid_c;
+            outer <= {p3[31:0], p0[31:0]};
             cycle_count <= 2'd1;
             active <= 1'b1;
         end else if (cycle_count == 2'd1) begin
-            acc <= part_lo + part_hi;
+            acc <= mm_sum;
             cycle_count <= 2'd0;
             active <= 1'b0;
         end
@@ -94,7 +105,7 @@ module dsp_mul (
     //   lo32  the low 32 bits of the 32-bit product in the start cycle, from the partial
     //         products (p1 and p2 reach the low half with their low 16 bits only, whatever
     //         their sign);
-    //   sum2  the full 32-bit product from the cycle after the start (part_lo + part_hi, the
+    //   sum2  the full 32-bit product from the cycle after the start (the middle sum on the outer products, the
     //         sum acc takes only at the end of that cycle); it stays equal to acc until the
     //         next 32-bit start.
     // fast_r marks a 32-bit pipeline started by FMUL_GO: it raises no done pulse (below).
@@ -105,9 +116,9 @@ module dsp_mul (
         else if (start && cycle_count == 2'd0 && op_size == 2'd2)
             fast_r <= fast;
     end
-    wire [15:0] lo32_hi = p0[31:16] + p1[15:0] + p2[15:0];
+    wire [15:0] lo32_hi = p0[31:16] + mid_c[15:0];                       // (mulmid)
     assign lo32 = {lo32_hi, p0[15:0]};
-    assign sum2 = part_lo + part_hi;
+    assign sum2 = mm_sum;
     // synthesis translate_off
     // P2I FMUL BUSY: FMUL_GO only with the 32-bit pipeline idle (cycle_count 0); a start in its
     // second cycle would be dropped (the start branch above needs cycle_count 0).
@@ -118,6 +129,25 @@ module dsp_mul (
     // synthesis translate_on
 `endif
 
+    // synthesis translate_off
+    logic signed [65:0] p2i_mm_ref = 66'sd0;
+    logic               p2i_mm_v = 1'b0;
+    longint             p2i_mm_n = 0, p2i_mm_neg = 0;
+    always @(posedge clk) begin
+        if (start && (cycle_count == 2'd0) && (op_size == 2'd2)) begin
+            p2i_mm_ref <= $signed({is_signed && multiplicand[31], multiplicand}) * $signed({is_signed && multiplier[31], multiplier});
+            p2i_mm_v   <= reset_n;
+        end
+        if (reset_n && p2i_mm_v && (mm_sum !== p2i_mm_ref[63:0]))
+            $fatal(1, "P2I MULMID MISMATCH: product %016x, the operands' is %016x", mm_sum, p2i_mm_ref[63:0]);
+        if (reset_n && (cycle_count == 2'd1)) begin
+            p2i_mm_n <= p2i_mm_n + 1;
+            if (mid[34]) p2i_mm_neg <= p2i_mm_neg + 1;
+        end
+    end
+    final $display("[dsp_mul] mulmid coverage: 32-bit products %0d, with a negative middle sum %0d", p2i_mm_n, p2i_mm_neg);
+    // synthesis translate_on
+
     reg done_r;
     always_ff @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
@@ -125,7 +155,7 @@ module dsp_mul (
         end else begin
             // Done pulses high when:
             // - 8/16-bit: one cycle after start
-            // - 32-bit: one cycle after the two partial sums are added
+            // - 32-bit: one cycle after the two pairs are added
 `ifdef P2I_CORE_FAST
             // P2i Lab (fmul): never for FMUL_GO's start (fast, fast_r). Its routine does not wait
             // for done, and the pulse can come after the successor's instr_start: mul_div's

@@ -246,6 +246,9 @@ module data_access
     output logic                    rd_fast_valid_r,
     output logic                    ret_redirect,
     output logic                    rmw_fallback_delay_r,
+    output logic                    rmw_fb_go_r,      // P2i Lab (rmwfb): ...its first step: the ROM is sent to the instruction's routine
+    output logic                    rmw_fb_step_r,    // P2i Lab (rmwfb): ...its second: the ROM goes on to that routine's next word
+    input  logic                    rom_moves,        // P2i Lab (rmwfb): the microcode ROM moves in this clock
     input  logic [11:0]             i_fb_entry,       // P2i Lab (rfb): recipe_fallback_entry of the instruction, a register (z486.sv, uctgt)
     output logic                    rmw_fast_active_r,
     output logic                    stall_fast_store,
@@ -620,6 +623,12 @@ reg        rd_fast_hold_r;             // rd_fast_valid_r of an instruction that
 logic      armrmw_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_armrmw_off")) armrmw_off_sim = 1'b1;
+// synthesis translate_on
+logic       rmwfb_off_sim = 1'b0;          // P2i Lab (rmwfb), below
+logic [1:0] rmwfb_break_sim = 2'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmwfb_off")) rmwfb_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_rmwfb_break=%d", rmwfb_break_sim)) rmwfb_break_sim = 2'd0;
 // synthesis translate_on
 assign stall_rmw_probe = rd_fast_hold_r && i_first &&
                          (rd_fast_x_r ? !(rd_fast_xm_r || rd_fast_xfail_r) : !rd_fast_probed_r);
@@ -2449,6 +2458,8 @@ always_ff @(posedge clk) begin
         rmw_fast_size_r <= 2'd0;
         rmw_fast_lane_r <= 2'd0;
         rmw_fallback_delay_r <= 1'b0;
+        rmw_fb_go_r <= 1'b0;
+        rmw_fb_step_r <= 1'b0;
     end else begin
         // P2i Lab (pshare): a clock without a statement keeps the whole flag (its sharing arm lasts one clock)
         rd_fast_probed_q <= (pshare_break_da_sim == 4'd3) ? rd_fast_probed_q : rd_fast_probed_r;
@@ -2527,16 +2538,39 @@ always_ff @(posedge clk) begin
                 rmw_fast_lane_r <= rd_fast_lane_r;
             end else begin
                 rmw_fallback_delay_r <= 1'b1;
+                rmw_fb_go_r <= 1'b1;
             end
         end
 
         // Keep the overlay inert while its registered rejection redirects the
-        // two-stage ROM pipeline. The target word is held for one cycle and
-        // executes normally after this token is cleared.
-        if (rmw_fallback_delay_r &&
-            (uc_addr == i_fb_entry) &&                // P2i Lab (rfb, timing only, 2026-12-20): the table stood here, in front of the two
-            (uc_addr_mem_r == i_fb_entry))            // compares. Check "P2I UCTGT" (z486.sv) in each clock with rmw_fallback_delay_r.
-            rmw_fallback_delay_r <= 1'b0;
+        // two-stage ROM pipeline.
+        // P2i Lab (rmwfb, 2026-12-23): THE ROUTINE'S FIRST WORD RUNS ONCE. The token stayed until that word (its [RD]) stood in both stages of
+        // the ROM: the word read the operand in the clock in which it was still held, then ran twice, each time with its read. Three reads at a
+        // direct page (the VGA's memory: a read-modify-write there took twice the time it needs), and behind a miss in the RAM three clocks
+        // too many. Now the token takes two steps, a clock each when nothing stalls, for the two words of the overlay that are in the ROM's
+        // stages: rmw_fb_go_r sends the ROM to the routine, rmw_fb_step_r lets it go on to the routine's second word (as behind a fault's
+        // delay slot). Then the first word stands in EX and runs. Check "P2I RMWFB" (z486.sv).
+        // +p2i_rmwfb_off (simulation only): as before. +p2i_rmwfb_break=N (simulation only, broken versions for the check): 1, the second
+        // step does not go on (the word runs twice); 2, the token ends with the first step (a word of the overlay runs).
+        if (rmwfb_off_sim) begin
+            if (rmw_fallback_delay_r && (uc_addr == i_fb_entry) && (uc_addr_mem_r == i_fb_entry)) begin
+                rmw_fallback_delay_r <= 1'b0;
+                rmw_fb_go_r <= 1'b0;
+            end
+        end else if (rom_moves) begin
+            if (rmw_fb_go_r) begin
+                rmw_fb_go_r <= 1'b0;
+                rmw_fb_step_r <= 1'b1;
+                if (rmwfb_break_sim == 2'd2) begin
+                    rmw_fb_step_r <= 1'b0;
+                    rmw_fallback_delay_r <= 1'b0;
+                end
+            end
+            if (rmw_fb_step_r) begin
+                rmw_fb_step_r <= 1'b0;
+                rmw_fallback_delay_r <= 1'b0;
+            end
+        end
 
         if (rmw_store_accepted)
             rmw_fast_active_r <= 1'b0;
@@ -2550,6 +2584,8 @@ always_ff @(posedge clk) begin
             // synthesis translate_on
             rmw_fast_active_r <= 1'b0;
             rmw_fallback_delay_r <= 1'b0;
+            rmw_fb_go_r <= 1'b0;
+            rmw_fb_step_r <= 1'b0;
         end
     end
 end
@@ -2929,7 +2965,7 @@ initial if (!$value$plusargs("p2i_x1last_break=%d", x1last_break_sim)) x1last_br
 // P2i Lab (xflt, timing, 2026-12-20): nor the fault of the store itself: the segment check's answer, the latest signal of the clock, stood
 // in front of the whole processor's stall by this term alone. A crossing store that faults now holds its word in the fault's clock, as
 // one that a page fault stops does: the word does not run, its second part is not loaded (st_x1), and the fault's routine comes as
-// before. The faults that registers alone give still let the word go. Check "P2I X1LAST". Tests: p2i_oldflt, p2i_xstore.
+// before. (gp_early, the faults that registers alone give, is 0 in z486.sv: they hold the word too.) Check "P2I X1LAST". Tests: p2i_oldflt, p2i_xstore.
 logic       xflt_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_xflt_break")) xflt_break_sim = 1'b1;       // (a broken version for the check: no fault is looked at)

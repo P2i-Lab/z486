@@ -90,12 +90,12 @@ start:
 .l7:
     inc ebx
     dec ecx
-    o16 jnz near .l7
+    jnz near word .l7
     CHECK ebx, 7
     ; (8) forward rel16 Jcc taken
     xor ebx, ebx
     xor eax, eax
-    o16 jz near .f8
+    jz near word .f8
     add ebx, 1000
 .f8:
     inc ebx

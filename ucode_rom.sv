@@ -95,11 +95,11 @@ reg [8:0] q_ind_ctrl_r;
 reg q_fpu_f8_r;
 
 // P2i Lab (xraw): a write's data: OPR_R's (the four bus codes that write OPR_R), the word's own source (OPR_W is its
-// destination and it is no WR W), or, with neither, what z486.sv takes by the WR W decode and from OPR_W.
+// destination, a WR W included: wrown, 2026-12-23), or, with neither, OPR_W.
 function automatic logic [1:0] wr_sel_predecode(input [36:0] w);
     logic opr;
     opr = (w[5:0] == BUSOP_WR_OPR) || (w[5:0] == BUSOP_WR_PLUS) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_WR_OPR_WORD);
-    wr_sel_predecode = {opr, !opr && (w[5:0] != BUSOP_WR_WORD) && (w[5:0] != BUSOP_RD_WORD) && (w[5:0] != BUSOP_RD_OPR_WORD) && (w[30:24] == DEST_OPR_W)};
+    wr_sel_predecode = {opr, !opr && (w[30:24] == DEST_OPR_W)};
 endfunction
 
 // ALU source 1e is the historical 0x800000f8 coprocessor command port. z486

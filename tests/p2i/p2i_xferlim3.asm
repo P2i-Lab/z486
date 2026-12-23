@@ -324,8 +324,8 @@ ya_go:
     SETG CODE_BASE + idt + 6 * 8, 0x08, h6, 0x8E
     ; the last byte of the segment, and an instruction that ends beyond it
     LCASE NONE, {jmp near e_last}           ; 30
-    LCASE NONE, {o16 jmp near beyond}       ; 31
-    LCASE NONE, {o16 call near beyond}      ; 32
+    LCASE NONE, {jmp near word beyond}       ; 31
+    LCASE NONE, {call near word beyond}      ; 32
     SETG CODE_BASE + gdt + 0x30, 0x50, 0, 0x8C
     FCASE NONE, {call dword 0x30:0}         ; 33 a gate to a selector past the GDT: the error code's EXT bit
     jmp near ya_end

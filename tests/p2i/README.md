@@ -404,6 +404,12 @@ x87, Linux's emulator (arch/x86/math-emu, compared by its author with real 80486
 words it demands are the real processor's or ours, and why the others differ. The test bench checks them: `e4_words=N` and
 `e4_sum=HEX` in a program's `sim_plusargs` are the number and the sum of the words of port E4 (`tb_protected_mode.sv`).
 
+The words are the same on both cores, whatever the pace, but for the programs whose words count clocks or tell at which instruction an
+event sent by the bench is taken: `p2i_nmihold`'s number and sum hold for the Fast core at full speed (on the 486 core each of its 54
+cases must show one NMI, none behind a MOV SS or a POP SS), and some words of `p2i_smc_perf`, `p2i_strflt_rm`, `p2i_x87_dlirq` and
+`p2i_x87_quake` are numbers of clocks or follow from them (their programs demand no sum).
+With `+pace_rate=102802` (a DX2-66's pace) a program takes 1.3 to 2.6 times the clocks; the limits in the `.json` leave room for it.
+
 Each of these programs fails on a core without the correction it is named after (the switch in brackets, simulation only):
 
 - Faults around segment loads and far transfers: `p2i_segold` (`+p2i_gatefl_break`, `+p2i_selrd_break`, `+p2i_irfptr_break`), `p2i_old2`
@@ -419,6 +425,20 @@ Each of these programs fails on a core without the correction it is named after 
 - Interrupts, single step and breakpoints: `p2i_popfint` (`+p2i_popfint_break`), `p2i_evorder`, `p2i_evtf`, `p2i_evtf1`, `p2i_evtflim`, `p2i_evbp`,
   `p2i_nmihold`, `p2i_sshold`, `p2i_rfstr`, `p2i_rfstep`, `p2i_hlttf`, `p2i_drfix`, `p2i_dbacc` to `p2i_dbacc3`, `p2i_dbstr`, `p2i_dbpf`
   (`+p2i_evfix_off=MASK`), `p2i_rmwbp` (`+p2i_armrmw_off`), `p2i_dbmis`, `p2i_dbmis2` (`+p2i_dbmis_off`).
+- Transfers beyond the code segment's limit: `p2i_fartail`, `p2i_fartail2`, `p2i_xlevt`, `p2i_xlevt2` (`+p2i_xlevt_off`), `p2i_loopcx` (`+p2i_loopcx_off`),
+  `p2i_loopnj`, `p2i_loopnjr`, `p2i_loopnjv` (four microcode words: no switch), `p2i_firstlim` (`+p2i_firstlim_off`).
+- Task switches and inner stacks: `p2i_tssflt` (`+p2i_tssflt_off`), `p2i_tsslim` (`+p2i_tsslim_off`), `p2i_tsksv` (LTR alone puts it right, no
+  switch), `p2i_tsksv2` (`+p2i_tsksv_off`, `+p2i_tsksv_break`), `p2i_tsksv3` (`+p2i_tsksv_break`), `p2i_tskcr3`, `p2i_tsk16`, `p2i_tskdsc`, `p2i_tskflg`, `p2i_tskv86`, `p2i_tskgate`, `p2i_tskgat2`
+  (`+p2i_tssflg_off`), `p2i_tskpage`, `p2i_tsknul`, `p2i_tsknul2`, `p2i_tskmovs` (two microcode words, 792 and 7E6: no switch).
+- The I/O permission map: `p2i_iobits`, `p2i_iobits2`, `p2i_iobits3`, `p2i_iowrap`, `p2i_iotss16`.
+- The debug exception: `p2i_dbtrap` (`+p2i_dbtf_off`, `+p2i_crmod_off`), `p2i_iretrf` (`+p2i_iretrf_off`, `+p2i_dbrf_off`),
+  `p2i_dbgtask` (`+p2i_dbtf_off`, `+p2i_dbrf_off`), `p2i_dbhz` (`+p2i_dbghit_break=1|2`,
+  `+p2i_hzmask_break=1|2`).
+- An interrupt gate that is refused: `p2i_ifpend` (`+p2i_ifpend_off`).
+- The end of the memory (the bench as a machine of 16 to 128 MB: `+mem_open`, `+ram_size=0..3`, in the programs' `.json`): `p2i_ramin`, `p2i_ramin2`
+  (`+p2i_ramin_off`, `+p2i_ramin_break=1|2`), `p2i_ralias` (`+p2i_ramin_break=3`), `p2i_icfar` (`+p2i_icfar_off`), `p2i_rsiz0` to `p2i_rsiz3`.
+- Read-modify-writes that miss: `p2i_rmwfb` to `p2i_rmwfb3` (`+p2i_rmwfb_break=1|2`; `+p2i_rmwfb_off` reads the operand three times, which only the bus shows).
+- Changes for speed or space that must not show: `p2i_lits`, `p2i_lits2` (`+p2i_lits_break=1|2|3`), `p2i_arpl2`, `p2i_tgtsum`.
 - x87: `p2i_xwrap` to `p2i_xwrap5`, `p2i_xlimits` (`+p2i_xwrap_off`), `p2i_x87ops`, `p2i_x87opm`, `p2i_x87db6` (`+p2i_escud_off`), `p2i_x87env`,
   `p2i_img16` (`+p2i_x87img_off`), `p2i_x87fylz`, `p2i_x87dnl` (`+p2i_fldde_off`), `p2i_x87wait`.
 - `p2i_segld`, `p2i_segld1`, `p2i_segld2` (`gen_p2i_segld.py`): the instruction right behind a load of a segment register, 635 pairs;

@@ -1,0 +1,507 @@
+; p2i_loopnjv: virtual-8086 mode: LOOP, LOOPE and LOOPNE, taken and not, with 66h and 67h, their last byte at FFFFh; far transfers whose target is run
+; at once; CALL FAR with an absent stack page (loopnj, fartail). The words demanded are a real Intel processor's (i5, /dev/kvm).
+BITS 32
+ORG 0
+STATUS_PORT equ 0xE0
+DATA_PORT   equ 0xE4
+CODE_BASE   equ 0x00010000
+DATA        equ 0x00020000
+PTAB        equ 0x00001000              ; the bench's page table (identity, 128 pages)
+LDTB        equ 0x0002F000              ; one page; the next one (30000h) is not there
+GDT2        equ 0x00031FF8              ; entry 0 at the end of a page that is not there, the others on the next one
+RESUME      equ 0x00020400
+FARP        equ 0x00020500
+%macro DESC 4                   ; base, limit, access byte, flags nibble (G, D/B)
+    dw (%2) & 0xFFFF
+    dw (%1) & 0xFFFF
+    db ((%1) >> 16) & 0xFF
+    db %3
+    db (((%2) >> 16) & 0x0F) | ((%4) << 4)
+    db ((%1) >> 24) & 0xFF
+%endmacro
+%macro GATE 3                   ; selector, offset, access byte
+    dw %2
+    dw %1
+    db 0
+    db %3
+    dw 0
+%endmacro
+align 8
+gdt:
+    dq 0
+    DESC CODE_BASE, 0xFFFFF, 0x9B, 0xC      ; 08 code, ring 0
+    DESC 0, 0xFFFFF, 0x93, 0xC              ; 10 data, ring 0
+    DESC LDTB, 0xFFF, 0x82, 0x0             ; 18 LDT, one page
+    DESC DATA, 0xFFFFF, 0x93, 0xC           ; 20 data, ring 0, another base
+    dq 0                                    ; 28
+    GATE 0x08, cgate, 0x8C                  ; 30 386 call gate, ring 0
+    DESC DATA, 0xFFFFF, 0x92, 0xC           ; 38 data, not yet accessed
+    DESC DATA, 0xFFFFF, 0x13, 0xC           ; 40 data, not present
+    DESC DATA, 0xFFFFF, 0x99, 0xC           ; 48 code, execute only
+gdt_end:
+gdt_desc:
+    dw gdt_end - gdt - 1
+    dd CODE_BASE + gdt
+gdt2_desc:
+    dw gdt_end - gdt - 1
+    dd GDT2
+align 8
+idt:
+    times 6 dq 0
+    GATE 0x08, ud_handler, 0x8E             ; 06 #UD
+    times 4 dq 0
+    GATE 0x08, np_handler, 0x8E             ; 0B #NP
+    GATE 0x08, ss_handler, 0x8E             ; 0C #SS
+    GATE 0x08, gp_handler, 0x8E             ; 0D #GP
+    GATE 0x08, pf_handler, 0x8E             ; 0E #PF
+    times (0x30 - 15) dq 0
+    GATE 0x100C, cgate, 0x8E                ; 30 interrupt gate, its target past the LDT's limit
+idt_end:
+idt_desc:
+    dw idt_end - idt - 1
+    dd CODE_BASE + idt
+cgate:
+    iretd
+ud_handler:
+    push dword 0
+    mov eax, 0xFA000006
+    jmp short fault
+np_handler:
+    mov eax, 0xFA00000B
+    jmp short fault
+ss_handler:
+    mov eax, 0xFA00000C
+    jmp short fault
+gp_handler:
+    mov eax, 0xFA00000D
+    jmp short fault
+pf_handler:
+    mov eax, 0xFA00000E
+fault:
+    out DATA_PORT, eax
+    pop eax
+    out DATA_PORT, eax
+    mov eax, cr2
+    out DATA_PORT, eax
+    mov esp, 0x38000
+    jmp dword [ss:RESUME]
+%assign CASE 0
+%macro BEGIN 0
+    %assign CASE CASE + 1
+    mov eax, 0xCA000000 + CASE
+    out DATA_PORT, eax
+    xor eax, eax
+    mov cr2, eax
+%endmacro
+%macro TRY 1+
+    mov dword [ss:RESUME], %%next
+    %1
+%%next:
+%endmacro
+%macro OUTR 1
+    mov eax, %1
+    out DATA_PORT, eax
+%endmacro
+%macro DSDS 0
+    mov ax, 0x10
+    mov ds, ax
+%endmacro
+times 0x600 - ($ - $$) db 0x90
+start:
+    cli
+    lgdt [cs:gdt_desc]
+    lidt [cs:idt_desc]
+    mov esp, 0x38000
+    mov ax, 0x10
+    mov ds, ax
+    mov ss, ax
+    mov ax, 0x18
+    lldt ax
+    mov edi, LDTB                           ; an LDT of null descriptors but the first one
+    mov ecx, 1024
+    xor eax, eax
+    mov ax, 0x10
+    mov es, ax
+    xor eax, eax
+    cld
+    rep stosd
+; (crbr) four runs each, the last three warm. VIRTUAL-8086 MODE: far transfers inside the limit: the instruction at the target uses the new CS at once; CALL FAR with an absent stack page, inside and beyond
+; port E4: CA0000nn, then vector << 24 | error code, EIP, CS, EFLAGS, ESP, SS, EAX, CR2 for a #PF, the words at 47FF4 47FF8 47FFC 48000 40810
+    jmp near body
+GD  equ 0x2C000
+TS  equ 0x2D000
+ID  equ 0x2E000
+VSP equ 0x2B008
+VI  equ 0x2B010
+VP  equ 0x2B014
+VS  equ 0x2B018
+TPL equ 0x2A000
+T   equ 0x30010
+align 8
+g2: dq 0
+    DESC CODE_BASE, 0xFFFFF, 0x9B, 0xC      ; 08 code, level 0
+    DESC 0, 0xFFFFF, 0x93, 0xC              ; 10 data, level 0
+    DESC 0, 0xFFFFF, 0xFB, 0xC              ; 18 code, level 3, 32 bits
+    DESC 0, 0xFFFFF, 0xF3, 0xC              ; 20 data, level 3
+    DESC TS, 0x67, 0x89, 0x0                ; 28 task
+    DESC 0x30000, 0xFFFF, 0xFB, 0x0         ; 30 code, level 3, 16 bits
+    DESC 0x40000, 0xFFFF, 0xF3, 0x0         ; 38 stack, level 3, 16 bits
+    DESC 0x30000, 0x7F, 0xFB, 0x8           ; 40 code, level 3, 16 bits, 512 KB
+    DESC 0x30000, 0x7F, 0xFB, 0xC           ; 48 code, level 3, 32 bits
+g2e:
+gd2: dw g2e - g2 - 1
+    dd GD
+id2: dw 0x7FF
+    dd ID
+%macro HD 2
+hh%1:
+%if %2 == 0
+    push dword 0
+%endif
+    push dword %1
+    jmp near show
+%endmacro
+%assign V 0
+%rep 32
+    %if (V == 8) || (V == 10) || (V == 11) || (V == 12) || (V == 13) || (V == 14) || (V == 17)
+    HD V, 1
+    %else
+    HD V, 0
+    %endif
+    %assign V V + 1
+%endrep
+hh64: push dword 0
+    push dword 64
+    jmp near show
+tcodes:
+.t0: db 0x0E, 0xCC
+    times 16 - ($ - .t0) db 0xCC
+.t1: db 0x8C, 0xC8, 0xCC
+    times 16 - ($ - .t1) db 0xCC
+.t2: db 0x9A, 0x30, 0, 1, 0x2F
+    times 16 - ($ - .t2) db 0xCC
+.t3: db 0xCD, 0x40
+    times 16 - ($ - .t3) db 0xCC
+.t4: db 0x0F, 0x0B
+    times 16 - ($ - .t4) db 0xCC
+.t5: db 0x2E, 0xA0, 0x40, 0, 0xCC
+    times 16 - ($ - .t5) db 0xCC
+.t6: db 0x2E, 0xFF, 0x36, 0x40, 0, 0xCC
+    times 16 - ($ - .t6) db 0xCC
+.t7: db 0x2E, 0xFF, 0x2E, 0x42, 0
+    times 16 - ($ - .t7) db 0xCC
+.t8: db 0x66, 0x0E, 0xCC
+    times 16 - ($ - .t8) db 0xCC
+.t9: db 0x8C, 0x0E, 0x10, 0x08, 0xCC
+    times 16 - ($ - .t9) db 0xCC
+.t10: db 0xCC
+    times 16 - ($ - .t10) db 0xCC
+.t11: db 0xF6, 0xF4
+    times 16 - ($ - .t11) db 0xCC
+show:                                       ; vector, error code, EIP, CS, flags, ESP, SS
+    push ebx
+    mov bx, 0x10
+    mov ds, bx
+    mov es, bx
+    mov [0x2B050], ecx
+    mov ebp, esp
+    mov ebx, eax
+    mov eax, [ebp + 4]
+    shl eax, 24
+    movzx ecx, word [ebp + 8]
+    or eax, ecx
+    out DATA_PORT, eax
+    mov ecx, 12
+.f: mov eax, [ebp + ecx]
+    out DATA_PORT, eax
+    add ecx, 4
+    cmp ecx, 32
+    jb .f
+    mov eax, ebx
+    out DATA_PORT, eax
+    mov eax, [0x2B050]
+    out DATA_PORT, eax
+    cmp dword [ebp + 4], 14
+    jne .n
+    mov eax, cr2
+    out DATA_PORT, eax
+.n: test dword [KEDX], 0x10000000
+    jz .n1
+    or dword [PTAB + 0x47 * 4], 1
+    invlpg [0x47000]
+.n1:
+    mov eax, [0x47FF4]
+    out DATA_PORT, eax
+    mov eax, [0x47FF8]
+    out DATA_PORT, eax
+    mov eax, [0x47FFC]
+    out DATA_PORT, eax
+    mov eax, [0x48000]
+    out DATA_PORT, eax
+    mov eax, [0x40810]
+    out DATA_PORT, eax
+    mov esp, [VSP]
+    ret
+; EBX = flags, ECX = length, ESI = the instruction, EDX = ESP | stack kind << 16 | target << 20 | absent << 28
+KEBX equ 0x2B040
+KEDX equ 0x2B044
+one:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    cld
+    mov [KEBX], ebx
+    mov [KEDX], edx
+    mov edi, 0x30010
+    rep movsb
+    mov al, 0x90
+    mov ecx, 8
+    rep stosb
+    mov esi, edx
+    shr esi, 20
+    and esi, 0xFF
+    shl esi, 4
+    add esi, CODE_BASE + tcodes
+    mov edi, 0x2F028                        ; the target: 2F01:0018
+    mov ecx, 16
+    rep movsb
+    mov al, 0xCC
+    mov ecx, 24
+    rep stosb
+    jmp short one3
+one2:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov ebx, [KEBX]
+    mov edx, [KEDX]
+one3:
+    mov dword [0x2F050], 0x0060E75A         ; 2F01:0040: a byte, 2F01:0042: the pointer 3000:0060
+    mov word [0x2F054], 0x3000
+    mov dword [0x30040], 0x0070E7A5         ; the former segment's
+    mov word [0x30044], 0x3000
+    mov dword [0x30060], 0xCCCCCCCC
+    mov dword [0x30070], 0xCC909090
+    mov dword [0x47FF4], 0x5A5A5A5A
+    mov dword [0x47FF8], 0x5B5B5B5B
+    mov dword [0x47FFC], 0x5C5C5C5C
+    mov dword [0x48000], 0x00000018
+    mov dword [0x48004], 0x20002F01
+    mov eax, ebx
+    mov [0x48008], eax
+    test edx, 0x10000
+    jz .s
+    mov dword [0x48000], 0x2F010018
+    mov [0x48004], ax
+.s: mov dword [0x4800C], 0x5D5D5D5D
+    mov dword [0x40810], 0x11111111
+    mov dword [0x40820], 0x00000018
+    mov dword [0x40824], 0x00002F01
+    mov dword [0x40830], 0x2F010018
+    mov dword [0x40840], 0x00010018
+    mov dword [0x40844], 0x00002F01
+    test edx, 0x10000000
+    jz .p
+    and dword [PTAB + 0x47 * 4], ~1
+    invlpg [0x47000]
+.p: mov [VSP], esp
+    push dword 0x4000                       ; GS FS DS ES SS ESP EFLAGS CS EIP
+    push dword 0x4000
+    push dword 0x4000
+    push dword 0x4000
+    push dword 0x4000
+    movzx eax, dx
+    push eax
+    or ebx, 0x23000
+    push ebx
+    push dword 0x3000
+    push dword 0x10
+    mov eax, 0x00010018
+    iretd
+%macro RC 5+                                ; flags, stack kind, target, ESP | absent << 28, the instruction (bytes)
+    BEGIN
+    mov ebx, %1
+    mov ecx, %%b - %%a
+    mov esi, CODE_BASE + %%a
+    mov edx, (%4) | (%2) << 16 | (%3) << 20
+    jmp strict near %%b
+%%a: %5
+%%b: call one
+    call one2
+    call one2
+    call one2
+%endmacro
+body:
+    mov ax, 0x10
+    mov es, ax
+    mov esi, CODE_BASE + g2
+    mov edi, GD
+    mov ecx, (g2e - g2) / 4
+    rep movsd
+    mov edi, ID
+    mov ecx, 0x200
+    xor eax, eax
+    rep stosd
+%assign V 0
+%rep 32
+    mov dword [ID + V * 8], 0x80000 | (hh %+ V - $$)
+    mov dword [ID + V * 8 + 4], ((V == 3) || (V == 4)) ? 0xEE00 : 0x8E00
+%assign V V + 1
+%endrep
+    mov dword [ID + 64 * 8], 0x80000 | (hh64 - $$)
+    mov dword [ID + 64 * 8 + 4], 0xEE00
+    mov edi, TS
+    mov ecx, 0x1A
+    rep stosd
+    mov dword [TS + 4], 0x3A000
+    mov dword [TS + 8], 0x10
+    mov dword [TS + 0x64], 0x00680000
+    lgdt [cs:gd2]
+    lidt [cs:id2]
+    mov ax, 0x28
+    ltr ax
+    mov eax, cr3                            ; user pages in the first 512 KB
+    and eax, 0xFFFFF000
+    or dword [eax], 7
+    mov ecx, 128
+    mov edi, PTAB
+.u: or dword [edi], 6
+    add edi, 4
+    dec ecx
+    jnz .u
+    mov eax, cr3
+    mov cr3, eax
+
+
+    jmp near .l0
+.lc0:
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0xE2, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x66, 0xE2, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x67, 0xE2, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x66, 0x67, 0xE2, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0xE2, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x42, 0x00, 0x9D, 0xE0, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x42, 0x00, 0x9D, 0x66, 0xE0, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0x67, 0xE1, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0x66, 0x67, 0xE1, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x42, 0x00, 0x9D, 0xE1, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0xE3, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0x66, 0xE3, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 0, 0, 1, 0, 0x68, 0x02, 0x00, 0x9D, 0x67, 0xE3, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x74, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x66, 0x74, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x0F, 0x84, 0x20, 0
+    times 16 - 11 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x41
+    times 16 - 11 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x00, 0x9D, 0x90
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0xE2, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x66, 0xE2, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x67, 0xE2, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x66, 0x67, 0xE2, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0xE2, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x42, 0x01, 0x9D, 0xE0, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x42, 0x01, 0x9D, 0x66, 0xE0, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0x67, 0xE1, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0x66, 0x67, 0xE1, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x42, 0x01, 0x9D, 0xE1, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0xE3, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 5, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0x66, 0xE3, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 0, 0, 1, 0, 0x68, 0x02, 0x01, 0x9D, 0x67, 0xE3, 0x20
+    times 16 - 12 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x74, 0x20
+    times 16 - 13 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x66, 0x74, 0x20
+    times 16 - 14 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x0F, 0x84, 0x20, 0
+    times 16 - 11 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x41
+    times 16 - 11 db 0xCC
+    db 0x66, 0xB9, 1, 0, 0, 0, 0x68, 0x02, 0x01, 0x9D, 0x90
+.le0:
+.l0:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    cld
+    mov edi, 0x30100
+    mov ecx, 0x400
+    mov al, 0xCC
+    rep stosb
+    mov edi, 0x40100
+    mov ecx, 0x400
+    mov al, 0xCC
+    rep stosb
+    mov esi, CODE_BASE + .lc0
+    mov edi, 0x400F0
+    mov ecx, .le0 - .lc0
+    rep movsb
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x10, 0x30   ; 0 LOOP
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x11, 0x30   ; 1 66 LOOP
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x12, 0x30   ; 2 67 LOOP
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x13, 0x30   ; 3 66 67 LOOP
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x14, 0x30   ; 4 LOOP, CX = 1 in 10001h
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x15, 0x30   ; 5 LOOPNE, ZF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x16, 0x30   ; 6 66 LOOPNE, ZF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x17, 0x30   ; 7 67 LOOPE, no ZF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x18, 0x30   ; 8 66 67 LOOPE, no ZF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x19, 0x30   ; 9 LOOPE, CX = 1
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x1A, 0x30   ; 10 JCXZ, CX = 5
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x1B, 0x30   ; 11 66 JCXZ, CX = 5
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x1C, 0x30   ; 12 67 JECXZ, CX = 0
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x1D, 0x30   ; 13 JZ
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x1E, 0x30   ; 14 66 JZ
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x1F, 0x30   ; 15 JZ near
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF5, 0xFF, 0x20, 0x30   ; 16 INC CX
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF5, 0xFF, 0x21, 0x30   ; 17 NOP
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x22, 0x30   ; 18 LOOP TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x23, 0x30   ; 19 66 LOOP TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x24, 0x30   ; 20 67 LOOP TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x25, 0x30   ; 21 66 67 LOOP TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x26, 0x30   ; 22 LOOP, CX = 1 in 10001h TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x27, 0x30   ; 23 LOOPNE, ZF TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x28, 0x30   ; 24 66 LOOPNE, ZF TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x29, 0x30   ; 25 67 LOOPE, no ZF TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x2A, 0x30   ; 26 66 67 LOOPE, no ZF TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x2B, 0x30   ; 27 LOOPE, CX = 1 TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x2C, 0x30   ; 28 JCXZ, CX = 5 TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x2D, 0x30   ; 29 66 JCXZ, CX = 5 TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x2E, 0x30   ; 30 67 JECXZ, CX = 0 TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF4, 0xFF, 0x2F, 0x30   ; 31 JZ TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF3, 0xFF, 0x30, 0x30   ; 32 66 JZ TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF2, 0xFF, 0x31, 0x30   ; 33 JZ near TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF5, 0xFF, 0x32, 0x30   ; 34 INC CX TF
+    RC 0x2, 0, 4, 0x8000, db 0xEA, 0xF5, 0xFF, 0x33, 0x30   ; 35 NOP TF
+
+    mov al, 1
+    out STATUS_PORT, al
+    hlt

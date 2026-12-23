@@ -111,7 +111,10 @@ assign imul_product_overflow =
     mul_overflow_by_size(mul_upper, is_signed_mul && mul_product[31], op_size);
 `endif
 assign counter_early_exit = dsp_done && repeat_active && mul_is_active_op;
-assign div_quotient_zero = div_op_by_size(DIV_OP_MASK, divtmp, op_size) == 32'd0;
+wire        dov_pre = (aluop == ALUJMP_PREDIV);                                 // P2i Lab (divov, divadd: below)
+wire [31:0] dov_in  = {{16{op_size[1]}}, {8{op_size != 2'd0}}, 8'hFF};          // the operand's bits
+wire        dov_z   = ((divtmp & dov_in) == 32'd0);
+assign div_quotient_zero = dov_z;                                               // (divadd: one test for both)
 
 dsp_mul dsp_multiplier (
     .clk(clk),
@@ -251,18 +254,41 @@ always @(posedge clk)
 // synthesis translate_on
 `endif
 
+// P2i Lab (divadd, space only, 2026-12-23): ONE ADDER FOR EACH NEGATION OF A DIVISION. Each stood here once for every operand size (8, 16
+// and 32 bits, the dividend 16, 32 and 64), with a select behind the adders. The low bits of a negated double word are the negated low bits:
+// one adder and the size's mask behind it are enough. The upper half of a negated dividend is ~SIGMA, plus 1 when the lower half is 0
+// (dov_z); IDIV1 (SIGMA negated) and IDIV2 (the quotient with its sign) are other words of the microcode and use the same adder. The
+// step of the division (div7_calc) adds and subtracts in one unit, and its carry or borrow is told by the sum's bit above the operand.
+// Check "P2I DIVADD" (simulation) in every clock with a word that uses them, against the former form (p2i_dvr below; div7_ref).
+// +p2i_divadd_break=N (simulation only, broken versions for it): 1, the upper half's 1 is always added; 2, a borrow is told like a carry
+// of an addition without the operand's bit; 3, a quotient's sign is not looked at.
+logic [1:0] divadd_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_divadd_break=%d", divadd_break_sim)) divadd_break_sim = 2'd0;
+// synthesis translate_on
+wire        dva_idiv2 = (aluop == ALUJMP_IDIV2);
+wire [31:0] dva_x     = dva_idiv2 ? result_r : sigma;
+wire        dva_inv   = dov_pre   ? div_dividend_neg :
+                        dva_idiv2 ? ((idiv_dividend_neg ^ idiv_divisor_neg) && (divadd_break_sim != 2'd3)) : 1'b1;
+wire        dva_ci    = dva_inv && (!dov_pre || dov_z || (divadd_break_sim == 2'd1));
+wire [31:0] dva_u     = ((dva_x ^ {32{dva_inv}}) + {31'd0, dva_ci}) & dov_in;
+assign div_dividend_neg   = div_sign_bit(sigma, op_size);
+assign div_divisor_neg    = div_sign_bit(tmpb, op_size);
+assign div_divisor_masked = tmpb & dov_in;
+assign div_divisor_abs    = ((tmpb ^ {32{div_divisor_neg}}) + {31'd0, div_divisor_neg}) & dov_in;
+assign prediv_q_in        = ((divtmp ^ {32{div_dividend_neg}}) + {31'd0, div_dividend_neg}) & dov_in;
+assign prediv_r_in        = dva_u;
+// synthesis translate_off
+logic [31:0] p2i_dvr_abs, p2i_dvr_q, p2i_dvr_r, p2i_dvr_sv;
 always_comb begin
     logic [15:0] full16;
     logic [31:0] full32;
     logic [63:0] full64;
 
-    div_dividend_neg = div_sign_bit(sigma, op_size);
-    div_divisor_neg = div_sign_bit(tmpb, op_size);
-    div_divisor_masked = div_op_by_size(DIV_OP_MASK, tmpb, op_size);
-    div_divisor_abs = div_divisor_neg ?
-        div_op_by_size(DIV_OP_NEGATE, tmpb, op_size) : div_divisor_masked;
-    prediv_q_in = div_op_by_size(DIV_OP_MASK, divtmp, op_size);
-    prediv_r_in = div_op_by_size(DIV_OP_MASK, sigma, op_size);
+    p2i_dvr_abs = div_sign_bit(tmpb, op_size) ?
+        div_op_by_size(DIV_OP_NEGATE, tmpb, op_size) : div_op_by_size(DIV_OP_MASK, tmpb, op_size);
+    p2i_dvr_q = div_op_by_size(DIV_OP_MASK, divtmp, op_size);
+    p2i_dvr_r = div_op_by_size(DIV_OP_MASK, sigma, op_size);
 
     full16 = {sigma[7:0], divtmp[7:0]};
     full32 = {sigma[15:0], divtmp[15:0]};
@@ -271,23 +297,27 @@ always_comb begin
         2'd0: begin
             if (div_dividend_neg)
                 full16 = ~full16 + 16'h1;
-            prediv_r_in = {24'h0, full16[15:8]};
-            prediv_q_in = {24'h0, full16[7:0]};
+            p2i_dvr_r = {24'h0, full16[15:8]};
+            p2i_dvr_q = {24'h0, full16[7:0]};
         end
         2'd1: begin
             if (div_dividend_neg)
                 full32 = ~full32 + 32'h1;
-            prediv_r_in = {16'h0, full32[31:16]};
-            prediv_q_in = {16'h0, full32[15:0]};
+            p2i_dvr_r = {16'h0, full32[31:16]};
+            p2i_dvr_q = {16'h0, full32[15:0]};
         end
         default: begin
             if (div_dividend_neg)
                 full64 = ~full64 + 64'h1;
-            prediv_r_in = full64[63:32];
-            prediv_q_in = full64[31:0];
+            p2i_dvr_r = full64[63:32];
+            p2i_dvr_q = full64[31:0];
         end
     endcase
+    p2i_dvr_sv = (aluop == ALUJMP_IDIV1) ? div_op_by_size(DIV_OP_NEGATE, sigma, op_size) :
+                 (idiv_dividend_neg ^ idiv_divisor_neg) ? div_op_by_size(DIV_OP_NEGATE, result_r, op_size) :
+                                                          div_op_by_size(DIV_OP_MASK, result_r, op_size);
 end
+// synthesis translate_on
 
 always_comb begin
     logic        use_prediv;
@@ -305,6 +335,34 @@ always_comb begin
               div_iter_q_next, div_iter_r_next, div_iter_r_nonneg_next,
               div_iter_flags_next);
 end
+// synthesis translate_off
+logic [31:0] p2i_d7_q, p2i_d7_r;
+logic        p2i_d7_n;
+logic [5:0]  p2i_d7_f;
+longint      p2i_dva_n[4];
+initial for (int k = 0; k < 4; k++) p2i_dva_n[k] = 0;
+always_comb div7_ref(dov_pre ? p2i_dvr_q : divtmp, dov_pre ? p2i_dvr_r : sigma, dov_pre ? p2i_dvr_abs : div_op_by_size(DIV_OP_MASK, tmpb, op_size),
+                     dov_pre ? 1'b1 : div_r_nonneg, op_size, p2i_d7_q, p2i_d7_r, p2i_d7_n, p2i_d7_f);
+always @(posedge clk) if (reset_n && exec) begin
+    if ((dov_pre || (aluop == ALUJMP_DIV7)) && ({div_iter_q_next, div_iter_r_next, div_iter_r_nonneg_next, div_iter_flags_next} !==
+                                                {p2i_d7_q, p2i_d7_r, p2i_d7_n, p2i_d7_f}))
+        $fatal(1, "P2I DIVADD MISMATCH: step %08x:%08x sign %b flags %06b, before %08x:%08x %b %06b (aluop %02x size %0d, %08x:%08x by %08x, sign %b)",
+               div_iter_r_next, div_iter_q_next, div_iter_r_nonneg_next, div_iter_flags_next, p2i_d7_r, p2i_d7_q, p2i_d7_n, p2i_d7_f, aluop, op_size,
+               sigma, divtmp, tmpb, div_r_nonneg);
+    if (dov_pre && ({div_divisor_abs, prediv_q_in, prediv_r_in} !== {p2i_dvr_abs, p2i_dvr_q, p2i_dvr_r}))
+        $fatal(1, "P2I DIVADD MISMATCH: operands %08x:%08x by %08x, before %08x:%08x by %08x (size %0d, %08x:%08x by %08x)", prediv_r_in, prediv_q_in,
+               div_divisor_abs, p2i_dvr_r, p2i_dvr_q, p2i_dvr_abs, op_size, sigma, divtmp, tmpb);
+    if (((aluop == ALUJMP_IDIV1) || dva_idiv2) && (sigma_value !== p2i_dvr_sv))
+        $fatal(1, "P2I DIVADD MISMATCH: aluop %02x gives %08x, before %08x (size %0d, SIGMA %08x, quotient %08x)", aluop, sigma_value, p2i_dvr_sv,
+               op_size, sigma, result_r);
+    if (dov_pre) p2i_dva_n[0] <= p2i_dva_n[0] + 1;
+    if (dov_pre && div_dividend_neg && dov_z) p2i_dva_n[1] <= p2i_dva_n[1] + 1;
+    if (aluop == ALUJMP_DIV7) p2i_dva_n[2] <= p2i_dva_n[2] + 1;
+    if ((aluop == ALUJMP_IDIV1) || dva_idiv2) p2i_dva_n[3] <= p2i_dva_n[3] + 1;
+end
+final $display("[mul_div] divadd coverage: signed divisions %0d, of them with a negative dividend whose low half is 0 %0d, steps %0d, signs put back %0d",
+               p2i_dva_n[0], p2i_dva_n[1], p2i_dva_n[2], p2i_dva_n[3]);
+// synthesis translate_on
 
 // P2i Lab (divov, timing only, 2026-12-17): the overflow of a division: the dividend's high part is not below the divisor. For a signed
 // one both were negated first, then compared: two or three additions one behind the other in front of the microcode's next
@@ -318,15 +376,12 @@ logic [1:0] divov_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_divov_break=%d", divov_break_sim)) divov_break_sim = 2'd0;
 // synthesis translate_on
-wire        dov_pre = (aluop == ALUJMP_PREDIV);
 `Z486_KEEP_NODE wire dov_dn = dov_pre && div_sign_bit(sigma, op_size);
 `Z486_KEEP_NODE wire dov_vn = dov_pre && div_sign_bit(tmpb, op_size) && (divov_break_sim != 2'd2);
-wire [31:0] dov_in  = {{16{op_size[1]}}, {8{op_size != 2'd0}}, 8'hFF};
 wire [31:0] dov_x   = (sigma ^ {32{dov_dn}}) & dov_in;
 wire [31:0] dov_y   = (tmpb ^ {32{!dov_vn}}) | ~dov_in;
 wire [33:0] dov_sum = {1'b0, dov_x, 1'b1} + {1'b0, dov_y, !dov_vn};
 wire        dov_m1  = &(dov_x ^ dov_y ^ {dov_x[30:0] & dov_y[30:0], !dov_vn}) && (divov_break_sim != 2'd1);
-wire        dov_z   = ((divtmp & dov_in) == 32'd0);
 wire        dov_big = div_sign_bit(result_r, op_size) &&                   // IDIV2: the quotient's size, its sign known
                       (!(idiv_dividend_neg ^ idiv_divisor_neg) || ((result_r & {1'b0, dov_in[31:1]}) != 32'd0) || (divov_break_sim == 2'd3));
 assign div_overflow_ns = (div_first_cycle && ((aluop == ALUJMP_DIV7) || dov_pre) && (dov_sum[33] || (dov_dn && dov_z && dov_m1))) ||
@@ -383,12 +438,9 @@ always_comb begin
         ALUJMP_DIV7: sigma_value = div_iter_r_next;
         ALUJMP_IDIV1: begin
             sigma_write = idiv_dividend_neg;
-            sigma_value = div_op_by_size(DIV_OP_NEGATE, sigma, op_size);
+            sigma_value = dva_u;                                                 // P2i Lab (divadd)
         end
-        ALUJMP_IDIV2: sigma_value =
-            (idiv_dividend_neg ^ idiv_divisor_neg) ?
-            div_op_by_size(DIV_OP_NEGATE, result_r, op_size) :
-            div_op_by_size(DIV_OP_MASK, result_r, op_size);
+        ALUJMP_IDIV2: sigma_value = dva_u;
         default: sigma_write = 1'b0;
     endcase
 end
@@ -474,6 +526,78 @@ task automatic div7_calc(
     logic [34:0] r_next_full;
     logic [31:0] q_next;
     logic [34:0] sign_mask;
+    logic        step_low;
+
+    case (size)
+        2'd0: width = 8;
+        2'd1: width = 16;
+        default: width = 32;
+    endcase
+    q = div_op_by_size(DIV_OP_MASK, q_in, size);
+    r = div_op_by_size(DIV_OP_MASK, r_in, size);
+    d = div_op_by_size(DIV_OP_MASK, d_in, size);
+    width_mask = (35'd1 << width) - 35'd1;
+    r_extended = {3'b0, r} & width_mask;
+    if (!r_nonneg_prev_in)
+        r_extended = r_extended | (35'd1 << width);
+    r_shifted = (r_extended << 1) | {{33{1'b0}}, q[width-1]};
+    sign_mask = ~((35'd1 << (width + 2)) - 35'd1);
+    r_alu_a = r_shifted[width+1] ?
+        ({1'b0, r_shifted} | sign_mask) : {1'b0, r_shifted};
+    // P2i Lab (divadd): one unit, the divisor inverted and 1 for a subtraction
+    {r_next_full, step_low} = {r_alu_a, 1'b1} + {{3'b0, d} ^ {35{r_nonneg_prev_in}}, r_nonneg_prev_in};
+    r_nonneg_out = ~r_next_full[width+2];
+    q_next = q << 1;
+    q_next[0] = r_nonneg_out;
+    q_out = div_op_by_size(DIV_OP_MASK, q_next, size);
+    r_out = div_op_by_size(DIV_OP_MASK, r_next_full[31:0], size);
+
+    // The step's ALU flags at the operand width: the 386 leaves those of the
+    // last step after DIV (SingleStepTests 386 captures), where a Cyrix part
+    // leaves the flags unchanged.
+    begin
+        logic [31:0] a, res;
+        logic        a_msb, b_msb, res_msb, carry;
+        a   = r_shifted[31:0] & width_mask[31:0];
+        res = r_next_full[31:0] & width_mask[31:0];
+        a_msb   = a[width-1];
+        b_msb   = d[width-1];
+        res_msb = res[width-1];
+        carry   = r_next_full[width] ^ (r_alu_a[width] && (divadd_break_sim != 2'd2));     // (divadd) the carry or the borrow into that bit
+        flags_out[0] = carry;
+        flags_out[1] = ~^res[7:0];
+        flags_out[2] = a[4] ^ d[4] ^ res[4];
+        flags_out[3] = res == 32'd0;
+        flags_out[4] = res_msb;
+        flags_out[5] = r_nonneg_prev_in ? ((a_msb ^ b_msb) & (a_msb ^ res_msb))
+                                        : (~(a_msb ^ b_msb) & (a_msb ^ res_msb));
+    end
+endtask
+
+// synthesis translate_off
+// P2i Lab (divadd): the former step, for its check
+task automatic div7_ref(
+    input  logic [31:0] q_in,
+    input  logic [31:0] r_in,
+    input  logic [31:0] d_in,
+    input  logic        r_nonneg_prev_in,
+    input  logic [1:0]  size,
+    output logic [31:0] q_out,
+    output logic [31:0] r_out,
+    output logic        r_nonneg_out,
+    output logic [5:0]  flags_out
+);
+    int unsigned width;
+    logic [31:0] q;
+    logic [31:0] r;
+    logic [31:0] d;
+    logic [34:0] width_mask;
+    logic [34:0] r_extended;
+    logic [33:0] r_shifted;
+    logic [34:0] r_alu_a;
+    logic [34:0] r_next_full;
+    logic [31:0] q_next;
+    logic [34:0] sign_mask;
 
     case (size)
         2'd0: width = 8;
@@ -520,5 +644,6 @@ task automatic div7_calc(
                                         : (~(a_msb ^ b_msb) & (a_msb ^ res_msb));
     end
 endtask
+// synthesis translate_on
 
 endmodule

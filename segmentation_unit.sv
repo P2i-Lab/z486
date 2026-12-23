@@ -76,6 +76,9 @@ endmodule
 
 module segmentation_unit
     import z486_pkg::*;
+#(
+    parameter [31:0] RESET_CS_BASE = 32'hFFFF_0000                   // P2i Lab (romlow, z486.sv)
+)
 (
     input              clk,
     input              reset_n,
@@ -83,6 +86,7 @@ module segmentation_unit
     // Command interface — descriptor cache manipulation
     input              seg_cmd_valid,       // 1 when command should actually execute
     input              stssaf_pulse,        // STSSAF aluop: sideband so it coexists with a busop
+    input              flt_tss,             // P2i Lab (tssflt): a limit fault in the TSS: the flag is set whether its word ran or not
     input              ctssaf_pulse,        // CTSSAF aluop: 608 pairs CTSSAF with SDEL, 74B STSSAF with IN=+
     input              instr_done,          // Instruction completed (RNI delay slot): clears the TSS access flag
     input      [3:0]   seg_cmd,            // SEG_CMD_* command (computed stall-independently)
@@ -786,7 +790,7 @@ seg_desc_t seg_init_fs, seg_init_gs, seg_init_idt, seg_init_tr;
 seg_desc_t seg_init_ldt, seg_init_gdt;
 initial begin
     seg_init_es  = seg_desc_real_mode(16'h0000);
-    seg_init_cs  = seg_desc_reset_cs();
+    seg_init_cs  = seg_desc_reset_cs(RESET_CS_BASE);
     seg_init_ss  = seg_desc_real_mode(16'h0000);
     seg_init_ds  = seg_desc_real_mode(16'h0000);
     seg_init_fs  = seg_desc_real_mode(16'h0000);
@@ -907,7 +911,7 @@ always_ff @(posedge clk) begin
         gdt_limit <= seg_init_gdt.limit;
 `else
         desc_cache[0] <= seg_desc_real_mode(16'h0000);
-        desc_cache[1] <= seg_desc_reset_cs();
+        desc_cache[1] <= seg_desc_reset_cs(RESET_CS_BASE);
         desc_cache[2] <= seg_desc_real_mode(16'h0000);
         desc_cache[3] <= seg_desc_real_mode(16'h0000);
         desc_cache[4] <= seg_desc_real_mode(16'h0000);
@@ -1351,7 +1355,9 @@ always_ff @(posedge clk) begin
         // writes a TSS (FAULT then skips setting RF, 893). Nothing in the
         // microcode clears it after a completed task switch, so it ends with
         // the instruction, like RF; a same-cycle STSSAF/CTSSAF below wins.
-        if (instr_done)
+        if (flt_tss)
+            tss_access_flag <= 1'b1;
+        else if (instr_done)
             tss_access_flag <= 1'b0;
         // P2i Lab: an issuing instruction (INIT_SEG) and a microcode word select at the last
         // level; the same values as the old seg_cmd-keyed block.
@@ -1491,7 +1497,7 @@ always_ff @(posedge clk) begin
         gdt_limit_ref <= seg_init_gdt.limit;
 `else
         desc_cache_ref[0] <= seg_desc_real_mode(16'h0000);
-        desc_cache_ref[1] <= seg_desc_reset_cs();
+        desc_cache_ref[1] <= seg_desc_reset_cs(RESET_CS_BASE);
         desc_cache_ref[2] <= seg_desc_real_mode(16'h0000);
         desc_cache_ref[3] <= seg_desc_real_mode(16'h0000);
         desc_cache_ref[4] <= seg_desc_real_mode(16'h0000);
@@ -1678,7 +1684,9 @@ always_ff @(posedge clk) begin
         // writes a TSS (FAULT then skips setting RF, 893). Nothing in the
         // microcode clears it after a completed task switch, so it ends with
         // the instruction, like RF; a same-cycle STSSAF/CTSSAF below wins.
-        if (instr_done)
+        if (flt_tss)
+            tss_access_flag_ref <= 1'b1;
+        else if (instr_done)
             tss_access_flag_ref <= 1'b0;
         if (seg_cmd_valid) begin
             seg_base_r_ref <= seg_base_pending_ref_c;

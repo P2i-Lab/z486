@@ -12,6 +12,6 @@
     "GS": 0
   },
   "d_init": 0,
-  "cycles": 700000,
+  "cycles": 1200000,
   "page_tables": []
 }
