@@ -17,6 +17,8 @@ module address_unit
     input  logic        d2_ea_cx,            //   whether it is LOOP in one word: the count register
     input  ea_dec_t     d2_ea_kept,          // P2i Lab (eaidx): the kept target's, which D2 takes at a flush
     input  logic        d2_kept,             //   (the last signal: a taken branch)
+    input  logic        d2_ea3_d1,           // P2i Lab (easel): D1's instruction has a three-term address; the kept target's
+    input  logic        d2_ea3_kept,
     input  logic        split_ea_prepare,     // Capture base + scaled index
     input  logic        split_ea_use,         // Finish a three-term EA in D2b
     input  logic [2:0]  split_ea_adjust,      // Post-POP ESP correction in D2a
@@ -26,6 +28,8 @@ module address_unit
     output gpr_ref_t    ea_index,            // Second GPR read request to data unit
     output logic [2:0]  ea_base_cmp,         // P2i Lab (eafold): copies of the two register numbers, for the writers' compares
     output logic [2:0]  ea_index_cmp,
+    output logic [19:0] ea_sel_b,            // P2i Lab (easel): what stands in the address's first term, for bits 31-16 and 15-0:
+    output logic [17:0] ea_sel_x,            //   {partial sum, displacement, a register (one of eight)}; its second: {displacement, a register}
     input  logic [31:0] ea_base_value,
     input  logic [31:0] ea_index_value,
     input  logic [31:0] ea_base_sum,         // P2i Lab (eahit, eafold): the same two as the terms of the address (data_unit.sv): the
@@ -41,6 +45,7 @@ module address_unit
     input  logic        esp_is_new,
     input  logic        esp_is_sig,
     input  logic        ss_stack32,
+    input  logic [31:0] ss_base,             // P2i Lab (stkone): SS's base, a register
     input  logic [31:0] issue_seg_base,      // D2 segment base, independent of seg command feedback
     input  logic        issue_eff_mask,      // D2 address mask, independent of seg command feedback
 
@@ -51,6 +56,11 @@ module address_unit
     input  logic [31:0] source_value,
     input  logic [31:0] alu_value,
     input  logic [31:0] alu_value_hold,
+    input  logic [31:0] iv_a,                // P2i Lab (ivsrc): what the word adds: its two operands (data_unit.sv), IND included,
+    input  logic [31:0] iv_b,
+    input  logic [15:0] iv_xa,               //   their bits 31:16 for the linear address, 0 with a 16-bit offset,
+    input  logic [15:0] iv_xb,
+    output logic        iv_m16,              //   and whether it has one
     input  logic        jcc_word,            // Executing Jcc's IN=+ word: add the held displacement
     input  logic        pe,
     input  logic        is_dword,
@@ -106,6 +116,12 @@ initial if ($test$plusargs("p2i_rmss_off")) rmss_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_ipdsz_off")) ipdsz_off_sim = 1'b1;
 // synthesis translate_on
 wire        rm16 = !pe && rmss_off_sim;
+// P2i Lab (space, 2026-12-23): +p2i_ausp_break=N (simulation only): broken versions for the checks of this file's space changes, which say
+// which number is theirs
+logic [3:0] ausp_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_ausp_break=%d", ausp_break_sim)) ausp_break_sim = 4'd0;
+// synthesis translate_on
 
 // P2i Lab (eaterm, timing only, 2026-12-17): the scale of each register's term, 0 for a base unless the SIB byte has no index
 logic [1:0] ea_scale_b_r;
@@ -143,7 +159,12 @@ localparam [2:0] INDDEST_PDBR   = 3'd6;
 // Keep D2 and microcode address updates on independent register inputs. This
 // prevents D2 admission from selecting through the much wider execution IND
 // update mux while preserving issue priority on simultaneous boundaries.
-assign ind = ind_owner_issue_r ? issue_ind_r : exec_ind_r;
+// P2i Lab (indown, timing only, 2026-12-23): which of the two it is has a register of its own for each half of this choice, beside it (preserved,
+// not merged); ind_owner_issue_r, read by the segment check too, stood a long way off, on the way from IND through the operands into every
+// general register. Check "P2I INDOWN" (simulation). +p2i_indown_break=1, 2 (simulation only, broken versions for it): a word that adds to IND,
+// or one that reads a control register into it, leaves them at the issuing instruction's.
+(* preserve, dont_merge *) reg [1:0] ind_own_c_r;
+assign ind = {ind_own_c_r[1] ? issue_ind_r[31:16] : exec_ind_r[31:16], ind_own_c_r[0] ? issue_ind_r[15:0] : exec_ind_r[15:0]};
 assign ind_linear = linear_owner_issue_r ? issue_linear_r : exec_linear_r;
 assign ind_iss = issue_ind_r;
 assign ind_exe = exec_ind_r;
@@ -195,14 +216,81 @@ logic [1:0] eafold_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_eafold_break=%d", eafold_break_sim)) eafold_break_sim = 2'd0;
 // synthesis translate_on
-`Z486_KEEP_NODE wire [1:0] ea_scale_s = ((split_ea_use && (eafold_break_sim != 2'd1)) ||
-                                        (!ea_index.valid && (eafold_break_sim != 2'd2))) ? 2'd0 : ea_scale_b_r;
+// P2i Lab (easel, timing only, 2026-12-23): what stands in the two terms is known when the instruction enters D2: it is decoded there, into
+// registers that the terms' AND-OR takes as they are (data_unit.sv): a register (one of eight), the displacement in the place of the one
+// that is missing, and for a three-term address the partial sum and the displacement at once: such an address only issues in the
+// split's second clock, and in its first one the sums are not read (the partial sum has its own way to the registers, ea_base_value).
+// The upper halves have selects of their own, none for a 16-bit address. The eight-way selects by the registers' numbers, that choice and
+// the gate of the 16-bit form stood in front of the forwarding, one behind the other. The scale has two registers, each for the bits
+// that share no neighbour: synthesis shared the first half of the scale between two bits, a gate more. Check "P2I EASEL".
+// +p2i_easel_break=N (simulation only, broken versions for it): 1, a three-term address keeps its base register; 2, the kept target's
+// scale is lost; 3, a 16-bit address has upper halves; 4, a missing base loses the displacement.
+logic [2:0] easel_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_easel_break=%d", easel_break_sim)) easel_break_sim = 3'd0;
+// synthesis translate_on
+logic eahit1_sim = 1'b0;                    // +p2i_eahit_break=1 (data_unit.sv): the split's second clock adds the index again
+// synthesis translate_off
+integer p2i_eahb;
+initial if ($value$plusargs("p2i_eahit_break=%d", p2i_eahb)) eahit1_sim = (p2i_eahb == 1);
+// synthesis translate_on
+// {scale; index: displacement, register; base: partial sum, displacement, register}
+// (k: the broken versions; as an argument: Quartus 17 stops with an internal error when a function reads such a register itself)
+function automatic logic [20:0] ea_sels_of(input logic [7:0] b, input logic [7:0] x, input logic [1:0] sc, input logic s2b, input logic three, input logic [5:0] k);
+    logic       b2i;
+    logic [7:0] bb, xx;
+    begin
+        b2i = s2b && (sc != 2'd0) && !k[0];
+        bb = b2i ? 8'h00 : b;
+        xx = b2i ? b : x;
+        ea_sels_of = {(((|xx) || k[2]) && !(three && !k[1])) ? sc : 2'd0,
+                      !(|xx) || (three && !k[3]), (three && !k[3]) ? 8'h00 : xx,
+                      three && !k[4], !three && !(|bb) && (|xx) && !k[5],
+                      (three && !k[4]) ? 8'h00 : bb};
+    end
+endfunction
+// (D1's: whether there is a ModR/M byte comes last, as for the numbers below; without one the second term is the displacement alone)
+wire [5:0] eas_k = {(easel_break_sim == 3'd4) || (eaterm_break_sim == 4'd1), easel_break_sim == 3'd1, eahit1_sim, eafold_break_sim == 2'd2, eafold_break_sim == 2'd1,
+                    eaterm_break_sim == 4'd3};
+`Z486_KEEP_NODE wire [20:0] eas_raw  = ea_sels_of(d2_ea_raw.base_sel, d2_ea_raw.index_sel, d2_ea_raw.scale, d2_ea_raw.s2b, d2_ea3_d1, eas_k);
+wire [20:0] eas_d1 = d2_ea_on ? eas_raw : {2'd0, 1'b1, 8'h00, 2'b00, 6'd0, d2_ea_cx, 1'b0};
+`Z486_KEEP_NODE wire [20:0] eas_kept = ea_sels_of(d2_ea_kept.base_sel, d2_ea_kept.index_sel, d2_ea_kept.scale, d2_ea_kept.s2b, d2_ea3_kept, eas_k) &
+                                       {{2{easel_break_sim != 3'd2}}, {19{1'b1}}};
+wire [20:0] eas = d2_kept ? eas_kept : eas_d1;
+wire        eas_16 = (d2_kept ? d2_ea_kept.is16 : (d2_ea_raw.is16 && d2_ea_on)) && (easel_break_sim != 3'd3);
+(* preserve, dont_merge *) reg [19:0] ea_sel_b_r;
+(* preserve, dont_merge *) reg [17:0] ea_sel_x_r;
+(* preserve, dont_merge *) reg [1:0]  ea_sc0_r, ea_sc1_r;
+always_ff @(posedge clk)
+    if (!reset_n) begin
+        ea_sel_b_r <= 20'd0;
+        ea_sel_x_r <= 18'd0;
+        ea_sc0_r <= 2'd0;
+        ea_sc1_r <= 2'd0;
+    end else if (d2_start) begin
+        ea_sel_b_r <= {eas[9:0] & {10{!eas_16}}, eas[9:0]};
+        ea_sel_x_r <= {eas[18:10] & {9{!eas_16}}, eas[18:10]};
+        ea_sc0_r <= eas[20:19];
+        ea_sc1_r <= eas[20:19];
+    end
+assign ea_sel_b = ea_sel_b_r;
+assign ea_sel_x = ea_sel_x_r;
+// synthesis translate_off
+wire [1:0] p2i_scale_old = ((split_ea_use && (eafold_break_sim != 2'd1)) || (!ea_index.valid && (eafold_break_sim != 2'd2))) ? 2'd0 : ea_scale_b_r;
+logic      p2i_eas_on = 1'b0;
+always @(posedge clk) begin
+    if (!reset_n) p2i_eas_on <= 1'b0; else if (d2_start) p2i_eas_on <= 1'b1;
+    if (reset_n && p2i_eas_on && !(ea_sel_b_r[9] && !split_ea_use) && !p2i_noea &&
+        ((ea_sc0_r !== p2i_scale_old) || (ea_sc1_r !== p2i_scale_old)))
+        $fatal(1, "P2I EASEL MISMATCH: the index's scale %0d %0d, before %0d", ea_sc0_r, ea_sc1_r, p2i_scale_old);
+end
+// synthesis translate_on
 wire [31:0] ea_add_a = ea_base_sum;
 // P2i Lab (easc, timing only, 2026-12-20): synthesis built the scale of every bit (a 4:1 select) as two 2:1 selects one behind the other,
 // to share them between neighbours, with an option for the whole design (MUX_RESTRUCTURE): one more gate in front of every address with
 // an index, for no room saved. It is a module of its own now, with that option off. The function is the same.
 `Z486_KEEP_NODE wire [31:0] ea_add_b;
-ea_scale32 ea_scale_sum (.v(ea_index_sum), .s(ea_scale_s), .y(ea_add_b));
+ea_scale32 ea_scale_sum (.v(ea_index_sum), .s0(ea_sc0_r), .s1(ea_sc1_r), .y(ea_add_b));
 assign ea_partial = ea_partial_r;
 wire [31:0] ea_offset_full = ea_add_a + ea_add_b;
 // P2i Lab (eahi, timing only, 2026-12-23): in the 16-bit form the two terms come without their bits 31:16 (linsel, below), so that
@@ -240,8 +328,12 @@ initial if (!$value$plusargs("p2i_linsel_break=%d", linsel_break_sim)) linsel_br
 wire [31:0] linear32 = issue_seg_base + ea_add_a + ea_add_b;
 // P2i Lab (unkeep, timing only, 2026-12-20): an adder's sum kept as a node gets one more gate per bit behind the adder (seen in the netlist:
 // 32 gates of one input for each kept sum). The sums stay adders without it.
-wire [31:0] lin_base_w = {issue_seg_base[31:16] - 16'd1, issue_seg_base[15:0]};
-wire [31:0] linear16w = lin_base_w + ea_add_a + ea_add_b;
+// P2i Lab (easel): this second sum only counts for a 16-bit address, whose terms have no bits 31:16 (check "P2I LINSEL"): they are left out,
+// so that no 32-bit address goes through it; and the base's own subtraction is a node of its own, so that the three terms are one chain
+// (synthesis had made two of the four terms: the way from the base register through them was the core's slowest).
+`Z486_KEEP_NODE wire [15:0] lin_hm1 = issue_seg_base[31:16] - 16'd1;
+wire [31:0] lin_base_w = {lin_hm1, issue_seg_base[15:0]};
+wire [31:0] linear16w = lin_base_w + {16'd0, ea_add_a[15:0]} + {16'd0, ea_add_b[15:0]};
 wire [16:0] lin_lo2  = {1'b0, ea_add_a[15:0]} + {1'b0, ea_add_b[15:0]};
 wire        lin_wrap = lin_lo2[16] && (linsel_break_sim != 2'd1);
 wire [15:0] lin_hi1  = issue_seg_base[31:16] + 16'd1;                         // (a 16-bit stack's upper half, below)
@@ -441,102 +533,6 @@ function automatic logic [31:0] relocate_add2(
                   : (a + b + seg_base_pending_exec);
 endfunction
 
-logic        exec_linear_write;
-logic        exec_linear_three_term;
-logic        exec_linear_mask16;
-logic [31:0] exec_linear_source;
-logic [31:0] exec_linear_a;
-logic [31:0] exec_linear_b;
-always_comb begin
-    exec_linear_write = (seg_cmd == SEG_CMD_DESCSW) ||
-                        (ind_stssaf && seg_sel == SEG_SS);
-    exec_linear_three_term = 1'b0;
-    exec_linear_mask16 = !eff_mask_pending;
-    exec_linear_source = ind;
-    exec_linear_a = ind;
-    exec_linear_b = 32'd0;
-
-    case (ind_op)
-        INDOP_PLUS_ALU: begin
-            exec_linear_a = ind_source_irf2 ? ind : source_value;
-            exec_linear_b = jcc_word ? alu_value_hold : alu_value;
-            if (ind_dest_class == INDDEST_DESSTK)
-                exec_linear_mask16 = rm16 || !ss_stack32;
-            else if (ind_dest_class == INDDEST_DESCOD)
-                exec_linear_mask16 = !is_dword;
-            else if (ind_dest_class == INDDEST_DESSEG)
-                exec_linear_mask16 = !exec_addr32;
-            exec_linear_write = 1'b1;
-            exec_linear_three_term = 1'b1;
-        end
-        INDOP_ALU2: begin
-            exec_linear_write = 1'b1;
-            exec_linear_source = alu_value;
-        end
-        INDOP_SRC: begin
-            exec_linear_write = 1'b1;
-            exec_linear_source = source_value;
-            if (ind_dest_class == INDDEST_DESSTK && (rm16 || !ss_stack32))
-                exec_linear_source = {16'd0, source_value[15:0]};
-            else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
-                exec_linear_source = {16'd0, source_value[15:0]};
-        end
-        INDOP_PLUS: begin
-            exec_linear_write = 1'b1;
-            exec_linear_three_term = 1'b1;
-            exec_linear_a = ind;
-            exec_linear_b = alu_value;
-        end
-        INDOP_IN_PLUS_D: begin
-            exec_linear_write = 1'b1;
-            exec_linear_three_term = 1'b1;
-            exec_linear_a = ind;
-            exec_linear_b = ind_delta;
-        end
-        default: ;
-    endcase
-end
-
-// P2i Lab (exlin, timing only, 2026-12-17): base + a + b in one addition for both address sizes. With 16-bit addresses the two terms
-// lose their bits 31:16 first, and a second sum, less 10000h, is for an offset that wraps (the carry of the offset's own sum, which
-// chooses). The offset was added up and cut, then the base added: two additions one behind the other. Check "P2I EXLIN MISMATCH".
-// +p2i_exlin_break=N (simulation only, broken versions for it): 1, the wrap is not looked at; 2, the first term keeps its bits 31:16.
-logic [1:0] exlin_break_sim = 2'd0;
-// synthesis translate_off
-initial if (!$value$plusargs("p2i_exlin_break=%d", exlin_break_sim)) exlin_break_sim = 2'd0;
-// synthesis translate_on
-`Z486_KEEP_NODE wire xl_m16 = exec_linear_mask16;
-wire [31:0] xl_a   = {exec_linear_a[31:16] & ~{16{xl_m16 && (exlin_break_sim != 2'd2)}}, exec_linear_a[15:0]};
-wire [31:0] xl_aw  = {exec_linear_a[31:16] | {16{xl_m16}}, exec_linear_a[15:0]};              // (FFFF0000h more: 10000h less)
-wire [31:0] xl_b   = {exec_linear_b[31:16] & ~{16{xl_m16}}, exec_linear_b[15:0]};
-wire [31:0] xl_s3  = xl_a  + xl_b + seg_base_pending_exec;
-wire [31:0] xl_w3  = xl_aw + xl_b + seg_base_pending_exec;
-wire [16:0] xl_lo  = {1'b0, exec_linear_a[15:0]} + {1'b0, exec_linear_b[15:0]};
-wire [31:0] xl_s1  = relocate_exec(exec_linear_source);
-wire        xl_wrap = xl_m16 && xl_lo[16] && (exlin_break_sim != 2'd1);
-`Z486_KEEP_NODE wire xl_kw = exec_linear_three_term &&  xl_wrap;
-`Z486_KEEP_NODE wire xl_ks = exec_linear_three_term && !xl_wrap;
-wire [31:0] exec_linear_d = {({16{xl_ks}} & xl_s3[31:16]) | ({16{xl_kw}} & xl_w3[31:16]) | ({16{!exec_linear_three_term}} & xl_s1[31:16]),
-                             exec_linear_three_term ? xl_s3[15:0] : xl_s1[15:0]};
-// synthesis translate_off
-wire [31:0] p2i_xl_ref = exec_linear_three_term ? relocate_add2(exec_linear_a, exec_linear_b, exec_linear_mask16) : xl_s1;
-always @(posedge clk)
-    if (reset_n && exec && exec_linear_write && (exec_linear_d !== p2i_xl_ref))
-        $fatal(1, "P2I EXLIN MISMATCH: %08x, before %08x (a %08x b %08x base %08x 16-bit %b)", exec_linear_d, p2i_xl_ref,
-               exec_linear_a, exec_linear_b, seg_base_pending_exec, exec_linear_mask16);
-// synthesis translate_on
-
-// Execution owns a separate relocation register. Updating this shadow in a
-// simultaneous issue cycle is harmless because linear_owner_issue_r selects
-// the newly issued address; removing issue priority here breaks the D2-to-EX
-// control path without adding a pipeline stage.
-always_ff @(posedge clk) begin
-    if (!reset_n)
-        exec_linear_r <= 32'd0;
-    else if (exec && exec_linear_write)
-        exec_linear_r <= exec_linear_d;                          // (exlin)
-end
-
 always_ff @(posedge clk) begin
     if (instr_issue)
         ea <= branch_relative ? branch_target_eip : effective_addr;
@@ -567,15 +563,12 @@ logic       indsrc_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_indsrc_break")) indsrc_break_sim = 1'b1;
 // synthesis translate_on
 wire        ind_op_src  = (ind_op == INDOP_SRC);
-wire        ind_add_sel = ind_op_pa || ind_op_plus || ind_op_ipd || ind_op_src;
-`Z486_KEEP_NODE wire ind_a_src = (ind_op_pa && !ind_source_irf2) || ind_op_src;
-wire [31:0] ind_add_a   = ind_a_src ? source_value : ind;
-// P2i Lab: operand b = IN+D ? ind_delta : (IN=+ && Jcc) ? alu_value_hold : alu_value, with the
-// late alu_value at the last 2:1 so each operand bit stays {select, alu_value[k], early[k]}
-// (fits the adder's LUT); the selects and the early arm come from registers.
-wire        ind_add_b_alu   = !ind_op_ipd && !(ind_op_pa && jcc_word) && !ind_op_src;
-wire [31:0] ind_add_b_early = ind_op_src ? 32'd0 : ind_op_ipd ? ind_delta : alu_value_hold;
-wire [31:0] ind_add_b       = ind_add_b_alu ? alu_value : ind_add_b_early;
+wire        ind_op_alu2 = (ind_op == INDOP_ALU2);                               // P2i Lab (xlone): and the ALU's value alone, plus 0
+wire        ind_add_sel = ind_op_pa || ind_op_plus || ind_op_ipd || ind_op_src || ind_op_alu2;
+// P2i Lab (ivsrc, timing only, 2026-12-24): both operands come ready from trees of their own (data_unit.sv); source_value, alu_value and alu_value_hold are
+// read by the checks alone. Check "P2I IVSRC MISMATCH" (simulation): the former operands.
+wire [31:0] ind_add_a   = iv_a | (((ausp_break_sim == 4'd1) && ind_op_alu2) ? ind : 32'd0);         // (xlone: nothing beside the ALU's value)
+wire [31:0] ind_add_b   = iv_b | (((ausp_break_sim == 4'd2) && ind_op_src) ? alu_value : 32'd0);
 wire [31:0] ind_add_sum = ind_add_a + ind_add_b;
 // P2i Lab: IN=+ masks only for the stack, code and segment destination classes (the old
 // eff_mask_pending default was never applied); IN+= in real mode with a 16-bit address; IN+D with the address size of the segment
@@ -586,9 +579,132 @@ wire        ind_pa_m16   = (ind_dest_class == INDDEST_DESSTK) ? (rm16 || !ss_sta
                          : 1'b0;
 wire        ind_plus_m16 = !pe && !(rmss_off_sim ? exec_addr32 : cur_addr32);
 wire        ind_ipd_m16  = ipdsz_off_sim ? (!pe ? !exec_addr32 : !(descsw_mode ? cs_stack32 : ss_stack32)) : !cur_addr32;
-wire        ind_src_m16  = ((ind_dest_class == INDDEST_DESSTK) ? (rm16 || !ss_stack32)
-                         : (ind_dest_class == INDDEST_DESCOD) ? !is_dword : 1'b0) && !indsrc_break_sim;
-wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_op_src ? ind_src_m16 : ind_ipd_m16;
+wire        ind_src_c16  = (ind_dest_class == INDDEST_DESSTK) ? (rm16 || !ss_stack32)
+                         : (ind_dest_class == INDDEST_DESCOD) ? !is_dword : 1'b0;
+wire        ind_src_m16  = ind_src_c16 && !indsrc_break_sim;
+wire        ind_add_m16  = ind_op_pa ? ind_pa_m16 : ind_op_plus ? ind_plus_m16 : ind_op_src ? ind_src_m16 : (ind_op_ipd && ind_ipd_m16);
+
+// P2i Lab (exlin, timing only, 2026-12-17): the linear address: base + a + b in one addition for both address sizes. The offset was added
+// up and cut, then the base added: two additions one behind the other.
+// P2i Lab (xlone, space only, 2026-12-23): ONE ADDITION FOR EVERY LINEAR ADDRESS OF A MICROCODE WORD, on the operands of IND's own adder. Three stood
+// here behind terms of their own (base + a + b; the same less 10000h, for an offset that wraps; the base and a single term), and a fourth
+// for the wrap. A single term (IN= of the word's source or of the ALU's value, a word that keeps IND) has 0 beside it. The wrap is the carry
+// out of the low half of IND's sum. A 16-bit offset's terms come without their bits 31:16, so nothing but the carries of the low halves
+// stands above the base's upper half, and the wrap takes one of them away: at most one is left, and that half is the base's or one more.
+// Check "P2I EXLIN MISMATCH" (simulation: the former additions). Broken versions for it (simulation only): +p2i_exlin_break=1, the wrap is not
+// looked at; 2, the first term keeps its bits 31:16; +p2i_ausp_break=1, IND is added to the ALU's value; 2, the ALU's value to the source's.
+logic [1:0] exlin_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_exlin_break=%d", exlin_break_sim)) exlin_break_sim = 2'd0;
+// synthesis translate_on
+wire        ind_pa_cls = (ind_dest_class == INDDEST_DESSTK) || (ind_dest_class == INDDEST_DESCOD) || (ind_dest_class == INDDEST_DESSEG);
+`Z486_KEEP_NODE wire xl_m16 = ind_op_pa ? (ind_pa_cls ? ind_pa_m16 : !eff_mask_pending) : (!eff_mask_pending || (ind_op_src && ind_src_c16));
+assign      iv_m16  = xl_m16;                                                  // P2i Lab (ivsrc: the operands' last gate takes it)
+wire [31:0] xl_a    = {(exlin_break_sim == 2'd2) ? ind_add_a[31:16] : iv_xa, ind_add_a[15:0]};
+wire [31:0] xl_b    = {iv_xb, ind_add_b[15:0]};
+wire [31:0] xl_s3   = xl_a + xl_b + seg_base_pending_exec;
+wire        xl_wrap = (ind_add_sum[16] ^ ind_add_a[16] ^ ind_add_b[16]) && (exlin_break_sim != 2'd1);
+wire        xl_cy   = xl_s3[16] ^ seg_base_pending_exec[16] ^ xl_wrap;          // (with a 16-bit offset)
+wire [15:0] xl_hi1  = seg_base_pending_exec[31:16] + 16'd1;
+wire [31:0] exec_linear_d = {xl_m16 ? (xl_cy ? xl_hi1 : seg_base_pending_exec[31:16]) : xl_s3[31:16], xl_s3[15:0]};
+wire        exec_linear_write = ind_add_sel || (seg_cmd == SEG_CMD_DESCSW) || (ind_stssaf && (seg_sel == SEG_SS));
+// synthesis translate_off
+// P2I IVSRC: the operands as they came before (ivsrc), in every word that adds or that writes the linear address
+wire [31:0] p2i_iv_a = ((ind_op_pa && !ind_source_irf2) || ind_op_src) ? source_value : ind_op_alu2 ? 32'd0 : ind;
+wire [31:0] p2i_iv_b = ((ind_op_pa && !jcc_word) || ind_op_plus || ind_op_alu2) ? alu_value : ind_op_ipd ? ind_delta : ind_op_pa ? alu_value_hold : 32'd0;
+longint     p2i_iv_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n && exec && exec_linear_write) begin
+    if ((iv_a !== p2i_iv_a) || (iv_b !== p2i_iv_b) || (iv_xa !== (p2i_iv_a[31:16] & ~{16{xl_m16}})) || (iv_xb !== (p2i_iv_b[31:16] & ~{16{xl_m16}})))
+        $fatal(1, "P2I IVSRC MISMATCH: %08x + %08x (upper halves %04x %04x, 16-bit %b), before %08x + %08x (operation %0d, IRF2 %b, Jcc %b, ALU source %02x)",
+               iv_a, iv_b, iv_xa, iv_xb, xl_m16, p2i_iv_a, p2i_iv_b, ind_op, ind_source_irf2, jcc_word, alu_source);
+    if (ind_op_pa) p2i_iv_n[0] <= p2i_iv_n[0] + 1;
+    if (ind_op_src || ind_op_alu2) p2i_iv_n[1] <= p2i_iv_n[1] + 1;
+    if (ind_op_plus || ind_op_ipd) p2i_iv_n[2] <= p2i_iv_n[2] + 1;
+    if (xl_m16) p2i_iv_n[3] <= p2i_iv_n[3] + 1;
+end
+final $display("[address_unit] ivsrc coverage: words with two operands %0d, with one %0d, with IND and a step %0d; with a 16-bit offset %0d",
+               p2i_iv_n[0], p2i_iv_n[1], p2i_iv_n[2], p2i_iv_n[3]);
+// synthesis translate_on
+// synthesis translate_off
+logic        p2i_xl_w, p2i_xl_3, p2i_xl_m;                                      // the former choice of the terms
+logic [31:0] p2i_xl_s, p2i_xl_a, p2i_xl_b;
+always_comb begin
+    p2i_xl_w = (seg_cmd == SEG_CMD_DESCSW) ||
+                        (ind_stssaf && seg_sel == SEG_SS);
+    p2i_xl_3 = 1'b0;
+    p2i_xl_m = !eff_mask_pending;
+    p2i_xl_s = ind;
+    p2i_xl_a = ind;
+    p2i_xl_b = 32'd0;
+
+    case (ind_op)
+        INDOP_PLUS_ALU: begin
+            p2i_xl_a = ind_source_irf2 ? ind : source_value;
+            p2i_xl_b = jcc_word ? alu_value_hold : alu_value;
+            if (ind_dest_class == INDDEST_DESSTK)
+                p2i_xl_m = rm16 || !ss_stack32;
+            else if (ind_dest_class == INDDEST_DESCOD)
+                p2i_xl_m = !is_dword;
+            else if (ind_dest_class == INDDEST_DESSEG)
+                p2i_xl_m = !exec_addr32;
+            p2i_xl_w = 1'b1;
+            p2i_xl_3 = 1'b1;
+        end
+        INDOP_ALU2: begin
+            p2i_xl_w = 1'b1;
+            p2i_xl_s = alu_value;
+        end
+        INDOP_SRC: begin
+            p2i_xl_w = 1'b1;
+            p2i_xl_s = source_value;
+            if (ind_dest_class == INDDEST_DESSTK && (rm16 || !ss_stack32))
+                p2i_xl_s = {16'd0, source_value[15:0]};
+            else if (ind_dest_class == INDDEST_DESCOD && !is_dword)
+                p2i_xl_s = {16'd0, source_value[15:0]};
+        end
+        INDOP_PLUS: begin
+            p2i_xl_w = 1'b1;
+            p2i_xl_3 = 1'b1;
+            p2i_xl_a = ind;
+            p2i_xl_b = alu_value;
+        end
+        INDOP_IN_PLUS_D: begin
+            p2i_xl_w = 1'b1;
+            p2i_xl_3 = 1'b1;
+            p2i_xl_a = ind;
+            p2i_xl_b = ind_delta;
+        end
+        default: ;
+    endcase
+end
+wire [31:0] p2i_xl_ref = p2i_xl_3 ? relocate_add2(p2i_xl_a, p2i_xl_b, p2i_xl_m) : relocate_exec(p2i_xl_s);
+longint p2i_xl_n [0:5];
+initial for (int k = 0; k < 6; k++) p2i_xl_n[k] = 0;
+always @(posedge clk) if (reset_n && exec) begin
+    if ((exec_linear_write !== p2i_xl_w) || (exec_linear_write && (exec_linear_d !== p2i_xl_ref)))
+        $fatal(1, "P2I EXLIN MISMATCH: %08x (written %b), before %08x (%b) (op %0d a %08x b %08x one term %08x base %08x 16-bit %b, now %b)", exec_linear_d,
+               exec_linear_write, p2i_xl_ref, p2i_xl_w, ind_op, p2i_xl_a, p2i_xl_b, p2i_xl_s, seg_base_pending_exec, p2i_xl_m, xl_m16);
+    if (exec_linear_write) begin
+        if (!p2i_xl_3) p2i_xl_n[ind_op_alu2 ? 0 : ind_op_src ? 1 : 2] <= p2i_xl_n[ind_op_alu2 ? 0 : ind_op_src ? 1 : 2] + 1;
+        else if (!xl_m16) p2i_xl_n[3] <= p2i_xl_n[3] + 1;
+        else if (xl_wrap) p2i_xl_n[4] <= p2i_xl_n[4] + 1;
+        else p2i_xl_n[5] <= p2i_xl_n[5] + 1;
+    end
+end
+final $display("[address_unit] xlone coverage: linear addresses of the ALU's value alone %0d, of the source %0d, of a kept IND %0d; of two terms with 32 bits %0d, with 16 bits and a wrap %0d, without %0d",
+               p2i_xl_n[0], p2i_xl_n[1], p2i_xl_n[2], p2i_xl_n[3], p2i_xl_n[4], p2i_xl_n[5]);
+// synthesis translate_on
+
+// Execution owns a separate relocation register. Updating this shadow in a
+// simultaneous issue cycle is harmless because linear_owner_issue_r selects
+// the newly issued address; removing issue priority here breaks the D2-to-EX
+// control path without adding a pipeline stage.
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        exec_linear_r <= 32'd0;
+    else if (exec && exec_linear_write)
+        exec_linear_r <= exec_linear_d;                          // (exlin)
+end
 
 // P2i Lab: every other operation (the old right-hand sides), and the held value when the
 // word writes nothing (LPCR with another class, no IND operation).
@@ -596,7 +712,6 @@ logic [31:0] ind_other;
 always_comb begin
     ind_other = exec_ind_r;
     case (ind_op)
-        INDOP_ALU2: ind_other = alu_value;
         // P2i Lab: the microcode word's readbacks (LAR, LLIM, LBAS): rb_val below (rblast)
         INDOP_LPCR: begin
             case (ind_dest_class)
@@ -740,10 +855,21 @@ end
 // The address an issuing instruction's first memory access uses: the
 // forwarded ESP for a stack operation, the immediate for moffs, else the
 // ModR/M effective address. The issue edge captures exactly this value.
-wire [31:0] issue_stack_offset = instr.stack_dir
+// P2i Lab (stkoff, space only, 2026-12-23): a stack operation's offset in one adder: the pointer and the step's complement (0, -2 or -4), as its linear
+// address has them (stk3, below); with a 16-bit stack the upper half is 0. Check "P2I STKOFF MISMATCH" (simulation: the former four).
+// +p2i_ausp_break=3 (simulation only, a broken version for it): a step of 2 counts as 4.
+wire [31:0] iso_sum = forwarded_esp + {{30{!instr.stack_dir}}, !instr.stack_dir && !instr.data32 && (ausp_break_sim != 4'd3), 1'b0};
+wire [31:0] issue_stack_offset = {iso_sum[31:16] & {16{ss_stack32}}, iso_sum[15:0]};
+// synthesis translate_off
+wire [31:0] p2i_iso_old = instr.stack_dir
     ? (ss_stack32 ? forwarded_esp : {16'd0, forwarded_esp[15:0]})
     : (ss_stack32 ? forwarded_esp - (instr.data32 ? 32'd4 : 32'd2)
                   : {16'd0, forwarded_esp[15:0] - (instr.data32 ? 16'd4 : 16'd2)});
+always @(posedge clk)
+    if (reset_n && instr_issue && instr.stack_op && (issue_stack_offset !== p2i_iso_old))
+        $fatal(1, "P2I STKOFF MISMATCH: %08x, before %08x (ESP %08x, pop %b, 32-bit operand %b, 32-bit stack %b)", issue_stack_offset, p2i_iso_old,
+               forwarded_esp, instr.stack_dir, instr.data32, ss_stack32);
+// synthesis translate_on
 // P2i Lab (stkadd, timing only, 2026-12-17): the address of a stack operation in one adder behind the stack pointer's forwarding:
 // the segment's base less the step (0, 2 or 4) comes from registers. (Two stood there: the step, then the base.) A 16-bit stack
 // has the same low half; its high half is the base's, or that plus one when (SP - step) mod 2^16 + base[15:0] carries, that is:
@@ -769,17 +895,26 @@ logic [1:0] stkthr_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_stkthr_break=%d", stkthr_break_sim)) stkthr_break_sim = 2'd0;
 // synthesis translate_on
-wire [31:0] stk_sum0 = esp_reg + issue_seg_base + stk_neg;
-wire [31:0] stk_sum1 = esp_sig + issue_seg_base + stk_neg;
-wire [31:0] stk_sum2 = esp_new + issue_seg_base + stk_neg;
+// P2i Lab (stkone, timing only, both cores, 2026-12-24): THE STACK'S ADDRESS IN ONE ADDITION BEHIND THE POINTER. Quartus did not make one addition of the
+// three terms but two, one behind the other and the pointer in the first: up to 34 of a compile's slowest registers. The segment of a stack
+// operation is SS (decoder.sv, mem_seg), so its base needs no choice: the base and the step are added beside the pointer's forwarding, from
+// registers. Check "P2I EATERM", as before. +p2i_stkone_break (simulation only, a broken version for it): the step's bits above bit 15 are lost.
+logic stkone_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_stkone_break")) stkone_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [31:0] stk_bs = ss_base + {stk_neg[31:16] & {16{!stkone_break_sim}}, stk_neg[15:0]};
+wire [31:0] stk_sum0 = esp_reg + stk_bs;
+wire [31:0] stk_sum1 = esp_sig + stk_bs;
+wire [31:0] stk_sum2 = esp_new + stk_bs;
 function automatic logic stk_borrow(input [15:0] v, input [2:0] step);          // SP below the step
     stk_borrow = (v[15:3] == 13'd0) && (v[2:0] < step);
 endfunction
 wire        stk_nobw  = (stkadd_break_sim == 2'd1);
-wire        stk_cy0   = stk_sum0[16] ^ esp_reg[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_reg[15:0], stk_step) && !stk_nobw);
-wire        stk_cy1   = (stk_sum1[16] ^ esp_sig[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_sig[15:0], stk_step) && !stk_nobw)) &&
+wire        stk_cy0   = stk_sum0[16] ^ esp_reg[16] ^ ss_base[16] ^ (stk_borrow(esp_reg[15:0], stk_step) && !stk_nobw);
+wire        stk_cy1   = (stk_sum1[16] ^ esp_sig[16] ^ ss_base[16] ^ (stk_borrow(esp_sig[15:0], stk_step) && !stk_nobw)) &&
                         (stkthr_break_sim != 2'd2);
-wire        stk_cy2   = stk_sum2[16] ^ esp_new[16] ^ issue_seg_base[16] ^ (stk_borrow(esp_new[15:0], stk_step) && !stk_nobw);
+wire        stk_cy2   = stk_sum2[16] ^ esp_new[16] ^ ss_base[16] ^ (stk_borrow(esp_new[15:0], stk_step) && !stk_nobw);
 // P2i Lab (eaterm, linsel): the three addresses' select and effective_linear's in one, behind the adders.
 wire [31:0] moffs_linear = relocate_issue(moffs_lit);                          // (mofflit)
 // synthesis translate_off
@@ -822,6 +957,30 @@ assign lin_oth = ih_oth;
 assign ea_a16 = ea_is_16bit_r;
 assign issue_mem_linear = {({16{ih_ea && !(ih_ea16 && lin_wrap)}} & linear32[31:16]) | ({16{ih_ea16 && lin_wrap}} & linear16w[31:16]) | ih_oth[31:16],
                            ({16{ih_ea}} & linear32[15:0]) | ih_oth[15:0]};
+// P2i Lab (lindir, timing only, 2026-12-23): THE REGISTER OF THIS ADDRESS (issue_linear_r) TAKES THE ADDER'S SUM AS IT STANDS. It took the
+// gate above, which stands far off for the TLB's sake: with the ways to it and back the longest paths into the addresses. Everything that is not
+// the sum of a ModR/M address (another kind's address; the upper half of a 16-bit offset that wraps) is ready before it, and comes in by the
+// register's second input (its synchronous load). For a ModR/M address ih_oth is 0, so the value is the same. Check "P2I LINDIR", in every
+// clock. +p2i_lindir_break=N (simulation only, broken versions for it): 1, the wrap is not looked at; 2, a stack operation or a moffs
+// operand takes the adder's upper half.
+logic [1:0] lindir_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_lindir_break=%d", lindir_break_sim)) lindir_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [15:0] il_x  = ih_oth[31:16] | ({16{ih_ea16 && lin_wrap}} & linear16w[31:16]);
+`Z486_KEEP_NODE wire        il_sx = (!ih_ea && (lindir_break_sim != 2'd2)) || (ih_ea16 && lin_wrap && (lindir_break_sim != 2'd1));
+wire [31:0] il_d = {il_sx ? il_x : linear32[31:16], ih_ea ? linear32[15:0] : ih_oth[15:0]};
+// synthesis translate_off
+longint p2i_ild_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (il_d !== issue_mem_linear)
+        $fatal(1, "P2I LINDIR MISMATCH: %08x, before %08x (ModR/M %b, 16 bits %b, wrap %b)", il_d, issue_mem_linear, ih_ea, ih_ea16, lin_wrap);
+    if (instr_issue && (instr.stack_op || instr.has_moffs || instr.has_modrm))
+        p2i_ild_n[!ih_ea ? 0 : !ih_ea16 ? 1 : !lin_wrap ? 2 : 3] <= p2i_ild_n[!ih_ea ? 0 : !ih_ea16 ? 1 : !lin_wrap ? 2 : 3] + 1;
+end
+final $display("[address_unit] lindir coverage: addresses of the stack or a moffs operand %0d, of 32 bits %0d, of 16 bits %0d, of 16 bits with a wrap %0d",
+               p2i_ild_n[0], p2i_ild_n[1], p2i_ild_n[2], p2i_ild_n[3]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2I EATERM: the former terms and the former select of the address, on the same inputs.
@@ -841,7 +1000,7 @@ wire [31:0] p2i_et_a = split_ea_use ? ea_partial_r : p2i_et_bv ? p2i_et_terms[63
 wire [31:0] p2i_et_b = split_ea_use ? displacement :
                        (p2i_et_bv && p2i_et_iv && !p2i_et_s2b_r) ? p2i_et_terms[31:0] : displacement;
 wire [31:0] p2i_et_sum = p2i_et_a + p2i_et_b;
-wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(issue_stack_offset)
+wire [31:0] p2i_et_lin = instr.stack_op ? relocate_issue(p2i_iso_old)
                        : instr.has_moffs ? relocate_issue(instr.immediate)
                        : effective_linear;
 longint p2i_et_n = 0, p2i_et_x_n = 0, p2i_et_s_n = 0;
@@ -872,9 +1031,33 @@ final $display("[address_unit] eaterm coverage: ModR/M issues %0d, with an index
 function automatic logic is_pm4(input logic [31:0] v);
     is_pm4 = (v[1:0] == 2'b00) && v[2] && ((v[31:3] == 29'd0) || (&v[31:3]));
 endfunction
-wire pm4_alu  = is_pm4(alu_value);
-wire pm4_hold = is_pm4(alu_value_hold);
+wire pm4_b    = is_pm4(ind_add_b);                      // P2i Lab (ivsrc: the word's second operand, the same value in the words that load the step)
 
+// (indown: the copies are set and cleared as ind_owner_issue_r is, below: by the issue of an instruction with an address, by a word that writes IND)
+logic [1:0] indown_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_indown_break=%d", indown_break_sim)) indown_break_sim = 2'd0;
+// synthesis translate_on
+wire        own_set = instr_issue && (instr.stack_op || instr.has_moffs || instr.has_modrm);
+wire        own_clr = !instr_issue && exec && ((ind_add_sel && (indown_break_sim != 2'd1)) || (ind_op == INDOP_LAR) || (ind_op == INDOP_LLIM) ||
+                      (ind_op == INDOP_LBAS) || ((ind_op == INDOP_LPCR) && (indown_break_sim != 2'd2) &&
+                       ((ind_dest_class == INDDEST_PFERRC) || (ind_dest_class == INDDEST_LATTTF) || (ind_dest_class == INDDEST_PDBR))));
+always_ff @(posedge clk)
+    if (!reset_n)     ind_own_c_r <= 2'b00;
+    else if (own_set) ind_own_c_r <= 2'b11;
+    else if (own_clr) ind_own_c_r <= 2'b00;
+// synthesis translate_off
+longint p2i_iow_n [0:1] = '{default: 0};
+logic   p2i_iow_on = 1'b0;                                                       // a reset has been seen
+always @(posedge clk) begin
+    if (!reset_n) p2i_iow_on <= 1'b1;
+    if (reset_n && p2i_iow_on && (ind_own_c_r !== {2{ind_owner_issue_r}}))
+        $fatal(1, "P2I INDOWN MISMATCH: IND is the issuing instruction's %b, its copies say %b", ind_owner_issue_r, ind_own_c_r);
+    if (reset_n && own_set && !ind_owner_issue_r) p2i_iow_n[0] <= p2i_iow_n[0] + 1;
+    if (reset_n && own_clr && ind_owner_issue_r)  p2i_iow_n[1] <= p2i_iow_n[1] + 1;
+end
+final $display("[address_unit] indown coverage: IND taken over by an issue %0d, by a word %0d", p2i_iow_n[0], p2i_iow_n[1]);
+// synthesis translate_on
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         issue_ind_r <= 32'd0;
@@ -894,28 +1077,26 @@ always_ff @(posedge clk) begin
         if (instr.stack_op) begin
             issue_ind_r <= issue_stack_offset;
             ind_owner_issue_r <= 1'b1;
-            issue_linear_r <= issue_mem_linear;
+            issue_linear_r <= il_d;                              // (lindir)
             ind_linear_valid <= 1'b1;
         end else if (instr.has_moffs) begin
             issue_ind_r <= instr.addr32 ? instr.immediate
                                         : {16'd0, instr.immediate[15:0]};
             ind_owner_issue_r <= 1'b1;
-            issue_linear_r <= issue_mem_linear;
+            issue_linear_r <= il_d;                              // (lindir)
             ind_linear_valid <= 1'b1;
         end else if (instr.has_modrm) begin
             issue_ind_r <= effective_addr;
             ind_owner_issue_r <= 1'b1;
-            issue_linear_r <= issue_mem_linear;
+            issue_linear_r <= il_d;                              // (lindir)
             ind_linear_valid <= 1'b1;
         end
     end else if (exec) begin
         case (ind_op)
             INDOP_PLUS_ALU: begin
-                automatic logic [31:0] operand2;
-                operand2 = jcc_word ? alu_value_hold : alu_value;
                 if (alu_source != ALUSRC_ZERO) begin
-                    ind_delta <= operand2;
-                    ind_delta_dword <= jcc_word ? pm4_hold : pm4_alu;
+                    ind_delta <= ind_add_b;             // (ivsrc)
+                    ind_delta_dword <= pm4_b;
                 end
                 ind_owner_issue_r <= 1'b0;
                 ind_linear_valid <= 1'b1;
@@ -932,8 +1113,8 @@ always_ff @(posedge clk) begin
                 ind_owner_issue_r <= 1'b0;
                 ind_linear_valid <= 1'b1;
                 if (alu_source != ALUSRC_ZERO) begin
-                    ind_delta <= alu_value;
-                    ind_delta_dword <= pm4_alu;
+                    ind_delta <= ind_add_b;             // (ivsrc)
+                    ind_delta_dword <= pm4_b;
                 end
             end
             INDOP_IN_PLUS_D: begin
@@ -981,8 +1162,16 @@ endmodule
 (* altera_attribute = "-name MUX_RESTRUCTURE OFF" *)
 module ea_scale32 (
     input  logic [31:0] v,
-    input  logic [1:0]  s,
+    input  logic [1:0]  s0,               // (easel) the scale, for bits 0, 1, 4, 5, 8 ...
+    input  logic [1:0]  s1,               //   and for bits 2, 3, 6, 7 ...: two bits that could share a gate have not the same select
     output logic [31:0] y
 );
-assign y = s[1] ? (s[0] ? {v[28:0], 3'b000} : {v[29:0], 2'b00}) : (s[0] ? {v[30:0], 1'b0} : v);
+wire [34:0] w = {v, 3'b000};
+genvar g;
+generate
+for (g = 0; g < 32; g = g + 1) begin : gb
+    wire [1:0] s = ((g / 2) % 2 == 0) ? s0 : s1;
+    assign y[g] = s[1] ? (s[0] ? w[g] : w[g + 1]) : (s[0] ? w[g + 2] : w[g + 3]);
+end
+endgenerate
 endmodule

@@ -1,5 +1,5 @@
 ; p2i_rfstr: RF in the flags pushed by interrupts and traps inside a string instruction (rfkeep). The words demanded are ours; those of a real Intel
-; processor (i5, /dev/kvm) differ in cases 12 13 14 15 19 (hexadecimal): there DR7 reads back bit 10 as 1 and bits 12, 14 and 15 as 0.
+; processor (i5, /dev/kvm) differ in cases 12 13 14 15 19 (hexadecimal): DR7 reads back bit 10 as 1 and bits 14 and 15 as 0 there.
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0
@@ -125,7 +125,7 @@ start:
     xor eax, eax
     cld
     rep stosd
-; RF in the flags pushed by interrupts and traps inside a string instruction; the debug registers as they read back
+; ya_rf: RF in the flags pushed by interrupts and traps inside a string instruction; the debug registers as they read back
 INSN    equ 0x00020408
 FLG     equ 0x0002040C          ; bit 0: set RF in the image, bit 2: keep TF, bit 3: print ECX only as zero or not
 CNTR    equ 0x00020410

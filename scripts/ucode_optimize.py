@@ -318,6 +318,12 @@ PATCHES = [
     Patch(0x9CA, "NOP extension: blank RNI delay slot",
           copy_from=0x030),
 
+    # P2i Lab (pushm, 2026-12-23): PUSH m without the word between the store and the end of the instruction, 5 clocks -> 4 (a 486: 4).
+    # The 386 writes ESP with the store (083) and waits for the store's end in a word of its own (084 DLY, RNI). Here the store ends the
+    # instruction and ESP is written in the delay slot, as PUSH r does it (086, 087): that slot runs when the store has been accepted, and a
+    # store that is refused (page, limit) suppresses it, so ESP keeps its value. 085 is no longer used.
+    Patch(0x083, "PUSH m: the store of the operand, RNI", fields=dict(dst=0x7F, src=0x3F, op=0)),
+    Patch(0x084, "PUSH m: eSP <- SIGMA in the delay slot", copy_from=0x087),
     # P2i Lab: PUSHA/PUSHAD without the loop of 08D-08F (three words per register). The
     # set-up and the first store are the 386's; the other stores step IND themselves.
     Patch(0xA50, "PUSHA486: SIGMA = ESP - (width - 1)", copy_from=0x088),
@@ -409,9 +415,6 @@ PATCHES = [
     # (8A2) and to the real-mode IDT read (8A5).
     Patch(0xA97, "INT n (real / V86): JIO_OK +3 (-> A9B)", copy_from=0x7FD, fields=dict(alusrc=0x03)),
     Patch(0xA98, "INT n (real / V86): SIGMA = the vector (delay slot)", copy_from=0x809),
-    Patch(0xA99, "INT n (V86, IOPL < 3): LJUMP 801, #GP(0)", copy_from=0x808,
-          fields=dict(src=0x20, alusrc=0x01)),
-    Patch(0xA9A, "INT n (V86, IOPL < 3): delay slot", copy_from=0x800),
     Patch(0xA9B, "INT n (real / V86): LJMP86 8B0", copy_from=0x8A2),
     Patch(0xA9C, "INT n (real / V86): BITS32 (delay slot)", copy_from=0x8A1),
     Patch(0xA9D, "INT n (real mode): TMPB <- SIGMA, LDBSLU", copy_from=0x8A3),
@@ -623,6 +626,13 @@ PATCHES = [
     Patch(0xAD4, "IRET to V86: GS, RNI", copy_from=0x656,
           fields=dict(op=0), fresh=True),
     Patch(0xAD5, "IRET to V86: CS in the RNI delay slot", copy_from=0x65B, fresh=True),
+    # P2i Lab (vmtsk, a correction, both cores, 2026-12-24): A TASK SWITCH TO A VIRTUAL-8086 TASK. The 80386's loop (7A1-7A3) writes the access
+    # rights and the limit of GS, FS, DS, SS and CS, named by COUNTR (65h to 61h), and the two words behind it those of ES. The number of CS
+    # names no segment in this core (resolve_seg_target, as in the original text): CS kept the limit and the rights of the task before. With a
+    # flat one a jump beyond FFFFh was not refused and the code ran on; with a small one good code met #GP(0). The two words behind the
+    # loop now write all six, as in IRETD (v86a). Found by a random program (h_ey19k). Check "P2I V86SEG" (z486.sv).
+    Patch(0x7A4, "task switch to V86: the six segments: access rights (vmtsk)", fields=dict(dst=DEST_DES_ALL)),
+    Patch(0x7A5, "task switch to V86: the six segments: limit (vmtsk)", fields=dict(dst=DEST_DES_ALL)),
     # P2i Lab (v86a): FROM VIRTUAL MODE TO LEVEL 0. The 80386 empties the data segments (63B-63E) before it restarts the prefetch, where
     # the target's limit is tested: a gate whose offset lies beyond that limit raised #GP(0) with the four selectors already 0 in the
     # registers, thus in the frame of that fault. Here they are emptied together, behind the restart, as SS is.
@@ -955,8 +965,6 @@ PATCHES = [
     Patch(0x83A, "JICEWT, never taken: no jump",
           fields=dict(aluop=0x7F, alusrc=0x3F)),
     Patch(0x86D, "JICEWT, never taken: no jump",
-          fields=dict(aluop=0x7F, alusrc=0x3F)),
-    Patch(0x89A, "JICEWT, never taken: no jump",
           fields=dict(aluop=0x7F, alusrc=0x3F)),
     Patch(0x8EA, "JICEWT, never taken: no jump",
           fields=dict(aluop=0x7F, alusrc=0x3F)),
@@ -1804,6 +1812,52 @@ PATCHES = [
           fields=dict(aluop=0x5A, alusrc=0x0B)),
     Patch(0x03B, "ALU m,i 6->4: 03B = OPR_R,IMM +-&|^ in jump delay slot (03C unreached)",
           copy_from=0x03C, fields=dict(src=0x2D)),
+
+    # P2i Lab, step 1 of C2: the short #GP(0) prologue (gp0)
+    Patch(0xAB8, "#GP(0) G0: EIP <- TMPeIP, SCNTFF", copy_from=0x894, fields=dict(aluop=0x2C), fresh=True),
+    Patch(0xAB9, "#GP(0) G1: ESP <- TMPeSP, SINTHW", copy_from=0x89A, fields=dict(aluop=0x32, alusrc=0x3F), fresh=True),
+    Patch(0xABA, "#GP(0) G2: BITS32", copy_from=0x8A1, fresh=True),
+    Patch(0xABB, "#GP(0) G3: SIGMA = 0 - FFFF0000h = 00010000h (RF)", copy_from=0x865, fields=dict(src=0x38, alusrc=0x27, aluop=0x0E), fresh=True),
+    Patch(0xABC, "#GP(0) G4: EFLAGS <- FLAGSB, SIGMA = FLAGSB OR 10000h", copy_from=0x892, fields=dict(aluop=0x09, alusrc=0x1E), fresh=True),
+    Patch(0xABD, "#GP(0) G5: EFLAGS <- SIGMA (RF set), SIGMA = 60h (event_control.sv names this word)",
+          copy_from=0x899, fields=dict(alusrc=0x28), fresh=True),
+    Patch(0xABE, "#GP(0) G6: LJUMP 8B2", copy_from=0x8A0, fields=dict(aluop=0x71, alusrc=0x32), fresh=True),
+    Patch(0xABF, "#GP(0) G7: SIGMA = 60h + 8 = 13 * 8, the gate (delay slot)", copy_from=0x896, fields=dict(alusrc=0x19), fresh=True),
+    Patch(0xA99, "INT n (V86, IOPL < 3): LJUMP AB8, #GP(0)", copy_from=0x808, fields=dict(src=0x2A, alusrc=0x38)),
+    Patch(0xA9A, "INT n (V86, IOPL < 3): TMPF <- 0, SERRCF (delay slot)", copy_from=0x845, fields=dict(dst=0x0F, src=0x38)),
+    Patch(0x7FD, "CLI STI PUSHF POPF (V86, IOPL < 3; CLI STI at level 3): LJUMP AB8, #GP(0)", copy_from=0x808, fields=dict(src=0x2A, alusrc=0x38)),
+    Patch(0x7FE, "... TMPF <- 0, SERRCF (delay slot)", copy_from=0x845, fields=dict(dst=0x0F, src=0x38)),
+    Patch(0x801, "IRET (V86, IOPL < 3): LJUMP AB8, #GP(0)", copy_from=0x808, fields=dict(src=0x2A, alusrc=0x38)),
+    Patch(0x802, "... TMPF <- 0, SERRCF (delay slot)", copy_from=0x845, fields=dict(dst=0x0F, src=0x38)),
+    Patch(0x845, "a privileged instruction (LJMPNP 844): LJUMP AB8, #GP(0)", copy_from=0x808, fields=dict(src=0x2A, alusrc=0x38)),
+    Patch(0x846, "... TMPF <- 0, SERRCF (delay slot)", copy_from=0x845, fields=dict(dst=0x0F, src=0x38)),
+    Patch(0xAD6, "a refused port (protection.sv TST_PORTIO_BIT): LJUMP AB8, #GP(0)", copy_from=0x808, fields=dict(src=0x2A, alusrc=0x38), fresh=True),
+    Patch(0xAD7, "... TMPF <- 0, SERRCF (delay slot)", copy_from=0x845, fields=dict(dst=0x0F, src=0x38), fresh=True),
+
+    # P2i Lab, step 2 of C2: the handler's code segment and SS0's descriptor in line (gpc)
+    Patch(0x8C9, "286 gate: JMP 8D4 (was 8D3)", fields=dict(alusrc=0x0A)),
+    Patch(0x8CD, "386 gate: SIGMA = EFLAGS AND FFFFBFFFh (was 8CE)", copy_from=0x8CE, fields=dict(alusrc=0x1E)),
+    Patch(0x8CE, "386 gate: EFLAGS <- SIGMA (NT = 0), CMISC2 (8CF and 8CD's command)", copy_from=0x8CF, fields=dict(aluop=0x3C)),
+    Patch(0x8CF, "386 gate: SLCTR <- the selector, its test, DLY (was 8D1)", copy_from=0x8D1),
+    Patch(0x8D0, "386 gate: IND = selector + 4 (A88)", copy_from=0x5C9),
+    Patch(0x8D1, "386 gate: RD_D the high dword (A89), LCALL A8B", copy_from=0x581, fields=dict(aluop=0x70, src=0x2A, alusrc=0x0B, bus=0x07)),
+    Patch(0x8D2, "386 gate: delay slot: DLY, IND -= 4 (A8A)", copy_from=0x5CB),
+    Patch(0x8D3, "386 gate: PROTUN <- the selector, BITS32, the limit, DLY (was 8D2)", copy_from=0x8D2),
+    Patch(0x8D7, "same level: IND = the handler; conforming code takes the CPL (was 8D3's command)", fields=dict(aluop=0x6B, alusrc=0x2D)),
+    Patch(0x606, "inner level: LCALL LDD486", fields=dict(src=0x2A, alusrc=0x08)),
+
+    # P2i Lab, step 3 of C2: eleven words of every fault (gpf)
+    Patch(0x893, "fault: TMPD <- SIGMA, JTSSAF 898 (was 89A)", fields=dict(alusrc=0x04)),
+    Patch(0x894, "fault: EIP <- TMPeIP, SINTHW (was ICESIG; the delay slot)", fields=dict(aluop=0x32)),
+    Patch(0x895, "fault: SIGMA = 0 - FFFF0000h = 00010000h (RF)", copy_from=0x865, fields=dict(src=0x38, alusrc=0x27, aluop=0x0E)),
+    Patch(0x896, "fault: SIGMA = EFLAGS OR 10000h (was 898)", copy_from=0x898, fields=dict(alusrc=0x1E)),
+    Patch(0x897, "fault: EFLAGS <- SIGMA, SIGMA = TMPD (was 899)", copy_from=0x899),
+    Patch(0x898, "fault: ESP <- TMPeSP, CTSSAF (89A and 89B)", copy_from=0x89A, fields=dict(aluop=0x3A, alusrc=0x3F)),
+    Patch(0x899, "fault: JREP 882 (was 89C)", copy_from=0x89C, fields=dict(alusrc=0x28)),
+    Patch(0x89A, "fault: TMPD <- SIGMA, BITSDE (was 89D; the delay slot)", copy_from=0x89D),
+    Patch(0x89B, "fault: LJMPP 8B0 (as 8A0)", copy_from=0x8A0),
+    Patch(0x89C, "fault: BITS32 (as 8A1; the delay slot)", copy_from=0x8A1),
+    Patch(0x89D, "fault: LJMP86 8B0 (as 8A2); its delay slot is 89E, SINTHW", copy_from=0x8A2),
 ]
 
 
@@ -2013,7 +2067,8 @@ ENTRY_ACTIONS = {
 # stands in the read's word: the next word is its delay slot): the next word waits for the data and takes 4 off IND, nothing else.
 RESOLVE_SCRATCH_READS = (0x1FD, 0x201, 0x212, 0x220, 0x222, 0x22C, 0x22E, 0xB49,
                          0xA89, 0x5CA, 0xB63, 0xB6B, 0xB73, 0xB83, 0xB8B, 0xB93, 0xB9D, 0xBA7,
-                         0xBCB, 0xBD7, 0xBE7, 0xBF5, 0xAEF, 0x692)
+                         0xBCB, 0xBD7, 0xBE7, 0xBF5, 0xAEF, 0x692,
+                         0x8D1)                                                          # (gp0) an event's code segment
 RS_BUS_NONE, RS_BUS_RD, RS_BUS_IND_SRC, RS_BUS_RD_FMV = 0x3F, 0x16, 0x25, 0x21
 RS_BUS_RD_D, RS_BUS_IND_PLUS, RS_ALU_LCALL, RS_ALUSRC_NEG4 = 0x07, 0x1F, 0x70, 0x37      # P2i Lab (seg1)
 RS_DEST_SCRATCH = (0x60, 0x5D, 0x0C, 0x7F)   # DES_ES, DES_OS, TMPC, none

@@ -528,7 +528,7 @@ endfunction
 // the microcode flags) or TMPC, with no RNI, bus operation or jump.
 function automatic logic ucrd_resolve_scratch(input logic [11:0] a);
     case (a)
-        12'h1FD, 12'h201, 12'h212, 12'h220, 12'h222, 12'h22C, 12'h22E, 12'hB49, 12'hA89, 12'h5CA, 12'hB63, 12'hB6B, 12'hB73, 12'hB83, 12'hB8B, 12'hB93, 12'hB9D, 12'hBA7, 12'hBCB, 12'hBD7, 12'hBE7, 12'hBF5, 12'hAEF, 12'h692:
+        12'h1FD, 12'h201, 12'h212, 12'h220, 12'h222, 12'h22C, 12'h22E, 12'hB49, 12'hA89, 12'h5CA, 12'hB63, 12'hB6B, 12'hB73, 12'hB83, 12'hB8B, 12'hB93, 12'hB9D, 12'hBA7, 12'hBCB, 12'hBD7, 12'hBE7, 12'hBF5, 12'hAEF, 12'h692, 12'h8D1:
             ucrd_resolve_scratch = 1'b1;
         default:
             ucrd_resolve_scratch = 1'b0;

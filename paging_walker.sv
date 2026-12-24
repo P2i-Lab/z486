@@ -53,7 +53,10 @@ module paging_walker
     input               mem_pending,    // P2i Lab (walkq): a request of the walker is on its way
     output              chain_wait,     // P2i Lab (walkq): the directory entry is on its way; the table
                                         // entry is asked for with it
-    output        [9:0] chain_index     // P2i Lab (walkq): the table entry's index
+    output        [9:0] chain_index,    // P2i Lab (walkq): the table entry's index
+    input               tables_new,     // P2i Lab (cr3walk): CR3 is loaded, or paging was switched, in this clock
+    input               pg_new,         // P2i Lab (cr3walk): the second of them: the new CR0 stands for the first clock
+    output              walk_old        // P2i Lab (cr3walk): that came behind this walk's start: what it finds belongs to the former tables
 );
 
 // Page walk state machine
@@ -172,6 +175,36 @@ always_ff @(posedge clk or negedge reset_n) begin
         end
     end
 end
+
+// P2i Lab (cr3walk, a correction, both cores, 2026-12-24): THE PREFETCH'S PAGE WALK BESIDE A LOAD OF CR3. The microcode does not wait for that walk: it went on
+// with the former tables and ended behind the load, which had emptied the TLB. Its answer went into the empty TLB and stayed there: a read of the next
+// linear page gave the page of the address space that had been left. (An ordinary kernel has the same pages behind its MOV CR3 in every address space
+// and does not meet it.) It was so in z486 before our changes. Such an answer does not enter the TLB now, and the prefetch's line is looked up again
+// (paging_unit.sv, PG_PF_WALKING). Found by random programs of level 0 code; tests/p2i/p2i_cr3walk. Check "P2I CR3WALK" (paging_unit.sv): no entry from
+// another CR3 enters the TLB. +p2i_cr3walk_off (simulation): as before (the check is silent). +p2i_cr3walk_break=N (simulation only, broken versions for
+// the tests): 1, the TLB takes the answer; 2, the prefetch takes it; 3, a refusal in the first clock of a new CR0 counts (a page fault though paging is off).
+logic cr3walk_off_sim = 1'b0, pgnew_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_cr3walk_off")) cr3walk_off_sim = 1'b1;
+int p2i_cb_v;
+initial if ($value$plusargs("p2i_cr3walk_break=%d", p2i_cb_v)) pgnew_break_sim = (p2i_cb_v == 3);
+// synthesis translate_on
+reg old_r;
+always_ff @(posedge clk or negedge reset_n)
+    if (!reset_n)
+        old_r <= 1'b0;
+    else if (state == PW_IDLE)
+        old_r <= walk_request && tables_new;        // a walk that starts in this very clock takes the former CR3
+    else if (tables_new)
+        old_r <= 1'b1;
+// (A load of CR3 is seen here in the clock before the new value stands, a new CR0 in its first clock: a walk that ends in that very clock is a former one too.)
+assign walk_old = (old_r || (pg_new && !pgnew_break_sim)) && !cr3walk_off_sim;
+
+// synthesis translate_off
+// (rmwwalk) the entries that the walk has read, keeps and will write
+wire p2i_has_pde = set_pde && ((state == PW_READ_PTE) || (state == PW_WAIT_PTE) || (state == PW_CHECK_PERM));
+wire p2i_has_pte = set_pte && ((state == PW_CHECK_PERM) || (state == PW_WRITE_PDE) || (state == PW_WAIT_WR_PDE));
+// synthesis translate_on
 
 // Next state logic
 always_comb begin

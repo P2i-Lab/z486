@@ -20,7 +20,7 @@ module hardwired_control
     input  logic        uc_exec_ns,          // P2i Lab (stallast): uc_exec if nothing stalls
     input  logic        uc_slot_ns,          //   the same without a direct load's own hold
     output logic        pb_issue_ns,         //   pb_issue if nothing stalls, faults, jumps or flushes
-    output logic        pb_issue_np,         // P2i Lab (issel): the same without pb_load_ready
+    output logic        pb_issue_nw,         // P2i Lab (issel, issfold): the same without pb_load_ready and without d2_push
     output logic        branch_redirect_ns,  //   branch_redirect if nothing stalls
     output logic        branch_first,        // P2i Lab (brsel): a branch's first word is in EX
     output logic        branch_redirect_be,  // P2i Lab (flushtwo): the same, for the units behind D2
@@ -80,6 +80,7 @@ module hardwired_control
     input  logic        x87_reg_go,         //   the register form in execution is over in this cycle (x87_unit)
     input  logic        x87_mem_go,         //   the m32 form in execution is over in this cycle (x87_unit)
     input  logic        x87_reg_dq,         // P2i Lab (xrr): ...the register form's command goes into x87_control's queue now
+    input  logic        x87_reg_iss,        // P2i Lab (rgiss): the register form in D2 gives its command if it issues now
     input  logic        loop_go,          // P2i Lab (loop1): the LOOP / JCXZ in D2 jumps (its count register, z486.sv)
     output logic        pb_issue,         // Issue the skeleton into a dead RNI slot (B1)
     output logic        pb_slot,          // ROM port B supplies the next executing word
@@ -704,6 +705,7 @@ wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && ld_iss && !tf_issue
 // P2i Lab (xrr, 2026-12-16): but behind one whose command goes into x87_control's queue in this very cycle (x87_reg_dq: xq2;
 // every exception is masked then, and the queue takes a command in every cycle): 55 % of the cycles that Quake still
 // waited behind x87 register forms, FXCH beside FADDP above all. x87sl_rr_r: that pair. +p2i_xrr_off (simulation): not.
+// P2i Lab (rgiss): and behind one whose command went there at its issue (x87_reg_iss): that one is a plain predecessor.
 // +p2i_x87sl_off (simulation): off; +p2i_x87sl_break=N (broken versions for the checks): 1, a register form behind a
 // register form too; 2, the slot without the test that the instruction is over; 3 (x87_control),
 // an m32 form's slot under unmasked exceptions too.
@@ -735,9 +737,32 @@ wire  x87sl_slot = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) ||
                                   (x87sl_break_sim == 4'd2)) && i_rni;
 logic pb_b1_ok_r;
 logic pb_load_slot_r;   // the executing word is a direct load's first word
+// P2i Lab (ldslot, the Fast core only, 2026-12-23): the next instruction issues beside a direct load that hits, in the clock of the hit.
+// The right to that slot (pb_b1_ok_r with pb_load_slot_r) used to last one clock, the load's first: beside a load whose tags are read
+// a clock or more later (the cache served a store or another load) no instruction ever issued, its successor waited for the retire
+// word. The right now stays while the load waits: nothing runs meanwhile (vipt_load_exec_block) and nothing issues without the hit
+// (z486.sv iss_h), which asks the very same things in a late clock as in the first. It ends with the retire word, which has its own
+// right (ldh_ok_r); should that word ever fall in a stalled clock (by reading it cannot), with the delay slot. A microcode successor and a reader of the loaded
+// register (b1m_ld_r) wait for the retire word as before: they have no pb_b1_ok_r.
+// +p2i_ldslot_off (simulation): one clock, as before. +p2i_ldslot_break=N (simulation only, broken versions for the checks): 1, the
+// slot stays for b1m_ld_r's successors too; 2, it stays in the delay slot.
+logic       ldslot_off_sim = 1'b0;
+logic [1:0] ldslot_break_sim = 2'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ldslot_off")) ldslot_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_ldslot_break=%d", ldslot_break_sim)) ldslot_break_sim = 2'd0;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire ldslot_on = !ldslot_off_sim;
+`else
+wire ldslot_on = 1'b0;
+`endif
 logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's reader (B1a) waits for its retire word
 // (pbok) the next states of the first two in the clocks that load them
-wire pbok_keep = ((pb_b1_ok_r || b1m_ld_r) && pb_load_slot_r && !(pb_issue_ns && !branch_redirect_ns)) || pb_b1_from_multi;
+wire ldslot_open = pb_load_slot_r && ((!load_wb_retire && (!i_rni_delay || (ldslot_break_sim == 2'd2))) || !ldslot_on);      // (ldslot)
+// The slot's own rule (pb_issue_ns) does not know whether the load hits: it says yes in every clock of the wait. The right ends with an issue.
+wire ldslot_taken = ldslot_on ? iss_ns : (pb_issue_ns && !branch_redirect_ns);
+wire pbok_keep = ((pb_b1_ok_r || b1m_ld_r) && ldslot_open && !ldslot_taken) || pb_b1_from_multi;
 wire pbok_fl   = flush_ns && (pbok_break_sim != 2'd1);
 always_ff @(posedge clk) begin
     if (!reset_n || flush_st || any_fault) begin
@@ -750,10 +775,10 @@ always_ff @(posedge clk) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
         pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 || pb_b1_from_dl || (pbok_keep && !pbok_fl);
-        pb_load_slot_r <= ld_iss;
+        pb_load_slot_r <= ld_iss || (ldslot_on && ldslot_open && (pb_b1_ok_r || (b1m_ld_r && (ldslot_break_sim == 2'd1))) && !iss_ns);      // (ldslot)
         b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
         x87sl_ok_r <= pb_b1_from_x87;
-        x87sl_rr_r <= x87sl_reg && pbn_x87r && !flush_ns;
+        x87sl_rr_r <= x87sl_reg && pbn_x87r && !x87_reg_iss && !flush_ns;                 // (rgiss)
     end
 end
 // synthesis translate_off
@@ -784,13 +809,15 @@ wire p2i_pbk_x   = i_issue && x87sl_on && !issue_dl && (x87sl_mem || (x87sl_reg 
                    ((pbn_type && pbn_safe) || (pbn_type_m && !mem_hazard && !shift_hazard &&
                                                (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
 logic [4:0] p2i_pbk_r;                  // {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}
+wire        p2i_pbk_open = p2i_pbk_r[3] && (!ldslot_on || (!load_wb_retire && (!i_rni_delay || (ldslot_break_sim == 2'd2))));      // (ldslot)
 longint     p2i_pbk_n[3];
 initial for (int k = 0; k < 3; k++) p2i_pbk_n[k] = 0;
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || any_fault) p2i_pbk_r <= 5'd0;
     else if (!stall)
-        p2i_pbk_r <= {p2i_pbk_i || p2i_pbk_m || p2i_pbk_l || p2i_pbk_bl || p2i_pbk_x || p2i_pbk_dl || ((p2i_pbk_r[4] || p2i_pbk_r[2]) && p2i_pbk_r[3] && !pb_issue),
-                      load_pipe_issue, p2i_pbk_lm || p2i_pbk_la, p2i_pbk_x, x87sl_reg && pbn_x87r};
+        p2i_pbk_r <= {p2i_pbk_i || p2i_pbk_m || p2i_pbk_l || p2i_pbk_bl || p2i_pbk_x || p2i_pbk_dl || ((p2i_pbk_r[4] || p2i_pbk_r[2]) && p2i_pbk_open && !(ldslot_on ? i_issue : pb_issue)),
+                      load_pipe_issue || (ldslot_on && p2i_pbk_open && (p2i_pbk_r[4] || (p2i_pbk_r[2] && (ldslot_break_sim == 2'd1))) && !i_issue),
+                      p2i_pbk_lm || p2i_pbk_la, p2i_pbk_x, x87sl_reg && pbn_x87r && !x87_reg_iss};      // (rgiss)
     if (reset_n && (p2i_pbk_r !== {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}))
         $fatal(1, "P2I PBOK MISMATCH: slot registers %b, before %b", {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}, p2i_pbk_r);
     if (reset_n && !stall && !any_fault && !flush_st && (iss_ns !== i_issue))
@@ -925,9 +952,9 @@ assign pb_slot = pb_valid &&
                  ((pb_dead_slot && pb_b1_ready) || i_rni_delay || !uc_active);
 
 // (stallast: the stall, a fault, the flush and the branch join behind it, in z486.sv's issue)
-assign pb_issue_np = pb_dead_slot && pb_b1_ok && d2_push && !throttle_hold && !interrupt_pending && !trap_active && !single_step && !disabled &&
-                     (pb_load_slot_r || load_wb_retire ? uc_slot_ns : uc_exec_ns) && pb_valid;      // P2i Lab (issel)
-assign pb_issue_ns = pb_issue_np && pb_load_ready;
+assign pb_issue_nw = pb_dead_slot && pb_b1_ok && !throttle_hold && !interrupt_pending && !trap_active && !single_step && !disabled &&
+                     (pb_load_slot_r || load_wb_retire ? uc_slot_ns : uc_exec_ns) && pb_valid;      // P2i Lab (issel, issfold)
+assign pb_issue_ns = pb_issue_nw && d2_push && pb_load_ready;
 assign pb_issue = pb_issue_ns && !branch_redirect && !any_fault_issue && !q_flush && !stall;
 
 
@@ -1058,6 +1085,24 @@ always @(posedge clk)
                pb_next_instr.entry_point, pb_next_instr.opcode, pbn_read_mask,
                recipe_gpr_read_mask(sh1c_spec_entry(pb_next_instr)));
 
+// P2i Lab (ldslot) "P2I LDSLOT": a slot open for more than its first clock belongs to a load that waits: it is a hardwired recipe's, no
+// delay slot, never stale, and no flush comes meanwhile. (That an instruction takes it only beside a hit, or a load behind a probed one:
+// "VIPT ISSUE READY" in z486.sv.) Coverage: clocks in which the slot waited, instructions that issued there.
+logic   p2i_lds_late_r = 1'b0;                                      // the slot is not in its first clock any more
+longint p2i_lds_n = 0, p2i_lds_i = 0, p2i_lds_s = 0;                // the third: a retire word in a stalled clock with the slot open (broken version 2)
+always @(posedge clk) begin
+    if (!reset_n || flush_st || any_fault) p2i_lds_late_r <= 1'b0;
+    else if (!stall) p2i_lds_late_r <= ldslot_on && pb_load_slot_r && !ld_iss;
+    if (reset_n && pb_load_slot_r && load_wb_retire && stall) p2i_lds_s <= p2i_lds_s + 1;
+    if (reset_n && p2i_lds_late_r && pb_load_slot_r && !load_wb_retire) begin
+        p2i_lds_n <= p2i_lds_n + 1;
+        if (i_issue) p2i_lds_i <= p2i_lds_i + 1;
+        if (i_rni_delay || !recipe_state.hardwired || !uc_active || slot_stale || (uc_exec_ns && !stall) || flush_ns)
+            $fatal(1, "P2I LDSLOT MISMATCH: the slot is open and no load waits (delay slot %b, recipe %b, active %b, stale %b, word runs %b, flush %b)",
+                   i_rni_delay, recipe_state.hardwired, uc_active, slot_stale, uc_exec_ns, flush_ns);
+    end
+end
+final $display("[hardwired] ldslot coverage: clocks in which the slot waited %0d, successors issued there %0d; retire words in a stalled clock %0d", p2i_lds_n, p2i_lds_i, p2i_lds_s);
 // P2i Lab (ldhold) coverage: retire words taken with the kept eligibility alone.
 int unsigned ldh_set_n = 0, ldh_issue_n = 0;
 always @(posedge clk)
@@ -1123,7 +1168,7 @@ longint p2i_dl_sx = 0, p2i_dl_sh = 0, p2i_dl_sr = 0;
 logic   p2i_dl_slot_r = 1'b0, p2i_dl_tok_r = 1'b0;      // (dl) the executing word is the first one of an x87 m32 form gone as a direct load; one was the last to issue
 always_ff @(posedge clk) begin
     if (!reset_n || q_flush || any_fault) p2i_dl_slot_r <= 1'b0;
-    else if (!stall) p2i_dl_slot_r <= load_pipe_x87;
+    else if (!stall) p2i_dl_slot_r <= load_pipe_x87 || (ldslot_on && p2i_dl_slot_r && ldslot_open && pb_b1_ok_r && !iss_ns);      // (ldslot)
     if (reset_n && i_issue) begin
         p2i_dl_tok_r <= load_pipe_x87;
         if (pb_issue && p2i_dl_slot_r) begin

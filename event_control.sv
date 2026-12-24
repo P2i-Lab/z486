@@ -89,6 +89,7 @@ module event_control
     input  logic tf_trap_pending,
     input  logic single_step,
     input  logic boundary_point,     // an instruction boundary decides traps and interrupts now
+    input  logic boundary_nost,      // P2i Lab (bndlast): the same as if nothing stalled
     input  logic dbg_data_trap,      // an enabled data breakpoint matched in the last instruction
     input  logic dbg_data_trap_now,  // the same, counting this cycle's compare (JNOINT)
     input  logic dbg_exec_fault,     // an enabled instruction breakpoint at the next one, RF clear
@@ -106,12 +107,14 @@ module event_control
     output seq_condition_t seq_conditions,
     output seq_redirect_t seq_fault_redirect,
     output seq_redirect_t seq_boundary_redirect,
+    output seq_redirect_t seq_boundary_nost,         // P2i Lab (bndlast): the same as if nothing stalled
     output logic recipe_fallback_taken,
     output logic gate_detect_now,
     output logic uc_double_now,      // P2i Lab: a fault raised by the microcode becomes #DF (874)
     output logic uc_double_ns,       // P2i Lab (seqtgt): the same if the word runs
     output logic gate_detect_cond,
     output logic double_fault_start,
+    output logic cr2_df_r,                   // P2i Lab (dfcls): the last clock's page fault became a double fault: its address goes to CR2
 
     // Macro-instruction lifecycle and delivery state
     output logic uc_active,
@@ -164,10 +167,21 @@ logic [12:0] evfix_off_sim = 13'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_evfix_off=%h", evfix_off_sim)) evfix_off_sim = 13'd0;
 // synthesis translate_on
-assign uc_flt_entry = uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)) && !evfix_off_sim[1];
+// P2i Lab (gp0, 2026-12-23): ABD, a word of the short #GP(0) prologue (AB8-ABF), stands for 890 as AAD does in INT n's own one.
+// +p2i_gp0_break=N (simulation only, broken versions for the check "P2I GP0" and for the tests): 1, ABD does not make the fault
+// contributory; 2, it ends neither the step nor the breakpoints.
+logic [1:0] gp0_break_sim = 2'd0;
+logic       p2i_priv_r = 1'b0;                                                   // (for +p2i_privdf_off: the word 844 has run)
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_gp0_break=%d", gp0_break_sim)) gp0_break_sim = 2'd0;
+always @(posedge clk) p2i_priv_r <= reset_n && !i_issue && (p2i_priv_r || (uc_exec && (uc_addr == 12'h844)));
+// synthesis translate_on
+wire uc_fltw = ({uc_addr[11:5], uc_addr[3:0]} == 11'h55D);                       // AAD, ABD
+wire uc_fltp = uc_fltw && !((gp0_break_sim == 2'd2) && uc_addr[4]);
+assign uc_flt_entry = uc_exec && ((uc_addr == 12'h890) || uc_fltp) && !evfix_off_sim[1];
 always_ff @(posedge clk)
     if (!reset_n || i_issue) uc_flt_r <= 1'b0;
-    else if (interrupt_entry || (uc_exec && ((uc_addr == 12'h890) || (uc_addr == 12'hAAD)))) uc_flt_r <= 1'b1;
+    else if (interrupt_entry || (uc_exec && ((uc_addr == 12'h890) || uc_fltp))) uc_flt_r <= 1'b1;
 // P2i Lab (dbtf, 2026-12-23): opcode F1 (by 93C) and a move to or from a debug register under DR7.GD (by 3A4) enter the debug exception's
 // routine from inside their own instruction, and so does the T bit of a new TSS (by 7E1 and 941). With TF set the step of that instruction was
 // still due, and a second #DB stopped the handler at its first instruction. F1 leaves none, as INT n does (found by comparing with a later
@@ -192,10 +206,19 @@ wire x87_on = ENABLE_X87 && !x87_off;
 // every ESC but the no-wait control forms (FNSTENV, FNSTCW, FNSAVE, FNSTSW,
 // FNENI, FNDISI, FNCLEX, FNINIT, FNSETPM), which read the pending error.
 wire [2:0] esc_group = i.opcode[2:0];
+// P2i Lab (nowait, a correction, both cores, 2026-12-24): /4 and /5 (FLDENV, FLDCW, FRSTOR) stood among the forms that do not wait: with NE=0 they ran
+// although an unmasked error was pending, and a control word that masks the error took it away before interrupt 13 had come. They wait now, as with NE=1
+// (x87_mf_wait below) and as on a 486. It was so in z486 before our changes. Found by programs that compare this machine's IRQ 13 with a real processor's
+// #MF (tests/p2i/p2i_nowait). +p2i_nowait_off (simulation): as before.
+logic nowait_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_nowait_off")) nowait_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_nowait_break")) nowait_off_sim = 1'b1;     // a broken version for the check P2I NOWAIT (z486.sv), which +p2i_nowait_off silences
+// synthesis translate_on
 wire x87_no_wait =
     !i.has_0f && (i.opcode[7:3] == 5'b11011) &&
     ((((esc_group == 3'd1) || (esc_group == 3'd5)) && (i.modrm[7:6] != 2'b11) &&
-      i.modrm[5]) ||                                   // /6, /7 memory forms
+      i.modrm[5] && (i.modrm[4] || nowait_off_sim)) ||  // /6, /7 memory forms
      ((esc_group == 3'd7) && (i.modrm == 8'hE0)) ||    // FNSTSW AX
      ((esc_group == 3'd3) && (i.modrm[7:3] == 5'b11100) &&
       (i.modrm[2:0] <= 3'd4)));                        // FNENI..FNSETPM
@@ -208,10 +231,10 @@ wire x87_frozen = !x87_error_n && !x87_ne && !x87_ignne && !x87_no_wait;
 // FWAIT or register form). With NE=1 the wait now holds for the waiting ESC forms while ERROR#
 // is active, and the routine raises #MF; x87_control drops the command that the short loads post
 // before their wait (mf_cancel_r). The no-wait set is exact here (D9 / DD memory /6 /7: FNSTENV,
-// FNSTCW, FNSAVE, FNSTSW m16; FNSTSW AX; DB E0-E4), as fpu_decode's nowait; x87_no_wait above also
-// takes /4 /5 (FLDENV, FLDCW, FRSTOR, which wait on a 486): the NE=0 freeze is left as it was.
+// FNSTCW, FNSAVE, FNSTSW m16; FNSTSW AX; DB E0-E4), as fpu_decode's nowait and as x87_no_wait above
+// (since « nowait »; before, that one also took /4 /5: FLDENV, FLDCW, FRSTOR, which wait on a 486).
 // fpu64 x87 only (the other x87 does not drop the command). Simulation: +p2i_mfx_off as before;
-// +p2i_mfx_break (a broken version for the checks) takes x87_no_wait's /4 /5 here too.
+// +p2i_mfx_break (a broken version for the checks) takes /4 /5 out of the waiting forms here.
 `ifdef X87_FPU64
 logic mfx_off_sim = 1'b0;
 logic mfx_break_sim = 1'b0;
@@ -268,6 +291,23 @@ initial if ($test$plusargs("p2i_dblde_off")) dblde_off_sim = 1'b1;
 // synthesis translate_on
 assign double_fault_start = (fault_delivery_state == FAULT_DELIVERING) &&
                                 fault_combine_active;
+// P2i Lab (dfcls, a correction, 2026-12-24): A PAGE FAULT MAKES A DOUBLE FAULT ONLY WHILE A PAGE FAULT IS DELIVERED. Behind a contributory one (#DE, #TS, #NP, #SS,
+// #GP) it is delivered in its turn, and the instruction starts again (i486 manual, double-fault detection classes). The state above did not know what it was delivering: a
+// #GP of a segment's limit or a #DE whose gate, descriptor or stack lies on an absent page became #DF. (A fault raised by the microcode leaves this state
+// alone: there it was right.) deliv_pf_r: what the state delivers is a page fault. A second page fault puts its own address into CR2 (cr2_df_r, z486.sv):
+// the routine that does it for a page fault does not run. Test: tests/p2i/p2i_dfpf (a real processor's words). Check "P2I DFCLS". +p2i_dfcls_off (simulation): as before.
+// +p2i_dfcls_break=N (simulation only, broken versions for the check and the test): 1, a page fault's delivery is not marked; 2, CR2 keeps the first address.
+reg         deliv_pf_r;
+logic       dfcls_off_sim = 1'b0;
+logic [1:0] dfcls_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_dfcls_off")) dfcls_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_dfcls_break=%d", dfcls_break_sim)) dfcls_break_sim = 2'd0;
+end
+// synthesis translate_on
+wire        pf_double = double_fault_start && (deliv_pf_r || dfcls_off_sim);              // what a page fault makes of itself
+always_ff @(posedge clk) cr2_df_r <= reset_n && page_fault && pf_double && !dfcls_off_sim && (dfcls_break_sim != 2'd2);
 
 wire [31:0] countr_masked = i.addr32 ? COUNTR : {16'h0, COUNTR[15:0]};
 
@@ -279,7 +319,7 @@ reg        interrupt_hw;            // Set for hardware interrupts, tested by JI
 // a task gate or a TSS: a task entered by CALL is linked to its caller (755 and 787, JSTSKL). The same flag gave the EXT bit of the
 // error code (878, JEXTFT), "an event external to the program": a fault behind the gate (its target or its new stack not present,
 // outside their table, of a wrong type) was reported with EXT = 1. Intel's documents set it for interrupts and exceptions only, and
-// a later Intel processor pushes 0 there. The word now sets a flag of its own, for JSTSKL alone; 89E and AAB (a fault's or an
+// a later Intel processor pushes 0 there. The word now sets a flag of its own, for JSTSKL alone; 894, 89E, AAB and AB9 (a fault's or an
 // interrupt's delivery) set interrupt_hw as before. +p2i_callext_break (simulation only, a broken version): one flag, as before.
 reg        call_sys_flag;
 logic      callext_break_sim = 1'b0;
@@ -338,6 +378,8 @@ always_comb begin
     // A data breakpoint stops a REP string after its iteration, as an
     // interrupt does (RPTI), and is taken at the following boundary.
     seq_conditions.no_interrupt = !interrupt_pending && !dbg_data_trap_now && !rep_tf_r;      // (repstep)
+    seq_conditions.no_int_ndb = !interrupt_pending && !rep_tf_r;                               // P2i Lab (dbglast)
+    seq_conditions.dbg_now = dbg_data_trap_now;
     // The 386 microcode takes ERROR# as #MF (FPU_ERRORn). A 486 does that only
     // with CR0.NE; with NE=0 (DOS-compatible) the error goes out as FERR# to
     // IRQ13 and a waiting FP instruction freezes, taking interrupts, until
@@ -384,17 +426,36 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (repflt, a correction, both cores, 2026-12-24): the two flags belong to the instruction that set them. They were cleared at the next
+// issue only, and an event behind a finished instruction has none. Behind a REP MOVS (1F9 SREPF) the delivery's JREP (89A) then corrected the
+// registers of an instruction that was over: the fetch of the next instruction met an absent page and the program went on with ECX = 1 and with ESI
+// and EDI one element back; an interrupt inside the string whose own delivery met a fault (gate not present, absent page) left ECX, ESI and
+// EDI wrong as well. Behind LAR, LSL, VERR, VERW (SNOFLT) the delivery's JNOFLT (874) took a fault of the event's delivery for a probe that failed.
+// So they are cleared where an event begins that is not the instruction's own: an interrupt's or a trap's entry (always at a boundary) and a
+// fetch's page fault (raised when nothing runs any more). A page fault of the probe's own table read ends the probe too: what its delivery meets
+// is a fault; the string's flag stays for its own page fault. Check "P2I REPFLT" (simulation only): the former flags, and an instruction that is
+// still open. Program p2i_lastin. +p2i_repflt_off: as before. +p2i_repflt_break=1, 2, 3 (simulation only, broken versions for the check): the entry,
+// the fetch's fault, the probe's own page fault is forgotten.
+logic       repflt_off_sim = 1'b0;
+logic [1:0] repflt_break_sim = 2'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_repflt_off")) repflt_off_sim = 1'b1;
+initial void'($value$plusargs("p2i_repflt_break=%d", repflt_break_sim));
+// synthesis translate_on
+wire instr_over  = !repflt_off_sim && ((interrupt_entry && (repflt_break_sim != 2'd1)) ||
+                                       (page_fault && !data_page_fault && (repflt_break_sim != 2'd2)));
+wire probe_fault = !repflt_off_sim && data_page_fault && (repflt_break_sim != 2'd3);
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         no_fault_flag  <= 1'b0;
         rep_fault_flag <= 1'b0;
     end else begin
-        // Fault/interrupt entry does not pulse i_issue, so these remain visible
-        // to the corresponding fault-handler microcode.
-        if (i_issue) begin
+        // A fault of the instruction itself does not pulse i_issue, so the string's flag
+        // remains visible to the corresponding fault-handler microcode.
+        if (i_issue || instr_over || probe_fault)
             no_fault_flag  <= 1'b0;
+        if (i_issue || instr_over)
             rep_fault_flag <= 1'b0;
-        end
         if (uc_exec) begin
             if (uc_aluop == ALUJMP_SNOFLT)
                 no_fault_flag <= 1'b1;
@@ -405,6 +466,46 @@ always_ff @(posedge clk) begin
         end
     end
 end
+// synthesis translate_off
+// P2I REPFLT: the flags as they were (cleared at an issue only) and whether the instruction that was issued last is still open (its last word has not run)
+logic   p2i_rf_rep = 1'b0, p2i_rf_nof = 1'b0, p2i_rf_open = 1'b0, p2i_rf_pf = 1'b0;
+longint p2i_rf_n = 0, p2i_rf_rold = 0, p2i_rf_nn = 0, p2i_rf_nold = 0;
+always @(posedge clk)
+    if (!reset_n) begin
+        p2i_rf_rep <= 1'b0; p2i_rf_nof <= 1'b0; p2i_rf_open <= 1'b0; p2i_rf_pf <= 1'b0;
+    end else begin
+        if (i_issue)
+            p2i_rf_open <= 1'b1;
+        else if ((i_rni_delay && !stall && !data_page_fault) || interrupt_entry)
+            p2i_rf_open <= 1'b0;
+        if (i_issue) begin
+            p2i_rf_rep <= 1'b0; p2i_rf_nof <= 1'b0; p2i_rf_pf <= 1'b0;
+        end else if (data_page_fault)
+            p2i_rf_pf <= 1'b1;
+        if (uc_exec) begin
+            if (uc_aluop == ALUJMP_SNOFLT) p2i_rf_nof <= 1'b1;
+            if (uc_aluop == ALUJMP_SREPF)  p2i_rf_rep <= 1'b1;
+            if (uc_aluop == ALUJMP_CREPF)  p2i_rf_rep <= 1'b0;
+            if (uc_addr == 12'h89A) begin
+                if ((rep_fault_flag !== (p2i_rf_rep && p2i_rf_open)) && !repflt_off_sim)
+                    $fatal(1, "P2I REPFLT MISMATCH: the delivery corrects a REP MOVS %b; before %b, the instruction still open %b (EIP %08x)", rep_fault_flag,
+                           p2i_rf_rep, p2i_rf_open, EIP);
+                if (rep_fault_flag) p2i_rf_n <= p2i_rf_n + 1;
+                if (p2i_rf_rep && !p2i_rf_open) p2i_rf_rold <= p2i_rf_rold + 1;
+            end
+            if (uc_addr == 12'h874) begin
+                if ((no_fault_flag !== (p2i_rf_nof && p2i_rf_open && !p2i_rf_pf)) && !repflt_off_sim)
+                    $fatal(1, "P2I REPFLT MISMATCH (probe): a fault only clears ZF %b; before %b, the instruction still open %b, behind a page fault %b (EIP %08x)",
+                           no_fault_flag, p2i_rf_nof, p2i_rf_open, p2i_rf_pf, EIP);
+                if (no_fault_flag) p2i_rf_nn <= p2i_rf_nn + 1;
+                if (p2i_rf_nof && (!p2i_rf_open || p2i_rf_pf)) p2i_rf_nold <= p2i_rf_nold + 1;
+            end
+        end
+    end
+final if (p2i_rf_n + p2i_rf_rold + p2i_rf_nn + p2i_rf_nold > 0)
+    $display("[event_control] repflt coverage: REP MOVS corrected %0d, not any more %0d; probes that failed %0d, faults no longer taken for one %0d", p2i_rf_n, p2i_rf_rold,
+             p2i_rf_nn, p2i_rf_nold);
+// synthesis translate_on
 
 // Qualified overlays launch without live architectural state on the ROM
 // address. Their first ustep redirects unsafe cases to original microcode;
@@ -484,7 +585,7 @@ always_comb begin
         seq_fault_redirect.target[11:9] = 3'b011;
     if (page_fault) begin
         seq_fault_redirect.valid = 1'b1;
-        seq_fault_redirect.target = double_fault_start
+        seq_fault_redirect.target = pf_double                                    // (P2i Lab, dfcls)
                                   ? UADDR_DOUBLE_FAULT : UADDR_PAGE_FAULT;      // (P2i Lab: 83F itself does not run; a fault clears SIGMA)
     end
 end
@@ -511,6 +612,12 @@ always_comb begin
         end
     end
 end
+// P2i Lab (bndlast, microsequencer.sv): the same choice as if nothing stalled: the sequencer adds the stall itself
+wire bnd_dbg = (tf_trap_pending || dbg_data_trap || dbg_exec_fault) && !single_step;
+wire bnd_nmi = nmi_request_active && !single_step;
+wire bnd_int = intr_pending && EFLAGS[9] && !single_step && !inhibit_interrupts;
+assign seq_boundary_nost.valid  = boundary_nost && (bnd_dbg || bnd_nmi || bnd_int);
+assign seq_boundary_nost.target = bnd_dbg ? (tf_trap_pending ? UADDR_SINGLE_STEP : UADDR_BREAKPOINT) : bnd_nmi ? UADDR_NMI : UADDR_HARDWARE_IRQ;
 
 
 wire fault_delivery_done = uc_exec &&
@@ -529,10 +636,10 @@ wire fault_delivery_done = uc_exec &&
 // and restores EIP, ESP and EFLAGS as for a hardware #DF (875, the delay slot, only adds to
 // SIGMA), or, while #DF is being delivered, requests the reset of a shutdown. deliv_class_r is
 // the class being delivered: set by the words that begin delivering a contributory fault or a
-// page fault (876, the tail's SCNTFF; AA4, the private #GP of INT n; 824, #DE; 8EE, #PF; 844, the #GP
+// page fault (876, the tail's SCNTFF; ABD, the short #GP(0) of a refused instruction; AA4, the private #GP of INT n; 824, #DE; 8EE, #PF; 844, the #GP
 // of a privileged instruction, P2i Lab, privdf, 2026-12-23: +p2i_privdf_off, simulation: not that one) or #DF
 // (83F), cleared when the delivery is done (as below) or at the next instruction. SCNTFF alone
-// does not tell the class: the NMI (83C) and the task switch (9B2) execute it too. Once a
+// does not tell the class: the NMI (83C) and the reset's routine (9B2) execute it too. Once a
 // shutdown has been requested (shutdown_r, until the reset the board then gives), 874 asks for
 // neither: unlike a real 486, which stops, this processor goes on running until that reset.
 localparam logic [1:0] DCLS_NONE    = 2'd0;
@@ -551,6 +658,7 @@ always_ff @(posedge clk) begin
         deliv_class_r <= DCLS_DOUBLE;
     else if (uc_exec && (deliv_class_r == DCLS_NONE) &&
              ((uc_addr == 12'h876) || (uc_addr == 12'hAA4) || ((uc_addr == 12'h844) && !privdf_off_sim) ||
+              (uc_fltw && !((gp0_break_sim == 2'd1) && uc_addr[4]) && !(privdf_off_sim && p2i_priv_r)) ||          // (gp0; AAD: AA4 did it)
               (uc_addr == UADDR_DIVIDE_ERROR) || (uc_addr == 12'h8EE)))
         deliv_class_r <= DCLS_CONTRIB;
     else if (div_ovf_r && (deliv_class_r == DCLS_NONE) && !dblde_off_sim)     // (dblde)
@@ -564,6 +672,7 @@ always_ff @(posedge clk) begin
         fault_delivery_state <= FAULT_IDLE;
         fault_seen_r <= 1'b0;
         fault_combine_active <= 1'b0;
+        deliv_pf_r <= 1'b0;                                                    // (dfcls)
         gp_fault_double_r <= 1'b0;
         triple_fault_reset <= 1'b0;
         shutdown_r <= 1'b0;
@@ -577,6 +686,10 @@ always_ff @(posedge clk) begin
         if (uc_exec && uc_aluop == ALUJMP_SCNTFF)
             fault_combine_active <= 1'b1;
 
+        // (dfcls) what is delivered from now on is a page fault. Not under fault_start alone: an older store's page fault comes one clock behind the
+        // younger instruction's #GP (its code beyond the segment's limit), where fault_seen_r hides it, and it is the page fault that is delivered.
+        if (page_fault)       deliv_pf_r <= (dfcls_break_sim != 2'd1);
+        else if (fault_start) deliv_pf_r <= 1'b0;
         if (fault_start) begin
             case (fault_delivery_state)
                 FAULT_IDLE: begin
@@ -584,7 +697,9 @@ always_ff @(posedge clk) begin
                     fault_combine_active <= div_ovf_r && !dblde_off_sim;       // (dblde)
                 end
                 FAULT_DELIVERING: begin
-                    if (fault_combine_active || (gp_fault_trigger && rm_idt_fault)) begin
+                    if (page_fault && !pf_double)
+                        fault_combine_active <= 1'b0;                          // (dfcls) in its turn: its own SCNTFF comes
+                    else if (fault_combine_active || (gp_fault_trigger && rm_idt_fault)) begin
                         fault_delivery_state <= FAULT_DOUBLE;
                         fault_combine_active <= 1'b0;
                     end
@@ -795,6 +910,8 @@ end
 // P2I DOVST: the state as the former rule makes it, compared when somebody reads it: at a fault, at SCNTFF's word, at the delivery's end
 logic [1:0] p2i_dv_st = 2'd0;
 logic       p2i_dv_seen = 1'b0, p2i_dv_act = 1'b0;
+logic       p2i_dv_pf = 1'b0;                                                  // (dfcls) the words of a page fault's delivery have begun, not another fault's behind them
+longint     p2i_df_ser = 0, p2i_df_dbl = 0;
 longint     p2i_dv_n = 0, p2i_dv_cmp = 0;
 wire        p2i_dv_look = any_fault || (uc_exec && (uc_aluop == ALUJMP_SCNTFF)) || fault_delivery_done || uc_fault_tail;
 always @(posedge clk) begin
@@ -806,10 +923,19 @@ always @(posedge clk) begin
         if (any_fault && !p2i_dv_seen)
             case (p2i_dv_st)
                 FAULT_IDLE: begin p2i_dv_st <= (gp_fault_trigger && rm_idt_fault) ? FAULT_DOUBLE : FAULT_DELIVERING; p2i_dv_act <= div_overflow && !dblde_off_sim; end
-                FAULT_DELIVERING: if (p2i_dv_act || (gp_fault_trigger && rm_idt_fault)) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
+                FAULT_DELIVERING: if (page_fault && !p2i_dv_pf && !dfcls_off_sim) p2i_dv_act <= 1'b0;                           // (dfcls)
+                                  else if (p2i_dv_act || (gp_fault_trigger && rm_idt_fault)) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
                 default: ;
             endcase
         if (uc_double_now) begin p2i_dv_st <= FAULT_DOUBLE; p2i_dv_act <= 1'b0; end
+        // P2I DFCLS (dfcls): which routine runs says what is delivered: 8EA to 8EF a page fault's; the entries of the others (85B to 871, 824, 83F, 848) are none
+        if (uc_exec && (uc_addr >= 12'h8EA) && (uc_addr <= 12'h8EF)) p2i_dv_pf <= 1'b1;
+        else if (i_issue || interrupt_entry || (uc_exec && ((uc_addr[11:5] == 7'h41) || (uc_addr[11:5] == 7'h42) || (uc_addr[11:5] == 7'h43)))) p2i_dv_pf <= 1'b0;
+        if (page_fault && fault_start && (fault_delivery_state == FAULT_DELIVERING) && fault_combine_active) begin
+            if ((deliv_pf_r !== p2i_dv_pf) && !dfcls_off_sim)
+                $fatal(1, "P2I DFCLS MISMATCH: a page fault met while a page fault is delivered %b, by the routine's words %b", deliv_pf_r, p2i_dv_pf);
+            if (pf_double) p2i_df_dbl <= p2i_df_dbl + 1; else p2i_df_ser <= p2i_df_ser + 1;
+        end
         if (fault_delivery_done && !any_fault) begin p2i_dv_st <= FAULT_IDLE; p2i_dv_act <= 1'b0; end
         if (p2i_dv_look) begin
             p2i_dv_cmp <= p2i_dv_cmp + 1;
@@ -822,6 +948,7 @@ always @(posedge clk) begin
     end
 end
 final $display("[event_control] dovst coverage: divide overflows %0d, states compared %0d", p2i_dv_n, p2i_dv_cmp);
+final $display("[event_control] dfcls coverage: page faults met while a fault of the hardware is delivered: in their turn %0d, double faults %0d", p2i_df_ser, p2i_df_dbl);
 // P2I RMIDT: that fault stands alone, at the vector's read or behind it, and nothing but the delivery of an interrupt selects the IDT in real mode
 int         p2i_rmidt_n = 0;
 always @(posedge clk)

@@ -14,7 +14,7 @@
     "GS": "0x0010"
   },
   "d_init": 1,
-  "cycles": 600000,
+  "cycles": 8000000,
   "seg_cache": {
     "CS": {
       "base": "0x00010000",
@@ -57,6 +57,6 @@
   ],
   "sim_plusargs": [
     "e4_words=179",
-    "e4_sum=d41f1a89"
+    "e4_sum=18e824a9"
   ]
 }

@@ -96,6 +96,13 @@ module tb_test386;
     reg rd_io_pending = 1'b0;
     // A 4-dword read is a cache line: wrapping order from the requested dword.
     reg rd_line = 1'b0;
+    // P2i Lab (xord): the Fast core reads a line in a 486's order, dword first XOR n (l1_cache.sv); +p2i_xord_off: round the line
+`ifdef P2I_CORE_FAST
+    bit         xord = 1'b1;
+`else
+    bit         xord = 1'b0;
+`endif
+    initial if ($test$plusargs("p2i_xord_off")) xord = 1'b0;
 
     // Memory behavior with 1-cycle ready/valid latency
     always @(posedge clk) begin
@@ -106,7 +113,7 @@ module tb_test386;
         if (rd_remaining != 8'd0) begin
             reg [31:0] byte_addr;
             byte_addr = rd_line
-                ? {rd_byte_addr[31:4], rd_byte_addr[3:2] + rd_index[1:0], 2'b00}
+                ? {rd_byte_addr[31:4], xord ? rd_byte_addr[3:2] ^ rd_index[1:0] : rd_byte_addr[3:2] + rd_index[1:0], 2'b00}
                 : rd_byte_addr + {22'd0, rd_index, 2'b00};
             if (byte_addr >= MEM_SIZE)
                 byte_addr = byte_addr & (MEM_SIZE - 1);

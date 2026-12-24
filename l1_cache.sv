@@ -10,7 +10,7 @@ module l1_cache #(
     parameter PROTECT_UMA_ROM = 0,
     parameter ENABLE_SHARED_MAILBOX = 0,
     // 1: a line fill requests the missing dword first and memory returns the
-    // line's dwords in wrapping order from it (critical word first).
+    // line's dwords in wrapping order from it (critical word first): the Fast core's memory in a 486's order (xord, below).
     parameter LINE_WRAP = 0
 ) (
     input         clk,
@@ -28,6 +28,9 @@ module l1_cache #(
     input  [31:0] cpu_din,
     input  [31:0] cpu_din_live,        // P2i Lab (stdat): the late store data, taken with cpu_din_sel in place of cpu_din
     input         cpu_din_sel,
+    input         cpu_din_own,         // P2i Lab (stnear, data_access.sv): cpu_din_live by its parts: rest | (own ? dest : 0)
+    input  [31:0] cpu_din_dest,
+    input  [31:0] cpu_din_rest,
     input   [1:0] cpu_din_off,         // P2i Lab (stdat): the byte offset at which the data are placed, behind the register
     output [31:0] cpu_dout,
     input   [3:0] cpu_be,
@@ -40,7 +43,7 @@ module l1_cache #(
     output        cpu_resp_valid,
     output        stores_drained,
     // P2i Lab (fline): the instruction cache's fill line (address bits 11:4); ifill_store_hit: a
-    // store not yet in memory (queued, or in S_SPRE / S_LOOKUP) has the same bits
+    // store not yet in memory (queued, in S_SPRE / S_LOOKUP, or held while a line fills: sthold) has the same bits
     input   [7:0] ifill_idx,
     output        ifill_store_hit,
 
@@ -53,6 +56,8 @@ module l1_cache #(
     // a store accepted behind another store's S_LOOKUP.
     input         store_patch_busy,
     output        store_patch_valid,
+    output        store_waits,               // P2i Lab (spopen, sthold): a store that stands in the request registers will write, at store_patch_addr
+    output        fill_wr_open,              // P2i Lab (sthold): the store that comes in this clock is held behind a line that is being filled
 
     // Side-effect-free hardwired-load path. D2 selects the RAM word; EX
     // supplies the physical tag exactly one cycle later. The cache does not
@@ -60,6 +65,17 @@ module l1_cache #(
     input  [11:0] vipt_probe_offset,
     input         vipt_probe_valid,
     input         vipt_probe_d2,       // P2i Lab (probesel): the probe is a direct load's at its issue (S_SPRE takes only these)
+    // P2i Lab (prad, timing only, 2026-12-23): what vipt_probe_offset is made of ((vipt_pra_ea ? vipt_pra_sum : 0) | vipt_pra_oth: the address adder's sum, the
+    // latest one, by itself), and what decides who has the memories' read port: D2's instruction issues in this clock; it is a direct load, and one behind
+    // which a store gives way; a direct store (cache_unit's fast_store_vnf); a request of the paging unit
+    input  [11:0] vipt_pra_sum,
+    input  [11:0] vipt_pra_oth,
+    input         vipt_pra_ea,
+    input         vipt_pra_iss,
+    input   [1:0] vipt_pra_ld,         // {the store in front of it gives way, it is a direct load}
+    input         cpu_prio_st,
+    input         cpu_prio_fs,         // (that store behind its own segment check: fast_store_valid)
+    input         cpu_prio_pg,
     output        vipt_probe_ready,
     output        vipt_probe_accepted,
     output        vipt_probe_direct_accepted,
@@ -78,6 +94,12 @@ module l1_cache #(
     output [31:0] vipt_resolve_data,
     output        vipt_resolve_hit,
     output        vipt_resolve_hit_core,  // P2i Lab: vipt_resolve_hit without vipt_resolve_valid
+    // P2i Lab (hvfold, timing only, 2026-12-23): the place of a direct load's first byte in its dword, and of the byte that holds its sign;
+    // {the sign, the second byte, the first byte} of vipt_resolve_data, for the register's view (data_unit.sv) and for the write-back
+    input   [1:0] vipt_res_lane,
+    input   [1:0] vipt_res_tb,
+    output [16:0] vipt_res_ba,
+    output [16:0] vipt_res_bb,
     // A missing resolve that may fill at once (a cacheable direct load): the
     // cache starts the line fill in the resolve cycle (vipt_fill_start) and
     // returns the missing dword on vipt_fill_resp_* instead of the CPU port.
@@ -190,6 +212,17 @@ wire vipt_vga_a = (vipt_resolve_phys_a[31:17] == 15'h5);
 wire vipt_vga_b = (vipt_resolve_phys_b[31:17] == 15'h5);
 wire vipt_out_a = beyond_ram(vipt_resolve_phys_a[31:22], ramin);
 wire vipt_out_b = beyond_ram(vipt_resolve_phys_b[31:22], ramin);
+// P2i Lab (adr27, space only, 2026-12-23): address bits 31:27 are 0 in every request that this port accepts and in every line that a probe's miss fills: the paging
+// unit and the direct stores send a page beyond the installed RAM around this cache (is_device_page looks at the whole page number), and a probe
+// starts no fill there (vipt_out_a, vipt_out_b). The request's register, the queue and its compares, the fill's registers and the memory port do
+// without them: adr_full is 0 on the board (ramin[2] is 1 there) and the synthesis takes them out. With +p2i_ramin_off (simulation) they are there, as
+// before. Checks "P2I ADR27" (each request taken, each line begun, against the RAM's size) and "P2I PAYFREE MISMATCH (fill)" (the whole addresses).
+// +p2i_adr27_break=1 (simulation only, a broken version for them): the request's register does without bit 20 too.
+wire  adr_full = !ramin[2];
+logic adr27_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_adr27_break")) adr27_break_sim = 1'b1;
+// synthesis translate_on
 // P2i Lab (a20vga, 2026-12-23): the class of a page is told from its address before the A20 mask: with A20 off, 001A0000h to 001BFFFFh passed for RAM,
 // while the memory was asked for the VGA window, and the line was kept (all ones, instead of the picture's bytes). The address here is behind
 // the mask. No other request is changed: the window's own pages are devices already. +p2i_a20vga_off (simulation): as before.
@@ -260,21 +293,6 @@ logic [3:0] patchcopy_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_patchcopy_break=%d", patchcopy_break_sim)) patchcopy_break_sim = 4'd0;
 // synthesis translate_on
-// P2i Lab (sqfcopy, timing only, 2026-12-06): a copy of req_addr_r[31:4] for the store-queue
-// forwarding compares (sqf_m_req, sqf_m_fill, sqf_m_line), loaded by the same three statements as
-// req_addr_r and kept apart by synthesis (preserve, dont_merge), so that the fitter can place it by
-// those compares: req_addr_r has many other readers (the tag compares, the merge lookup, the fill
-// address), and the OPR_R paths of zp-s2 (-6.599 ns) and zt-s1 (-5.721 ns) began with a long route
-// from it to them (req_addr_r[22] -> sqf_m_fill[5] -> sqf_m_req[5] -> win -> lookup_forward_data
-// -> bus_unit dcache_rdata_normal -> paging OPR_R). Check SQFCOPY (below the PATCHCOPY check): the
-// copy equals req_addr_r[31:4] every clock once loaded. +p2i_sqfcopy_break=1 / 2 (simulation only,
-// broken versions for that check): the copy misses the fill start's load / the back-to-back load of
-// an open lookup (lookup_wr_open).
-(* preserve, dont_merge *) reg [31:4] req_addr_sqf_r;
-logic [3:0] sqfcopy_break_sim = 4'd0;
-// synthesis translate_off
-initial if (!$value$plusargs("p2i_sqfcopy_break=%d", sqfcopy_break_sim)) sqfcopy_break_sim = 4'd0;
-// synthesis translate_on
 // P2i Lab (stdat, timing only, 2026-12-17): the store's data as they came, and their byte offset; placed here. A byte that is not
 // enabled may hold anything: the merges, the store queue and the instruction cache's patch use req_be_r.
 reg [31:0] req_raw_r;
@@ -297,8 +315,21 @@ reg [WORD_OFFSET_BITS-1:0] req_word_r;
 
 // Write-through store queue.
 reg [29:0] storeq_addr [0:STOREQ_DEPTH-1];
-reg [31:0] storeq_data [0:STOREQ_DEPTH-1];
+// P2i Lab (sqram, space only, 2026-12-23): the queue's data and byte enables in four small memories (MLAB), one for each byte of the dword, with a
+// part of the address in their free bits. They were 8 x 36 registers with a merge in front of each bit and three selects of eight behind them. Read at
+// storeq_tail for the drain, and in S_FILL, where no drain leaves, at the entry that owns the byte of the dword that comes (fw_ix_r). A merged store
+// writes its own bytes alone. The memory's rule: a word is not read in the clock right behind its write; a drain that leaves then takes a copy of the
+// store (sq_byp), and in simulation such a read gives the word's complement. Check "P2I SQRAM" (below the former merge chain). +p2i_sqram_break=N
+// (simulation only, broken versions for it): 1, no copy; 2, a merged store writes the four bytes; 3, the fill reads at the drain's entry; 4, a refused
+// store (ROM area) counts as one that entered: only a run with PROTECT_UMA_ROM, as on the board, can show it.
+`Z486_DISTRIBUTED_RAM reg [15:0] sq_ram0 [0:STOREQ_DEPTH-1];        // {address 8:2,   byte 0 is enabled, byte 0}
+`Z486_DISTRIBUTED_RAM reg [14:0] sq_ram1 [0:STOREQ_DEPTH-1];        // {address 14:9,  byte 1 ..}
+`Z486_DISTRIBUTED_RAM reg [14:0] sq_ram2 [0:STOREQ_DEPTH-1];        // {address 20:15, byte 2 ..}
+`Z486_DISTRIBUTED_RAM reg [14:0] sq_ram3 [0:STOREQ_DEPTH-1];        // {address 26:21, byte 3 ..}: no higher one (adr27)
+// synthesis translate_off
+reg [31:0] storeq_data [0:STOREQ_DEPTH-1];                          // the former registers: the checks and the benches look at them
 reg  [3:0] storeq_be   [0:STOREQ_DEPTH-1];
+// synthesis translate_on
 reg        storeq_valid[0:STOREQ_DEPTH-1];
 reg [STOREQ_IDX_BITS-1:0] storeq_head;
 reg [STOREQ_IDX_BITS-1:0] storeq_tail;
@@ -354,11 +385,34 @@ localparam [2:0] S_BYPASS_WAIT = 3'd4;
 localparam [2:0] S_SPRE        = 3'd5;
 
 reg [2:0] state;
-reg [SET_BITS-1:0] init_set;
 reg [SET_BITS-1:0] snoop_set_r;
 reg snoop_valid_r;
 reg [WORD_OFFSET_BITS-1:0] fill_count;
 reg [WORD_OFFSET_BITS-1:0] fill_target_word;
+// P2i Lab (xord, the Fast core only, 2026-12-23): THE 486'S ORDER OF A LINE'S DWORDS. A line that starts at its missing dword came round
+// the line, 1 2 3 0; a 486 reads 1 0 3 2: the n-th dword is first XOR n, the other half of the same eight bytes comes second. A program
+// that reads a pair downwards ([ebx+4], then [ebx], as Quake does with its spans) waited for the whole line. The memory must give the
+// dwords in the same order (sdram.v of the MiSTer core, the models in tests/). A line that starts at dword 0 (the code cache's) has
+// the same order both ways. Check "P2I XORD" (tests/tb_protected_mode.sv: the address of each dword that the memory gives).
+// +p2i_xord_off (simulation, for the memory too): round the line. +p2i_xord_break=N (simulation only, broken versions for the tests):
+// 1, the cache alone keeps the old order; 2, the store queue's compare with the dword that comes next does.
+`ifdef P2I_CORE_FAST
+localparam bit XORD = (LINE_WRAP != 0);
+`else
+localparam bit XORD = 1'b0;
+`endif
+logic       xord_off_sim = 1'b0;
+logic [1:0] xord_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_xord_off")) xord_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_xord_break=%d", xord_break_sim)) xord_break_sim = 2'd0;
+end
+// synthesis translate_on
+wire xord = XORD && !xord_off_sim && (xord_break_sim != 2'd1);
+function automatic logic [WORD_OFFSET_BITS-1:0] fill_next(input logic [WORD_OFFSET_BITS-1:0] c, input logic f0, input logic x);
+    fill_next = x ? {c[1] ^ c[0] ^ f0, ~c[0]} : c + 1'b1;                // the dword behind dword c of a line that starts at one with bit 0 = f0
+endfunction
 // P2i Lab (fillhit, the Fast core only, 2026-12-15): a load of the line being filled hits on its
 // dwords that have come. The line's tag used to be written with its last dword, and a probe made
 // during the fill never saw the way being filled: a load of the same line, often the next one, went
@@ -396,7 +450,7 @@ logic [1:0] fillown_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_fillown_break=%d", fillown_break_sim)) fillown_break_sim = 2'd0;
 // synthesis translate_on
-wire [31:4] fill_line = (fillown_break_sim == 2'd1) ? req_addr_sqf_r : {fill_hi_r, fill_tag, fill_set};
+wire [31:4] fill_line = (fillown_break_sim == 2'd1) ? req_addr_r[31:4] : {fill_hi_r & {5{adr_full}}, fill_tag, fill_set};
 reg [1:0] fill_way;
 reg [2:0] fill_plru_r;
 reg fill_requested;
@@ -417,14 +471,14 @@ logic dmafill_off_sim = 1'b0;
 initial if ($test$plusargs("p2i_dmafill_off")) dmafill_off_sim = 1'b1;
 // synthesis translate_on
 reg fill_resp_valid_r;
-reg probe_in_fill_r;        // the resolving probe preread during a fill
+wire probe_in_fill;         // the resolving probe preread during a fill (fpmask: below)
 
 reg [31:0] dout_r;
 reg resp_valid_r;
 reg ready_r;
 
 assign cpu_ready = ready_r;
-assign store_patch_addr = {req_addr_patch_r, req_addr_r[1:0]};   // P2i Lab (patchcopy)
+assign store_patch_addr = {req_addr_r[31:27], req_addr_patch_r[26:2], req_addr_r[1:0]};   // P2i Lab (patchcopy, adr27)
 assign store_patch_data = req_din_r;
 assign store_patch_be = req_be_r;
 assign store_patch_valid = (state == S_LOOKUP) && req_valid_r &&
@@ -543,12 +597,40 @@ begin
 end
 endfunction
 
-wire [3:0] lookup_hit_vec = {
-    rd_valid3_r && (rd_tag3_r == req_tag_r),
-    rd_valid2_r && (rd_tag2_r == req_tag_r),
-    rd_valid1_r && (rd_tag1_r == req_tag_r),
-    rd_valid0_r && (rd_tag0_r == req_tag_r)
-};
+// P2i Lab (hvfold, timing only, 2026-12-23): THE WAY THAT HITS, AND A LOAD'S BYTES. The compare of a tag (fifteen bits, its valid bit, the mask
+// of a line being filled) was built as three gates, the select between the two addresses came behind it; then the way's word, the bytes of stores
+// that are not in the memory yet, the load's place in its dword, its sign, the register's view: nine gates behind the tag memories, the longest way
+// of every direct load. The compares are given gate by gate here: three bits in a gate, all groups in the next one (the bit that the A20 mask
+// may clear stands beside the valid bit: its mask is one input more), the select of the address in the third, which gives the way's
+// enable. And the first byte of a direct load, the byte behind it and the one that holds its sign are placed in each way's word beside the
+// compares, so that the third gate's answer chooses among bytes that need nothing more: six gates. Checks "P2I HVFOLD" (the former compares; the bytes and the
+// sign of vipt_resolve_data), "P2I VWSEL", "P2I WBCAP", "P2I WBTOK". +p2i_hvfold_break=N (simulation only, broken versions for them): 1, the tag's highest bits are
+// not looked at; 2, the second byte is the first one again; 3, the bytes of the store in look-up are not put over a load's; 4, nor those of a store that raced it.
+logic [2:0] hvfold_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_hvfold_break=%d", hvfold_break_sim)) hvfold_break_sim = 3'd0;
+// synthesis translate_on
+localparam integer HVL = (TAG_BITS + 2) / 3;              // groups of three among all bits of the tag
+localparam integer HVA = 20 - TAG_LSB;                    // address bit 20 in it
+localparam integer HVG = (TAG_BITS + 1) / 3;              // groups of three among the others
+wire [TAG_BITS-1:0] hv_t [0:3];
+wire [3:0]          hv_v = {rd_valid3_r, rd_valid2_r, rd_valid1_r, rd_valid0_r};
+assign hv_t[0] = rd_tag0_r;
+assign hv_t[1] = rd_tag1_r;
+assign hv_t[2] = rd_tag2_r;
+assign hv_t[3] = rd_tag3_r;
+`Z486_KEEP_NODE wire [3:0] lookup_hit_vec;
+genvar hl_w, hl_g;
+generate
+for (hl_w = 0; hl_w < 4; hl_w = hl_w + 1) begin : g_hvl
+    wire [3*HVL-1:0] x = hv_t[hl_w] ^ req_tag_r;
+    `Z486_KEEP_NODE wire [HVL-1:0] p;
+    for (hl_g = 0; hl_g < HVL; hl_g = hl_g + 1) begin : g_p
+        assign p[hl_g] = (x[3*hl_g +: 3] == 3'd0);
+    end
+    assign lookup_hit_vec[hl_w] = hv_v[hl_w] && (&p);
+end
+endgenerate
 wire lookup_hit = |lookup_hit_vec;
 wire [1:0] lookup_way = way_encode(lookup_hit_vec);
 wire [31:0] lookup_way_ram_data = way_data_mux(lookup_way, rd_data0_r, rd_data1_r, rd_data2_r, rd_data3_r);
@@ -562,10 +644,9 @@ reg  [31:0] patch_fwd_data_r;
 reg  [SET_BITS+WORD_OFFSET_BITS-1:0] patch_fwd_addr_r;
 wire patch_fwd_hit = patch_fwd_valid_r && (patch_fwd_way_r == lookup_way) &&
                      (patch_fwd_addr_r == {req_set_r, req_word_r});
-// P2i Lab (oprlate, timing only, 2026-12-17): the value of a store that raced the RAM read replaces its way's word before the
-// hit is known (registers), and the hit selects the ways in an AND-OR of two LUTs whose second one also takes the store
-// queue's bytes (lookup_forward_data). Before, the way's number was encoded, compared with the store's and used as a select:
-// two LUTs more between the tags and OPR_R. Without a hit the word is 0 (way 3's before): nobody takes it then. Check
+// P2i Lab (oprlate, timing only, 2026-12-17): the hit selects the ways in an AND-OR of two LUTs (lw_01, lw_23). Before, the way's number was
+// encoded, compared with that of a store that raced the read and used as a select: two LUTs more between the tags and OPR_R.
+// Without a hit the word is 0 (way 3's before): nobody takes it then. (The racing store's dword: lwsel, below.) Check
 // "P2I OPRLATE MISMATCH" (simulation, below). +p2i_oprlate_break=N (simulation only, broken versions for the checks): 1, a
 // store that raced the read is not seen; 2 and 3, see paging_unit.sv.
 logic [1:0] oprlate_break_sim = 2'd0;
@@ -573,14 +654,45 @@ logic [1:0] oprlate_break_sim = 2'd0;
 initial if (!$value$plusargs("p2i_oprlate_break=%d", oprlate_break_sim)) oprlate_break_sim = 2'd0;
 // synthesis translate_on
 wire       patch_fwd_here = patch_fwd_valid_r && (patch_fwd_addr_r == {req_set_r, req_word_r}) && (oprlate_break_sim != 2'd1);
-wire [3:0] patch_fwd_ways = {4{patch_fwd_here}} & (4'b0001 << patch_fwd_way_r);
-`Z486_KEEP_NODE wire [31:0] lw_d0 = patch_fwd_ways[0] ? patch_fwd_data_r : rd_data0_r;
-`Z486_KEEP_NODE wire [31:0] lw_d1 = patch_fwd_ways[1] ? patch_fwd_data_r : rd_data1_r;
-`Z486_KEEP_NODE wire [31:0] lw_d2 = patch_fwd_ways[2] ? patch_fwd_data_r : rd_data2_r;
-`Z486_KEEP_NODE wire [31:0] lw_d3 = patch_fwd_ways[3] ? patch_fwd_data_r : rd_data3_r;
-`Z486_KEEP_NODE wire [31:0] lw_01 = ({32{lookup_hit_vec[0]}} & lw_d0) | ({32{lookup_hit_vec[1]}} & lw_d1);
-`Z486_KEEP_NODE wire [31:0] lw_23 = ({32{lookup_hit_vec[2]}} & lw_d2) | ({32{lookup_hit_vec[3]}} & lw_d3);
-wire [31:0] lookup_way_data = lw_01 | lw_23;
+// P2i Lab (lwsel, space only, 2026-12-23): the hit gates the ways' words as they come from the RAM. The dword of a store that raced the read is needed for a
+// store's merge alone: a read is accepted, and reads the RAM, in S_IDLE, where nothing writes the RAM (that is in S_LOOKUP or in S_FILL), so
+// patch_fwd_valid_r is 0 in its look-up: it takes lookup_read_data. For a merge, registers say whether the racing store wrote this store's line (lw_pf): it
+// stood in S_LOOKUP in the clock before, which left its tag in fill_tag, and of two stores that hit in one set the ways are the same exactly when the
+// tags are (without a hit nobody takes the word). So the hit has lw_01 and lw_23 and one gate behind them before the RAM, as before: data_write_value.
+// Check "P2I LWSEL": the former words and the former choice, in every look-up. +p2i_lwsel_break=N (simulation only, broken versions for it): 1, a racing
+// store is not seen; 2, the tags are not compared: a store to the same place of another line counts too.
+logic [1:0] lwsel_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_lwsel_break=%d", lwsel_break_sim)) lwsel_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [31:0] lw_01 = ({32{lookup_hit_vec[0]}} & rd_data0_r) | ({32{lookup_hit_vec[1]}} & rd_data1_r);
+`Z486_KEEP_NODE wire [31:0] lw_23 = ({32{lookup_hit_vec[2]}} & rd_data2_r) | ({32{lookup_hit_vec[3]}} & rd_data3_r);
+wire [31:0] lookup_read_data = lw_01 | lw_23;
+`Z486_KEEP_NODE wire        lw_pf = patch_fwd_here && ((fill_tag == req_addr_r[TAG_MSB:TAG_LSB]) || (lwsel_break_sim == 2'd2)) && (lwsel_break_sim != 2'd1);
+// synthesis translate_off
+wire [31:0] lookup_way_data = lw_pf ? patch_fwd_data_r : lookup_read_data;           // the word that a merge starts from, for the checks alone
+wire [3:0]  patch_fwd_ways = {4{patch_fwd_here}} & (4'b0001 << patch_fwd_way_r);
+wire [31:0] p2i_lws_old = ({32{lookup_hit_vec[0]}} & (patch_fwd_ways[0] ? patch_fwd_data_r : rd_data0_r)) |
+                          ({32{lookup_hit_vec[1]}} & (patch_fwd_ways[1] ? patch_fwd_data_r : rd_data1_r)) |
+                          ({32{lookup_hit_vec[2]}} & (patch_fwd_ways[2] ? patch_fwd_data_r : rd_data2_r)) |
+                          ({32{lookup_hit_vec[3]}} & (patch_fwd_ways[3] ? patch_fwd_data_r : rd_data3_r));
+longint p2i_lws_n [0:3] = '{default: 0};
+always @(posedge clk)
+    if (!reset && (state == S_LOOKUP) && req_valid_r) begin
+        if (lookup_hit && ((lookup_way_data !== p2i_lws_old) || (lw_pf !== (|(patch_fwd_ways & lookup_hit_vec)))))
+            $fatal(1, "P2I LWSEL MISMATCH: the way's word for a merge %08x, before %08x (hit %b, a racing store %b way %0d tag %h, taken %b, this one's tag %h)",
+                   lookup_way_data, p2i_lws_old, lookup_hit_vec, patch_fwd_here, patch_fwd_way_r, fill_tag, lw_pf, req_tag_r);
+        if (!req_write_r && !req_uncacheable_r && ((lookup_read_data !== p2i_lws_old) || patch_fwd_valid_r))
+            $fatal(1, "P2I LWSEL MISMATCH: a read's word %08x, before %08x (hit %b, the RAM was written in the clock before %b)", lookup_read_data, p2i_lws_old,
+                   lookup_hit_vec, patch_fwd_valid_r);
+        if (!req_write_r && lookup_hit) p2i_lws_n[0] <= p2i_lws_n[0] + 1;
+        if (lookup_hit && lw_pf) p2i_lws_n[1] <= p2i_lws_n[1] + 1;
+        if (lookup_hit && patch_fwd_here && !lw_pf) p2i_lws_n[2] <= p2i_lws_n[2] + 1;
+        if (!lookup_hit && patch_fwd_here) p2i_lws_n[3] <= p2i_lws_n[3] + 1;
+    end
+final $display("[l1_cache] lwsel coverage: read hits %0d, stores behind a store to the same dword %0d, to the same place of another line that is there %0d, of one that is not (any more) %0d",
+               p2i_lws_n[0], p2i_lws_n[1], p2i_lws_n[2], p2i_lws_n[3]);
+// synthesis translate_on
 // synthesis translate_off
 wire [31:0] p2i_lw_old = patch_fwd_hit ? patch_fwd_data_r : lookup_way_ram_data;
 integer p2i_lw_n = 0;
@@ -599,20 +711,29 @@ wire [TAG_BITS-1:0] vipt_resolve_tag_a = vipt_resolve_phys_a[TAG_MSB:TAG_LSB];  
 wire [TAG_BITS-1:0] vipt_resolve_tag_b = vipt_resolve_phys_b[TAG_MSB:TAG_LSB];
 // A probe that preread during a fill must not hit the way being refilled in
 // that set: its old tag stays valid until the last dword while the data RAM
-// already holds part of the new line (fill_probe_mask_r, set at the preread).
-reg  [3:0] fill_probe_mask_r;
-wire [3:0] vipt_hit_vec_a = ~fill_probe_mask_r & {   // P2i Lab (tlbsel)
-    rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_a),
-    rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_a),
-    rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_a),
-    rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_a)
-};
-wire [3:0] vipt_hit_vec_b = ~fill_probe_mask_r & {
-    rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_b),
-    rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_b),
-    rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_b),
-    rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_b)
-};
+// already holds part of the new line (fill_probe_mask: fpmask, below).
+wire [3:0] fill_probe_mask;
+`Z486_KEEP_NODE wire [3:0] vipt_hit_vec_a;               // P2i Lab (tlbsel, hvfold)
+`Z486_KEEP_NODE wire [3:0] vipt_hit_vec_b;
+genvar hv_w, hv_g;
+generate
+for (hv_w = 0; hv_w < 4; hv_w = hv_w + 1) begin : g_hv
+    wire [TAG_BITS-1:0] xa = hv_t[hv_w] ^ vipt_resolve_tag_a;
+    wire [TAG_BITS-1:0] xb = hv_t[hv_w] ^ vipt_resolve_tag_b;
+    wire [3*HVG-1:0] oa = {xa[TAG_BITS-1:HVA+1], xa[HVA-1:0]};
+    wire [3*HVG-1:0] ob = {xb[TAG_BITS-1:HVA+1], xb[HVA-1:0]};
+    `Z486_KEEP_NODE wire [HVG-1:0] pa;
+    `Z486_KEEP_NODE wire [HVG-1:0] pb;
+    `Z486_KEEP_NODE wire va = hv_v[hv_w] && !fill_probe_mask[hv_w] && !xa[HVA];
+    `Z486_KEEP_NODE wire vb = hv_v[hv_w] && !fill_probe_mask[hv_w] && !xb[HVA];
+    for (hv_g = 0; hv_g < HVG; hv_g = hv_g + 1) begin : g_p
+        assign pa[hv_g] = (oa[3*hv_g +: 3] == 3'd0) || ((hvfold_break_sim == 3'd1) && (hv_g == HVG - 1));
+        assign pb[hv_g] = (ob[3*hv_g +: 3] == 3'd0) || ((hvfold_break_sim == 3'd1) && (hv_g == HVG - 1));
+    end
+    assign vipt_hit_vec_a[hv_w] = va && (&pa);
+    assign vipt_hit_vec_b[hv_w] = vb && (&pb);
+end
+endgenerate
 wire [3:0] vipt_hit_vec = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
 // A probe may preread in the cycle a store patches the same dword (the probe
 // shares the read port with a store's S_LOOKUP). Take the registered patch
@@ -636,8 +757,35 @@ initial if (!$value$plusargs("p2i_spre_break=%d", spre_break_sim)) spre_break_si
 wire vipt_store_addr_eq = (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
     (vipt_sel_a ? (req_addr_r[31:12] == vipt_resolve_phys_a[31:12])
                 : (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]));
-wire vipt_lookup_store_match = ((state == S_LOOKUP) ||
-                                ((state == S_SPRE) && (spre_break_sim != 4'd1))) &&
+logic spopen_nob_sim = 1'b0;            // (spopen: a broken version, set below)
+// P2i Lab (sthold, the Fast core only, 2026-12-23): ONE STORE IS TAKEN WHILE A LINE IS BEING FILLED. The missing dword goes to its load at once and the program
+// runs on, but the cache took no store before the line's last dword, six clocks later: a store waited for it and with it everything behind. The
+// request registers are free in a fill (the fill has its own address: fillown). A store goes into them while they are free, between the line's first
+// dword and its third, and stands there until the line is in; then it reads its tags (S_SPRE, one clock with the port closed: spre_def_r) and goes
+// on as ever. Meanwhile younger loads take its bytes (vw_ste), the instruction cache refuses its line and holds its own reads of it (store_waits,
+// ifill_store_hit), an access around the caches waits (stores_drained), and no other line's fill starts (fill_open_now): the store goes first.
+// A second store waits as before. Check "P2I STHOLD". +p2i_sthold_off (simulation): as before. +p2i_sthold_break=N (simulation only, broken versions for
+// the tests): 1, younger loads do not see the held store; 2, the instruction cache does not; 3, a second store is taken over the first one; 4, a
+// miss in the line's last clock starts its fill over the held store; 5, the port is not closed behind the fill.
+`ifdef P2I_CORE_FAST
+localparam bit STHOLD = (LINE_WRAP != 0);
+`else
+localparam bit STHOLD = 1'b0;
+`endif
+logic       sthold_off_sim = 1'b0;
+logic [2:0] sthold_break_sim = 3'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sthold_off")) sthold_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_sthold_break=%d", sthold_break_sim)) sthold_break_sim = 3'd0;
+// synthesis translate_on
+wire sthold_on = STHOLD && !sthold_off_sim;
+reg  fill_wr_open_r = 1'b0;
+assign fill_wr_open = fill_wr_open_r;
+wire fill_held = STHOLD && req_valid_r;                                  // (in S_FILL) a store stands behind the fill
+// P2i Lab (sthold): the request registers hold a store that will write in S_LOOKUP, in S_SPRE and behind a fill, and in no other state (check
+// "P2I STHOLD"): the state is not asked any more, on the way of every direct load's data.
+wire store_seen = !((state == S_SPRE) && ((spre_break_sim == 4'd1) || spopen_nob_sim)) && !((state == S_FILL) && (sthold_break_sim == 3'd1));
+wire vipt_lookup_store_match = store_seen &&
     req_valid_r && req_write_r && !req_protect_write_r && vipt_store_addr_eq;
 // P2i Lab (vwsel, timing only, 2026-12-18): the way that hits was encoded first (two gates), then chose the word, and the dword of a
 // store that raced the probe, then the bytes of the store in S_LOOKUP, were put over it: four gates behind the tags' compare, on
@@ -658,7 +806,7 @@ initial if (!$value$plusargs("p2i_vwsel_break=%d", vwsel_break_sim)) vwsel_break
 `Z486_KEEP_NODE wire        vw_pa  = vipt_hit_vec_a[patch_fwd_way_r];
 `Z486_KEEP_NODE wire        vw_pb  = vipt_hit_vec_b[patch_fwd_way_r];
 `Z486_KEEP_NODE wire        vw_pf  = vw_pok && (vipt_sel_a ? vw_pa : vw_pb);
-`Z486_KEEP_NODE wire [3:0]  vw_ste = {4{((state == S_LOOKUP) || ((state == S_SPRE) && (spre_break_sim != 4'd1))) && req_valid_r &&
+`Z486_KEEP_NODE wire [3:0]  vw_ste = {4{store_seen && req_valid_r &&                                                          // (sthold)
                                         req_write_r && !req_protect_write_r && (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
                                         (vwsel_break_sim != 2'd2)}} & req_be_r;
 // P2i Lab (vweq, timing only, 2026-12-22): the synthesis wrote each of these two compares of twenty bits as a chain of five gates, on the
@@ -703,6 +851,56 @@ for (vw_g = 0; vw_g < 4; vw_g = vw_g + 1) begin : g_vwsel
                                             vw_pf       ? patch_fwd_data_r[8*vw_g +: 8] : (vw_01[8*vw_g +: 8] | vw_23[8*vw_g +: 8]);
 end
 endgenerate
+// P2i Lab (hvfold): a direct load's first byte, the one behind it and the sign, placed in each way's word
+function automatic [7:0] hv_byte0(input [31:0] d, input [1:0] n);
+    hv_byte0 = n[1] ? (n[0] ? d[31:24] : d[23:16]) : (n[0] ? d[15:8] : d[7:0]);
+endfunction
+function automatic [7:0] hv_byte1(input [31:0] d, input [1:0] n);              // (the last byte stands for the one behind it)
+    hv_byte1 = n[1] ? d[31:24] : (n[0] ? d[23:16] : d[15:8]);
+endfunction
+wire [1:0] he_l1 = (hvfold_break_sim == 3'd2) ? vipt_res_lane : {vipt_res_lane[1] || vipt_res_lane[0], vipt_res_lane[1] || !vipt_res_lane[0]};
+`Z486_KEEP_NODE wire [16:0] he_w0 = {rd_data0_r[{vipt_res_tb, 3'd7}], (hvfold_break_sim == 3'd2) ? hv_byte0(rd_data0_r, vipt_res_lane) : hv_byte1(rd_data0_r, vipt_res_lane),
+                                     hv_byte0(rd_data0_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [16:0] he_w1 = {rd_data1_r[{vipt_res_tb, 3'd7}], hv_byte1(rd_data1_r, vipt_res_lane), hv_byte0(rd_data1_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [16:0] he_w2 = {rd_data2_r[{vipt_res_tb, 3'd7}], hv_byte1(rd_data2_r, vipt_res_lane), hv_byte0(rd_data2_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [16:0] he_w3 = {rd_data3_r[{vipt_res_tb, 3'd7}], hv_byte1(rd_data3_r, vipt_res_lane), hv_byte0(rd_data3_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [16:0] he_p  = {patch_fwd_data_r[{vipt_res_tb, 3'd7}], hv_byte1(patch_fwd_data_r, vipt_res_lane), hv_byte0(patch_fwd_data_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [16:0] he_s  = {req_din_r[{vipt_res_tb, 3'd7}], hv_byte1(req_din_r, vipt_res_lane), hv_byte0(req_din_r, vipt_res_lane)};
+`Z486_KEEP_NODE wire [2:0]  he_st = {vw_ste[vipt_res_tb], vw_ste[he_l1], vw_ste[vipt_res_lane]} & {3{hvfold_break_sim != 3'd3}};
+`Z486_KEEP_NODE wire [2:0]  he_sv = he_st & {3{vipt_sel_a ? vw_ea : vw_eb}};
+`Z486_KEEP_NODE wire [3:0]  he_hv = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
+`Z486_KEEP_NODE wire        he_pf = vw_pok && (vipt_sel_a ? vw_pa : vw_pb) && (hvfold_break_sim != 3'd4);
+`Z486_KEEP_NODE wire [16:0] he_01 = ({17{he_hv[0]}} & he_w0) | ({17{he_hv[1]}} & he_w1);
+`Z486_KEEP_NODE wire [16:0] he_23 = ({17{he_hv[2]}} & he_w2) | ({17{he_hv[3]}} & he_w3);
+wire [16:0] he_m = {he_sv[2], {8{he_sv[1]}}, {8{he_sv[0]}}};
+`Z486_KEEP_NODE wire [16:0] he_a = (he_m & he_s) | (~he_m & (({17{he_pf}} & he_p) | ({17{!he_pf}} & (he_01 | he_23))));
+`Z486_KEEP_NODE wire [16:0] he_b = (he_m & he_s) | (~he_m & (({17{he_pf}} & he_p) | ({17{!he_pf}} & (he_01 | he_23))));
+assign vipt_res_ba = he_a;
+assign vipt_res_bb = he_b;
+// synthesis translate_off
+wire [16:0] p2i_he_ref = {vipt_resolve_data[{vipt_res_tb, 3'd7}], hv_byte1(vipt_resolve_data, vipt_res_lane), hv_byte0(vipt_resolve_data, vipt_res_lane)};
+wire [11:0] p2i_hv_old = {~fill_probe_mask & {rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_a), rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_a),
+                                                rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_a), rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_a)},
+                          ~fill_probe_mask & {rd_valid3_r && (rd_tag3_r == vipt_resolve_tag_b), rd_valid2_r && (rd_tag2_r == vipt_resolve_tag_b),
+                                                rd_valid1_r && (rd_tag1_r == vipt_resolve_tag_b), rd_valid0_r && (rd_tag0_r == vipt_resolve_tag_b)},
+                          rd_valid3_r && (rd_tag3_r == req_tag_r), rd_valid2_r && (rd_tag2_r == req_tag_r),
+                          rd_valid1_r && (rd_tag1_r == req_tag_r), rd_valid0_r && (rd_tag0_r == req_tag_r)};
+longint     p2i_he_n [0:4];
+initial for (int k = 0; k < 5; k++) p2i_he_n[k] = 0;
+always @(posedge clk) begin
+    if (!reset && !$isunknown(p2i_hv_old) && ({vipt_hit_vec_a, vipt_hit_vec_b, lookup_hit_vec} !== p2i_hv_old))
+        $fatal(1, "P2I HVFOLD MISMATCH: ways %b %b, a look-up's %b; before %b", vipt_hit_vec_a, vipt_hit_vec_b, lookup_hit_vec, p2i_hv_old);
+    if (!reset && !$isunknown({p2i_he_ref, he_m}) && ((vipt_res_ba !== p2i_he_ref) || (vipt_res_bb !== p2i_he_ref)))
+        $fatal(1, "P2I HVFOLD MISMATCH: a load's sign and bytes %05x %05x, in its dword %05x (%08x first byte %0d sign's %0d; store %b racing %b)", vipt_res_ba,
+               vipt_res_bb, p2i_he_ref, vipt_resolve_data, vipt_res_lane, vipt_res_tb, he_sv, he_pf);
+    if (!reset && vipt_resolve_hit) begin
+        p2i_he_n[vipt_res_lane] <= p2i_he_n[vipt_res_lane] + 1;
+        if ((|he_sv) || he_pf) p2i_he_n[4] <= p2i_he_n[4] + 1;
+    end
+end
+final $display("[l1_cache] hvfold coverage: hits by the first byte's place %0d %0d %0d %0d, with bytes of a store that is on its way %0d", p2i_he_n[0], p2i_he_n[1],
+               p2i_he_n[2], p2i_he_n[3], p2i_he_n[4]);
+// synthesis translate_on
 // synthesis translate_off
 wire [1:0]  vipt_hit_way = way_encode(vipt_hit_vec);
 wire [31:0] vipt_way_ram_data = way_data_mux(
@@ -732,9 +930,11 @@ final $display("[l1_cache] vwsel coverage: direct hits %0d, with a racing store'
 // do not tell from the RAM's, can hit by mistake: the size and bits 26:24 are left to the start of a fill. Check "P2I WBTOK" (the whole test).
 wire vipt_far_a = ramin[2] ? (|vipt_resolve_phys_a[31:27]) : vipt_out_a;
 wire vipt_far_b = ramin[2] ? (|vipt_resolve_phys_b[31:27]) : vipt_out_b;
-assign vipt_resolve_hit_core = cache_enable &&
-    (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_far_a && (|vipt_hit_vec_a))
-                : (!shared_resolve_b && !vipt_vga_b && !vipt_far_b && (|vipt_hit_vec_b)));
+// (hvfold: the hit's own copy of the ways, and what else it asks, side by side: one gate behind them)
+`Z486_KEEP_NODE wire       hc_ok = cache_enable && (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_far_a)
+                                                               : (!shared_resolve_b && !vipt_vga_b && !vipt_far_b));
+`Z486_KEEP_NODE wire [3:0] hc_hv = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
+assign vipt_resolve_hit_core = hc_ok && (|hc_hv);
 assign vipt_resolve_hit = vipt_resolve_valid && vipt_resolve_hit_core;
 // synthesis translate_off
 // P2i Lab: the old expression of vipt_resolve_hit, every cycle out of reset ("P2I WBTOK MISMATCH").
@@ -758,7 +958,7 @@ always @(posedge clk)
 // P2i Lab (fillnext, the Fast core only, 2026-12-15): such a miss found in the very clock a fill
 // takes its last dword starts its own fill on that edge, and its request goes out in the next clock.
 // It used to find the cache busy and try again two clocks later. A probe of the set being filled
-// waits as before (probe_in_fill_r: the tags and the PLRU it read are older than the new line).
+// waits as before (probe_in_fill: the tags and the PLRU it read are older than the new line).
 // +p2i_fillnext_off (simulation): as before. +p2i_fillnext_break=N (simulation only, broken versions
 // for the tests): 1, the new line keeps the former one's set; 2, a probe of the set being filled too.
 `ifdef P2I_CORE_FAST
@@ -777,8 +977,8 @@ end
 wire fill_last_word;                     // the fill's last dword (below)
 wire fill_ends_now = FILLNEXT && !fillnext_off_sim && (state == S_FILL) && mem_resp_valid &&
                      fill_last_word && !wide_fill_install && !mem_line_resp_valid;
-wire fill_open_now = !cpu_valid_nf && (((state == S_IDLE) && ready_r && !probe_in_fill_r) ||          // (fsnf)
-                                       (fill_ends_now && (!probe_in_fill_r || (fillnext_break_sim == 4'd2))));
+wire fill_open_now = !cpu_valid_nf && !(fill_held && (sthold_break_sim != 3'd4)) && (((state == S_IDLE) && ready_r && !probe_in_fill) ||          // (fsnf)
+                                       (fill_ends_now && (!probe_in_fill || (fillnext_break_sim == 4'd2))));
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
                            (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(vipt_out_a && ramin[2]) && !(|vipt_hit_vec_a))
                                        : (!shared_resolve_b && !vipt_vga_b && !(vipt_out_b && ramin[2]) && !(|vipt_hit_vec_b))) &&
@@ -802,7 +1002,7 @@ final $display("[l1_cache] ramin coverage: probes beyond the RAM %0d (with pagin
 always @(posedge clk)
     if (!reset && (cpu_valid_nf !== cpu_valid) &&
         (!cpu_valid_nf || (vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
-                           (((state == S_IDLE) && ready_r && !probe_in_fill_r) || (fill_ends_now && !probe_in_fill_r)))))
+                           (((state == S_IDLE) && ready_r && !probe_in_fill) || (fill_ends_now && !probe_in_fill)))))
         $fatal(1, "P2I FSNF MISMATCH: a probe resolves beside a direct store that its segment check refuses (state %0d)", state);
 // synthesis translate_on
 // P2i Lab (fillrp, the Fast core only, 2026-12-15): a probe that misses while a line is being filled
@@ -819,7 +1019,7 @@ logic fillrp_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_fillrp_off")) fillrp_off_sim = 1'b1;
 // synthesis translate_on
-assign vipt_miss_retry = FILLRP && !fillrp_off_sim && ((state == S_FILL) || probe_in_fill_r);
+assign vipt_miss_retry = FILLRP && !fillrp_off_sim && ((state == S_FILL) || probe_in_fill);
 // P2i Lab (l1early, fillnow; the Fast core only, 2026-12-15): two cycles less per data cache miss.
 // l1early: a miss asks memory in the cycle that finds it (a probe's resolve in S_IDLE, a read's
 // S_LOOKUP) when no store is waiting in the port registers; it used to ask in S_FILL, a cycle later
@@ -854,8 +1054,23 @@ wire fillnow = FASTMISS && !fillnow_off_sim;
 // the memory port is free in this cycle: a miss found now may ask (no store drain is launched in
 // such a cycle: drain_block_state; checked in simulation)
 wire early_port = l1early && (!mem_valid_r || (l1early_break_sim == 4'd2));
-wire [31:0] early_addr = ((state != S_LOOKUP) || (l1early_break_sim == 4'd1)) ? vipt_resolve_phys_addr
-                                                                              : req_addr_r;
+// P2i Lab (lnsrc, space only, 2026-12-23): the line of a miss that is found now, one select for the memory port and for the fill's own registers. These took a
+// request's line from req_tag_r, req_set_r and req_word_r, loaded with req_addr_r whenever a request is accepted. For the port it gives, in S_FILL, the
+// line that is still to be asked for (memadr, below): no clock of S_FILL in which the fill's registers are loaded is one of these (a fill ends after its request).
+// Check "P2I PAYFREE MISMATCH (fill)". +p2i_lnsrc_break=1 (simulation only, a broken version for it): a request's miss takes the probe's address.
+logic lnsrc_break_sim = 1'b0;
+logic [1:0] memadr_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_lnsrc_break")) lnsrc_break_sim = 1'b1;
+    if (!$value$plusargs("p2i_memadr_break=%d", memadr_break_sim)) memadr_break_sim = 2'd0;
+end
+// synthesis translate_on
+wire        ma_own    = (state == S_FILL) && !fill_requested && (memadr_break_sim != 2'd2);
+wire [31:0] miss_addr = ma_own ? {fill_line, fill_target_word, 2'b00} :
+                        ((state == S_LOOKUP) && !lnsrc_break_sim) ? req_addr_r :
+                        {vipt_resolve_phys_addr[31:27] & {5{adr_full}}, vipt_resolve_phys_addr[26:0]};
+wire [31:0] early_addr = ((l1early_break_sim == 4'd1) && (state != S_FILL)) ? vipt_resolve_phys_addr : miss_addr;
 wire fill_target_now = fillnow && (state == S_FILL) && fill_direct_r && mem_resp_valid &&
                        !wide_fill_install && !mem_line_resp_valid &&
                        (fill_count == fill_target_word) && !fill_target_returned;
@@ -885,20 +1100,28 @@ reg  lookup_wr_room_r;
 wire lookup_store_busy = (state == S_LOOKUP) && req_valid_r &&
                          req_write_r && !req_protect_write_r;
 wire lookup_wr_open = lookup_store_busy && lookup_wr_room_r && !store_patch_busy;
-assign cpu_wr_ready = ready_r || lookup_wr_open;
+assign cpu_wr_ready = ready_r || lookup_wr_open || fill_wr_open_r;                   // (sthold)
 wire lookup_wr_accept = cpu_valid && cpu_write && lookup_wr_open;
-wire accept_cpu = (cpu_valid && ready_r && can_accept_cpu) || lookup_wr_accept;
+wire fill_wr_accept   = cpu_valid && cpu_write && fill_wr_open_r;                    // (sthold)
+wire accept_cpu = (cpu_valid && ready_r && can_accept_cpu) || lookup_wr_accept || fill_wr_accept;
 wire [29:0] req_addr_dw = req_addr_r[31:2];
 wire [29:0] fill_addr_dw = {fill_line, fill_count};                      // (fillown)
-// The fill's last dword: the one before its first (word 0 unless wrapping).
-assign fill_last_word = LINE_WRAP ? ((fill_count + 1'b1) == fill_target_word)
+// The fill's last dword: the one before its first (word 0 unless wrapping); in a 486's order the opposite one (xord).
+assign fill_last_word = LINE_WRAP ? (xord ? (fill_count == ~fill_target_word) : ((fill_count + 1'b1) == fill_target_word))
                                   : (fill_count == {WORD_OFFSET_BITS{1'b1}});
-logic [31:0] lookup_forward_data;
-logic [31:0] bypass_forward_data;
-logic [127:0] wide_line_data;
 wire lookup_read_hit_now = (state == S_LOOKUP) && req_valid_r &&
                            !req_write_r && !req_uncacheable_r && lookup_hit;
 
+// P2i Lab (sqnofw, space only, 2026-12-23; a slow path goes too): a read that hits takes the L1's word alone, as the direct loads and a store's own merge do
+// already: the L1 is never older than the store queue. A store whose line is there writes it in the clock in which it enters the queue, whatever its
+// class; a line that comes takes the queue's bytes with each dword; a DMA write takes its lines away whole; a store that is refused enters neither. A read
+// around the cache leaves only with the queue empty and nothing enters before its answer: it takes the memory's dword (fill_word_data: no byte is the
+// queue's then). Check "P2I SQNOFW": the former merges, in every read hit and at every such answer. +p2i_sqnofw_break=1 (simulation only, a broken
+// version for it): a store that hits while another one waits does not write the L1.
+logic [1:0] sqnofw_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sqnofw_break=%d", sqnofw_break_sim)) sqnofw_break_sim = 2'd0;
+// synthesis translate_on
 // P2i Lab (doutsel, timing only, 2026-12-17): the answer is taken with cpu_resp_valid only, so its select needs no hit:
 // resp_valid_r is never set in S_LOOKUP (it comes from S_FILL or S_BYPASS_WAIT, which leave to S_IDLE).
 // Check "P2I DOUTSEL" (simulation). +p2i_doutsel_break=1 (simulation only, a broken version for it): a fill's answer
@@ -907,11 +1130,11 @@ logic [3:0] doutsel_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_doutsel_break=%d", doutsel_break_sim)) doutsel_break_sim = 4'd0;
 always @(posedge clk)
-    if (!reset && cpu_resp_valid && (cpu_dout !== (lookup_read_hit_now ? lookup_forward_data : dout_r)))
+    if (!reset && cpu_resp_valid && (cpu_dout !== (lookup_read_hit_now ? lookup_read_data : dout_r)))
         $fatal(1, "P2I DOUTSEL MISMATCH: %08x, with the hit %08x (state %0d hit %b resp %b)",
-               cpu_dout, lookup_read_hit_now ? lookup_forward_data : dout_r, state, lookup_read_hit_now, resp_valid_r);
+               cpu_dout, lookup_read_hit_now ? lookup_read_data : dout_r, state, lookup_read_hit_now, resp_valid_r);
 // synthesis translate_on
-assign cpu_dout = ((state == S_LOOKUP) || (doutsel_break_sim == 4'd1)) ? lookup_forward_data : dout_r;
+assign cpu_dout = ((state == S_LOOKUP) || (doutsel_break_sim == 4'd1)) ? lookup_read_data : dout_r;                // (sqnofw)
 assign cpu_resp_valid = lookup_read_hit_now || resp_valid_r;
 
 // Uncacheable reads cannot bypass posted stores.  Besides preserving normal
@@ -931,8 +1154,57 @@ wire drain_issue_now = !storeq_empty && !storeq_draining && !mem_valid_r &&
                        !mem_busy && !drain_block_state;
 
 wire [STOREQ_IDX_BITS-1:0] storeq_prev = storeq_prev_idx(storeq_head);
-wire storeq_merge_lookup = !storeq_empty && storeq_valid[storeq_prev] &&
-                           (storeq_addr[storeq_prev] == req_addr_r[31:2]) &&
+// P2i Lab (sqfreg, timing only, 2026-12-20): the count of the fill's dwords moves only with a dword that memory gives, and what is made ready for the
+// next one follows it in the same clock. +p2i_sqfreg_break (simulation only, a broken version for "P2I SQRAM"): it does not follow.
+logic sqfreg_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sqfreg_break")) sqfreg_break_sim = 1'b1;
+// synthesis translate_on
+wire                         fill_adv = (state == S_FILL) && (wide_fill_install || (!mem_line_resp_valid && mem_resp_valid)) && !sqfreg_break_sim;
+// P2i Lab (sqone, space only, 2026-12-23): one compare of each entry's address in place of three: with the request's dword; in S_FILL, where no store enters
+// the queue and nobody asks about the request, with a dword of the line that is filled: the first one until memory has taken the line's request (no
+// dword comes before the clock behind that), then the one behind the current one. The select stands on no way to a load's data: since sqnofw this compare
+// serves the queue alone (the merge, the entries' own bytes, and a clock ahead the fill's bytes), and the copy of the request's address that was
+// made for the load's (req_addr_sqf_r, sqfcopy) is gone. Check "P2I SQONE", in S_LOOKUP and in S_FILL. +p2i_sqone_break=N (simulation only, broken
+// versions for it): 1, the request's line in S_FILL; 2, the first dword is not waited for.
+logic [1:0] sqone_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sqone_break=%d", sqone_break_sim)) sqone_break_sim = 2'd0;
+// synthesis translate_on
+wire                         fw_wait = (!fill_requested || mem_valid_r) && (sqone_break_sim != 2'd2);
+wire  [WORD_OFFSET_BITS-1:0] fw_word = fw_wait ? fill_count : fill_next(fill_count, fill_target_word[0], xord && (xord_break_sim != 2'd2));      // (xord)
+wire                  [31:2] sqc_addr = ((state == S_FILL) && (sqone_break_sim != 2'd1)) ? {fill_line, fw_word} : req_addr_r[31:2];
+// P2i Lab (sqfcmp, timing only, 2026-12-17): the compares with every store of the queue, in the shape that the FPGA needs: three address bits in one
+// LUT, then their AND. Written as one 30-bit compare, Quartus made a chain of five LUTs of it. (adr27: bits 31:27 are 0 on both sides on the board.)
+// +p2i_sqfcmp_break=1 (simulation only, a broken version for "P2I SQONE"): bits 7:5 are not compared.
+logic sqfcmp_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sqfcmp_break")) sqfcmp_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [8*STOREQ_DEPTH-1:0] sqf_g;      // [0]: bits 4:2, [1]: bits 7:5 .. [7]: bits 25:23
+wire [STOREQ_DEPTH-1:0] sqf_m;                        // the entry is there, and its dword is the one that is looked for
+genvar sqc;
+generate
+for (sqc = 0; sqc < STOREQ_DEPTH; sqc = sqc + 1) begin : sqf_cmp
+    wire [29:0] sqx = storeq_addr[sqc] ^ sqc_addr;
+    assign sqf_g[8*sqc +: 8] = {~|sqx[23:21], ~|sqx[20:18], ~|sqx[17:15], ~|sqx[14:12], ~|sqx[11:9], ~|sqx[8:6],
+                                ~|sqx[5:3] || sqfcmp_break_sim, ~|sqx[2:0]};
+    assign sqf_m[sqc] = storeq_valid[sqc] && (&sqf_g[8*sqc +: 8]) && !sqx[24] && !(|sqx[29:25]);
+end
+endgenerate
+// P2i Lab (sqprev, space only, 2026-12-23): whether a store merges into the newest entry: that entry's compare, which exists, in place of a select of eight addresses
+// and a compare behind it. Shorter than before (the queue's count and the port's readiness wait for it). An entry that is there means a queue that is not
+// empty. Check "P2I SQPREV": the former test, in every clock of S_LOOKUP. +p2i_sqprev_break=1 (simulation only, a broken version for it): the entry before it.
+logic sqprev_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sqprev_break")) sqprev_break_sim = 1'b1;
+// synthesis translate_on
+// +p2i_sqown_break=1 (simulation only, a broken version for "P2I SQOWN": sqown, in the state machine): an older entry of the dword keeps the bytes of a new store.
+logic sqown_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_sqown_break")) sqown_break_sim = 1'b1;
+// synthesis translate_on
+wire storeq_merge_lookup = sqf_m[sqprev_break_sim ? storeq_prev_idx(storeq_prev) : storeq_prev] &&
                            !req_uncacheable_r &&
                            !(storeq_prev == storeq_tail && storeq_draining);
 // The S_LOOKUP write merging into the very entry the drain is launching
@@ -948,109 +1220,150 @@ wire [STOREQ_CNT_BITS-1:0] storeq_count_wr_next =
      storeq_merge_lookup ? (storeq_dequeuing ? storeq_count - 1'b1 : storeq_count)
                          : (storeq_dequeuing ? storeq_count : storeq_count + 1'b1);
 
-// P2i Lab: the forwarding from the store queue without rotating the slots by storeq_tail
-// and without merging them one after the other: for each byte lane the youngest live slot
-// whose dword matches and whose byte enable is set wins. That slot is the one that owns the
-// byte (storeq_own_be_r), so the selection is one AND per slot.
-// Same result as the age-ordered merge chain it replaces, on the same cycle.
-// P2i Lab (sqfill, timing only, 2026-12-17): the line part of the compares with the fill's current dword, a clock ahead:
-// in S_FILL neither the slots' addresses (no store enters the queue then) nor the request's address change, and memory
-// gives the first dword in S_FILL's second clock at the earliest (the request is accepted in the first one, bus_unit's
-// dcache_rd_pending counts from the clock behind it). The 30-bit compares stood in front of fill_word_data, which goes to the
-// waiting load in the same clock (fillnow). Check: the fill column of "P2I STOREQ FORWARD MISMATCH" in the clocks in which
-// the dword is taken. +p2i_sqfill_break=1 (simulation only, a broken version for it): the compare of two clocks ago.
-logic [STOREQ_DEPTH-1:0] sqf_fl_r, sqf_fl_rr;
+// P2i Lab (sqram): the memories' write: a new entry's four bytes, or the bytes of a merged store.
+logic [2:0] sqram_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_sqram_break=%d", sqram_break_sim)) sqram_break_sim = 3'd0;
+// synthesis translate_on
+wire                       sq_st = (state == S_LOOKUP) && req_write_r && (!req_protect_write_r || (sqram_break_sim == 3'd4));     // a store enters the queue in this clock
+wire                 [3:0] sq_we = {4{sq_st}} & ({4{!storeq_merge_lookup || (sqram_break_sim == 3'd2)}} | req_be_r);
+wire [STOREQ_IDX_BITS-1:0] sq_wa = storeq_merge_lookup ? storeq_prev : storeq_head;
+always_ff @(posedge clk) begin
+    if (sq_we[0]) sq_ram0[sq_wa] <= {req_addr_r[8:2],   req_be_r[0], req_din_r[7:0]};
+    if (sq_we[1]) sq_ram1[sq_wa] <= {req_addr_r[14:9],  req_be_r[1], req_din_r[15:8]};
+    if (sq_we[2]) sq_ram2[sq_wa] <= {req_addr_r[20:15], req_be_r[2], req_din_r[23:16]};
+    if (sq_we[3]) sq_ram3[sq_wa] <= {req_addr_r[26:21], req_be_r[3], req_din_r[31:24]};
+end
+// The entry that owns each byte of the fill's next dword: for each byte the youngest entry of that dword that has it enabled (storeq_own_be_r: at
+// most one). Loaded, from the queue as it stands, until memory takes the line's request: by then a drain that was on its way has ended
+// (they share the port) and none leaves any more, nor does a store enter; then with each dword that comes (sqfill, sqfreg). 0 outside S_FILL.
+// +p2i_sqfill_break=1 (simulation only, a broken version for "P2I SQRAM"): not loaded for the first dword.
 logic [3:0] sqfill_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_sqfill_break=%d", sqfill_break_sim)) sqfill_break_sim = 4'd0;
-always_ff @(posedge clk) sqf_fl_rr <= sqf_fl_r;
 // synthesis translate_on
-always_ff @(posedge clk)
-    for (int i = 0; i < STOREQ_DEPTH; i++)
-        sqf_fl_r[i] <= (storeq_addr[i][29:2] == fill_line);              // (fillown)
-wire [STOREQ_DEPTH-1:0] sqf_fl = (sqfill_break_sim == 4'd1) ? sqf_fl_rr : sqf_fl_r;
-// P2i Lab (sqfreg, timing only, 2026-12-20): the whole compare, the dword's number in the line too, for the dword that comes next: the
-// count of the dwords moves only with a dword that memory gives, and the compare follows it in the same clock. It stood in front of
-// the missing dword's way to the load that waits for it: the longest one of two compiles out of six. The same check.
-// +p2i_sqfreg_break (simulation only, a broken version for it): the compare does not follow the count.
-logic sqfreg_break_sim = 1'b0;
-// synthesis translate_off
-initial if ($test$plusargs("p2i_sqfreg_break")) sqfreg_break_sim = 1'b1;
-// synthesis translate_on
-wire                         fill_adv = (state == S_FILL) && (wide_fill_install || (!mem_line_resp_valid && mem_resp_valid)) && !sqfreg_break_sim;
-wire  [WORD_OFFSET_BITS-1:0] fill_cnt_n = fill_adv ? fill_count + 1'b1 : fill_count;
-logic [STOREQ_DEPTH-1:0]     sqf_mw_r;
-always_ff @(posedge clk)
-    for (int i = 0; i < STOREQ_DEPTH; i++)
-        sqf_mw_r[i] <= (storeq_addr[i][29:2] == fill_line) && (storeq_addr[i][1:0] == fill_cnt_n);
-// P2i Lab (sqfcmp, timing only, 2026-12-17): the compares of the request with every store of the queue, in the shape that the
-// FPGA needs: three address bits in one LUT, six of these in the next, the two halves and the byte's mask in the third.
-// Written as one 30-bit compare, Quartus made a chain of five LUTs of it, the start of the slowest path into OPR_R.
-// Check: "P2I STOREQ FORWARD" (the former merge). +p2i_sqfcmp_break=1 (simulation only): bits 9:7 are not compared.
-logic sqfcmp_break_sim = 1'b0;
-// synthesis translate_off
-initial if ($test$plusargs("p2i_sqfcmp_break")) sqfcmp_break_sim = 1'b1;
-// synthesis translate_on
-`Z486_KEEP_NODE wire [10*STOREQ_DEPTH-1:0] sqf_g;     // [0]: bits 4:2, [1]: bits 7:5 .. [9]: bits 31:29
-`Z486_KEEP_NODE wire [STOREQ_DEPTH-1:0]    sqf_hi;    // bits 31:14
-`Z486_KEEP_NODE wire [STOREQ_DEPTH-1:0]    sqf_lo;    // bits 13:2 and the entry is there
-genvar sqc;
-generate
-for (sqc = 0; sqc < STOREQ_DEPTH; sqc = sqc + 1) begin : sqf_cmp
-    wire [29:0] sqx = storeq_addr[sqc] ^ {req_addr_sqf_r, req_addr_r[3:2]};
-    assign sqf_g[10*sqc +: 10] = {~|sqx[29:27], ~|sqx[26:24], ~|sqx[23:21], ~|sqx[20:18], ~|sqx[17:15],
-                                  ~|sqx[14:12], ~|sqx[11:9], ~|sqx[8:6], ~|sqx[5:3] || sqfcmp_break_sim, ~|sqx[2:0]};
-    assign sqf_hi[sqc] = &sqf_g[10*sqc + 4 +: 6];
-    assign sqf_lo[sqc] = storeq_valid[sqc] && (&sqf_g[10*sqc +: 4]);
-end
-endgenerate
-logic [STOREQ_DEPTH-1:0] sqf_m_req, sqf_m_fill, sqf_m_line;
-`Z486_KEEP_NODE logic [3:0]  sqf_fw_be;                                  // P2i Lab (dinmem): the fill's current dword in the queue
-`Z486_KEEP_NODE logic [31:0] sqf_fw_data;
-assign fill_sq_be = sqf_fw_be;
-assign fill_sq_data = sqf_fw_data;
-always_comb begin : sqf_forward
-    logic [STOREQ_DEPTH-1:0] win;
-    logic [7:0] v;
-    for (int i = 0; i < STOREQ_DEPTH; i++) begin
-        // P2i Lab (sqfcopy): the line part of the three compares from req_addr_r's copy
-        sqf_m_req[i]  = sqf_hi[i] && sqf_lo[i];                                                // (sqfcmp)
-        sqf_m_fill[i] = storeq_valid[i] && ((sqfill_break_sim == 4'd1) ? (sqf_fl[i] && (storeq_addr[i][1:0] == fill_count))   // (sqfill)
-                                                                       : sqf_mw_r[i]);                                        // (sqfreg)
-        sqf_m_line[i] = storeq_valid[i] && sqf_fl[i];       // (fillown) the fill's line, as sqf_m_fill: from the fill's second clock
-    end
-    lookup_forward_data = 32'd0;
-    fill_word_data = mem_dout;
-    bypass_forward_data = mem_dout;
-    wide_line_data = mem_line_dout;
+logic                 [3:0] fw_be_n, fw_be_r;
+logic [STOREQ_IDX_BITS-1:0] fw_ix_n [0:3];
+logic [STOREQ_IDX_BITS-1:0] fw_ix_r [0:3];
+always_comb
     for (int b = 0; b < 4; b++) begin
-        // the request's dword: the cache lookup and the bypass of a fill
-        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_req[i] && storeq_own_be_r[i][b];
-        v = 8'h00;
-        for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-        // P2i Lab (oprlate): the store queue's byte, and the way's behind its gate: one LUT (v is 0 without a match)
-        lookup_forward_data[8*b +: 8] = v | ({8{!(|win)}} & (lw_01[8*b +: 8] | lw_23[8*b +: 8]));
-        if (|win) bypass_forward_data[8*b +: 8] = v;
-        // the fill's current dword
-        for (int i = 0; i < STOREQ_DEPTH; i++) win[i] = sqf_m_fill[i] && storeq_own_be_r[i][b];
-        v = 8'h00;
-        for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-        sqf_fw_be[b] = |win;                                             // (dinmem)
-        sqf_fw_data[8*b +: 8] = v;
-        if (|win) fill_word_data[8*b +: 8] = v;
-        // the four dwords of the request's line
-        for (int d = 0; d < 4; d++) begin
-            for (int i = 0; i < STOREQ_DEPTH; i++)
-                win[i] = sqf_m_line[i] && (storeq_addr[i][1:0] == d[1:0]) && storeq_own_be_r[i][b];
-            v = 8'h00;
-            for (int i = 0; i < STOREQ_DEPTH; i++) if (win[i]) v = v | storeq_data[i][8*b +: 8];
-            if (|win) wide_line_data[32*d + 8*b +: 8] = v;
+        fw_be_n[b] = 1'b0;
+        fw_ix_n[b] = {STOREQ_IDX_BITS{1'b0}};
+        for (int i = 0; i < STOREQ_DEPTH; i++) begin
+            fw_be_n[b] = fw_be_n[b] | (sqf_m[i] && storeq_own_be_r[i][b]);
+            fw_ix_n[b] = fw_ix_n[b] | ({STOREQ_IDX_BITS{sqf_m[i] && storeq_own_be_r[i][b]}} & i[STOREQ_IDX_BITS-1:0]);
         end
     end
+always_ff @(posedge clk)
+    if ((state != S_FILL) || (fw_wait && (sqfill_break_sim != 4'd1)) || fill_adv) begin
+        fw_be_r <= fw_be_n & {4{state == S_FILL}};
+        for (int b = 0; b < 4; b++) fw_ix_r[b] <= fw_ix_n[b];
+    end
+// The memories' read.
+wire                       sq_rf  = (state == S_FILL) && (sqram_break_sim != 3'd3);
+wire [STOREQ_IDX_BITS-1:0] sq_ra0 = sq_rf ? fw_ix_r[0] : storeq_tail;
+wire [STOREQ_IDX_BITS-1:0] sq_ra1 = sq_rf ? fw_ix_r[1] : storeq_tail;
+wire [STOREQ_IDX_BITS-1:0] sq_ra2 = sq_rf ? fw_ix_r[2] : storeq_tail;
+wire [STOREQ_IDX_BITS-1:0] sq_ra3 = sq_rf ? fw_ix_r[3] : storeq_tail;
+logic [3:0] sq_soon_sim = 4'd0;                       // simulation only: this byte's word was written in the clock before
+// synthesis translate_off
+logic                 [3:0] p2i_sq_we_r = 4'd0;
+logic [STOREQ_IDX_BITS-1:0] p2i_sq_wa_r = '0;
+always_ff @(posedge clk) begin
+    p2i_sq_we_r <= sq_we;
+    p2i_sq_wa_r <= sq_wa;
 end
+always_comb sq_soon_sim = p2i_sq_we_r & {p2i_sq_wa_r == sq_ra3, p2i_sq_wa_r == sq_ra2, p2i_sq_wa_r == sq_ra1, p2i_sq_wa_r == sq_ra0};
+// synthesis translate_on
+wire [15:0] sq_q0 = sq_ram0[sq_ra0] ^ {16{sq_soon_sim[0]}};
+wire [14:0] sq_q1 = sq_ram1[sq_ra1] ^ {15{sq_soon_sim[1]}};
+wire [14:0] sq_q2 = sq_ram2[sq_ra2] ^ {15{sq_soon_sim[2]}};
+wire [14:0] sq_q3 = sq_ram3[sq_ra3] ^ {15{sq_soon_sim[3]}};
+// The drain: the oldest entry. If the store of the clock before is the oldest one (it entered an empty queue, or merged into its only entry), its bytes
+// come from their copy, and the address from the fill's registers, which every clock of S_LOOKUP loads with the request's. The bytes of a store that
+// merges in this very clock go over them (drain_merge_now).
+reg         sq_st_r, sq_new_r;                        // the clock before: a store entered the queue; it has an entry of its own
+reg   [3:0] sq_be_r;
+reg  [31:0] sq_din_r;
+always_ff @(posedge clk) begin
+    sq_st_r  <= sq_st;
+    sq_new_r <= !storeq_merge_lookup;
+    sq_be_r  <= req_be_r;
+    sq_din_r <= req_din_r;
+end
+wire        sq_byp = sq_st_r && (storeq_prev == storeq_tail) && (sqram_break_sim != 3'd1);
+`Z486_KEEP_NODE wire [3:0] sq_lcp = {4{sq_byp}} & ({4{sq_new_r}} | sq_be_r);         // the byte was written in the clock before: the copy
+`Z486_KEEP_NODE wire [3:0] sq_lnw = {4{drain_merge_now}} & req_be_r;                 // it is written in this one
+wire  [3:0] sq_dbe = sq_lnw | (sq_lcp & sq_be_r) | (~sq_lcp & {sq_q3[8], sq_q2[8], sq_q1[8], sq_q0[8]});
+wire [31:0] sq_dram = {sq_q3[7:0], sq_q2[7:0], sq_q1[7:0], sq_q0[7:0]};
+logic [31:0] sq_ddin;
+always_comb
+    for (int b = 0; b < 4; b++)
+        sq_ddin[8*b +: 8] = sq_lnw[b] ? req_din_r[8*b +: 8] : sq_lcp[b] ? sq_din_r[8*b +: 8] : sq_dram[8*b +: 8];
+// The fill: its current dword with the queue's bytes over it. (dinmem) data_access.sv takes the two parts apart: fill_sq_data counts where fill_sq_be is set.
+// A line that comes whole (mem_line_resp_valid, the memory of another board) is kept as it came: each of its dwords takes the queue's bytes when
+// it is written, by the same way; its missing dword leaves at once.
+assign fill_sq_be   = fw_be_r;
+assign fill_sq_data = sq_dram;
+wire [31:0] fill_src = wide_fill_install ? wide_fill_line[{fill_count, 5'b0} +: 32] : mem_dout;
+always_comb
+    for (int b = 0; b < 4; b++)
+        fill_word_data[8*b +: 8] = fill_sq_be[b] ? fill_sq_data[8*b +: 8] : fill_src[8*b +: 8];
+wire  [31:0] wide_target_src = mem_line_dout[{fill_target_word, 5'b0} +: 32];
+wire   [3:0] wide_target_be;
+wire  [31:0] wide_target_sq;
+logic [31:0] wide_target_data;
+always_comb
+    for (int b = 0; b < 4; b++)
+        wide_target_data[8*b +: 8] = wide_target_be[b] ? wide_target_sq[8*b +: 8] : wide_target_src[8*b +: 8];
+generate
+if (LINE_WRAP) begin : g_wide_target                  // the missing dword is the line's first one
+    assign wide_target_be = fill_sq_be;
+    assign wide_target_sq = fill_sq_data;
+end else begin : g_wide_target                        // the first one is dword 0: the missing one has its own registers
+    logic                 [3:0] wt_be_r;
+    logic [STOREQ_IDX_BITS-1:0] wt_ix_r [0:3];
+    always_ff @(posedge clk)
+        if ((state != S_FILL) || fw_wait)
+            for (int b = 0; b < 4; b++) begin
+                wt_be_r[b] <= 1'b0;
+                for (int i = 0; i < STOREQ_DEPTH; i++)
+                    if ((state == S_FILL) && storeq_valid[i] && (storeq_addr[i] == {fill_line, fill_target_word}) && storeq_own_be_r[i][b]) begin
+                        wt_be_r[b] <= 1'b1;
+                        wt_ix_r[b] <= i[STOREQ_IDX_BITS-1:0];
+                    end
+            end
+    wire [15:0] wt_q0 = sq_ram0[wt_ix_r[0]];
+    wire [14:0] wt_q1 = sq_ram1[wt_ix_r[1]];
+    wire [14:0] wt_q2 = sq_ram2[wt_ix_r[2]];
+    wire [14:0] wt_q3 = sq_ram3[wt_ix_r[3]];
+    assign wide_target_be = wt_be_r;
+    assign wide_target_sq = {wt_q3[7:0], wt_q2[7:0], wt_q1[7:0], wt_q0[7:0]};
+end
+endgenerate
 
 // The former age-ordered merge chain, kept for the simulation check below only.
 // synthesis translate_off
+// (sqram, sqown) the former registers, by the state machine's former statements, with the former test for a merge and the former compares: nothing of the
+// new logic stands in them
+wire p2i_sq_st = (state == S_LOOKUP) && !req_protect_write_r && req_write_r;
+wire p2i_sq_mg = !storeq_empty && storeq_valid[storeq_prev] && (storeq_addr[storeq_prev] == req_addr_r[31:2]) &&
+                 !req_uncacheable_r && !(storeq_prev == storeq_tail && storeq_draining);
+logic [3:0] p2i_own_ref [0:STOREQ_DEPTH-1];            // (sqown) the entries' own bytes
+always_ff @(posedge clk)
+    if (!reset && p2i_sq_st) begin
+        for (int i = 0; i < STOREQ_DEPTH; i++)
+            if (storeq_valid[i] && (storeq_addr[i] == req_addr_r[31:2])) p2i_own_ref[i] <= p2i_own_ref[i] & ~req_be_r;
+        if (p2i_sq_mg) begin
+            storeq_data[storeq_prev] <= merge32(storeq_data[storeq_prev], req_din_r, req_be_r);
+            storeq_be[storeq_prev] <= storeq_be[storeq_prev] | req_be_r;
+            p2i_own_ref[storeq_prev] <= p2i_own_ref[storeq_prev] | req_be_r;
+        end else begin
+            storeq_data[storeq_head] <= req_din_r;
+            storeq_be[storeq_head] <= req_be_r;
+            p2i_own_ref[storeq_head] <= req_be_r;
+        end
+    end
 logic [31:0] sqf_ref_lookup, sqf_ref_fill, sqf_ref_bypass;
 logic [127:0] sqf_ref_wide;
 always_comb begin
@@ -1067,18 +1380,80 @@ always_comb begin
         end
     end
 end
-logic p2i_fl2 = 1'b0;       // (fillown) the fill's line stood in the clock before too: its registered compares count
-always @(posedge clk) p2i_fl2 <= !reset && (state == S_FILL) && !vipt_fill_start_now;
+// "P2I SQNOFW", "P2I SQONE", "P2I SQPREV", "P2I SQRAM", "P2I SQOWN": the answers, the compares, the merge, what the drain and the fill take, the entries' own
+// bytes, against the former registers (whether fw_word is the right dword of the line: "P2I SQRAM", with each dword that comes); "P2I ADR27": what comes
+// here is the RAM's (sqnofw and adr27 count on it)
+wire        p2i_sq_dw = (state == S_FILL) && mem_resp_valid && !mem_line_resp_valid && !wide_fill_install;      // a dword of a fill comes
+wire        p2i_sq_wl = (state == S_FILL) && mem_line_resp_valid && !wide_fill_install;                         // a line comes whole
+wire        p2i_sq_dm  = p2i_sq_st && p2i_sq_mg && (storeq_prev == storeq_tail);                              // a merge into the entry that leaves
+wire [31:0] p2i_sq_din = p2i_sq_dm ? merge32(storeq_data[storeq_tail], req_din_r, req_be_r) : storeq_data[storeq_tail];
+wire  [3:0] p2i_sq_be  = p2i_sq_dm ? (storeq_be[storeq_tail] | req_be_r) : storeq_be[storeq_tail];
+logic [3:0] p2i_sq_fbe;                               // the bytes of the fill's current dword that the queue has, as it stands now
+always_comb begin
+    p2i_sq_fbe = 4'd0;
+    for (int i = 0; i < STOREQ_DEPTH; i++)
+        if (storeq_valid[i] && (storeq_addr[i] == fill_addr_dw)) p2i_sq_fbe = p2i_sq_fbe | storeq_be[i];
+end
+logic [127:0] p2i_sq_line;
+longint       p2i_sq_n [0:9] = '{default: 0};
+always @(posedge clk) if (!reset) begin
+    if (ramin[2] && accept_cpu && (cpu_addr >= (32'h0100_0000 << ramin[1:0])))
+        $fatal(1, "P2I ADR27: a request at %08x (write %b), beyond the RAM (size code %0d), comes to the data cache", cpu_addr, cpu_write, ramin[1:0]);
+    if (ramin[2] && vipt_fill_start_now && (vipt_resolve_phys_addr >= (32'h0100_0000 << ramin[1:0])))
+        $fatal(1, "P2I ADR27: a probe's miss at %08x, beyond the RAM (size code %0d), starts a fill", vipt_resolve_phys_addr, ramin[1:0]);
+    if (lookup_read_hit_now && (lookup_read_data !== sqf_ref_lookup))
+        $fatal(1, "P2I SQNOFW MISMATCH: a read hit at %08x: the L1's word %08x, with the store queue's bytes %08x", req_addr_r, lookup_read_data, sqf_ref_lookup);
+    if ((state == S_BYPASS_WAIT) && mem_resp_valid && (fill_word_data !== sqf_ref_bypass))
+        $fatal(1, "P2I SQNOFW MISMATCH: a read around the cache at %08x: %08x, with the store queue's bytes %08x", req_addr_r, fill_word_data, sqf_ref_bypass);
+    for (int i = 0; i < STOREQ_DEPTH; i++) begin
+        if (((state == S_LOOKUP) || (state == S_FILL)) &&
+            (sqf_m[i] !== (storeq_valid[i] && (storeq_addr[i] == ((state == S_FILL) ? {fill_line, fw_word} : req_addr_dw)))))
+            $fatal(1, "P2I SQONE MISMATCH: entry %0d (there %b, %08x): %b, request %08x, line %08x dword %0d (state %0d)", i, storeq_valid[i],
+                   {storeq_addr[i], 2'b00}, sqf_m[i], req_addr_r, {fill_line, 4'd0}, fw_word, state);
+        if (storeq_valid[i] && (storeq_own_be_r[i] !== p2i_own_ref[i]))
+            $fatal(1, "P2I SQOWN MISMATCH: entry %0d (%08x) owns %b, before %b", i, {storeq_addr[i], 2'b00}, storeq_own_be_r[i], p2i_own_ref[i]);
+        if (storeq_valid[i] && ({sq_ram3[i], sq_ram2[i], sq_ram1[i], sq_ram0[i]} !==
+                                {storeq_addr[i][24:19], storeq_be[i][3], storeq_data[i][31:24], storeq_addr[i][18:13], storeq_be[i][2], storeq_data[i][23:16],
+                                 storeq_addr[i][12:7], storeq_be[i][1], storeq_data[i][15:8], storeq_addr[i][6:0], storeq_be[i][0], storeq_data[i][7:0]}))
+            $fatal(1, "P2I SQRAM MISMATCH: entry %0d in the memories %h %h %h %h, the registers %08x be %b data %08x", i, sq_ram3[i], sq_ram2[i], sq_ram1[i],
+                   sq_ram0[i], {storeq_addr[i], 2'b00}, storeq_be[i], storeq_data[i]);
+    end
+    if ((state == S_LOOKUP) && (storeq_merge_lookup !== p2i_sq_mg))
+        $fatal(1, "P2I SQPREV MISMATCH: a merge %b, before %b (%08x, the newest entry %0d %08x)", storeq_merge_lookup, p2i_sq_mg, req_addr_r, storeq_prev,
+               {storeq_addr[storeq_prev], 2'b00});
+    if (drain_issue_now && ({sq_dbe, sq_ddin} !== {p2i_sq_be, p2i_sq_din}))
+        $fatal(1, "P2I SQRAM MISMATCH: a drain of %08x: be %b data %08x, the registers %b %08x (a store in the clock before %b)", {storeq_addr[storeq_tail], 2'b00},
+               sq_dbe, sq_ddin, p2i_sq_be, p2i_sq_din, sq_st_r);
+    if (p2i_sq_dw && ((fill_word_data !== sqf_ref_fill) || (fill_sq_be !== p2i_sq_fbe)))
+        $fatal(1, "P2I SQRAM MISMATCH: the fill's dword %08x: %08x (the queue's bytes %b), the registers %08x (%b)", {fill_addr_dw, 2'b00}, fill_word_data,
+               fill_sq_be, sqf_ref_fill, p2i_sq_fbe);
+    if (p2i_sq_wl) begin
+        p2i_sq_line <= sqf_ref_wide;
+        if (wide_target_data !== sqf_ref_wide[{fill_target_word, 5'b0} +: 32])
+            $fatal(1, "P2I SQRAM MISMATCH: a whole line's missing dword %08x, the registers %08x", wide_target_data, sqf_ref_wide[{fill_target_word, 5'b0} +: 32]);
+    end
+    if ((state == S_FILL) && wide_fill_install && (fill_word_data !== p2i_sq_line[{fill_count, 5'b0} +: 32]))
+        $fatal(1, "P2I SQRAM MISMATCH: a whole line's dword %0d %08x, the registers %08x", fill_count, fill_word_data, p2i_sq_line[{fill_count, 5'b0} +: 32]);
+    if (lookup_read_hit_now && (|sqf_m)) p2i_sq_n[0] <= p2i_sq_n[0] + 1;
+    if ((state == S_BYPASS_WAIT) && mem_resp_valid) p2i_sq_n[1] <= p2i_sq_n[1] + 1;
+    if (sq_st && !storeq_merge_lookup) p2i_sq_n[2] <= p2i_sq_n[2] + 1;
+    if (sq_st && storeq_merge_lookup) p2i_sq_n[3] <= p2i_sq_n[3] + 1;
+    if (drain_issue_now) p2i_sq_n[4] <= p2i_sq_n[4] + 1;
+    if (drain_issue_now && sq_byp) p2i_sq_n[5] <= p2i_sq_n[5] + 1;
+    if (drain_issue_now && sq_byp && !sq_new_r) p2i_sq_n[6] <= p2i_sq_n[6] + 1;
+    if (drain_issue_now && drain_merge_now) p2i_sq_n[7] <= p2i_sq_n[7] + 1;
+    if (p2i_sq_dw && (fill_sq_be != 4'd0)) p2i_sq_n[8] <= p2i_sq_n[8] + 1;
+    if ((state == S_FILL) && storeq_dequeuing) p2i_sq_n[9] <= p2i_sq_n[9] + 1;
+end
+final $display("[l1_cache] sqnofw coverage: read hits on a dword that the store queue has too %0d, reads around the cache %0d", p2i_sq_n[0], p2i_sq_n[1]);
+final $display("[l1_cache] sqram coverage: stores %0d, merged %0d, drains %0d, of the store of the clock before %0d (merged %0d), with a merge in the same clock %0d; dwords of a fill with the queue's bytes %0d, drains that ended in S_FILL %0d",
+               p2i_sq_n[2], p2i_sq_n[3], p2i_sq_n[4], p2i_sq_n[5], p2i_sq_n[6], p2i_sq_n[7], p2i_sq_n[8], p2i_sq_n[9]);
 integer sqf_errors = 0;
 always @(posedge clk) begin
     if (!reset) begin
-        if (sqf_ref_lookup !== lookup_forward_data ||
-            (((state == S_FILL) && mem_resp_valid && !wide_fill_install) && sqf_ref_fill !== fill_word_data) ||
-            sqf_ref_bypass !== bypass_forward_data || (p2i_fl2 && (state == S_FILL) && (sqf_ref_wide !== wide_line_data))) begin
+        if (p2i_sq_dw && (sqf_ref_fill !== fill_word_data)) begin
             if (sqf_errors < 8)
-                $display("[l1_cache] P2I STOREQ FORWARD MISMATCH at %0t: lookup %h/%h fill %h/%h bypass %h/%h",
-                         $time, sqf_ref_lookup, lookup_forward_data, sqf_ref_fill, fill_word_data,
-                         sqf_ref_bypass, bypass_forward_data);
+                $display("[l1_cache] P2I STOREQ FORWARD MISMATCH at %0t: fill %h/%h", $time, sqf_ref_fill, fill_word_data);
             sqf_errors = sqf_errors + 1;
         end
         for (int i = 0; i < STOREQ_DEPTH; i++) begin
@@ -1133,7 +1508,7 @@ wire store_lookup_preread = (state == S_LOOKUP) && req_valid_r &&
 // Hit-under-fill: once a fill has returned the missing dword to its
 // requester, VIPT probes may read the other lines while the rest of the line
 // streams in on the write port. A probe miss retries through the CPU
-// interface, which waits for the fill; demand requests and stores still do.
+// interface, which waits for the fill; demand requests still do, and stores but for one (sthold, the Fast core).
 // P2i Lab (prbopen, timing only, 2026-12-17): that is one register, written where its two parts are, and the idle state's preread is
 // ready_r alone (it is 1 only there). The port's readiness goes into the issue of nearly every instruction: five of the slowest
 // families of circuits began at the state's decoding. Check "P2I PRBOPEN"; +p2i_prbopen_break=1, 2 (simulation only, broken
@@ -1152,10 +1527,11 @@ final $display("[l1_cache] prbopen coverage: probes during a fill %0d", p2i_pbo_
 // synthesis translate_on
 wire fill_probe_open = fprobe_r;
 // P2i Lab (fillhit): the probed dword of the line being filled is in the RAM, or is written in this
-// cycle: the dwords come in order from the line's first one (fill_target_word when they wrap)
+// cycle: the dwords come in order from the line's first one (fill_target_word when they wrap; in a 486's order a dword's
+// number in the order is its number XOR the first one's, no difference: xord)
 wire [WORD_OFFSET_BITS-1:0] fill_first_word = LINE_WRAP ? fill_target_word : {WORD_OFFSET_BITS{1'b0}};
-wire [WORD_OFFSET_BITS-1:0] probe_word_order = vipt_probe_word - fill_first_word;
-wire [WORD_OFFSET_BITS-1:0] fill_words_in = fill_count - fill_first_word;
+wire [WORD_OFFSET_BITS-1:0] probe_word_order = xord ? vipt_probe_word ^ fill_first_word : vipt_probe_word - fill_first_word;
+wire [WORD_OFFSET_BITS-1:0] fill_words_in = xord ? fill_count ^ fill_first_word : fill_count - fill_first_word;
 wire fill_word_here = fillhit && ((probe_word_order < fill_words_in) ||
                                   ((vipt_probe_word == fill_count) && (mem_resp_valid || wide_fill_install)) ||
                                   (fillhit_break_sim == 4'd1));
@@ -1168,8 +1544,77 @@ logic spre2_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_spre2_off")) spre2_off_sim = 1'b1;
 // synthesis translate_on
-reg  spre_def_r;                       // the second S_SPRE cycle: the store's deferred preread
+// P2i Lab (spopen, the Fast core only, 2026-12-23): the store waits in S_SPRE for the first clock without a direct load's probe. It
+// had its preread in the second clock at the latest, and the third load of "store ; load ; load ; load" lost a clock, always. Every
+// probe that resolves meanwhile is compared with the waiting store and takes its bytes (vw_ste); one that misses goes to the replay
+// place, the load beside it to the second one, and then no load issues: the store has its clock. The queue only empties while it
+// waits. The other users of the read port stay out (data_access spre_c1_r, now "the L1 is in S_SPRE"). The instruction cache refuses a
+// line that the waiting store will write (store_waits, l1_icache.sv): the store may wait longer than the prefetch looks back.
+// Check "P2I SPOPEN" (here, l1_icache.sv, z486.sv). +p2i_spopen_off (simulation): as before. +p2i_spopen_break=N (simulation only,
+// broken versions for the tests): 1, no bytes of the store from its third clock on; 2, data_access takes the cache for free while the
+// store waits; 3, the store goes on with a load's read instead of its own; 4, the instruction cache does not look at the waiting store.
+`ifdef P2I_CORE_FAST
+localparam bit SPOPEN = 1'b1;
+`else
+localparam bit SPOPEN = 1'b0;
+`endif
+logic       spopen_off_sim = 1'b0;
+logic [2:0] spopen_break_sim = 3'd0;
+logic [7:0] spopen_age_sim = 8'd0;     // clocks of the store in S_SPRE before this one
+// synthesis translate_off
+initial if ($test$plusargs("p2i_spopen_off")) spopen_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_spopen_break=%d", spopen_break_sim)) spopen_break_sim = 3'd0;
+always @(posedge clk) spopen_age_sim <= (state != S_SPRE) ? 8'd0 : (&spopen_age_sim) ? spopen_age_sim : spopen_age_sim + 8'd1;
+longint p2i_spo_n [0:3] = '{default: 0};
+always @(posedge clk) if (!reset && (state == S_SPRE)) begin
+    if (vipt_probe_fire_d2 && (spopen_age_sim != 0)) p2i_spo_n[0] <= p2i_spo_n[0] + 1;
+    if (!vipt_probe_fire_d2 && (spopen_age_sim >= 2)) p2i_spo_n[1] <= p2i_spo_n[1] + 1;
+    if (longint'(spopen_age_sim) > p2i_spo_n[2]) p2i_spo_n[2] <= longint'(spopen_age_sim);
+    if ((spopen_age_sim >= 2) && vipt_resolve_valid && vipt_lookup_store_match) p2i_spo_n[3] <= p2i_spo_n[3] + 1;
+    if (!req_valid_r || !req_write_r)
+        $fatal(1, "P2I SPOPEN MISMATCH: S_SPRE without a store (valid %b, write %b)", req_valid_r, req_write_r);
+end
+final if (p2i_spo_n[0] != 0)
+    $display("[l1_cache] spopen coverage: loads probed beside a store that waited already %0d, stores that waited 3 clocks or more %0d (the longest %0d), loads that took such a store's bytes %0d",
+             p2i_spo_n[0], p2i_spo_n[1], p2i_spo_n[2] + 1, p2i_spo_n[3]);
+// synthesis translate_on
+// synthesis translate_off
+always_comb spopen_nob_sim = (spopen_break_sim == 3'd1) && (state == S_SPRE) && (spopen_age_sim >= 2);
+// synthesis translate_on
+wire spopen_on = SPOPEN && !spopen_off_sim;
+reg  spre_def_r;                       // the second S_SPRE cycle: the store's deferred preread (spopen: never)
 wire spre_open = (state == S_SPRE) && !spre_def_r && !spre2_off_sim;
+assign store_waits = (spopen_on || sthold_on) && req_valid_r && req_write_r && !req_protect_write_r &&                // (sthold: in whatever state)
+                     !((state == S_FILL) && (sthold_break_sim == 3'd2));
+// (sthold) open in the clocks between the line's first dword and its third: from the next clock on, by the dwords that have come and the one that
+// comes now; the last dword never comes while it is open. Closed by a request at the port (taken or not) and by a held store.
+wire fwo_count = mem_resp_valid ? !fill_words_in[1] : (fill_words_in[1] ^ fill_words_in[0]);
+always_ff @(posedge clk)
+    fill_wr_open_r <= sthold_on && !reset && (state == S_FILL) && fwo_count && !wide_fill_install && !mem_line_resp_valid && !storeq_full &&
+                      ((!req_valid_r && !(cpu_valid_nf && fill_wr_open_r)) || (sthold_break_sim == 3'd3));
+// synthesis translate_off
+longint p2i_sth_n [0:4] = '{default: 0};
+always @(posedge clk) if (!reset) begin
+    if (fill_wr_open_r && ((state != S_FILL) || (req_valid_r && (sthold_break_sim != 3'd3)) || storeq_full || !fill_target_returned ||
+                           (fill_adv && fill_last_word) || wide_fill_install || mem_line_resp_valid))
+        $fatal(1, "P2I STHOLD MISMATCH: open for a store in state %0d (held %b, queue full %b, target given %b, last dword %b)", state, req_valid_r, storeq_full,
+               fill_target_returned, fill_last_word);
+    if (fill_wr_accept && req_valid_r)
+        $fatal(1, "P2I STHOLD MISMATCH: a second store is taken over the one at %08x", req_addr_r);
+    if (req_valid_r && !((state == S_LOOKUP) || (state == S_SPRE) || (sthold_on && (state == S_FILL) && req_write_r)))
+        $fatal(1, "P2I STHOLD MISMATCH: a request stands in state %0d (write %b)", state, req_write_r);
+    if (req_valid_r && vipt_fill_start_now)
+        $fatal(1, "P2I STHOLD MISMATCH: a fill starts over the store at %08x", req_addr_r);
+    if (fill_wr_accept) p2i_sth_n[0] <= p2i_sth_n[0] + 1;
+    if ((state == S_FILL) && req_valid_r && vipt_resolve_valid && vipt_lookup_store_match) p2i_sth_n[1] <= p2i_sth_n[1] + 1;
+    if ((state == S_FILL) && req_valid_r && cpu_valid) p2i_sth_n[2] <= p2i_sth_n[2] + 1;
+    if ((state == S_FILL) && cpu_valid && cpu_write && !fill_wr_open_r && !req_valid_r) p2i_sth_n[3] <= p2i_sth_n[3] + 1;
+    if ((state == S_FILL) && req_valid_r && (req_addr_r[31:4] == fill_line)) p2i_sth_n[4] <= p2i_sth_n[4] + 1;
+end
+final if (p2i_sth_n[0] != 0)
+    $display("[l1_cache] sthold coverage: stores taken in a fill %0d, loads that took such a store's bytes there %0d; clocks in which another request waited behind it %0d, in which a store waited for the opening or the last dword %0d; clocks of a held store for the line itself %0d",
+             p2i_sth_n[0], p2i_sth_n[1], p2i_sth_n[2], p2i_sth_n[3], p2i_sth_n[4]);
+// synthesis translate_on
 `Z486_KEEP_NODE wire prb_other = store_lookup_preread || spre_open;                // (prbopen)
 assign vipt_probe_ready = ready_r || fprobe_r || prb_other;
 wire vipt_probe_fire = vipt_probe_valid &&
@@ -1230,7 +1675,22 @@ wire vipt_probe_fire_d2 = (vipt_probe_d2 || spred2_break_sim) && !cpu_preread_pr
 wire spre_go = accept_cpu && cpu_write && cpu_store_yield && vipt_probe_fire_d2;
 // P2i Lab (spreq, timing only, 2026-12-20): the two places that choose S_SPRE are reached only by an accepted request: there its
 // acceptance (behind the segment check) is not asked again. Check "P2I SPREQ".
-wire spre_ns = cpu_write && cpu_store_yield && vipt_probe_fire_d2;
+// P2i Lab (prad, timing only, 2026-12-23; below): the issue in the last gate: a store gives way only to a direct load that issues beside it, and whether it
+// may, whether the paging unit asks and whether the port takes a probe are known without the issue. Check "P2I PRAD": the former value in every clock.
+logic [2:0] prad_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_prad_break=%d", prad_break_sim)) prad_break_sim = 3'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire pra_spre = cpu_prio_fs && (vipt_pra_ld[1] || ((prad_break_sim == 3'd4) && vipt_pra_ld[0])) && !cpu_prio_pg &&
+                                (ready_r || fprobe_r || prb_other);
+wire spre_ns = vipt_pra_iss && pra_spre;
+// synthesis translate_off
+wire p2i_spre_ns = cpu_write && cpu_store_yield && vipt_probe_fire_d2;
+always @(posedge clk)
+    if (!reset && (spre_ns !== p2i_spre_ns))
+        $fatal(1, "P2I PRAD MISMATCH: a store gives way %b, before %b (issue %b %b, store %b, paging unit %b, state %0d)", spre_ns, p2i_spre_ns, vipt_pra_iss,
+               vipt_pra_ld, cpu_prio_fs, cpu_prio_pg, state);
+// synthesis translate_on
 // synthesis translate_off
 always @(posedge clk)
     if (!reset && (((state == S_IDLE) && cpu_valid && accept_cpu) || ((state == S_LOOKUP) && req_write_r && !req_protect_write_r && lookup_wr_accept)) &&
@@ -1274,13 +1734,60 @@ wire [SET_BITS-1:0] preread_set =
 wire [WORD_OFFSET_BITS-1:0] preread_word =
     preread_probe ? vipt_probe_word : spre_now ? req_word_r : cpu_preread_word;
 wire [BRAM_ADDR_BITS-1:0] preread_bram_addr = {preread_set, preread_word};
+// P2i Lab (prad, timing only, 2026-12-23): THE ADDRESS OF THE CACHE'S MEMORIES. The probe's address was put together in data_access, chosen here against the store's
+// and the paging unit's, and went to 21 memory blocks: three gates and two ways across behind the address adder; who has the read port was found in three
+// gates behind the issue (it lowers the store's priority) or behind the store. Now the sum's bits enter the memories' last gate themselves, beside the
+// other sources, and one gate says whose address it is, from the issue, the store and the paging unit. Three sets of these gates, each beside its
+// memories: tags and replacement bits, ways 0 and 1, ways 2 and 3. A direct load issues only if it can probe (z486.sv iss_cb, iss_tk): the
+// issue and D2's instruction are enough. Check "P2I PRAD": the former address and select in every clock. +p2i_prad_break=N (simulation only, broken versions for
+// it): 1, the sum enters also when another probe has the port; 2, a store beside an issuing load keeps the port; 3, in S_SPRE the load's probe does not get it;
+// 4 (spre_ns, above), a store goes to S_SPRE without giving way.
+function automatic logic pra_probe(input logic pg, input logic st, input logic iss, input logic yields, input logic spre, input logic open);
+    pra_probe = !pg && (!st || (iss && yields)) && (!spre || (iss && open));
+endfunction
+`Z486_KEEP_NODE wire pra_open  = vipt_pra_ld[0] && spre_open && (prad_break_sim != 3'd3);
+`Z486_KEEP_NODE wire pra_yield = vipt_pra_ld[1] && (prad_break_sim != 3'd2);
+`Z486_KEEP_NODE wire pra_s0 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
+`Z486_KEEP_NODE wire pra_s1 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
+`Z486_KEEP_NODE wire pra_s2 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
+wire                      pra_ea = vipt_pra_ea || (prad_break_sim == 3'd1);
+wire [BRAM_ADDR_BITS-1:0] pra_m  = vipt_pra_sum[SET_MSB:BYTE_OFFSET_BITS];
+wire [BRAM_ADDR_BITS-1:0] pra_o  = vipt_pra_oth[SET_MSB:BYTE_OFFSET_BITS];
+`Z486_KEEP_NODE wire [BRAM_ADDR_BITS-1:0] pra_c = spre_now ? {spre_set, req_word_r} : {cpu_preread_set, cpu_preread_word};
+`Z486_KEEP_NODE wire [BRAM_ADDR_BITS-1:0] pra_a0 = pra_s0 ? (({BRAM_ADDR_BITS{pra_ea}} & pra_m) | pra_o) : pra_c;
+`Z486_KEEP_NODE wire [BRAM_ADDR_BITS-1:0] pra_a1 = pra_s1 ? (({BRAM_ADDR_BITS{pra_ea}} & pra_m) | pra_o) : pra_c;
+`Z486_KEEP_NODE wire [BRAM_ADDR_BITS-1:0] pra_a2 = pra_s2 ? (({BRAM_ADDR_BITS{pra_ea}} & pra_m) | pra_o) : pra_c;
+wire [SET_BITS-1:0] pra_set = pra_a0[BRAM_ADDR_BITS-1:WORD_OFFSET_BITS];
+// synthesis translate_off
+longint p2i_pra_n [0:4] = '{default: 0};
+always @(posedge clk) if (!reset) begin
+    if ((pra_a0 !== preread_bram_addr) || (pra_a1 !== preread_bram_addr) || (pra_a2 !== preread_bram_addr) || ({pra_s2, pra_s1, pra_s0} !== {3{preread_probe}}))
+        $fatal(1, "P2I PRAD MISMATCH: the memories read %03x %03x %03x (a probe's %b), before %03x (%b), state %0d, issue %b (%b), store %b, paging unit %b", pra_a0, pra_a1,
+               pra_a2, {pra_s2, pra_s1, pra_s0}, preread_bram_addr, preread_probe, state, vipt_pra_iss, vipt_pra_ld, cpu_prio_st, cpu_prio_pg);
+    if (vipt_probe_fire && vipt_pra_ea)                      p2i_pra_n[0] <= p2i_pra_n[0] + 1;
+    if (vipt_probe_fire && !vipt_pra_ea)                     p2i_pra_n[1] <= p2i_pra_n[1] + 1;
+    if (vipt_probe_fire && cpu_prio_st)                      p2i_pra_n[2] <= p2i_pra_n[2] + 1;
+    if (vipt_probe_fire && spre_open)                        p2i_pra_n[3] <= p2i_pra_n[3] + 1;
+    if (!preread_probe && (accept_cpu || spre_now))          p2i_pra_n[4] <= p2i_pra_n[4] + 1;
+end
+final $display("[l1_cache] prad coverage: probes at the adder's sum %0d, at another address %0d, beside a store that gave way %0d, in S_SPRE %0d; reads of a request %0d",
+               p2i_pra_n[0], p2i_pra_n[1], p2i_pra_n[2], p2i_pra_n[3], p2i_pra_n[4]);
+// synthesis translate_on
 // A store that hits patches the line even while the cache is disabled, so the
 // cache stays coherent and can be re-enabled without a flush.
 wire data_store_write = (state == S_LOOKUP) && req_valid_r && req_write_r &&
-                        !req_protect_write_r && lookup_hit;
+                        !req_protect_write_r && lookup_hit && !((sqnofw_break_sim == 2'd1) && !storeq_empty);
 wire data_fill_write = (state == S_FILL) &&
                        (mem_resp_valid || wide_fill_install);
-wire [1:0] data_write_way = data_store_write ? lookup_way : fill_way;
+// P2i Lab (dwsel, space only, 2026-12-23): the way, the address and the dword that are written: the fill's in S_FILL, a store's otherwise. A fill writes only in
+// S_FILL and a store only in S_LOOKUP; whether the store hits says if it writes (data_store_write), no longer what. The registers that a racing probe
+// looks at take the same three. Check "P2I DWSEL": the former selects, in every clock in which the RAMs are written. +p2i_dwsel_break=1 (simulation only, a
+// broken version for it): a fill writes the way that the last request hit.
+logic dwsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dwsel_break")) dwsel_break_sim = 1'b1;
+// synthesis translate_on
+wire [1:0] data_write_way = ((state == S_FILL) && !dwsel_break_sim) ? fill_way : lookup_way;
 
 // P2i Lab (fillsel, timing only, 2026-12-17): whether the probed dword of the line being filled is there: the answer for each dword of
 // the line, from registers and memory's answer, then one choice by the probe's address (the address adder's sum, the latest signal
@@ -1296,15 +1803,15 @@ genvar fs_k;
 generate
 for (fs_k = 0; fs_k < FS_WORDS; fs_k = fs_k + 1) begin : g_fillsel
     wire [WORD_OFFSET_BITS-1:0] fs_no = fs_k;
-    wire [WORD_OFFSET_BITS-1:0] fs_order = fs_no - fill_first_word;
+    wire [WORD_OFFSET_BITS-1:0] fs_order = xord ? fs_no ^ fill_first_word : fs_no - fill_first_word;     // (xord)
     assign fs_out[fs_k] = fill_probe_open &&
                           !(fillhit && ((fs_order < fill_words_in) ||
                                         ((fs_no == fill_count) && (mem_resp_valid || wide_fill_install) && !fillsel_break_sim) ||
                                         (fillhit_break_sim == 4'd1)));
 end
 endgenerate
-`Z486_KEEP_NODE wire fs_sel = fs_out[vipt_probe_word];
 // synthesis translate_off
+wire fs_sel = fs_out[vipt_probe_word];                           // (fpmask: the checks' alone)
 longint p2i_fillsel_n = 0;
 always @(posedge clk) if (!reset && vipt_probe_fire) begin
     if (fs_sel !== (fill_probe_open && !fill_word_here))
@@ -1314,29 +1821,77 @@ always @(posedge clk) if (!reset && vipt_probe_fire) begin
 end
 final $display("[l1_cache] fillsel coverage: probes in the set of a line being filled %0d", p2i_fillsel_n);
 // synthesis translate_on
+// P2i Lab (fpmask, timing only, 2026-12-23): WHAT A PROBE DURING A FILL MUST NOT HIT. Whether the probe reads the set of the line being filled, and a
+// dword of it that has not come, was compared behind the address adder, in front of two registers that only a probe loads: up to five gates behind
+// the sum, and the issue in their enable. Now the set is compared bit by bit in front of registers that every clock loads, beside the dword's number,
+// the dwords that are missing and the fill's way; they are joined behind the clock, while the tags come out of their memories. Behind a clock
+// without a probe of its own (one that shares a store's read) the last probe's answer stands, as before. Check "P2I FPMASK": the former two registers,
+// in every clock. +p2i_fpmask_break=N (simulation only, broken versions for it): 1, the set's highest bit is not compared; 2, nothing stands behind a
+// clock without a probe; 3, the missing dwords are those of a clock later.
+logic [1:0] fpmask_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_fpmask_break=%d", fpmask_break_sim)) fpmask_break_sim = 2'd0;
+// synthesis translate_on
+reg  [SET_BITS-1:0]         fpm_eq_r   = {SET_BITS{1'b0}};           // the bits of the probed set that are the filled one's
+reg  [WORD_OFFSET_BITS-1:0] fpm_word_r = {WORD_OFFSET_BITS{1'b0}};
+reg  [FS_WORDS-1:0]         fpm_out_r  = {FS_WORDS{1'b0}};           // the dwords that were not there
+reg  [3:0]                  fpm_way_r  = 4'h0;
+reg                         fpm_open_r = 1'b0;
+reg                         fpm_any_r  = 1'b0;
+reg  [3:0]                  fpm_mask_h = 4'h0;                       // the last probe's answers
+reg                         fpm_in_h   = 1'b0;
 always_ff @(posedge clk) begin
-    if (reset) begin
-        fill_probe_mask_r <= 4'h0;
-        probe_in_fill_r <= 1'b0;
-    end else if (vipt_probe_fire) begin
-        fill_probe_mask_r <= (fs_sel && (vipt_probe_set == fill_set)) ? (4'h1 << fill_way) : 4'h0;
-        // (fillhit: a probe of another set read nothing that this fill changes: its miss may start its
-        // own fill if this one ends in the next cycle; in the fill's set its PLRU would be stale)
-        probe_in_fill_r <= fill_probe_open && (!fillhit || (vipt_probe_set == fill_set));
-    end
+    fpm_eq_r   <= ~(vipt_probe_set ^ fill_set) | {(fpmask_break_sim == 2'd1), {(SET_BITS-1){1'b0}}};
+    fpm_word_r <= vipt_probe_word;
+    fpm_out_r  <= fs_out;
+    fpm_way_r  <= 4'h1 << fill_way;
+    // (fillhit: a probe of another set read nothing that this fill changes: its miss may start its
+    // own fill if this one ends in the next cycle; in the fill's set its PLRU would be stale)
+    // (sthold: behind a held store no miss starts a fill: it is tried again)
+    fpm_open_r <= fill_probe_open;
+    fpm_any_r  <= fill_probe_open && (!fillhit || fill_held);
+    fpm_mask_h <= (reset || (fpmask_break_sim == 2'd2)) ? 4'h0 : fill_probe_mask;
+    fpm_in_h   <= (reset || (fpmask_break_sim == 2'd2)) ? 1'b0 : probe_in_fill;
 end
+// (the set's four lower bits, and the others; by masks, so that it is right for fewer than 5 set bits too: tests/tb_l1_cache.sv has 3)
+`Z486_KEEP_NODE wire fpm_s0 = &(fpm_eq_r |  ({SET_BITS{1'b1}} << 4));
+`Z486_KEEP_NODE wire fpm_s1 = &(fpm_eq_r | ~({SET_BITS{1'b1}} << 4));
+`Z486_KEEP_NODE wire fpm_ms = (fpmask_break_sim == 2'd3) ? fs_out[fpm_word_r] : fpm_out_r[fpm_word_r];
+assign fill_probe_mask = probe_resolving_r ? ({4{fpm_s0 && fpm_s1 && fpm_ms}} & fpm_way_r) : fpm_mask_h;
+assign probe_in_fill   = probe_resolving_r ? (fpm_any_r || (fpm_open_r && fpm_s0 && fpm_s1)) : fpm_in_h;
+// synthesis translate_off
+reg  [3:0] p2i_fpm_mask;
+reg        p2i_fpm_in;
+longint    p2i_fpm_n [0:3] = '{default: 0};
+always @(posedge clk)
+    if (reset) begin
+        p2i_fpm_mask <= 4'h0;
+        p2i_fpm_in <= 1'b0;
+    end else begin
+        if (vipt_probe_fire) begin
+            p2i_fpm_mask <= (fs_sel && (vipt_probe_set == fill_set)) ? (4'h1 << fill_way) : 4'h0;
+            p2i_fpm_in <= fill_probe_open && (!fillhit || (vipt_probe_set == fill_set) || fill_held);
+        end
+        if ({fill_probe_mask, probe_in_fill} !== {p2i_fpm_mask, p2i_fpm_in})
+            $fatal(1, "P2I FPMASK MISMATCH: a probe during a fill must not hit way %b (in a fill %b), before %b (%b); a probe's clock %b, state %0d",
+                   fill_probe_mask, probe_in_fill, p2i_fpm_mask, p2i_fpm_in, probe_resolving_r, state);
+        if (probe_resolving_r && (fill_probe_mask != 4'h0))                         p2i_fpm_n[0] <= p2i_fpm_n[0] + 1;
+        if (probe_resolving_r && fpm_open_r && fpm_s0 && fpm_s1 && !fpm_ms)         p2i_fpm_n[1] <= p2i_fpm_n[1] + 1;
+        if (probe_resolving_r && fpm_open_r && !(fpm_s0 && fpm_s1))                 p2i_fpm_n[2] <= p2i_fpm_n[2] + 1;
+        if (!probe_resolving_r && vipt_resolve_valid && probe_in_fill)              p2i_fpm_n[3] <= p2i_fpm_n[3] + 1;
+    end
+final $display("[l1_cache] fpmask coverage: probes of a filled line's missing dword %0d, of one that is there %0d, of another set %0d; answers that stood behind a clock without a probe %0d",
+               p2i_fpm_n[0], p2i_fpm_n[1], p2i_fpm_n[2], p2i_fpm_n[3]);
+// synthesis translate_on
 
 always_ff @(posedge clk)
     probe_resolving_r <= !reset && vipt_probe_fire;
 
-wire [BRAM_ADDR_BITS-1:0] data_write_addr = data_store_write ?
-                                            req_bram_addr :
-                                            {fill_set, fill_count};
-wire [31:0] data_write_value = data_store_write ?
-                               merge32(lookup_way_data, req_din_r, req_be_r) :
-                               wide_fill_install ?
-                               wide_fill_line[{fill_count, 5'b0} +: 32] :
-                               fill_word_data;
+wire [BRAM_ADDR_BITS-1:0] data_write_addr = (state == S_FILL) ? {fill_set, fill_count} : req_bram_addr;          // (dwsel)
+// (lwsel, dwsel) a store's dword: the bytes that stand in registers (its own; for the others a racing store's), and the line's where neither has one.
+`Z486_KEEP_NODE wire [31:0] sw_e = merge32(patch_fwd_data_r & {32{lw_pf}}, req_din_r, req_be_r);
+`Z486_KEEP_NODE wire  [3:0] sw_k = ~req_be_r & {4{!lw_pf}};
+wire [31:0] data_write_value = (state == S_FILL) ? fill_word_data : (sw_e | (be_mask(sw_k) & (lw_01 | lw_23)));          // (six inputs a bit: one gate)
 
 always_ff @(posedge clk) begin
     if (reset)
@@ -1344,11 +1899,21 @@ always_ff @(posedge clk) begin
     else
         patch_fwd_valid_r <= data_store_write ||
                              (fillhit && data_fill_write && (fillhit_break_sim != 4'd2));
-    patch_fwd_way_r <= fillhit ? data_write_way : lookup_way;       // P2i Lab (fillhit)
-    patch_fwd_addr_r <= fillhit ? data_write_addr : {req_set_r, req_word_r};
-    patch_fwd_data_r <= fillhit ? data_write_value
-                                : merge32(lookup_way_data, req_din_r, req_be_r);
+    patch_fwd_way_r <= data_write_way;                              // P2i Lab (fillhit, dwsel)
+    patch_fwd_addr_r <= data_write_addr;
+    patch_fwd_data_r <= data_write_value;
 end
+// synthesis translate_off
+wire [31:0] p2i_dws_val = data_store_write ? merge32(p2i_lws_old, req_din_r, req_be_r) :
+                          wide_fill_install ? p2i_sq_line[{fill_count, 5'b0} +: 32] : sqf_ref_fill;
+always @(posedge clk)
+    if (!reset && (data_store_write || data_fill_write) &&
+        ({data_write_way, data_write_addr, data_write_value} !==
+         {data_store_write ? lookup_way : fill_way, data_store_write ? req_bram_addr : {fill_set, fill_count}, p2i_dws_val}))
+        $fatal(1, "P2I DWSEL MISMATCH: way %0d dword %03x value %08x, before %0d %03x %08x (a store %b, state %0d)", data_write_way, data_write_addr,
+               data_write_value, data_store_write ? lookup_way : fill_way, data_store_write ? req_bram_addr : {fill_set, fill_count}, p2i_dws_val,
+               data_store_write, state);
+// synthesis translate_on
 
 // synthesis translate_off
 // A valid demand request always owns the preread, so a pipelined store never
@@ -1358,7 +1923,7 @@ always @(posedge clk)
         $fatal(1, "L1 pipelined store accepted without preread priority");
 // P2i Lab (spre): S_SPRE accepts no request, and a yielding store never coincides with a probe
 // that is not let through (cache_unit lowers only the store's own priority: a paging request still
-// holds it and the store then prereads as before). spre2: a probe fires in its first cycle only.
+// holds it and the store then prereads as before). spre2: a probe fires in its first cycle only; spopen: in the later ones too (spre_open).
 always @(posedge clk)
     if (!reset && spre_now && (accept_cpu || (vipt_probe_fire && !spre_open) || vipt_probe_share ||
                                ready_r))
@@ -1373,14 +1938,87 @@ wire tag_fill_write = (state == S_FILL) &&
                       (mem_resp_valid || wide_fill_install) &&
                       (fillhit ? (fill_count == fill_first_word) : fill_last_word);
 wire tag_clear_all = (state == S_RESET_INIT) || snoop_valid_r;
-wire [SET_BITS-1:0] tag_clear_set = (state == S_RESET_INIT) ?
-                                    init_set : snoop_set_r;
+// P2i Lab (initset, space only, 2026-12-23): the reset's walk through the sets counts in the snoop's own register, which the reset clears and which nothing else
+// needs then: the walk clears every set, and in the clock behind it, where a DMA write of its last clock may still ask for a clear, every
+// set is empty: no line has been filled yet. Check "P2I INITSET": the former two registers, in every clear but that one, and the walk's length.
+// +p2i_initset_break=N (simulation only, broken versions for it): 1, a DMA write during the walk takes the register; 2, the walk ends one set early.
+logic [1:0] initset_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_initset_break=%d", initset_break_sim)) initset_break_sim = 2'd0;
+reg [SET_BITS-1:0] p2i_ini_ref, p2i_snp_ref;
+logic              p2i_ini_was = 1'b0, p2i_ini_on = 1'b0;
+always @(posedge clk) begin
+    p2i_ini_was <= reset || (state == S_RESET_INIT);
+    if (reset) begin
+        p2i_ini_on <= 1'b1;
+        p2i_ini_ref <= '0;
+        p2i_snp_ref <= '0;
+    end else begin
+        if (snoop_valid) p2i_snp_ref <= snoop_set;
+        if (state == S_RESET_INIT) p2i_ini_ref <= p2i_ini_ref + 1'b1;
+        if (p2i_ini_on && ((state == S_RESET_INIT) ? (snoop_set_r !== p2i_ini_ref) : (snoop_valid_r && !p2i_ini_was && (snoop_set_r !== p2i_snp_ref))))
+            $fatal(1, "P2I INITSET MISMATCH: set %02x is cleared, before %02x (state %0d)", snoop_set_r,
+                   (state == S_RESET_INIT) ? p2i_ini_ref : p2i_snp_ref, state);
+        if (p2i_ini_on && p2i_ini_was && (state != S_RESET_INIT) && (p2i_ini_ref !== '0))
+            $fatal(1, "P2I INITSET MISMATCH: the reset's walk ended before set %02x", p2i_ini_ref);
+    end
+end
+// synthesis translate_on
+wire [SET_BITS-1:0] tag_clear_set = snoop_set_r;
 wire [TAG_RAM_BITS-1:0] tag_fill_entry =
     {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, !fill_snooped_r, fill_tag};    // P2i Lab (dmafill)
+// P2i Lab (tagclr, space only, 2026-12-23): a clear writes the valid bit alone: the other bits take the fill's tag, as in the fill's own write, and nobody looks
+// at them: every compare asks for its valid bit (lookup_hit_vec, vipt_hit_vec_a and _b). The gates that made them 0 go, one a bit in each way.
+// Check "P2I TAGCLR": in every clock in which a way's tag is written, its word and its set against the former ones (a clear's set from the former two
+// registers, see initset). +p2i_tagclr_break=N (simulation only, broken versions for it): 1, a DMA write's clear leaves way 0 valid; 2, in the clock
+// of a fill's own tag write the clear of the other ways goes to the fill's set.
+logic [1:0] tagclr_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_tagclr_break=%d", tagclr_break_sim)) tagclr_break_sim = 2'd0;
+// synthesis translate_on
 wire tag_fill_way0 = tag_fill_write && (fill_way == 2'd0);
 wire tag_fill_way1 = tag_fill_write && (fill_way == 2'd1);
 wire tag_fill_way2 = tag_fill_write && (fill_way == 2'd2);
 wire tag_fill_way3 = tag_fill_write && (fill_way == 2'd3);
+wire [TAG_RAM_BITS-1:0] tag_wd0 = {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}},                                                                 // (tagclr)
+                                   (tag_fill_way0 && !fill_snooped_r) || ((tagclr_break_sim == 2'd1) && !tag_fill_way0 && snoop_valid_r), fill_tag};
+wire [TAG_RAM_BITS-1:0] tag_wd1 = {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, tag_fill_way1 && !fill_snooped_r, fill_tag};
+wire [TAG_RAM_BITS-1:0] tag_wd2 = {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, tag_fill_way2 && !fill_snooped_r, fill_tag};
+wire [TAG_RAM_BITS-1:0] tag_wd3 = {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, tag_fill_way3 && !fill_snooped_r, fill_tag};
+wire                tgc_to_fill = tag_fill_write && (tagclr_break_sim == 2'd2);                                                        // (0 but in a broken version)
+wire [SET_BITS-1:0] tag_wa0 = (tag_fill_way0 || tgc_to_fill) ? fill_set : tag_clear_set;
+wire [SET_BITS-1:0] tag_wa1 = (tag_fill_way1 || tgc_to_fill) ? fill_set : tag_clear_set;
+wire [SET_BITS-1:0] tag_wa2 = (tag_fill_way2 || tgc_to_fill) ? fill_set : tag_clear_set;
+wire [SET_BITS-1:0] tag_wa3 = (tag_fill_way3 || tgc_to_fill) ? fill_set : tag_clear_set;
+// synthesis translate_off
+// The set of a clear by the former two registers (p2i_ini_ref, p2i_snp_ref: initset). In the clock behind the reset's walk (p2i_tgc_aft) a DMA write of the
+// walk's last clock may have named another set than the one that is cleared now: that set must have no line then.
+wire           [SET_BITS-1:0] p2i_tgc_set = (state == S_RESET_INIT) ? p2i_ini_ref : p2i_snp_ref;
+wire                          p2i_tgc_aft = p2i_ini_was && (state != S_RESET_INIT);
+wire                    [3:0] p2i_tgc_fw  = {tag_fill_way3, tag_fill_way2, tag_fill_way1, tag_fill_way0};
+wire [3:0] [TAG_RAM_BITS-1:0] p2i_tgc_wd  = {tag_wd3, tag_wd2, tag_wd1, tag_wd0};
+wire [3:0]     [SET_BITS-1:0] p2i_tgc_wa  = {tag_wa3, tag_wa2, tag_wa1, tag_wa0};
+longint p2i_tgc_n [0:1] = '{default: 0};
+always @(posedge clk) if (!reset) begin
+    for (int w = 0; w < 4; w++)
+        if (tag_clear_all || p2i_tgc_fw[w]) begin
+            automatic logic [TAG_RAM_BITS-1:0] w_old = p2i_tgc_fw[w] ? tag_fill_entry : '0;
+            automatic logic     [SET_BITS-1:0] a_old = p2i_tgc_fw[w] ? fill_set : p2i_tgc_set;
+            if ((p2i_tgc_wd[w][TAG_VALID_BIT] !== w_old[TAG_VALID_BIT]) || (w_old[TAG_VALID_BIT] && (p2i_tgc_wd[w] !== w_old)))
+                $fatal(1, "P2I TAGCLR MISMATCH: way %0d is written %h, before %h (a fill's %b way %0d, a clear %b)", w, p2i_tgc_wd[w], w_old, tag_fill_write, fill_way,
+                       tag_clear_all);
+            if (p2i_ini_on && (p2i_tgc_wa[w] !== a_old) && !(p2i_tgc_aft && !p2i_tgc_fw[w]))
+                $fatal(1, "P2I TAGCLR MISMATCH: way %0d is written in set %h, before %h (a fill's %b way %0d set %h, a clear %b, state %0d)", w, p2i_tgc_wa[w], a_old,
+                       tag_fill_write, fill_way, fill_set, tag_clear_all, state);
+        end
+    if (p2i_ini_on && p2i_tgc_aft && snoop_valid_r && (tag_way0[p2i_tgc_set][TAG_VALID_BIT] || tag_way1[p2i_tgc_set][TAG_VALID_BIT] ||
+                                                       tag_way2[p2i_tgc_set][TAG_VALID_BIT] || tag_way3[p2i_tgc_set][TAG_VALID_BIT]))
+        $fatal(1, "P2I TAGCLR MISMATCH: set %h, of a DMA write in the last clock of the reset's walk, has a line", p2i_tgc_set);
+    if (snoop_valid_r) p2i_tgc_n[0] <= p2i_tgc_n[0] + 1;
+    if (snoop_valid_r && tag_fill_write) p2i_tgc_n[1] <= p2i_tgc_n[1] + 1;
+end
+final $display("[l1_cache] tagclr coverage: sets cleared by a DMA write %0d, beside a fill's own tag %0d", p2i_tgc_n[0], p2i_tgc_n[1]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab (probesel): the former enable and address, and what they left in the registers
@@ -1416,17 +2054,116 @@ end
 final $display("[l1_cache] probesel coverage: probe's address without a probe %0d, reads the former enable did not do %0d, probes in S_SPRE %0d",
                p2i_ps_free_n, p2i_ps_none_n, p2i_ps_spre_n);
 // synthesis translate_on
+// P2i Lab (plru, the Fast core only, 2026-12-23): A DIRECT LOAD'S HIT COUNTS FOR THE REPLACEMENT. The bits that choose the way to be replaced knew
+// of requests and of fills only: a line that only direct loads read, most of what a program reads, was the next one to go like a line that nobody
+// had used for long. The hit's two vectors, its set and the set's bits are registered in its resolve clock (plq_*) and written a clock later, or
+// as soon as the state machine leaves the write port (plru_sm). One place: a hit that comes while another waits is not counted, and two hits one
+// behind the other in a set may lose one: only the choice of a way depends on these bits, never what is read. All writes of plru_set stand here
+// now; the state chooses the address, and nothing late. Check "P2I PLRU" (below): the former statements and a queue of their own.
+// +p2i_plru_off (simulation): as before. +p2i_plru_break=N (simulation only, broken versions for the check): 1, the way always from the first
+// address's compare; 2, the set of the clock's own read; 3, a waiting hit takes a fill's write; 4, a waiting hit is lost to the next one.
+`ifdef P2I_CORE_FAST
+localparam PLQ = 1;
+`else
+localparam PLQ = 0;
+`endif
+logic       plru_off_sim = 1'b0;
+logic [2:0] plru_break_sim = 3'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_plru_off")) plru_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_plru_break=%d", plru_break_sim)) plru_break_sim = 3'd0;
+end
+// synthesis translate_on
+reg                 plq_v_r = 1'b0;
+reg                 plq_sel_r;
+reg  [3:0]          plq_ha_r, plq_hb_r;
+reg  [SET_BITS-1:0] plq_set_r;
+reg  [2:0]          plq_old_r;
+wire       plru_ini = (state == S_RESET_INIT);
+wire       plru_lkp = (state == S_LOOKUP);
+wire       plru_fil = (state == S_FILL) && fill_last_word && !((plru_break_sim == 3'd3) && plq_v_r);
+wire       plru_sm  = plru_ini || plru_lkp || plru_fil;
+wire [3:0] plq_hv   = (plq_sel_r || (plru_break_sim == 3'd1)) ? plq_ha_r : plq_hb_r;
+always_ff @(posedge clk)
+    if (reset)
+        plq_v_r <= 1'b0;
+    else if (PLQ && (!plq_v_r || !plru_sm || (plru_break_sim == 3'd4))) begin
+        plq_v_r   <= vipt_resolve_valid && !plru_off_sim;
+        plq_sel_r <= vipt_sel_a;
+        plq_ha_r  <= vipt_hit_vec_a;
+        plq_hb_r  <= vipt_hit_vec_b;
+        plq_set_r <= (plru_break_sim == 3'd2) ? preread_set : vipt_resolve_phys_b[SET_MSB:SET_LSB];       // (tlbsel: the page offset is B's)
+        plq_old_r <= rd_plru_r;
+    end
+wire                plru_we = plru_ini || (plru_lkp ? (lookup_hit && !req_protect_write_r && !req_uncacheable_r) :
+                                           plru_fil ? (wide_fill_install || (mem_resp_valid && !mem_line_resp_valid)) : (plq_v_r && (|plq_hv)));
+wire [SET_BITS-1:0] plru_wa = plru_ini ? snoop_set_r : plru_lkp ? req_set_r : plru_fil ? fill_set : plq_set_r;
+wire [2:0]          plru_wd = plru_ini ? 3'b000 : plru_update(plru_lkp ? rd_plru_r  : plru_fil ? fill_plru_r : plq_old_r,
+                                                              plru_lkp ? lookup_way : plru_fil ? fill_way    : way_encode(plq_hv));
+// synthesis translate_off
+reg  [2:0]  p2i_plr_ref [0:NUM_SETS-1];                   // the former statements' array, and the hits' place; written with "=" behind its only read (Verilator)
+reg  [2:0]  p2i_plr_rd;
+logic       p2i_plr_on = 1'b0, p2i_plr_q = 1'b0;          // (a state just restored: the array is copied in its first clock, and no hit waits)
+reg         p2i_plr_h;
+reg  [7:0]  p2i_plr_set;
+reg  [1:0]  p2i_plr_way;
+reg  [2:0]  p2i_plr_old;
+logic       p2i_plr_w;                                    // the state machine has the port in this clock
+longint     p2i_plr_n [0:3];
+initial for (int i = 0; i < 4; i++) p2i_plr_n[i] = 0;
+always @(posedge clk) begin
+    p2i_plr_on <= 1'b1;
+    p2i_plr_rd <= p2i_plr_on ? p2i_plr_ref[preread_set] : plru_set[preread_set];
+    p2i_plr_w = (state == S_RESET_INIT) || (state == S_LOOKUP) || ((state == S_FILL) && fill_last_word);
+    if (!p2i_plr_on || reset) begin
+        if (!p2i_plr_on) for (int i = 0; i < NUM_SETS; i++) p2i_plr_ref[i] = plru_set[i];
+        if (plru_we) p2i_plr_ref[plru_wa] = plru_wd;     // (in a reset: the walk behind it clears every set)
+    end else begin
+        if (rd_plru_r !== p2i_plr_rd)
+            $fatal(1, "P2I PLRU MISMATCH: a set's bits read as %b, before %b (state %0d)", rd_plru_r, p2i_plr_rd, state);
+        case (state)
+            S_RESET_INIT: p2i_plr_ref[snoop_set_r] = 3'b000;
+            S_LOOKUP: if (!req_protect_write_r && !req_uncacheable_r && lookup_hit) p2i_plr_ref[req_set_r] = plru_update(rd_plru_r, lookup_way);
+            S_FILL: if (fill_last_word && (wide_fill_install || (!mem_line_resp_valid && mem_resp_valid)))
+                        p2i_plr_ref[fill_set] = plru_update(fill_plru_r, fill_way);
+            default: ;
+        endcase
+        if (p2i_plr_q && p2i_plr_h && !p2i_plr_w) begin
+            p2i_plr_ref[p2i_plr_set] = plru_update(p2i_plr_old, p2i_plr_way);
+            p2i_plr_n[0] <= p2i_plr_n[0] + 1;
+            if (p2i_plr_n[0][19:0] == 20'hFFFFF) $display("[l1_cache] plru coverage: %0d hits counted, %0d waited", p2i_plr_n[0] + 1, p2i_plr_n[1]);
+        end
+    end
+    if (reset) p2i_plr_q <= 1'b0;
+    else if (!p2i_plr_q || !p2i_plr_w) begin
+        p2i_plr_q   <= PLQ && !plru_off_sim && vipt_resolve_valid;
+        p2i_plr_h   <= |vipt_hit_vec;
+        p2i_plr_set <= 8'(vipt_resolve_phys_addr[SET_MSB:SET_LSB]);
+        p2i_plr_way <= vipt_hit_way;
+        p2i_plr_old <= rd_plru_r;
+    end else begin
+        if (p2i_plr_h) p2i_plr_n[1] <= p2i_plr_n[1] + 1;
+        if (vipt_resolve_valid && (|vipt_hit_vec)) p2i_plr_n[2] <= p2i_plr_n[2] + 1;
+    end
+    if (!reset && vipt_resolve_valid && (|vipt_hit_vec) && !vipt_sel_a) p2i_plr_n[3] <= p2i_plr_n[3] + 1;
+end
+final if (p2i_plr_n[0] != 0) $display("[l1_cache] plru coverage: hits of direct loads counted %0d, clocks one waited %0d, not counted behind a waiting one %0d, by the second address %0d",
+                                      p2i_plr_n[0], p2i_plr_n[1], p2i_plr_n[2], p2i_plr_n[3]);
+// synthesis translate_on
 always_ff @(posedge clk) begin
     // (probesel: read at every clock)
-    rd_tag_entry0_r <= tag_way0[preread_set];
-    rd_tag_entry1_r <= tag_way1[preread_set];
-    rd_tag_entry2_r <= tag_way2[preread_set];
-    rd_tag_entry3_r <= tag_way3[preread_set];
-    rd_data0_r <= data_way0[preread_bram_addr];
-    rd_data1_r <= data_way1[preread_bram_addr];
-    rd_data2_r <= data_way2[preread_bram_addr];
-    rd_data3_r <= data_way3[preread_bram_addr];
-    rd_plru_r <= plru_set[preread_set];
+    rd_tag_entry0_r <= tag_way0[pra_set];                  // (prad)
+    rd_tag_entry1_r <= tag_way1[pra_set];
+    rd_tag_entry2_r <= tag_way2[pra_set];
+    rd_tag_entry3_r <= tag_way3[pra_set];
+    rd_data0_r <= data_way0[pra_a1];
+    rd_data1_r <= data_way1[pra_a1];
+    rd_data2_r <= data_way2[pra_a2];
+    rd_data3_r <= data_way3[pra_a2];
+    rd_plru_r <= plru_set[pra_set];
+    if (plru_we)
+        plru_set[plru_wa] <= plru_wd;                      // P2i Lab (plru)
 
     // A single process for both ports is recognized as simple dual-port RAM
     // by Vivado and Quartus. The former split-process task form mapped the
@@ -1441,17 +2178,13 @@ always_ff @(posedge clk) begin
     end
 
     if (tag_clear_all || tag_fill_way0)
-        tag_way0[tag_fill_way0 ? fill_set : tag_clear_set] <=
-            tag_fill_way0 ? tag_fill_entry : '0;
+        tag_way0[tag_wa0] <= tag_wd0;
     if (tag_clear_all || tag_fill_way1)
-        tag_way1[tag_fill_way1 ? fill_set : tag_clear_set] <=
-            tag_fill_way1 ? tag_fill_entry : '0;
+        tag_way1[tag_wa1] <= tag_wd1;
     if (tag_clear_all || tag_fill_way2)
-        tag_way2[tag_fill_way2 ? fill_set : tag_clear_set] <=
-            tag_fill_way2 ? tag_fill_entry : '0;
+        tag_way2[tag_wa2] <= tag_wd2;
     if (tag_clear_all || tag_fill_way3)
-        tag_way3[tag_fill_way3 ? fill_set : tag_clear_set] <=
-            tag_fill_way3 ? tag_fill_entry : '0;
+        tag_way3[tag_wa3] <= tag_wd3;
 end
 
 // P2i Lab (payfree, timing only, 2026-12-17): the line of a probe that resolves, loaded in every clock in which a fill may start
@@ -1466,14 +2199,14 @@ initial if (!$value$plusargs("p2i_payfree_l1_break=%d", payfree_break_sim)) payf
 task automatic probe_fill_line;
 begin
     if (!((state == S_FILL) && (fillnext_break_sim == 4'd1)))            // (the address: reqsel, below)
-        fill_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB];
-    fill_tag <= vipt_resolve_tag;
-    if (fillown_break_sim != 2'd2) fill_hi_r <= vipt_resolve_phys_addr[31:PHYS_ADDR_BITS];       // (fillown)
+        fill_set <= miss_addr[SET_MSB:SET_LSB];                          // (lnsrc: in S_IDLE and in a fill's last clock the probe's)
+    fill_tag <= miss_addr[TAG_MSB:TAG_LSB];
+    if (fillown_break_sim != 2'd2) fill_hi_r <= miss_addr[31:PHYS_ADDR_BITS];                    // (fillown)
     fill_way <= plru_victim(rd_plru_r);
     fill_plru_r <= rd_plru_r;
-    fill_count <= LINE_WRAP ? vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS]
+    fill_count <= LINE_WRAP ? miss_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS]
                             : {WORD_OFFSET_BITS{1'b0}};
-    fill_target_word <= vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
+    fill_target_word <= miss_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
 end
 endtask
 // A probe's miss starts its line fill (vipt_fill_start_now).
@@ -1494,14 +2227,12 @@ endtask
 always_ff @(posedge clk) begin
     if (reset) begin
         state <= S_RESET_INIT;
-        init_set <= {SET_BITS{1'b0}};
         req_valid_r <= 1'b0;
         ready_r <= 1'b0;
         resp_valid_r <= 1'b0;
         dout_r <= 32'h0;
         mem_valid_r <= 1'b0;
         mem_write_r <= 1'b0;
-        mem_addr_r <= 32'h0;
         mem_din_r <= 32'h0;
         mem_be_r <= 4'h0;
         mem_burstcount_r <= 8'h0;
@@ -1550,8 +2281,7 @@ always_ff @(posedge clk) begin
         // P2i Lab (l1early): the line a miss of this cycle would ask for; a store drain launched
         // below, an uncacheable read and S_FILL's own request load the registers after it
         if (early_port && ((state == S_IDLE) || (state == S_LOOKUP) || fill_ends_now)) begin
-            mem_write_r <= 1'b0;
-            mem_addr_r <= LINE_WRAP ? {early_addr[31:2], 2'b00} : {early_addr[31:4], 4'b0000};
+            mem_write_r <= 1'b0;                           // (the address: memadr, below)
             mem_be_r <= 4'hF;
             mem_burstcount_r <= 8'd4;
         end
@@ -1560,28 +2290,23 @@ always_ff @(posedge clk) begin
         if (drain_issue_now) begin
             mem_valid_r <= 1'b1;
             mem_write_r <= 1'b1;
-            mem_addr_r <= {storeq_addr[storeq_tail], 2'b00};
             // A same-cycle merge into this very entry (drain_merge_now) must
             // reach memory: latch the merged data/be, matching what the
             // storeq entry itself is updated to this cycle.
-            mem_din_r <= drain_merge_now
-                       ? merge32(storeq_data[storeq_tail], req_din_r, req_be_r)
-                       : storeq_data[storeq_tail];
-            mem_be_r <= drain_merge_now ? (storeq_be[storeq_tail] | req_be_r)
-                                        : storeq_be[storeq_tail];
+            mem_din_r <= sq_ddin;                          // P2i Lab (sqram; the address: memadr, below)
+            mem_be_r <= sq_dbe;
             mem_burstcount_r <= 8'd1;
             storeq_draining <= 1'b1;
         end
 
         case (state)
             S_RESET_INIT: begin
-                plru_set[init_set] <= 3'b000;
-                if (init_set == LAST_SET) begin
+                if (snoop_set_r == ((initset_break_sim == 2'd2) ? LAST_SET - 1'b1 : LAST_SET)) begin          // (plru_set: plru_we, above)
                     state <= S_IDLE;
                     ready_r <= ready_when_idle;
-                end else begin
-                    init_set <= init_set + 1'b1;
                 end
+                if (!((initset_break_sim == 2'd1) && snoop_valid))
+                    snoop_set_r <= snoop_set_r + 1'b1;     // P2i Lab (initset)
             end
 
             S_IDLE: begin
@@ -1615,13 +2340,13 @@ always_ff @(posedge clk) begin
             S_LOOKUP: begin
                 req_valid_r <= 1'b0;
                 // P2i Lab (payfree): the request's line, for the fill of its miss below
-                fill_set <= req_set_r;
-                fill_tag <= req_tag_r;
-                fill_hi_r <= req_addr_r[31:PHYS_ADDR_BITS];        // (fillown)
+                fill_set <= miss_addr[SET_MSB:SET_LSB];            // (lnsrc: in S_LOOKUP the request's)
+                fill_tag <= miss_addr[TAG_MSB:TAG_LSB];
+                fill_hi_r <= miss_addr[31:PHYS_ADDR_BITS];         // (fillown)
                 fill_way <= plru_victim(rd_plru_r);
                 fill_plru_r <= rd_plru_r;
-                fill_count <= LINE_WRAP ? req_word_r : {WORD_OFFSET_BITS{1'b0}};
-                fill_target_word <= req_word_r;
+                fill_count <= LINE_WRAP ? miss_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS] : {WORD_OFFSET_BITS{1'b0}};
+                fill_target_word <= miss_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
 
                 if (req_protect_write_r) begin
                     state <= S_IDLE;
@@ -1632,26 +2357,20 @@ always_ff @(posedge clk) begin
                     // the TLB-gated accept.  All inputs are req_*_r registers.
                     // P2i Lab: the older slots of this dword lose the store's bytes (the
                     // merged or new slot below, written last, takes them).
+                    // P2i Lab (sqown, space only, 2026-12-23): each entry from its own bits: the store's entry (sq_wa) takes the store's bytes, beside its own if
+                    // it is merged into; it was read by a select of eight for that. The same statements as before: check "P2I SQOWN".
                     for (integer i = 0; i < STOREQ_DEPTH; i = i + 1)
-                        if (sqf_m_req[i])
+                        if (sq_wa == i[STOREQ_IDX_BITS-1:0])
+                            storeq_own_be_r[i] <= (storeq_own_be_r[i] & {4{storeq_merge_lookup}}) | req_be_r;
+                        else if (sqf_m[i] && !sqown_break_sim)
                             storeq_own_be_r[i] <= storeq_own_be_r[i] & ~req_be_r;
-                    if (storeq_merge_lookup) begin
-                        // Same-DWORD coalescing: fold into the newest entry.
-                        storeq_data[storeq_prev] <= merge32(storeq_data[storeq_prev], req_din_r, req_be_r);
-                        storeq_be[storeq_prev] <= storeq_be[storeq_prev] | req_be_r;
-                        storeq_own_be_r[storeq_prev] <= storeq_own_be_r[storeq_prev] | req_be_r;
-                    end else begin
+                    // Same-DWORD coalescing: a store of the newest entry's dword goes into that entry (sqram).
+                    if (!storeq_merge_lookup) begin
                         storeq_addr[storeq_head] <= req_addr_r[31:2];
-                        storeq_data[storeq_head] <= req_din_r;
-                        storeq_be[storeq_head] <= req_be_r;
-                        storeq_own_be_r[storeq_head] <= req_be_r;
                         storeq_valid[storeq_head] <= 1'b1;
                         storeq_head <= storeq_next_idx(storeq_head);
                     end
                     storeq_count <= storeq_count_wr_next;
-                    if (lookup_hit && !req_uncacheable_r) begin
-                        plru_set[req_set_r] <= plru_update(rd_plru_r, lookup_way);
-                    end
                     // Capture the pipelined store like S_IDLE does: on the
                     // registered opening, not on the TLB-qualified accept.
                     if (lookup_wr_open) begin
@@ -1675,14 +2394,12 @@ always_ff @(posedge clk) begin
                     if (storeq_empty && !storeq_draining && !mem_valid_r && !mem_busy) begin
                         mem_valid_r <= 1'b1;
                         mem_write_r <= 1'b0;
-                        mem_addr_r <= req_addr_r;
                         mem_din_r <= 32'h0;
                         mem_be_r <= req_be_r;
                         mem_burstcount_r <= 8'd1;
                         state <= S_BYPASS_WAIT;
                     end
                 end else if (lookup_hit) begin
-                    plru_set[req_set_r] <= plru_update(rd_plru_r, lookup_way);
                     state <= S_IDLE;
                     ready_r <= ready_when_idle;
                 end else begin
@@ -1700,8 +2417,6 @@ always_ff @(posedge clk) begin
                 if (!fill_requested && !mem_valid_r && (!mem_busy || l1early)) begin
                     mem_valid_r <= 1'b1;
                     mem_write_r <= 1'b0;
-                    mem_addr_r <= LINE_WRAP ? {fill_line, fill_target_word, 2'b00}       // (fillown)
-                                            : {fill_line, 4'b0000};
                     mem_din_r <= 32'h0;
                     mem_be_r <= 4'hF;
                     mem_burstcount_r <= 8'd4;
@@ -1710,17 +2425,16 @@ always_ff @(posedge clk) begin
 
                 if (wide_fill_install) begin
                     if (fill_last_word) begin
-                        plru_set[fill_set] <= plru_update(fill_plru_r, fill_way);
                         wide_fill_install <= 1'b0;
                         state <= S_IDLE;
                         if (prbopen_break_sim != 2'd1) fprobe_r <= 1'b0;                  // (prbopen)
                         ready_r <= ready_when_idle;
                     end
-                    fill_count <= fill_count + 1'b1;
+                    fill_count <= fill_next(fill_count, fill_target_word[0], xord);          // (xord)
                 end else if (mem_line_resp_valid) begin
-                    wide_fill_line <= wide_line_data;
+                    wide_fill_line <= mem_line_dout;                                      // (sqram)
                     wide_fill_install <= 1'b1;
-                    dout_r <= wide_line_data[{fill_target_word, 5'b0} +: 32];
+                    dout_r <= wide_target_data;
                     if (fill_direct_r)
                         fill_resp_valid_r <= 1'b1;
                     else
@@ -1743,12 +2457,19 @@ always_ff @(posedge clk) begin
                         // Do NOT restore the other ways' valid bits from the
                         // fill-START snapshot -- a snoop invalidation landing
                         // DURING this fill must survive (same bug as l1_icache).
-                        plru_set[fill_set] <= plru_update(fill_plru_r, fill_way);
-                        state <= S_IDLE;
+                        state <= fill_held ? S_SPRE : S_IDLE;                             // (sthold)
+                        spre_def_r <= fill_held && (sthold_break_sim != 3'd5);
                         if (prbopen_break_sim != 2'd1) fprobe_r <= 1'b0;                  // (prbopen)
-                        ready_r <= ready_when_idle;
+                        ready_r <= ready_when_idle && !fill_held;
                     end
-                    fill_count <= fill_count + 1'b1;
+                    fill_count <= fill_next(fill_count, fill_target_word[0], xord);          // (xord)
+                end
+                if (STHOLD && fill_wr_open_r) begin         // P2i Lab (sthold; the other request registers: req_adr_ce, req_capture)
+                    req_tag_r <= cpu_tag;
+                    req_set_r <= cpu_set;
+                    req_word_r <= cpu_word;
+                    if (cpu_valid && cpu_write)
+                        req_valid_r <= 1'b1;
                 end
                 if (FILLNEXT && fill_ends_now && (payfree_break_sim != 2'd2))
                     probe_fill_line();                      // P2i Lab (payfree)
@@ -1758,7 +2479,7 @@ always_ff @(posedge clk) begin
 
             S_BYPASS_WAIT: begin
                 if (mem_resp_valid) begin
-                    dout_r <= bypass_forward_data;
+                    dout_r <= fill_word_data;              // P2i Lab (sqnofw)
                     resp_valid_r <= 1'b1;
                     state <= S_IDLE;
                     ready_r <= ready_when_idle;
@@ -1773,9 +2494,11 @@ always_ff @(posedge clk) begin
             // spre2: a probe that fires in the first S_SPRE cycle has the RAM in it (spre_open):
             // the preread is done in a second one. +p2i_spre_break=5 (simulation only, a broken
             // version for the check): the store goes on to S_LOOKUP with that probe's read.
+            // spopen: the store stays as long as a probe fires (spre_def_r stays 0).
             S_SPRE: begin
-                if (vipt_probe_fire_d2 && (spre_break_sim != 4'd5)) begin       // (spred2)
-                    spre_def_r <= 1'b1;
+                if (vipt_probe_fire_d2 && (spre_break_sim != 4'd5) &&           // (spred2)
+                    !((spopen_break_sim == 3'd3) && (spopen_age_sim >= 1))) begin
+                    spre_def_r <= !spopen_on;
                 end else begin
                     state <= S_LOOKUP;
                     spre_def_r <= 1'b0;
@@ -1788,20 +2511,62 @@ always_ff @(posedge clk) begin
     end
 end
 
-// P2i Lab (reqsel, fillown, timing only, 2026-12-17): the request's address and its two copies: the CPU port's, in every clock of the
+// P2i Lab (memadr, space only, 2026-12-23): the memory port's address, loaded in the same clocks as before, by the state machine's statements for the rest of the
+// port. A store's drain: from the queue's memories, or, for the store of the clock before, from the fill's registers. Else miss_addr: the line of a miss
+// that is found now, a read around the cache, the line of a fill that had to wait for the port. Two gates of five inputs a bit, two bits to an ALM.
+// Check "P2I MEMADR": the former statements, in every clock in which a request stands. +p2i_memadr_break=N (simulation only, broken versions for it): 1, the
+// drain of the store of the clock before takes the memory's address; 2, a line that waited for the port takes the probe's.
+wire        ma_late  = (state == S_FILL) && !fill_requested && !mem_valid_r && (!mem_busy || l1early);
+wire        ma_unc   = (state == S_LOOKUP) && !req_protect_write_r && !req_write_r && req_uncacheable_r &&
+                       storeq_empty && !storeq_draining && !mem_valid_r && !mem_busy;
+wire        ma_early = early_port && ((state == S_IDLE) || (state == S_LOOKUP) || fill_ends_now);
+wire [31:2] ma_queue = {storeq_addr[storeq_tail][29:25], sq_q3[14:9], sq_q2[14:9], sq_q1[14:9], sq_q0[15:9]};                 // (31:27: adr27)
+wire [31:2] ma_d     = drain_issue_now ? ((sq_byp && (memadr_break_sim != 2'd1)) ? {fill_line, fill_target_word} : ma_queue) : early_addr[31:2];
+always_ff @(posedge clk)
+    if (reset)
+        mem_addr_r <= 32'h0;
+    else if (drain_issue_now || ma_early || ma_unc || ma_late)
+        mem_addr_r <= {ma_d[31:4], (LINE_WRAP || drain_issue_now || ma_unc) ? ma_d[3:2] : 2'b00, ma_unc ? req_addr_r[1:0] : 2'b00};
+// synthesis translate_off
+reg  [31:0] p2i_ma_ref;
+wire [31:0] p2i_ma_old = ((state != S_LOOKUP) || (l1early_break_sim == 4'd1)) ? vipt_resolve_phys_addr : req_addr_r;         // the former early_addr
+longint     p2i_ma_n [0:4] = '{default: 0};
+always @(posedge clk) begin
+    if (reset) p2i_ma_ref <= 32'h0;
+    else begin
+        if (early_port && ((state == S_IDLE) || (state == S_LOOKUP) || fill_ends_now))
+            p2i_ma_ref <= LINE_WRAP ? {p2i_ma_old[31:2], 2'b00} : {p2i_ma_old[31:4], 4'b0000};
+        if (drain_issue_now) p2i_ma_ref <= {storeq_addr[storeq_tail], 2'b00};
+        if ((state == S_LOOKUP) && !req_protect_write_r && !req_write_r && req_uncacheable_r && storeq_empty && !storeq_draining && !mem_valid_r && !mem_busy)
+            p2i_ma_ref <= req_addr_r;
+        if ((state == S_FILL) && !fill_requested && !mem_valid_r && (!mem_busy || l1early))
+            p2i_ma_ref <= LINE_WRAP ? {fill_line, fill_target_word, 2'b00} : {fill_line, 4'b0000};
+        if (mem_valid_r && (mem_addr_r !== p2i_ma_ref))
+            $fatal(1, "P2I MEMADR MISMATCH: the port's address %08x, before %08x (write %b, state %0d)", mem_addr_r, p2i_ma_ref, mem_write_r, state);
+        if (drain_issue_now && !sq_byp) p2i_ma_n[0] <= p2i_ma_n[0] + 1;
+        if (drain_issue_now && sq_byp) p2i_ma_n[1] <= p2i_ma_n[1] + 1;
+        if (ma_unc) p2i_ma_n[2] <= p2i_ma_n[2] + 1;
+        if (ma_late) p2i_ma_n[3] <= p2i_ma_n[3] + 1;
+        if (drain_issue_now && ma_early) p2i_ma_n[4] <= p2i_ma_n[4] + 1;
+    end
+end
+final $display("[l1_cache] memadr coverage: drains from the memory %0d, of the store of the clock before %0d, reads around the cache %0d, lines that waited for the port %0d, drains over an early line %0d",
+               p2i_ma_n[0], p2i_ma_n[1], p2i_ma_n[2], p2i_ma_n[3], p2i_ma_n[4]);
+// synthesis translate_on
+
+// P2i Lab (reqsel, fillown, timing only, 2026-12-17): the request's address and its copy: the CPU port's, in every clock of the
 // idle state and in a store's open lookup. A request that stands is accepted with it; without one nobody looks at it: a fill
 // that a probe's miss starts has its own address (fill_line).
 // Check "P2I PAYFREE MISMATCH (fill)". Broken versions: +p2i_payfree_l1_break=1, the idle state takes the resolving probe's address;
-// +p2i_patchcopy_break / +p2i_sqfcopy_break=1, the copy misses the idle state's load while a probe resolves, =2, the open lookup's.
-wire req_adr_ce = (state == S_IDLE) || ((state == S_LOOKUP) && !req_protect_write_r && req_write_r && lookup_wr_open);
-wire [31:0] req_adr_d = ((payfree_break_sim == 2'd1) && (state == S_IDLE)) ? vipt_resolve_phys_addr : cpu_addr;
+// +p2i_patchcopy_break=1, the copy misses the idle state's load while a probe resolves, =2, the open lookup's.
+wire req_adr_ce = (state == S_IDLE) || ((state == S_LOOKUP) && !req_protect_write_r && req_write_r && lookup_wr_open) || fill_wr_open_r;    // (sthold)
+wire [31:0] req_adr_p = ((payfree_break_sim == 2'd1) && (state == S_IDLE)) ? vipt_resolve_phys_addr : cpu_addr;
+wire [31:0] req_adr_d = {req_adr_p[31:27] & {5{adr_full}}, req_adr_p[26:21], req_adr_p[20] && !adr27_break_sim, req_adr_p[19:0]};       // (adr27)
 always_ff @(posedge clk)
     if (req_adr_ce && !reset) begin
         req_addr_r <= req_adr_d;
         if (!((patchcopy_break_sim == 4'd1) && (state == S_IDLE) && vipt_resolve_valid) && !((patchcopy_break_sim == 4'd2) && (state == S_LOOKUP)))
             req_addr_patch_r <= req_adr_d[31:2];                    // P2i Lab (patchcopy)
-        if (!((sqfcopy_break_sim == 4'd1) && (state == S_IDLE) && vipt_resolve_valid) && !((sqfcopy_break_sim == 4'd2) && (state == S_LOOKUP)))
-            req_addr_sqf_r <= req_adr_d[31:4];                      // P2i Lab (sqfcopy)
     end
 
 // synthesis translate_off
@@ -1812,6 +2577,7 @@ reg [1:0] p2i_pf_way;
 reg [2:0] p2i_pf_plru;
 reg [WORD_OFFSET_BITS-1:0] p2i_pf_count, p2i_pf_word;
 reg [31:0] p2i_pf_addr;
+reg [31:4] p2i_pf_line;                  // (sthold: the line's address apart from the request's)
 logic p2i_pf_on = 1'b0;
 int p2i_pf_f_n = 0, p2i_pf_l_n = 0, p2i_pf_r_n = 0;
 always @(posedge clk) begin
@@ -1827,21 +2593,22 @@ always @(posedge clk) begin
         if (p2i_pf_on && ((state == S_LOOKUP) || (state == S_BYPASS_WAIT) || (state == S_SPRE)) &&
             (req_addr_r !== p2i_pf_addr))
             $fatal(1, "P2I PAYFREE MISMATCH (fill): the request's address %08x, before %08x (state %0d)", req_addr_r, p2i_pf_addr, state);
-        if (p2i_pf_on && (state == S_FILL) && (fill_line !== p2i_pf_addr[31:4]))          // (fillown)
-            $fatal(1, "P2I PAYFREE MISMATCH (fill): the line %07x0, before %08x", fill_line, p2i_pf_addr);
-        if ((state == S_FILL) && (wide_fill_install || (mem_resp_valid && !mem_line_resp_valid))) p2i_pf_count <= p2i_pf_count + 1'b1;
-        if ((state == S_IDLE) && ready_r) p2i_pf_addr <= cpu_addr;
+        if (p2i_pf_on && (state == S_FILL) && (fill_line !== p2i_pf_line))          // (fillown)
+            $fatal(1, "P2I PAYFREE MISMATCH (fill): the line %07x0, before %07x0", fill_line, p2i_pf_line);
+        if ((state == S_FILL) && (wide_fill_install || (mem_resp_valid && !mem_line_resp_valid))) p2i_pf_count <= fill_next(p2i_pf_count, p2i_pf_word[0], xord);
+        if (((state == S_IDLE) && ready_r) || fill_wr_open_r) p2i_pf_addr <= cpu_addr;
         if ((state == S_LOOKUP) && !req_protect_write_r && req_write_r && lookup_wr_open) p2i_pf_addr <= cpu_addr;
         if ((state == S_LOOKUP) && !req_protect_write_r && !req_write_r && !req_uncacheable_r && !lookup_hit) begin
             p2i_pf_set <= req_set_r; p2i_pf_tag <= req_tag_r; p2i_pf_way <= plru_victim(rd_plru_r); p2i_pf_plru <= rd_plru_r;
             p2i_pf_count <= LINE_WRAP ? req_word_r : {WORD_OFFSET_BITS{1'b0}}; p2i_pf_word <= req_word_r;
+            p2i_pf_line <= p2i_pf_addr[31:4];
             p2i_pf_r_n <= p2i_pf_r_n + 1;
         end
         if (((state == S_IDLE) && !cpu_valid && vipt_fill_start_now) || ((state == S_FILL) && FILLNEXT && vipt_fill_start_now)) begin
             p2i_pf_set <= vipt_resolve_phys_addr[SET_MSB:SET_LSB]; p2i_pf_tag <= vipt_resolve_tag; p2i_pf_way <= plru_victim(rd_plru_r);
             p2i_pf_plru <= rd_plru_r; p2i_pf_word <= vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS];
             p2i_pf_count <= LINE_WRAP ? vipt_resolve_phys_addr[LINE_OFFSET_BITS-1:BYTE_OFFSET_BITS] : {WORD_OFFSET_BITS{1'b0}};
-            p2i_pf_addr <= vipt_resolve_phys_addr;
+            p2i_pf_addr <= vipt_resolve_phys_addr; p2i_pf_line <= vipt_resolve_phys_addr[31:4];
             if (state == S_IDLE) p2i_pf_f_n <= p2i_pf_f_n + 1; else p2i_pf_l_n <= p2i_pf_l_n + 1;
         end
     end
@@ -1858,10 +2625,27 @@ logic [3:0] reqcap_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_reqcap_break=%d", reqcap_break_sim)) reqcap_break_sim = 4'd0;
 // synthesis translate_on
-wire req_capture = ((state == S_IDLE) && ready_r) || (lookup_wr_open && (reqcap_break_sim != 4'd1));
+// P2i Lab (stnear, data_access.sv): the request's data, the word's own source (dest_value, late) in the register's own gate
+logic [1:0] stnear_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_stnear_break=%d", stnear_break_sim)) stnear_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [31:0] stn_l1 = cpu_din_sel ? (cpu_din_rest | ({32{cpu_din_own && (stnear_break_sim != 2'd1)}} & cpu_din_dest)) : cpu_din;
+wire req_capture = ((state == S_IDLE) && ready_r) || (lookup_wr_open && (reqcap_break_sim != 4'd1)) || fill_wr_open_r;                       // (sthold)
+// synthesis translate_off
+longint p2i_stn_n [0:2] = '{default: 0};
+always @(posedge clk) if (!reset) begin
+    if (stn_l1 !== (cpu_din_sel ? cpu_din_live : cpu_din))
+        $fatal(1, "P2I STNEAR MISMATCH: the L1 takes %08x, before %08x (live %b, the word's own source %b)", stn_l1, cpu_din_sel ? cpu_din_live : cpu_din,
+               cpu_din_sel, cpu_din_own);
+    if (req_capture && cpu_valid && cpu_write) p2i_stn_n[!cpu_din_sel ? 2 : cpu_din_own ? 0 : 1] <= p2i_stn_n[!cpu_din_sel ? 2 : cpu_din_own ? 0 : 1] + 1;
+end
+final $display("[l1_cache] stnear coverage: stores of the word's own source %0d, of another %0d, of an RMW, a second part or the paging unit %0d",
+               p2i_stn_n[0], p2i_stn_n[1], p2i_stn_n[2]);
+// synthesis translate_on
 always_ff @(posedge clk)
     if (req_capture) begin
-        req_raw_r <= cpu_din_sel ? cpu_din_live : cpu_din;     // (stdat)
+        req_raw_r <= stn_l1;                                   // (stdat, stnear)
         req_off_r <= cpu_din_off;
         req_be_r <= cpu_be;
         req_write_r <= cpu_write;
@@ -1876,7 +2660,7 @@ logic [38:0] p2i_rqc_ref;
 logic        p2i_rqc_on = 1'b0;
 always @(posedge clk) begin
     if (reset) p2i_rqc_on <= 1'b0;      // a reset clock in S_IDLE loads the registers; nothing uses them before a request
-    if (!reset && (((state == S_IDLE) && ready_r) ||
+    if (!reset && (((state == S_IDLE) && ready_r) || fill_wr_open_r ||
                    ((state == S_LOOKUP) && !req_protect_write_r && req_write_r && lookup_wr_open))) begin
         p2i_rqc_ref <= {cpu_protect_write, request_uncacheable, cpu_write, cpu_be,
                         (cpu_din_sel ? cpu_din_live : cpu_din) << {cpu_din_off, 3'b000}};      // (stdat)
@@ -1902,7 +2686,7 @@ end
 //   S_FILL exactly when the old priority (!old accept && vipt_fill_start_now) started the fill.
 wire p2i_acc_old_can = (state == S_IDLE) && !reset &&
                        (!cpu_write || cpu_protect_write || storeq_can_accept);
-wire p2i_acc_old = (cpu_valid && ready_r && p2i_acc_old_can) || lookup_wr_accept;
+wire p2i_acc_old = (cpu_valid && ready_r && p2i_acc_old_can) || lookup_wr_accept || fill_wr_accept;
 logic p2i_acc_on = 1'b0;
 logic p2i_acc_idle_r = 1'b0;
 logic p2i_acc_lookup_r = 1'b0;
@@ -2009,25 +2793,12 @@ final $display("[l1_cache] patchcopy coverage: fill starts from a probe %0d", p2
 // synthesis translate_on
 
 // synthesis translate_off
-// P2i Lab (sqfcopy): the copy equals req_addr_r[31:4] every clock once req_addr_r was loaded (as
-// the PATCHCOPY check). Coverage: clocks in which a live store-queue slot is on the request's line
-// (sqf_m_line, the compares the copy feeds).
-integer p2i_sqc_n = 0;
-always @(posedge clk) begin
-    if (p2i_pc_loaded && (req_addr_sqf_r != req_addr_r[31:4]))
-        $fatal(1, "P2I SQFCOPY: copy %08x, req_addr_r %08x", {req_addr_sqf_r, 4'b0000}, req_addr_r);
-    if (!reset && (|sqf_m_line)) p2i_sqc_n <= p2i_sqc_n + 1;
-end
-final $display("[l1_cache] sqfcopy coverage: clocks with a store-queue slot on the request's line %0d", p2i_sqc_n);
-// synthesis translate_on
-
-// synthesis translate_off
 // P2i Lab (tlbsel): every clock out of reset, the selected terms equal those of
 // vipt_resolve_phys_addr (the address itself, the hit vector, hit core, fill start, the store and
 // patch address matches); coverage counts the resolves through a page whose frame tag differs from
 // the untranslated one (the case the late select decides).
 wire [TAG_BITS-1:0] p2i_ts_tag = vipt_resolve_phys_addr[TAG_MSB:TAG_LSB];
-wire [3:0] p2i_ts_hit_vec = ~fill_probe_mask_r & {
+wire [3:0] p2i_ts_hit_vec = ~fill_probe_mask & {
     rd_valid3_r && (rd_tag3_r == p2i_ts_tag),
     rd_valid2_r && (rd_tag2_r == p2i_ts_tag),
     rd_valid1_r && (rd_tag1_r == p2i_ts_tag),

@@ -14,6 +14,13 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
     reg         cpu_valid = 1'b0;
     reg         cpu_write = 1'b0;
     wire        cpu_ready;
+    wire        cpu_wr_ready;                      // P2i Lab (sqram): a store may come behind another one
+    reg         cpu_unc = 1'b0;                    // P2i Lab (sqnofw): this access is of the uncacheable class
+    reg         saw_launch_merge = 1'b0;           // a store merged into an entry in the clock in which that one left
+    reg  [31:0] last_store_addr = 32'h0;           // (adr27) where the last store went
+    integer     clear_met = 0;                     // (tagclr) clocks in which a DMA write's clear met a fill's own tag write
+    integer     clear_met_before;
+    integer     clear_seen = 0;
     wire        cpu_resp_valid;
     wire        stores_drained;
     reg  [11:0] vipt_probe_offset = 12'd0;
@@ -73,20 +80,23 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         .cpu_din(cpu_din),
         .cpu_din_live(32'd0),                       // P2i Lab (stdat): no late data in this bench
         .cpu_din_sel(1'b0),
+        .cpu_din_own(1'b0), .cpu_din_dest(32'd0), .cpu_din_rest(32'd0),   // P2i Lab (stnear)
         .cpu_din_off(2'd0),
         .cpu_dout(cpu_dout),
         .cpu_be(cpu_be),
         .cpu_valid(cpu_valid),
         .cpu_valid_nf(cpu_valid),                   // P2i Lab (fsnf)
         .cpu_write(cpu_write),
-        .cpu_uncacheable(cpu_addr[31:17] == 15'h5),
+        .cpu_uncacheable((cpu_addr[31:17] == 15'h5) || cpu_unc),
         .cpu_ready(cpu_ready),
-        .cpu_wr_ready(),
+        .cpu_wr_ready(cpu_wr_ready),
         .cpu_resp_valid(cpu_resp_valid),
         .stores_drained(stores_drained),
         .vipt_probe_offset(vipt_probe_offset),
         .vipt_probe_valid(vipt_probe_valid),
         .vipt_probe_d2(1'b0),                       // P2i Lab (probesel)
+        .vipt_pra_sum(vipt_probe_offset), .vipt_pra_oth(12'd0), .vipt_pra_ea(1'b1), .vipt_pra_iss(1'b0), .vipt_pra_ld(2'b00),   // P2i Lab (prad)
+        .cpu_prio_st(1'b0), .cpu_prio_fs(1'b0), .cpu_prio_pg(cpu_valid),
         .vipt_probe_ready(vipt_probe_ready),
         .vipt_probe_accepted(vipt_probe_accepted),
         .vipt_probe_share_cand(),                   // P2i Lab (pshare)
@@ -116,12 +126,20 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
 
         .snoop_addr(snoop_addr),
         .snoop_valid(snoop_valid),
-        .store_patch_busy(1'b0),
+        .store_patch_busy(1'b0), .store_waits(), .fill_wr_open(),
         .cache_enable(cache_enable)
     );
 
     reg [7:0] mem [0:4095];
     reg [31:0] rd_addr = 32'h0;
+    // P2i Lab (xord): the Fast core reads a line in a 486's order, dword first XOR n (l1_cache.sv); +p2i_xord_off: round the line
+`ifdef P2I_CORE_FAST
+    bit         xord = 1'b1;
+`else
+    bit         xord = 1'b0;
+`endif
+    initial if ($test$plusargs("p2i_xord_off")) xord = 1'b0;
+    reg        rd_f0 = 1'b0;                       // bit 0 of the line's first dword
     reg [7:0] rd_left = 8'd0;
 
     task automatic mem_put32(input [31:0] addr, input [31:0] data);
@@ -257,7 +275,8 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         if (rd_left != 8'd0 && !resp_hold) begin
             mem_resp_valid <= 1'b1;
             mem_dout <= mem_get32(rd_addr);
-            rd_addr <= rd_line ? {rd_addr[31:4], rd_addr[3:2] + 2'd1, 2'b00} : rd_addr + 32'd4;
+            rd_addr <= rd_line ? {rd_addr[31:4], xord ? {rd_addr[3] ^ rd_addr[2] ^ rd_f0, ~rd_addr[2]} : rd_addr[3:2] + 2'd1, 2'b00}
+                               : rd_addr + 32'd4;
             rd_left <= rd_left - 8'd1;
             narrow_response_count <= narrow_response_count + 1;
         end
@@ -283,6 +302,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
                 end
                 rd_addr <= mem_addr;
                 rd_line <= mem_burstcount == 8'd4;
+                rd_f0 <= mem_addr[2];
                 rd_left <= mem_burstcount == 8'd0 ? 8'd1 : mem_burstcount;
             end
         end
@@ -320,6 +340,26 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         cpu_write = 1'b0;
     end
     endtask
+
+    // P2i Lab (sqram): a store in the next clock in which the cache takes one, behind another store too
+    task automatic cache_write_next(input [31:0] addr, input [3:0] be, input [31:0] data);
+    begin
+        while (!cpu_wr_ready) @(negedge clk);
+        cpu_addr = addr;
+        cpu_be = be;
+        cpu_din = data;
+        cpu_write = 1'b1;
+        cpu_valid = 1'b1;
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        cpu_write = 1'b0;
+    end
+    endtask
+    always @(posedge clk) begin
+        if (dut.drain_issue_now && dut.drain_merge_now) saw_launch_merge <= 1'b1;
+        if (mem_valid && mem_ready && mem_write) last_store_addr <= mem_addr;
+        if (dut.snoop_valid_r && dut.tag_fill_write) clear_met <= clear_met + 1;
+    end
 
     task automatic demand_over_vipt(input [31:0] addr, input [31:0] expected);
     begin
@@ -391,6 +431,104 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         end
         mem_stall = 1'b0;
         cache_read(32'h40, 4'hF, 32'hAAAA_2211);
+
+        // P2i Lab (sqnofw): a store of the uncacheable class to a line that is there (two pages may map the same memory, one of them so),
+        // read back by a cacheable read and by a direct load while it waits for memory: the L1 has the store's bytes.
+        mem_stall = 1'b1;
+        cpu_unc = 1'b1;
+        cache_write(32'h44, 4'h6, 32'h00DD_CC00);
+        cpu_unc = 1'b0;
+        cache_read(32'h44, 4'hF, 32'h88DD_CC55);
+        vipt_read(32'h44, 32'h44, 1'b1, 32'h88DD_CC55);
+        if (dut.storeq_count == 0) begin
+            $display("L1 UNCACHEABLE STORE TEST FAIL: the store left before the read");
+            $fatal(1);
+        end
+        mem_stall = 1'b0;
+
+        // P2i Lab (sqram, sqone, sqown): a dword that waits in several entries, one of them merged, then its line is read: each byte is the youngest
+        // store's, in the missing dword and in the next one, and in memory afterwards. (Nothing merges into the first store: it is at the port.)
+        for (integer w = 0; w < 4; w = w + 1) begin : storeq_cases
+            reg [31:0] a, b;
+            a = 32'h600 + 32'h10 * w + 4 * w;
+            b = 32'h600 + 32'h10 * w + 4 * ((w + 1) & 3);
+            mem_put32(a, 32'hA0A1_A2A3);
+            mem_put32(b, 32'hB0B1_B2B3);
+            mem_stall = 1'b1;
+            cache_write(a, 4'hF, 32'h1111_1111);
+            cache_write(a, 4'h3, 32'h0000_2222);
+            cache_write(b, 4'hC, 32'h3333_0000);
+            cache_write(a, 4'h6, 32'h0044_4400);
+            cache_write(a, 4'h8, 32'h5500_0000);
+            if (dut.storeq_count != 4) begin
+                $display("L1 STORE QUEUE TEST FAIL: %0d entries, not 4", dut.storeq_count);
+                $fatal(1);
+            end
+            mem_stall = 1'b0;
+            cache_read(a, 4'hF, 32'h5544_4422);
+            cache_read(b, 4'hF, 32'h3333_B2B3);
+            do @(negedge clk); while (!stores_drained);
+            repeat (2) @(negedge clk);
+            if (mem_get32(a) !== 32'h5544_4422 || mem_get32(b) !== 32'h3333_B2B3) begin
+                $display("L1 STORE QUEUE TEST FAIL: memory %08x %08x", mem_get32(a), mem_get32(b));
+                $fatal(1);
+            end
+        end
+        // Stores without a pause into an empty queue: the first leaves in the clock in which the second merges into its entry.
+        for (integer w = 0; w < 4; w = w + 1) begin
+            repeat (4) @(negedge clk);
+            mem_put32(32'h640 + 8 * w, 32'hA0A1_A2A3);
+            mem_put32(32'h644 + 8 * w, 32'hB0B1_B2B3);
+            cache_write_next(32'h640 + 8 * w, 4'h1 << w, 32'hC3C2_C1C0);
+            cache_write_next(32'h640 + 8 * w, 4'h2 << w, 32'hD3D2_D1D0);
+            cache_write_next(32'h644 + 8 * w, 4'hF, 32'hE3E2_E1E0);
+            do @(negedge clk); while (!stores_drained);
+            repeat (2) @(negedge clk);
+            if (mem_get32(32'h640 + 8 * w) !== ((w == 0) ? 32'hA0A1_D1C0 : (w == 1) ? 32'hA0D2_C1A3 : (w == 2) ? 32'hD3C2_A2A3 : 32'hC3A1_A2A3) ||
+                mem_get32(32'h644 + 8 * w) !== 32'hE3E2_E1E0) begin
+                $display("L1 STORE QUEUE TEST FAIL: without a pause, memory %08x %08x", mem_get32(32'h640 + 8 * w), mem_get32(32'h644 + 8 * w));
+                $fatal(1);
+            end
+        end
+        if (!saw_launch_merge) begin
+            $display("L1 STORE QUEUE TEST FAIL: no merge in the clock of a launch");
+            $fatal(1);
+        end
+        // P2i Lab (sqnofw, lwsel, sqfcmp): stores to lines that are there, read back while they wait for memory: a second store while the first one waits; two
+        // stores without a pause to the same dword; to the same place in another line of the set; to addresses that differ in bits 7:5 alone.
+        mem_put32(32'h700, 32'h0102_0304);
+        mem_put32(32'h704, 32'h0506_0708);
+        mem_put32(32'h780, 32'h3132_3334);
+        cache_read(32'h700, 4'hF, 32'h0102_0304);
+        cache_read(32'h780, 4'hF, 32'h3132_3334);
+        mem_stall = 1'b1;
+        cache_write(32'h700, 4'hF, 32'h1112_1314);
+        cache_write(32'h704, 4'h5, 32'h0016_0018);
+        cache_read(32'h704, 4'hF, 32'h0516_0718);
+        cache_write_next(32'h700, 4'h3, 32'h0000_2122);
+        cache_write_next(32'h700, 4'hC, 32'h2324_0000);
+        cache_read(32'h700, 4'hF, 32'h2324_2122);
+        cache_write_next(32'h700, 4'hF, 32'h2526_2728);
+        cache_write_next(32'h780, 4'h1, 32'h0000_0041);
+        cache_read(32'h780, 4'hF, 32'h3132_3341);
+        cache_read(32'h700, 4'hF, 32'h2526_2728);
+        mem_stall = 1'b0;
+        do @(negedge clk); while (!stores_drained);
+        mem_stall = 1'b1;
+        cache_write(32'h700, 4'hF, 32'h5152_5354);
+        cache_write(32'h720, 4'hF, 32'h6162_6364);
+        cache_write(32'h740, 4'hF, 32'h7172_7374);
+        cache_write(32'h7C0, 4'hF, 32'h8182_8384);
+        mem_stall = 1'b0;
+        do @(negedge clk); while (!stores_drained);
+        repeat (2) @(negedge clk);
+        if (mem_get32(32'h700) !== 32'h5152_5354 || mem_get32(32'h704) !== 32'h0516_0718 || mem_get32(32'h780) !== 32'h3132_3341 ||
+            mem_get32(32'h720) !== 32'h6162_6364 || mem_get32(32'h740) !== 32'h7172_7374 || mem_get32(32'h7C0) !== 32'h8182_8384) begin
+            $display("L1 STORE QUEUE TEST FAIL: memory %08x %08x %08x %08x %08x %08x", mem_get32(32'h700), mem_get32(32'h704), mem_get32(32'h780), mem_get32(32'h720),
+                     mem_get32(32'h740), mem_get32(32'h7C0));
+            $fatal(1);
+        end
+        $display("L1 store queue PASS");
 
         cache_write(32'h80, 4'hF, 32'hDEAD_BEEF);      // write miss, no allocate
         cache_read(32'h80, 4'hF, 32'hDEAD_BEEF);       // fill patched from store queue
@@ -492,7 +630,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
                     snoop_valid = 1'b0;
                 end
                 for (integer k = 0; k < 4; k = k + 1) begin
-                    j = LINE_WRAP ? ((w + k) & 3) : k;
+                    j = LINE_WRAP ? (xord ? (w ^ k) : ((w + k) & 3)) : k;
                     fill_step();
                     if (in[w]) begin                               // a probe beside the dword's write
                         vipt_peek(a + 4 * j, 1'b1, h, d);
@@ -701,6 +839,133 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
             mem_put32(32'h100, 32'h1234abcd);
             cache_read(32'h000ce100, 4'hf, 32'h1234abcd);
             $display("Shared mailbox D-cache PASS: host updates, ordered stores, aliases, ROM boundaries");
+        end
+        // P2i Lab (adr27): a line and a store near the end of a RAM of 128 MB: every address bit that is left is used.
+        wide_mode = 1'b0;
+        mem_put32(32'h850, 32'h4142_4344);
+        cache_read(32'h0755_5850, 4'hF, 32'h4142_4344);
+        cache_read(32'h07AA_A850, 4'hF, 32'h4142_4344);
+        cache_write(32'h07FF_F854, 4'hF, 32'h4546_4748);
+        cache_read(32'h07FF_F854, 4'hF, 32'h4546_4748);
+        do @(negedge clk); while (!stores_drained);
+        if (last_store_addr !== 32'h07FF_F854) $fatal(1, "L1 ADDRESS TEST FAIL: the store went to %08x", last_store_addr);
+
+        // P2i Lab (tagclr): a DMA write to a set with four lines, in each clock of a fill of another set: they are gone afterwards. (Announced for one clock alone, in
+        // the clock of the fill's own tag write, it leaves the line in the fill's way, in the base too: on the board it lasts two clocks at least.)
+        for (integer len = 1; len < 3; len = len + 1)
+            for (integer k = 0; k < 14; k = k + 1) begin : tagclr_cases
+                reg        h;
+                reg [31:0] d;
+                integer    stale;
+                repeat (4) @(negedge clk);
+                snoop_addr = 32'hE20;                              // both sets empty, then the one's four lines
+                snoop_valid = 1'b1;
+                repeat (2) @(negedge clk);
+                snoop_addr = 32'hE30;
+                repeat (2) @(negedge clk);
+                snoop_valid = 1'b0;
+                for (integer m = 0; m < 4; m = m + 1) begin
+                    mem_put32(32'hE20 + 32'h80 * m, 32'hC1EA_0000 + 256 * k + m);
+                    cache_read(32'hE20 + 32'h80 * m, 4'hF, 32'hC1EA_0000 + 256 * k + m);
+                end
+                mem_put32(32'hE30, 32'hF111_0000 + k);
+                clear_met_before = clear_met;
+                do @(negedge clk); while (!cpu_ready);
+                cpu_addr = 32'hE30;                                // a miss in the other set
+                cpu_be = 4'hF;
+                cpu_write = 1'b0;
+                cpu_valid = 1'b1;
+                @(negedge clk);
+                cpu_valid = 1'b0;
+                repeat (k) @(negedge clk);
+                for (integer m = 0; m < 4; m = m + 1) mem_put32(32'hE20 + 32'h80 * m, 32'hD1AD_0000 + 256 * k + m);
+                snoop_addr = 32'hE20;
+                snoop_valid = 1'b1;
+                repeat (len) @(negedge clk);
+                snoop_valid = 1'b0;
+                repeat (20) @(negedge clk);
+                stale = 0;
+                for (integer m = 0; m < 4; m = m + 1) begin
+                    vipt_peek(32'hE20 + 32'h80 * m, 1'b0, h, d);
+                    if (h) stale = stale + 1;
+                end
+                if (stale != ((clear_met != clear_met_before && len == 1) ? 1 : 0)) begin
+                    $display("L1 DMA CLEAR TEST FAIL: %0d old lines hit, %0d clocks after the miss, announced for %0d", stale, k, len);
+                    $fatal(1);
+                end
+                if (clear_met != clear_met_before) clear_seen = clear_seen + 1;
+                vipt_peek(32'hE30, 1'b0, h, d);
+                if (!h || d !== 32'hF111_0000 + k) $fatal(1, "L1 DMA CLEAR TEST FAIL: the line that was filled: hit %b data %08x", h, d);
+            end
+        if (clear_seen < 3) $fatal(1, "L1 DMA CLEAR TEST FAIL: %0d clears met a fill's tag write, not 3", clear_seen);
+        $display("L1 DMA clears beside a fill PASS");
+
+        // P2i Lab (sqram): a store to the ROM area, which is refused, around the end of a drain: the store that waits goes out with its own bytes to its own
+        // place. (This bench has the ROM protection with the mailbox.)
+        if (ENABLE_SHARED_MAILBOX)
+            for (integer k = 0; k < 8; k = k + 1) begin
+                repeat (6) @(negedge clk);
+                mem_put32(32'hD40, 32'hA0A1_A2A3);
+                mem_put32(32'hD44, 32'hB0B1_B2B3);
+                mem_stall = 1'b1;
+                cache_write(32'hD40, 4'hF, 32'h0D40_0000 + k);     // it waits at the port
+                cache_write(32'hD44, 4'h3, 32'h0000_4400 + k);     // it waits behind that one
+                mem_stall = 1'b0;
+                repeat (k) @(negedge clk);
+                cache_write_next(32'h000D_0D44, 4'hF, 32'hBAD0_0000 + k);
+                do @(negedge clk); while (!stores_drained);
+                repeat (2) @(negedge clk);
+                if (mem_get32(32'hD40) !== 32'h0D40_0000 + k || mem_get32(32'hD44) !== 32'hB0B1_4400 + k || last_store_addr !== 32'hD44) begin
+                    $display("L1 REFUSED STORE TEST FAIL: memory %08x %08x, the last store went to %08x", mem_get32(32'hD40), mem_get32(32'hD44), last_store_addr);
+                    $fatal(1);
+                end
+            end
+
+        // P2i Lab (plru): four lines of a set by requests, a direct load of the oldest one, a fifth line: the oldest one stays (the Fast core); before, and
+        // with +p2i_plru_off, it went. The next set: the same with the load one clock in front of a request's lookup, whose write goes first.
+        begin
+            automatic bit plq = 1'b0;
+`ifdef P2I_CORE_FAST
+            plq = !$test$plusargs("p2i_plru_off");
+`endif
+            for (int s = 0; s < 2; s++) begin
+                automatic logic [31:0] la = 32'h800 + 32'h10 * s;
+                for (int k = 0; k < 5; k++) mem_put32(la + 32'h80 * k, 32'hD1500000 + 32'h100 * s + k);
+                do @(negedge clk); while (!cpu_ready);
+                for (int k = 0; k < 4; k++) begin snoop_addr = la + 32'h80 * k; snoop_valid = 1'b1; @(negedge clk); snoop_valid = 1'b0; @(negedge clk); end
+                repeat (4) @(negedge clk);
+                for (int k = 0; k < 4; k++) cache_read(la + 32'h80 * k, 4'hF, 32'hD1500000 + 32'h100 * s + k);
+                vipt_read(la, la, 1'b1, 32'hD1500000 + 32'h100 * s);
+                if (s == 1) cache_read(la + 32'h80 * 3, 4'hF, 32'hD1500000 + 32'h100 * s + 3);
+                repeat (2) @(negedge clk);
+                cache_read(la + 32'h80 * 4, 4'hF, 32'hD1500000 + 32'h100 * s + 4);
+                vipt_read(la, la, plq, 32'hD1500000 + 32'h100 * s);
+                for (int k = 0; k < 5; k++) begin snoop_addr = la + 32'h80 * k; snoop_valid = 1'b1; @(negedge clk); snoop_valid = 1'b0; @(negedge clk); end
+                repeat (4) @(negedge clk);
+            end
+            $display("L1 replacement and direct loads PASS (%s)", plq ? "their hits count" : "their hits do not count");
+        end
+        // P2i Lab (initset): a reset with a line in every set, and DMA writes while it walks through the sets and behind the walk: every set is empty then.
+        for (integer s = 0; s < 8; s = s + 1) begin
+            mem_put32(32'h900 + 16 * s, 32'h9000_0000 + s);
+            cache_read(32'h900 + 16 * s, 4'hF, 32'h9000_0000 + s);
+            mem_put32(32'h900 + 16 * s, 32'hA000_0000 + s);        // (behind the cache's back)
+            cache_read(32'h900 + 16 * s, 4'hF, 32'h9000_0000 + s);
+        end
+        for (integer p = 0; p < 2; p = p + 1) begin                // the DMA writes: to the last set in every clock; to set 3 in every other one
+            reset = 1'b1;
+            repeat (2) @(negedge clk);
+            reset = 1'b0;
+            for (integer s = 0; s < 12; s = s + 1) begin
+                snoop_addr = p ? 32'h930 : 32'h970;
+                snoop_valid = p ? s[0] : 1'b1;
+                @(negedge clk);
+            end
+            snoop_valid = 1'b0;
+            for (integer s = 0; s < 8; s = s + 1) begin
+                cache_read(32'h900 + 16 * s, 4'hF, 32'hA000_0000 + s + 256 * p);
+                mem_put32(32'h900 + 16 * s, 32'hA000_0100 + s);        // (behind the cache's back again, for the second reset)
+            end
         end
         $display("L1 PIPT cache unit test PASS");
         $finish;

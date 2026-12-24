@@ -53,7 +53,7 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         .patch_addr(patch_addr),
         .patch_data(patch_data),
         .patch_be(patch_be),
-        .patch_valid(patch_valid),
+        .patch_valid(patch_valid), .store_waits(1'b0),
         .invalidate_addr(invalidate_addr),
         .invalidate_valid(invalidate_valid),
         .cache_enable(1'b1)
@@ -276,6 +276,64 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         if (cpu_line !== 128'h00FF_EEDD_1234_5678_CAFE_BABE_0BAD_F00D) begin
             $display("L1 ICACHE LATE SNOOP RACE FAIL got=%032x", cpu_line);
             $fatal(1);
+        end
+
+        // P2i Lab (icrq, 2026-12-23): a store to the cached line in the very clock of its lookup, one clock
+        // behind the acceptance. The registered snoop does not have it yet, nor its copy: only the compare of
+        // the store itself with the request keeps the old line back. (The cases above end before that clock.)
+        do @(negedge clk); while (!cpu_ready);
+        cpu_addr = 32'h40;
+        cpu_valid = 1'b1;
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        if (dut.state != 3'd2 || !dut.lookup_hit) begin
+            $display("L1 ICACHE LOOKUP STORE SETUP expected a hit in its lookup (state %0d)", dut.state);
+            $fatal(1);
+        end
+        mem_put32(32'h4C, 32'h600D_C0DE);
+        patch_addr = 32'h4C;
+        patch_data = 32'h600D_C0DE;
+        patch_be = 4'hF;
+        patch_valid = 1'b1;
+        #1;
+        if (cpu_resp_valid) begin
+            $display("L1 ICACHE LOOKUP STORE RACE exposed stale hit %032x", cpu_line);
+            $fatal(1);
+        end
+        @(negedge clk);
+        patch_valid = 1'b0;
+        if (!cpu_resp_valid)
+            do @(negedge clk); while (!cpu_resp_valid);
+        if (cpu_line !== 128'h600D_C0DE_1234_5678_CAFE_BABE_0BAD_F00D) begin
+            $display("L1 ICACHE LOOKUP STORE RACE FAIL got=%032x", cpu_line);
+            $fatal(1);
+        end
+        // The same clock with a store to another line of the set (another tag), then with one to another
+        // set (the same tag): the line is given at once, and nothing is asked of memory.
+        for (integer n = 0; n < 2; n = n + 1) begin
+            do @(negedge clk); while (!cpu_ready);
+            mem_request_before = mem_request_count;
+            cpu_addr = 32'h40;
+            cpu_valid = 1'b1;
+            @(negedge clk);
+            cpu_valid = 1'b0;
+            patch_addr = (n == 0) ? 32'hCC : 32'h5C;
+            patch_data = 32'h0BAD_0BAD;
+            patch_be = 4'hF;
+            patch_valid = 1'b1;
+            mem_put32(patch_addr, patch_data);
+            #1;
+            if (!cpu_resp_valid || (cpu_line !== 128'h600D_C0DE_1234_5678_CAFE_BABE_0BAD_F00D)) begin
+                $display("L1 ICACHE LOOKUP OTHER STORE %08x: no hit, or a wrong line (%b %032x)", patch_addr, cpu_resp_valid, cpu_line);
+                $fatal(1);
+            end
+            @(negedge clk);
+            patch_valid = 1'b0;
+            repeat (4) @(negedge clk);
+            if (mem_request_count != mem_request_before) begin
+                $display("L1 ICACHE LOOKUP OTHER STORE %08x: the line was asked for again", patch_addr);
+                $fatal(1);
+            end
         end
 
         // A live invalidation on the final fill beat is captured one cycle

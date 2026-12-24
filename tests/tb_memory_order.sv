@@ -102,6 +102,7 @@ module tb_memory_order;
         .dcache_req_wdata(dcache_req_wdata),
         .dcache_direct_wdata(dcache_req_wdata),
         .store_wdata_live(32'd0),                   // P2i Lab (stdat): no late data in this bench
+        .store_wd_own(1'b0), .store_wd_dest(32'd0), .store_wd_rest(32'd0),   // P2i Lab (stnear)
         .dcache_wd_live(1'b0),
         .dcache_wd_off(2'd0),
         .dcache_wd_size(2'd0),
@@ -141,10 +142,12 @@ module tb_memory_order;
         .fast_store_other(1'b0),                    // P2i Lab (stdat): no direct store in this bench
         .fast_store_off(2'd0),
         .fast_store_own(1'b0),                      // P2i Lab (stown): no direct store in this bench
+        .fmv_vid_wr(1'b0), .fmv_vid_push(1'b0), .fmv_vid_addr(30'd0), .vwq_full(),       // P2i Lab (fmvid)
         .fast_store_accepted(),
 
         .dcache_vipt_probe_valid(1'b0),
         .dcache_vipt_probe_d2(1'b0),                // P2i Lab (probesel)
+        .dcache_vipt_pra_sum(12'd0), .dcache_vipt_pra_oth(12'd0), .dcache_vipt_pra_ea(1'b0), .dcache_vipt_pra_iss(1'b0), .dcache_vipt_pra_ld(2'b00),   // P2i Lab (prad)
         .dcache_vipt_probe_offset(12'h000),
         .dcache_vipt_probe_ready(),
         .dcache_vipt_probe_accepted(),

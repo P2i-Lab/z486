@@ -95,16 +95,22 @@ module x87_control (
     output logic [15:0] cw_now,                 // The control word (valid when quiet).
     output logic        cw_quiet,               // P2i Lab (cwq): cw_now valid (no control-word change in flight).
     input  logic        direct_cw_form,         // P2i Lab (cwsel): the instruction is an FLDCW, whether its command goes or not
-    input  logic        direct_cw,              // P2i Lab: the direct command is FLDCW, its
-                                                //   operand the low word of direct_m32_data.
-    input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one:
-    input  logic [31:0] direct_m64_hi,          //   direct_m32_data is its low double word.
-    input  logic        direct_m80,             // P2i Lab: ...an m80 one (with direct_m64): the
-    input  logic [15:0] direct_m80_tail,        //   two double words, then this last word.
+    input  logic        direct_cw,              // P2i Lab: the direct command is FLDCW, its operand direct_w16 (dopnd).
+    input  logic        direct_m64,             // P2i Lab: the direct operand is an m64 one,
+    input  logic        direct_m80,             // P2i Lab: ...an m80 one (with direct_m64).
+    // P2i Lab (dopnd, space only, 2026-12-23): x87_unit's registers as they are: direct_m32_data is the double word read last (an m32, an
+    // m64's high one, an m80's last word in its high half), direct_lo the one read first (m64, m80), direct_mid an m80's second one;
+    // direct_word: the operand is the word direct_w16 (FLDCW, m16 integer).
+    input  logic [31:0] direct_lo,
+    input  logic [31:0] direct_mid,
+    input  logic        direct_word,
+    input  logic [15:0] direct_w16,
     input  logic        direct_spec,            // P2i Lab: the direct command is a memory store
                                                 //   started ahead of its destination check;
     input  logic        spec_go,                //   the destination is checked (held);
     input  logic        spec_drop,              //   the CPU gave that instruction up.
+    input  logic        rg_drop,                // P2i Lab (rgiss): the command given last, in the clock before, is a register form's that
+                                                //   faults: the FPU takes no command in this clock, and that one leaves the queue.
     output logic        spec_res,               // P2i Lab (umx2): such a store holds its result
     output logic        spec_stop,              //   (waits for spec_go); its write-back would stop
                                                 //   it (an unmasked exception: nothing stored).
@@ -153,7 +159,8 @@ function automatic logic [2:0] transfer_byte_count(input logic [3:0] be);
     return {2'b00, be[0]} + {2'b00, be[1]} + {2'b00, be[2]} + {2'b00, be[3]};
 endfunction
 
-// The bytes of an entry from byte_offset on, packed into the requested lanes.
+// The bytes of an entry from byte_offset on, packed into the requested lanes. (P2i Lab, rdport: the reference of "P2I RDPORT" alone)
+// synthesis translate_off
 function automatic logic [31:0] select_transfer_bytes(
     input logic [31:0] data,
     input logic [2:0]  byte_offset,
@@ -174,6 +181,7 @@ function automatic logic [31:0] select_transfer_bytes(
         return selected;
     end
 endfunction
+// synthesis translate_on
 
 // FNSTSW (AX, m16) reads the status word at f8; the other f8 reads return the control word.
 function automatic logic fop_reads_status(input logic [10:0] fop);
@@ -214,6 +222,15 @@ logic        f_cmd_u10;                 // P2i Lab (umx10): the command is an FL
 logic        f_p3s_take;                // P2i Lab (umx11): fpu_core takes a command found safe at its command
 logic        f_st_pre;                  // P2i Lab (st4): fpu_core's st_pre
 logic        rx_cancelling;             // The FPU drops the operand it still expects.
+// P2i Lab (xcnt, space only, 2026-12-23): the units of a transfer are counted once, in fpu_core: each comes or goes there in the clock in which it does
+// here. The bytes to come, the bytes to go and the image's entry had a counter each here, and the command taken last a second register. x_left:
+// units still to come or to go: the double words of a data operand (the last one of an m80, an m16 is a word: x_tail), or the entries of an image: 7,
+// or 27 with the registers (DD, not D9: x_env), the environment first. All read during a transfer, a replay or a read of the status alone.
+// Check "P2I XCNT": the former registers and all that is read of them, in every clock of those. +p2i_x87ct_break=3, 4, 9 (broken versions): an
+// m80's last unit is a double word; FNSAVE's environment is not seen; the command at the port is taken for the last one.
+logic [4:0]  x_left;
+logic        x_tail;
+logic [10:0] f_i_fop;                   // fpu_core's last command
 
 fpu_core core (
     .clk(clk), .rst_n(!reset),
@@ -233,7 +250,8 @@ fpu_core core (
     .st_pre(f_st_pre),
     .spec_res(f_spec_res), .spec_stop(f_spec_stop), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0),
     .p3_push_ok(f_p3_push_ok), .cmd_u6(f_cmd_u6), .cmd_u10(f_cmd_u10),
-    .p3s_take(f_p3s_take)
+    .p3s_take(f_p3s_take),
+    .i_fop(f_i_fop), .x_left(x_left), .x_tail(x_tail)                            // P2i Lab (xcnt)
 );
 // P2i Lab (umx2): the store ahead of its check that x87_unit waits for (not one it drops)
 assign spec_res  = f_spec_res && core_spec_r && !rx_cancelling;
@@ -267,14 +285,51 @@ logic [10:0] direct_m32_fop_r;
 // m80 in 79:0, the FLDCW word in 79:64; the bits below are not used): it goes to fpu_core with
 // the command (cmd_ld), which then takes no unit (before, dfeed gave it a unit per cycle).
 logic [79:0] direct_opnd_r;
-wire  [31:0] dq_lo = direct_m32_data;
-wire  [31:0] dq_hi = direct_m64_hi;
+// P2i Lab (dopnd, space only, 2026-12-23): the high half of the double word read last is always the operand's top, but for a word. x87_unit chose
+// between its registers by the form (what is m32, low or high), and the four halves were chosen here again. The bits below the operand
+// (an m32's 47:0, an m64's 15:0) were copies of it: fpu_core reads them for no form (P2I DL: the masks). Check "P2I DOPND": the operand as
+// it was put together before, the form's bits, in every clock in which the queue takes a command.
+// +p2i_x87ct_break=N (simulation only): broken versions of the space changes here and in x87_unit; 1: an m80's two double words exchanged;
+// 2: an m16 integer's word is not placed.
+logic  [3:0] ct_brk = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_x87ct_break=%d", ct_brk)) ct_brk = 4'd0;
+// synthesis translate_on
+wire         dq_w16 = direct_word && !((ct_brk == 4'd2) && !direct_cw_form);
+wire  [31:0] dq_mid = (ct_brk == 4'd1) ? direct_lo : direct_mid;
+wire  [31:0] dq_top = { dq_w16 ? direct_w16 : direct_m32_data[31:16], direct_m32_data[15:0] };       // (all but an m80's)
 wire  [79:0] direct_opnd = {
-    direct_cw_form ? dq_lo[15:0] : direct_m80 ? direct_m80_tail : direct_m64 ? dq_hi[31:16] : dq_lo[31:16],      // P2i Lab (cwsel)
-    direct_m80 ? dq_hi[31:16] : direct_m64 ? dq_hi[15:0] : dq_lo[15:0],
-    direct_m80 ? dq_hi[15:0] : dq_lo[31:16],
-    direct_m80 ? dq_lo[31:16] : dq_lo[15:0],
-    dq_lo[15:0] };
+    dq_top[31:16],
+    direct_m80 ? dq_mid[31:16] : dq_top[15:0],
+    direct_m80 ? dq_mid[15:0] : direct_lo[31:16],
+    direct_m80 ? direct_lo[31:16] : direct_lo[15:0],
+    direct_lo[15:0] };
+// synthesis translate_off
+wire  [31:0] p2i_do_lo = direct_word ? (direct_cw_form ? {16'h0, direct_w16} : {direct_w16, 16'h0}) : direct_m64 ? direct_lo : direct_m32_data;
+wire  [31:0] p2i_do_hi = direct_m80 ? direct_mid : direct_m32_data;
+wire  [79:0] p2i_do = {
+    direct_cw_form ? p2i_do_lo[15:0] : direct_m80 ? direct_m32_data[31:16] : direct_m64 ? p2i_do_hi[31:16] : p2i_do_lo[31:16],
+    direct_m80 ? p2i_do_hi[31:16] : direct_m64 ? p2i_do_hi[15:0] : p2i_do_lo[15:0],
+    direct_m80 ? p2i_do_hi[15:0] : p2i_do_lo[31:16],
+    direct_m80 ? p2i_do_lo[31:16] : p2i_do_lo[15:0],
+    p2i_do_lo[15:0] };
+wire  [79:0] p2i_do_m = (direct_spec || (direct_m32_fop[7:6] == 2'b11)) ? 80'd0 : direct_word ? {16'hFFFF, 64'd0} : direct_m80 ? {80{1'b1}} :
+                        direct_m64 ? {{64{1'b1}}, 16'd0} : {32'hFFFFFFFF, 48'd0};
+int          p2i_do_w = 0, p2i_do_3 = 0, p2i_do_6 = 0, p2i_do_8 = 0;
+always_ff @(posedge clk) if (!reset && direct_m32_valid && direct_m32_ready) begin
+    if (((direct_opnd ^ p2i_do) & p2i_do_m) !== 80'd0)
+        $fatal(1, "P2I DOPND MISMATCH: %03x queued with the operand %020x, before %020x (word %b FLDCW %b m64 %b m80 %b)", direct_m32_fop, direct_opnd,
+               p2i_do, direct_word, direct_cw_form, direct_m64, direct_m80);
+    if (direct_cw && (direct_w16[5:0] !== p2i_do_lo[5:0])) $fatal(1, "P2I DOPND MISMATCH: the masks of an FLDCW");
+    if (p2i_do_m != 80'd0) begin
+        if (direct_word) p2i_do_w <= p2i_do_w + 1;
+        else if (direct_m80) p2i_do_8 <= p2i_do_8 + 1;
+        else if (direct_m64) p2i_do_6 <= p2i_do_6 + 1;
+        else p2i_do_3 <= p2i_do_3 + 1;
+    end
+end
+final $display("[z486] dopnd coverage: operands queued: words %0d, m32 %0d, m64 %0d, m80 %0d", p2i_do_w, p2i_do_3, p2i_do_6, p2i_do_8);
+// synthesis translate_on
 assign       core_cmd_direct = direct_m32_pending;
 // P2i Lab (xq2, the Fast core, 2026-12-16): a second place behind that one (q1_*), for a command with at most an m32
 // operand: a load or an arithmetic form (m32, m32int), a register form (x87_unit's reg_dq: it no longer goes through the bridge,
@@ -338,47 +393,37 @@ assign       f_cmd_fop = core_cmd_direct ? direct_m32_fop_r : cmd_fop;
 // (a store ahead of its check, the other direct command, has no operand)
 assign       f_cmd_ld  = core_cmd_direct && !direct_spec_r;
 
-logic [3:0]  d_cls, d_sub;
-logic        d_nowait;                  // P2i Lab (mfx): a no-wait form (FNSTSW, FNINIT ...)
-logic [2:0]  d_mfmt;
-fpu_decode command_decode (
-    .fop(f_cmd_fop), .cls(d_cls), .sub(d_sub), .mfmt(d_mfmt), .dest_sti(), .rev(), .pops(),
-    .nowait(d_nowait), .ctrl()
-);
-
-wire        d_mem = (f_cmd_fop[7:6] != 2'b11);
-logic [6:0] d_bytes;                    // Bytes of a data operand.
-always_comb begin
-    case (d_mfmt)
-        MF_F32, MF_I32: d_bytes = 7'd4;
-        MF_F64, MF_I64: d_bytes = 7'd8;
-        MF_F80, MF_BCD: d_bytes = 7'd10;
-        MF_I16:         d_bytes = 7'd2;
-        default:        d_bytes = 7'd0;
-    endcase
-end
-wire d_ctrl     = (d_cls == CLS_CTRL);
-wire d_ld_data  = d_mem && ((d_cls == CLS_ARITH) || (d_cls == CLS_CMP) || (d_cls == CLS_LOAD)) &&
-                  (d_bytes != 7'd0);
-wire d_ld_cw    = d_ctrl && (d_sub == CTRL_FLDCW);
-wire d_ld_env   = d_ctrl && (d_sub == CTRL_FLDENV);
-wire d_ld_state = d_ctrl && (d_sub == CTRL_FRSTOR);
-wire d_st_data  = d_mem && (d_cls == CLS_STORE) && (d_bytes != 7'd0);
-wire d_st_env   = d_ctrl && (d_sub == CTRL_FNSTENV);
-wire d_st_state = d_ctrl && (d_sub == CTRL_FNSAVE);
-wire d_status   = d_ctrl && ((d_sub == CTRL_FNSTCW) || (d_sub == CTRL_FNSTSW_M) ||
-                             (d_sub == CTRL_FNSTSW_AX));
-wire d_drain    = d_ctrl && ((d_sub == CTRL_FNSTCW) || (d_sub == CTRL_FNSTSW_M));
+// P2i Lab (cdec, space only, 2026-12-23): what this module asks of a command, from its bits. A second fpu_decode (fpu_core has its own) gave the class, the
+// operation and the operand's format of every instruction, which went through compares here. Memory forms: D8, DA, DC, DE read an operand; D9, DB, DD
+// and DF read one with /0 and store one with /2, /3; the m80, m64 and BCD forms are DB, DF /4 to /7 (d_wide), the control forms D9, DD /4 to /7 (d_ctl).
+// Check "P2I CDEC" (below): the former decode, in every clock; all 2048 values were compared too. +p2i_x87ct_break=10 (a broken version): no m80.
+wire [2:0] d_esc     = f_cmd_fop[10:8];
+wire [2:0] d_reg     = f_cmd_fop[5:3];
+wire       d_mem     = (f_cmd_fop[7:6] != 2'b11);
+wire       d_wide    = d_esc[1] && d_reg[2] && (d_esc[2] || (d_reg[0] && (ct_brk != 4'd10)));
+wire       d_ld_data = d_mem && (!d_esc[0] || (d_reg == 3'd0) || (d_wide && !d_reg[1]));
+wire       d_st_data = d_mem && d_esc[0] && ((d_reg[2:1] == 2'b01) || (d_wide && d_reg[1]));
+wire       d_ctl     = d_mem && (d_esc[1:0] == 2'b01) && d_reg[2];
+wire       d_ld_cw   = d_ctl && !d_esc[2] && (d_reg[1:0] == 2'b01);                       // FLDCW
+wire       d_ld_img  = d_ctl && (d_reg[1:0] == 2'b00);                                    // FLDENV, FRSTOR
+wire       d_st_img  = d_ctl && (d_reg[1:0] == 2'b10);                                    // FNSTENV, FNSAVE
+wire       d_drain   = d_ctl && (d_reg[1:0] == 2'b11);                                    // FNSTCW, FNSTSW m16
+wire       d_sw_ax   = (f_cmd_fop == 11'h7E0);                                            // FNSTSW AX
+wire       d_status  = d_drain || d_sw_ax;
+wire       d_init    = (f_cmd_fop == 11'h3E3);                                            // FNINIT
+// P2i Lab (mfx): a no-wait form (these, FNCLEX, and DB E0, E1, E4)
+wire       d_nowait  = (d_ctl && d_reg[1]) || d_sw_ax || ((f_cmd_fop[10:3] == 8'h7C) && (f_cmd_fop[2:0] <= 3'd4));
 
 //=============================================================================
 // Protocol state
 //=============================================================================
 
-logic [10:0] last_fop;                  // Most recently accepted FOP.
+wire  [10:0] last_fop = (ct_brk == 4'd9) ? f_cmd_fop : f_i_fop;                 // Most recently accepted FOP. (xcnt)
+wire         x_env = !last_fop[10];     // The image in transfer is an environment alone.
+wire         x_one = (x_left == 5'd1);
 
 logic        rx_active;                 // Operand words are expected from the CPU.
 logic        rx_img;                    // ...as the entries of an image.
-logic [6:0]  rx_left;                   // Bytes (entries of an image) still to come.
 logic        rx_started;                // The CPU sent at least one word.
 logic        rx_left_alone;             // The CPU abandoned an image load before its first word.
 logic        rx_half_v;                 // The low word of a double-word unit is kept.
@@ -386,9 +431,6 @@ logic [15:0] rx_half;
 
 logic        tx_active;                 // Result entries go to the CPU.
 logic        tx_img;                    // ...as the entries of an image.
-logic [6:0]  tx_left;                   // Bytes (entries of an image) still to go.
-logic [4:0]  tx_idx;                    // Entry index within an image.
-logic [2:0]  tx_off;                    // Bytes of the current entry already read.
 logic        drain;                     // Drop the word of FNSTCW / FNSTSW m16.
 
 logic        tx_seen;                   // The result of the data store has shown up.
@@ -473,10 +515,10 @@ wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort || mf_cancel_r) && r
 wire tx_cancel = (cpu_abort || (spec_drop && core_spec_r)) && tx_active && !tx_img;
 assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
 
-assign f_cmd_valid = (core_cmd_direct || (cmd_valid && !cmd_drop)) && protocol_idle;
+assign f_cmd_valid = (core_cmd_direct || (cmd_valid && !cmd_drop)) && protocol_idle && !rg_drop;                    // (rgiss)
 wire   core_take   = f_cmd_valid && f_cmd_ready;
 // P2i Lab (mfx): see mf_cancel_r
-wire   mf_waits    = !d_nowait && !(mfx_break2_sim && (d_ld_cw || d_ld_env || d_ld_state));
+wire   mf_waits    = !d_nowait && !(mfx_break2_sim && (d_ld_cw || d_ld_img));
 always_ff @(posedge clk)
     mf_cancel_r <= !reset && !mfx_off2_sim && cmd_valid && !core_cmd_direct && protocol_idle &&
                    f_cmd_idle && f_es && cpu_ne && mf_waits;
@@ -546,11 +588,11 @@ assign dl_room = 1'b0;
 //----------------------------------------------------------------------------- operands in
 
 wire [2:0] in_bytes      = transfer_byte_count(word_in_be);
-wire       rx_unit4      = rx_img || (rx_left >= 7'd4);       // The FPU expects a double word.
+wire       rx_unit4      = !(x_tail && x_one && (ct_brk != 4'd3));      // The FPU expects a double word. (xcnt)
 wire       rx_pair       = !rx_img && rx_unit4 && (in_bytes <= 3'd2);
 wire       rx_store_half = rx_active && rx_pair && !rx_half_v;
 wire       rx_pass       = rx_active && !rx_store_half;
-wire       rx_last       = rx_img ? (rx_left == 7'd1) : (rx_left <= (rx_unit4 ? 7'd4 : 7'd2));
+wire       rx_last       = x_one;                             // (xcnt)
 
 assign f_ld_valid    = rx_pass && word_in_valid;
 assign f_ld_data     = rx_pair ? {word_in_data[15:0], rx_half} : word_in_data;
@@ -565,8 +607,9 @@ wire       tx_skip        = tx_data && f_st_valid && f_st_skip;
 // ...and one whose result is not there yet: no PEREQ, the store routine waits.
 wire       store_wait     = tx_data && !tx_seen && !(f_st_valid && !f_st_skip);
 wire       tx_entry_valid = tx_active && f_st_valid && !tx_skip;
-wire [2:0] tx_entry_bytes = tx_img ? ((tx_idx < 5'd7) ? 3'd2 : 3'd4)
-                                   : ((tx_left >= 7'd4) ? 3'd4 : 3'd2);
+// (xcnt: the first three entries of an image: 7 to 5 left of 7, 27 to 25 left of 27; the first seven: all of 7, 27 to 21 of 27)
+wire       tx_hd3         = tx_img && (x_env ? (x_left[2] && (x_left[1:0] != 2'd0)) : (x_left[4] && x_left[3] && (x_left[2:0] != 3'd0)));
+wire       tx_hd7         = tx_img && (ct_brk != 4'd4) && (x_env || (x_left[4] && (x_left[3] || (x_left[2] && (x_left[1:0] != 2'd0)))));
 // The seven entries of an environment: control, status and tag word in the low word, then
 // the four pointer slots, which the 80386 fills itself.
 // P2i Lab (x87img): the upper halves of the first three are ones, as an 80486 stores them (scripts/ucode_optimize.py, 40E; a 32-bit
@@ -575,16 +618,32 @@ logic x87img_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_x87img_off")) x87img_off_sim = 1'b1;
 // synthesis translate_on
-wire [31:0] tx_entry_data = !tx_img           ? f_st_data :
-                            (tx_idx < 5'd3)   ? {{16{!x87img_off_sim}}, f_st_data[15:0]} :
-                            (tx_idx < 5'd7)   ? 32'h0 : f_st_data;
-wire [2:0] tx_request_bytes = transfer_byte_count(read_req_be);
-wire       tx_entry_consumed = ({1'b0, tx_off} + {1'b0, tx_request_bytes}) >= {1'b0, tx_entry_bytes};
-wire       tx_last = tx_img ? (tx_left == 7'd1) : (tx_left <= {4'd0, tx_entry_bytes});
+// P2i Lab (rdport, space only, 2026-12-23): the port of the results has one address, a multiple of four, and only the microcode reads it: a double
+// word (byte enables 1111) or a word (0011). A word ends an entry that is one (the environment's seven, an m16, an m80's tail); of a double word it
+// is the low half, then the high one (tx_half): so the 80287's way of the store routines reads (54D, 54E, 451: CR0.ET = 0, which a program of the
+// bench can have; on the board the bit stands at 1 and every double word is read whole). The bytes need no placing by enables and offset.
+// Check "P2I RDPORT": the enables, the answer, the half and the entry's end by the former function. +p2i_x87ct_break=5, 6, 11, 12 (broken versions): an
+// environment's pointers are not zeros; the upper halves of its first three words are; a word ends every entry; the high half is the low one again.
+logic      tx_half;                                          // The CPU has read the low half of the double word at the port.
+wire       tx_dw    = read_req_be[2];
+wire       tx_whole = tx_dw || tx_half || tx_hd7 || (x_tail && x_one) || (ct_brk == 4'd11);         // This read ends the entry.
+wire       tx_last  = x_one;
 
+logic [31:0] rd_word;                   // P2i Lab (rdport): the answer to a read
+always_comb begin
+    case ({read_req_data_port, read_req_data_port ? (tx_half && (ct_brk != 4'd12)) : fop_reads_status(last_fop)})
+        2'b00:   rd_word[15:0] = f_cw;
+        2'b01:   rd_word[15:0] = f_sw;
+        2'b10:   rd_word[15:0] = f_st_data[15:0];
+        default: rd_word[15:0] = f_st_data[31:16];
+    endcase
+    if (read_req_data_port && tx_hd7 && !tx_hd3 && (ct_brk != 4'd5)) rd_word[15:0] = 16'h0;           // (the four pointers' slots)
+    rd_word[31:16] = (f_st_data[31:16] & {16{read_req_data_port && tx_dw && !tx_hd7 && !tx_half}}) |
+                     {16{read_req_data_port && tx_dw && tx_hd3 && !x87img_off_sim && (ct_brk != 4'd6)}};
+end
 assign read_req_ready = !read_resp_valid && (!read_req_data_port || tx_entry_valid);
 wire   read_fire      = read_req_valid && read_req_ready;
-wire   tx_consume     = read_fire && read_req_data_port && tx_entry_consumed;
+wire   tx_consume     = read_fire && read_req_data_port && tx_whole;     // (rdport)
 // P2i Lab: a whole unit of a data store (a double word; the last word of an m80), taken by
 // x87_unit with no port cycle.
 // (stvd, timing only, 2026-12-20: the image's units, the bytes they hold and the size of the next one have no part in it: they came
@@ -594,10 +653,10 @@ logic stvd_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_stvd_break")) stvd_break_sim = 1'b1;
 always @(posedge clk)
-    if (!reset && (st_unit_valid !== (tx_entry_valid && !tx_img && (tx_off == 3'd0))))
-        $fatal(1, "P2I STVD MISMATCH: a store's unit ready %b, by the FPU's answer %b (image %b, offset %0d)", st_unit_valid, f_st_valid, tx_img, tx_off);
+    if (!reset && (st_unit_valid !== (tx_entry_valid && !tx_img && !tx_half)))
+        $fatal(1, "P2I STVD MISMATCH: a store's unit ready %b, by the FPU's answer %b (image %b, half read %b)", st_unit_valid, f_st_valid, tx_img, tx_half);
 // synthesis translate_on
-assign st_unit_valid  = tx_active && !tx_img && f_st_vdat && (!f_st_skip || stvd_break_sim) && (tx_off == 3'd0);
+assign st_unit_valid  = tx_active && !tx_img && f_st_vdat && (!f_st_skip || stvd_break_sim) && !tx_half;
 assign st_unit_data   = f_st_data;
 wire   st_fire        = st_take && st_unit_valid;
 assign f_st_ack       = (drain && f_st_valid) || tx_consume || tx_skip || st_fire;
@@ -713,7 +772,6 @@ assign debug_state = 32'h0;
 
 always_ff @(posedge clk) begin
     if (reset) begin
-        last_fop <= 11'h000;
         direct_m32_pending <= 1'b0;
         direct_m32_fop_r <= 11'h000;
         direct_opnd_r <= 80'h0;
@@ -735,7 +793,6 @@ always_ff @(posedge clk) begin
         core_spec_r <= 1'b0;
         rx_active <= 1'b0;
         rx_img <= 1'b0;
-        rx_left <= 7'd0;
         rx_started <= 1'b0;
         rx_half_v <= 1'b0;
         rx_half <= 16'h0;
@@ -743,9 +800,7 @@ always_ff @(posedge clk) begin
         rx_left_alone <= 1'b0;
         tx_active <= 1'b0;
         tx_img <= 1'b0;
-        tx_left <= 7'd0;
-        tx_idx <= 5'd0;
-        tx_off <= 3'd0;
+        tx_half <= 1'b0;
         drain <= 1'b0;
         status_read_pending <= 1'b0;
         command_complete_pulse <= 1'b0;
@@ -777,7 +832,6 @@ always_ff @(posedge clk) begin
                 skip_mask <= 1'b1;
                 skip_pulse <= 2'b11;
             end
-            tx_left <= tx_left - {4'd0, tx_entry_bytes};
             if (tx_last)
                 tx_active <= 1'b0;
         end
@@ -789,23 +843,36 @@ always_ff @(posedge clk) begin
         if (dq_adv) begin
             direct_m32_pending <= q1_v || dq_enq;
             direct_m32_fop_r <= q1_v ? q1_fop : direct_m32_fop;
-            direct_opnd_r <= q1_v ? {(xq2_break_sim == 2'd2) ? direct_opnd_r[79:48] : q1_dn, 48'h0} : direct_opnd;
+            direct_opnd_r[47:0] <= direct_opnd[47:0];        // P2i Lab (dopnd: whatever comes with a command of the second place, at most an m32)
             direct_spec_r <= q1_v ? q1_spec : direct_spec;
             direct_cw_r <= !q1_v && direct_cw;
             dq_wd_r <= !q1_v && dl_any;
             q1_v <= q2_v || (q1_v && dq_enq);
             q2_v <= 1'b0;
         end else begin
-            if (dq_wd_r) direct_opnd_r[79:48] <= dl_data;
             dq_wd_r <= 1'b0;
             if (dq_enq) begin
                 q1_v <= 1'b1;
                 q2_v <= q1_v;
             end
         end
+        if (dq_adv || dq_wd_r) begin                       // P2i Lab (dopnd: one choice out of four a bit; the same as before)
+            case ({dq_adv && !q1_v, dq_adv && (q1_v ? !q1_wd : dq_w16)})
+            2'b00:   direct_opnd_r[79:64] <= dl_data[31:16];
+            2'b01:   direct_opnd_r[79:64] <= (xq2_break_sim == 2'd2) ? direct_opnd_r[79:64] : q1_data[31:16];
+            2'b10:   direct_opnd_r[79:64] <= direct_m32_data[31:16];
+            default: direct_opnd_r[79:64] <= direct_w16;
+            endcase
+            case ({dq_adv && !q1_v, dq_adv && (q1_v ? !q1_wd : direct_m80)})
+            2'b00:   direct_opnd_r[63:48] <= dl_data[15:0];
+            2'b01:   direct_opnd_r[63:48] <= (xq2_break_sim == 2'd2) ? direct_opnd_r[63:48] : q1_data[15:0];
+            2'b10:   direct_opnd_r[63:48] <= direct_m32_data[15:0];
+            default: direct_opnd_r[63:48] <= dq_mid[31:16];
+            endcase
+        end
         if (!q1_v || (dq_adv && !q2_v)) begin
             q1_fop <= direct_m32_fop;
-            q1_data <= direct_m32_data;
+            q1_data <= dq_top;
             q1_spec <= direct_spec;
             q1_wd <= dl_any;
         end else if (dq_adv) begin
@@ -819,7 +886,7 @@ always_ff @(posedge clk) begin
         end
         if (!q2_v || dq_adv) begin
             q2_fop <= direct_m32_fop;
-            q2_data <= direct_m32_data;
+            q2_data <= dq_top;
             q2_spec <= direct_spec;
             q2_wd <= dl_any;
         end else begin
@@ -827,7 +894,7 @@ always_ff @(posedge clk) begin
             q2_wd <= 1'b0;
         end
         if (direct_m32_valid && direct_m32_ready)
-            cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
+            cw_la_r <= direct_cw && (&direct_w16[5:0]);        // P2i Lab (cwla; dopnd)
 `else
         if (direct_m32_valid && direct_m32_ready) begin
             direct_m32_pending <= 1'b1;
@@ -835,19 +902,17 @@ always_ff @(posedge clk) begin
             direct_opnd_r <= direct_opnd;
             direct_spec_r <= direct_spec;
             direct_cw_r <= direct_cw;
-            cw_la_r <= direct_cw && (&direct_m32_data[5:0]);   // P2i Lab (cwla)
+            cw_la_r <= direct_cw && (&direct_w16[5:0]);        // P2i Lab (cwla; dopnd)
         end
 `endif
 
         // A command goes to the FPU: what the CPU will transfer for it.
         if (core_take) begin
-            last_fop <= f_cmd_fop;
             tx_seen <= 1'b0;
             skip_mask <= 1'b0;
             skip_pulse <= 2'b00;
-            cw_busy <= d_ld_cw || d_ld_env || d_ld_state;
-            cwq_busy <= d_ld_cw || d_ld_env || d_ld_state || d_st_env || d_st_state ||
-                        (d_ctrl && (d_sub == 4'd0));             // P2i Lab (cwq): FNINIT too
+            cw_busy <= d_ld_cw || d_ld_img;
+            cwq_busy <= d_ld_cw || d_ld_img || d_st_img || d_init;                // P2i Lab (cwq): FNINIT too
             cw_busy_d <= core_cmd_direct && direct_cw_r;          // P2i Lab (cwla)
             command_complete_pulse <= 1'b1;
             pereq_release_hold <= 2'b11;
@@ -855,8 +920,7 @@ always_ff @(posedge clk) begin
             drain <= d_drain;
             rx_started <= 1'b0;
             rx_half_v <= 1'b0;
-            tx_off <= 3'd0;
-            tx_idx <= 5'd0;
+            tx_half <= 1'b0;
             core_spec_r <= core_cmd_direct && direct_spec_r;
             if (core_cmd_direct) begin
                 // the operand goes with the command (f_cmd_ld); a store ahead of its check has none
@@ -866,26 +930,21 @@ always_ff @(posedge clk) begin
                 if (d_st_data) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b0;
-                    tx_left <= d_bytes;
                 end
             end else begin
                 if (d_ld_data || d_ld_cw) begin
                     rx_active <= 1'b1;
                     rx_img <= 1'b0;
-                    rx_left <= d_ld_cw ? 7'd2 : d_bytes;
-                end else if (d_ld_env || d_ld_state) begin
+                end else if (d_ld_img) begin
                     rx_active <= 1'b1;
                     rx_img <= 1'b1;
-                    rx_left <= d_ld_env ? 7'd7 : 7'd27;
                 end
                 if (d_st_data) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b0;
-                    tx_left <= d_bytes;
-                end else if (d_st_env || d_st_state) begin
+                end else if (d_st_img) begin
                     tx_active <= 1'b1;
                     tx_img <= 1'b1;
-                    tx_left <= d_st_env ? 7'd7 : 7'd27;
                 end
             end
         end
@@ -902,7 +961,7 @@ always_ff @(posedge clk) begin
             rx_started <= 1'b0;
             rx_half_v <= 1'b0;
             tx_active <= 1'b0;
-            tx_off <= 3'd0;
+            tx_half <= 1'b0;
             rx_cancelling <= 1'b1;
         end else if (f_cmd_idle)
             rx_cancelling <= 1'b0;
@@ -913,6 +972,12 @@ always_ff @(posedge clk) begin
 `ifdef P2I_CORE_FAST
         // (xq2: from the second place, or on its way from there to the first one)
         // (dl: or from the third one, on its way to the second)
+        // P2i Lab (rgiss): the last place taken is given back; nothing moves in this clock (f_cmd_valid)
+        if (rg_drop) begin
+            if (q2_v)      q2_v <= 1'b0;
+            else if (q1_v) q1_v <= 1'b0;
+            else           direct_m32_pending <= 1'b0;
+        end
         if (spec_drop && q2_v && q2_spec && (xq2_break_sim != 2'd1)) begin
             q2_v <= 1'b0;
             if (core_take)
@@ -934,7 +999,6 @@ always_ff @(posedge clk) begin
         // A store double word taken by x87_unit.
         if (st_fire) begin
             pereq_release_hold <= 2'b11;
-            tx_left <= tx_left - {4'd0, tx_entry_bytes};
             if (tx_last)
                 tx_active <= 1'b0;
         end
@@ -949,7 +1013,6 @@ always_ff @(posedge clk) begin
                 rx_half_v <= 1'b1;
             end else begin
                 rx_half_v <= 1'b0;
-                rx_left <= rx_img ? rx_left - 7'd1 : rx_left - (rx_unit4 ? 7'd4 : 7'd2);
                 if (rx_last)
                     rx_active <= 1'b0;
             end
@@ -963,27 +1026,151 @@ always_ff @(posedge clk) begin
         if (read_fire) begin
             pereq_release_hold <= 2'b11;
             read_resp_valid <= 1'b1;
-            if (!read_req_data_port) begin
-                read_resp_data <= fop_reads_status(last_fop) ? {16'h0, f_sw} : {16'h0, f_cw};
+            read_resp_data <= rd_word;                         // P2i Lab (rdport)
+            if (!read_req_data_port)
                 status_read_pending <= 1'b0;
-            end else begin
-                read_resp_data <= select_transfer_bytes(tx_entry_data, tx_off, read_req_be);
-                if (tx_entry_consumed) begin
-                    tx_off <= 3'd0;
-                    tx_idx <= tx_idx + 5'd1;
-                    tx_left <= tx_img ? tx_left - 7'd1 : tx_left - {4'd0, tx_entry_bytes};
-                    if (tx_last)
-                        tx_active <= 1'b0;
-                end else begin
-                    tx_off <= tx_off + tx_request_bytes;
-                end
+            else begin
+                tx_half <= !tx_whole;
+                if (tx_whole && tx_last)
+                    tx_active <= 1'b0;
             end
         end
     end
 end
 
 // synthesis translate_off
+// P2I XCNT, P2I RDPORT: the former counters, moved as they were, against the new one: what is read of them, in every clock of a transfer;
+// and each answer to the CPU against the former function
+logic [6:0]  p2i_rx_left = 7'd0, p2i_tx_left = 7'd0;
+logic [4:0]  p2i_tx_idx = 5'd0;
+logic [2:0]  p2i_tx_off = 3'd0;
+logic [10:0] p2i_lfop = 11'h000;
+logic [3:0]  p2i_cls, p2i_sub;                      // P2I CDEC: the former decode against the terms taken from the command's bits
+logic [2:0]  p2i_mf;
+logic        p2i_nw;
+fpu_decode command_decode (
+    .fop(f_cmd_fop), .cls(p2i_cls), .sub(p2i_sub), .mfmt(p2i_mf), .dest_sti(), .rev(), .pops(), .nowait(p2i_nw), .ctrl()
+);
+wire  [6:0]  p2i_bytes = ((p2i_mf == MF_F32) || (p2i_mf == MF_I32)) ? 7'd4 : ((p2i_mf == MF_F64) || (p2i_mf == MF_I64)) ? 7'd8 :
+                         ((p2i_mf == MF_F80) || (p2i_mf == MF_BCD)) ? 7'd10 : (p2i_mf == MF_I16) ? 7'd2 : 7'd0;
+wire         p2i_ct = (p2i_cls == CLS_CTRL);
+wire  [8:0]  p2i_de = {d_mem && ((p2i_cls == CLS_ARITH) || (p2i_cls == CLS_CMP) || (p2i_cls == CLS_LOAD)) && (p2i_bytes != 7'd0),
+                       d_mem && (p2i_cls == CLS_STORE) && (p2i_bytes != 7'd0), p2i_ct && (p2i_sub == CTRL_FLDCW),
+                       p2i_ct && ((p2i_sub == CTRL_FLDENV) || (p2i_sub == CTRL_FRSTOR)), p2i_ct && ((p2i_sub == CTRL_FNSTENV) || (p2i_sub == CTRL_FNSAVE)),
+                       p2i_ct && ((p2i_sub == CTRL_FNSTCW) || (p2i_sub == CTRL_FNSTSW_M) || (p2i_sub == CTRL_FNSTSW_AX)),
+                       p2i_ct && ((p2i_sub == CTRL_FNSTCW) || (p2i_sub == CTRL_FNSTSW_M)), p2i_ct && (p2i_sub == 4'd0), p2i_nw};
+always @(posedge clk)
+    if ({d_ld_data, d_st_data, d_ld_cw, d_ld_img, d_st_img, d_status, d_drain, d_init, d_nowait} !== p2i_de)
+        $fatal(1, "P2I CDEC MISMATCH: the command %03x is %b, before %b (class %0d.%0d format %0d)", f_cmd_fop,
+               {d_ld_data, d_st_data, d_ld_cw, d_ld_img, d_st_img, d_status, d_drain, d_init, d_nowait}, p2i_de, p2i_cls, p2i_sub, p2i_mf);
+wire         p2i_rx_u4 = rx_img || (p2i_rx_left >= 7'd4);
+wire         p2i_rx_lst = rx_img ? (p2i_rx_left == 7'd1) : (p2i_rx_left <= (p2i_rx_u4 ? 7'd4 : 7'd2));
+wire  [2:0]  p2i_eb = tx_img ? ((p2i_tx_idx < 5'd7) ? 3'd2 : 3'd4) : ((p2i_tx_left >= 7'd4) ? 3'd4 : 3'd2);
+wire  [2:0]  p2i_rb = transfer_byte_count(read_req_be);
+wire         p2i_cons = ({1'b0, p2i_tx_off} + {1'b0, p2i_rb}) >= {1'b0, p2i_eb};
+wire         p2i_tx_lst = tx_img ? (p2i_tx_left == 7'd1) : (p2i_tx_left <= {4'd0, p2i_eb});
+wire  [31:0] p2i_ed = !tx_img ? f_st_data : (p2i_tx_idx < 5'd3) ? {{16{!x87img_off_sim}}, f_st_data[15:0]} : (p2i_tx_idx < 5'd7) ? 32'h0 : f_st_data;
+wire  [31:0] p2i_rw = read_req_data_port ? select_transfer_bytes(p2i_ed, p2i_tx_off, read_req_be) :
+                      fop_reads_status(p2i_lfop) ? {16'h0, f_sw} : {16'h0, f_cw};
+longint      p2i_xc_n = 0;
+int          p2i_rd_n [0:5];
+initial for (int i = 0; i < 6; i++) p2i_rd_n[i] = 0;
+always_ff @(posedge clk) begin
+    if (reset) begin
+        p2i_rx_left <= 7'd0;
+        p2i_tx_left <= 7'd0;
+        p2i_tx_idx <= 5'd0;
+        p2i_tx_off <= 3'd0;
+        p2i_lfop <= 11'h000;
+    end else begin
+        if (tx_skip) p2i_tx_left <= p2i_tx_left - {4'd0, p2i_eb};
+        if (core_take) begin
+            p2i_tx_off <= 3'd0;
+            p2i_tx_idx <= 5'd0;
+            p2i_lfop <= f_cmd_fop;
+            if (d_ld_data || d_ld_cw) p2i_rx_left <= d_ld_cw ? 7'd2 : p2i_bytes;
+            else if (d_ld_img) p2i_rx_left <= (p2i_sub == CTRL_FLDENV) ? 7'd7 : 7'd27;
+            if (d_st_data) p2i_tx_left <= p2i_bytes;
+            else if (d_st_img) p2i_tx_left <= (p2i_sub == CTRL_FNSTENV) ? 7'd7 : 7'd27;
+        end
+        if (rx_cancel || tx_cancel) p2i_tx_off <= 3'd0;
+        if (st_fire) p2i_tx_left <= p2i_tx_left - {4'd0, p2i_eb};
+        if (word_in_fire && !rx_store_half) p2i_rx_left <= rx_img ? p2i_rx_left - 7'd1 : p2i_rx_left - (p2i_rx_u4 ? 7'd4 : 7'd2);
+        if (read_fire && read_req_data_port) begin
+            if (p2i_cons) begin
+                p2i_tx_off <= 3'd0;
+                p2i_tx_idx <= p2i_tx_idx + 5'd1;
+                p2i_tx_left <= tx_img ? p2i_tx_left - 7'd1 : p2i_tx_left - {4'd0, p2i_eb};
+            end else p2i_tx_off <= p2i_tx_off + p2i_rb;
+        end
+        if (rx_active || tx_active) p2i_xc_n <= p2i_xc_n + 1;
+        if (rx_active && tx_active) $fatal(1, "P2I XCNT MISMATCH: an operand to come and a result to go");
+        if (tx_half !== (p2i_tx_off != 3'd0)) $fatal(1, "P2I RDPORT MISMATCH: a double word is half read %b, before %0d bytes of it", tx_half, p2i_tx_off);
+        if ((rx_active || tx_active || status_read_pending || (read_fire && !read_req_data_port)) && (last_fop !== p2i_lfop))
+            $fatal(1, "P2I XCNT MISMATCH: the command taken last is %03x, before %03x", last_fop, p2i_lfop);
+        if (rx_active && ({rx_unit4, rx_last} !== {p2i_rx_u4, p2i_rx_lst}))
+            $fatal(1, "P2I XCNT MISMATCH: an operand's unit is a double word %b, the last one %b; before %b %b (%0d left, image %b; units %0d, tail %b)",
+                   rx_unit4, rx_last, p2i_rx_u4, p2i_rx_lst, p2i_rx_left, rx_img, x_left, x_tail);
+        if (tx_active && ({tx_last, tx_hd3, tx_hd7} !== {p2i_tx_lst, tx_img && (p2i_tx_idx < 5'd3), tx_img && (p2i_tx_idx < 5'd7)}))
+            $fatal(1, "P2I XCNT MISMATCH: a result's unit is the last one %b, of the first 3 %b, 7 %b; before %0d bytes, %0d left, entry %0d, offset %0d (image %b)",
+                   tx_last, tx_hd3, tx_hd7, p2i_eb, p2i_tx_left, p2i_tx_idx, p2i_tx_off, tx_img);
+        if (read_fire) begin
+            if (read_req_data_port && (read_req_be != 4'hF) && (read_req_be != 4'h3))
+                $fatal(1, "P2I RDPORT MISMATCH: a result read with the byte enables %b", read_req_be);
+            if ((rd_word !== p2i_rw) || (read_req_data_port && (tx_whole !== p2i_cons)))
+                $fatal(1, "P2I RDPORT MISMATCH: the CPU reads %08x, the entry is over %b; before %08x %b (port %b enables %b offset %0d entry %0d image %b)", rd_word,
+                       tx_whole, p2i_rw, p2i_cons, read_req_data_port, read_req_be, p2i_tx_off, p2i_tx_idx, tx_img);
+            if (read_req_data_port && !tx_whole) p2i_rd_n[5] <= p2i_rd_n[5] + 1;
+            if (!read_req_data_port) p2i_rd_n[0] <= p2i_rd_n[0] + 1;
+            else if (tx_img) p2i_rd_n[(read_req_be == 4'hF) ? 1 : 2] <= p2i_rd_n[(read_req_be == 4'hF) ? 1 : 2] + 1;
+            else p2i_rd_n[(read_req_be == 4'hF) ? 3 : 4] <= p2i_rd_n[(read_req_be == 4'hF) ? 3 : 4] + 1;
+        end
+    end
+end
+final $display("[z486] xcnt coverage: clocks of a transfer %0d; the CPU's reads: status %0d, images %0d (by words %0d), results %0d (by words %0d), low halves %0d",
+               p2i_xc_n, p2i_rd_n[0], p2i_rd_n[1] + p2i_rd_n[2], p2i_rd_n[2], p2i_rd_n[3] + p2i_rd_n[4], p2i_rd_n[4], p2i_rd_n[5]);
 `ifdef P2I_CORE_FAST
+// "P2I DQREF" (rgiss): the queue as a list: what enters, in its order, is what the FPU takes, but for a command given up by the CPU
+// (a table and a count, no queue variable: the whole-PC simulator with saved states cannot be built with one; a state saved by an older text holds no
+// table: the comparison then begins in the first clock in which nothing waits)
+logic [11:0] p2i_dqr [0:3];
+logic [2:0]  p2i_dqr_s = 3'd0;                      // how many wait
+logic [11:0] p2i_dqr_l = 12'd0;                     // the last of them
+logic        p2i_dqr_on = 1'b0;
+longint      p2i_dqr_n = 0, p2i_dqr_x = 0;
+wire  [2:0]  p2i_dqr_w = 3'(direct_m32_pending) + 3'(q1_v) + 3'(q2_v);
+always @(posedge clk) begin
+    if (reset) begin
+        p2i_dqr_s  = 3'd0;
+        p2i_dqr_on = 1'b1;
+    end else if (p2i_dqr_on || (p2i_dqr_w == 3'd0)) begin
+        p2i_dqr_on = 1'b1;
+        if (p2i_dqr_s != p2i_dqr_w)
+            $fatal(1, "P2I DQREF MISMATCH: %0d commands wait, the places %b%b%b", p2i_dqr_s, direct_m32_pending, q1_v, q2_v);
+        if (core_take && core_cmd_direct) begin
+            if ((p2i_dqr_s == 3'd0) || (p2i_dqr[0] !== {direct_spec_r, f_cmd_fop}))
+                $fatal(1, "P2I DQREF MISMATCH: the FPU takes %b %03x, the first of %0d is %03x", direct_spec_r, f_cmd_fop, p2i_dqr_s, p2i_dqr[0]);
+            p2i_dqr[0] = p2i_dqr[1];
+            p2i_dqr[1] = p2i_dqr[2];
+            p2i_dqr[2] = p2i_dqr[3];
+            p2i_dqr_s  = p2i_dqr_s - 3'd1;
+            p2i_dqr_n <= p2i_dqr_n + 1;
+        end
+        p2i_dqr_l = p2i_dqr[2'(p2i_dqr_s - 3'd1)];
+        if (rg_drop) begin
+            if (core_take || dq_enq || (p2i_dqr_s == 3'd0) || (p2i_dqr_l[11] !== 1'b0) || (p2i_dqr_l[7:6] !== 2'b11))
+                $fatal(1, "P2I DQREF MISMATCH: a register form's command given back, of %0d the last is %03x (taken %b, another one %b)", p2i_dqr_s,
+                       p2i_dqr_l, core_take, dq_enq);
+            p2i_dqr_s  = p2i_dqr_s - 3'd1;
+            p2i_dqr_x <= p2i_dqr_x + 1;
+        end else if (spec_drop && (p2i_dqr_s != 3'd0) && p2i_dqr_l[11] && (xq2_break_sim != 2'd1)) p2i_dqr_s = p2i_dqr_s - 3'd1;
+        if (dq_enq) begin
+            p2i_dqr[p2i_dqr_s[1:0]] = {direct_spec, direct_m32_fop};
+            p2i_dqr_s = p2i_dqr_s + 3'd1;
+        end
+    end
+end
+final $display("[z486] dqref coverage: commands taken from the queue %0d, register forms' given back %0d", p2i_dqr_n, p2i_dqr_x);
 // P2i Lab (xq2): the second place never without the first; no change of the masks, no error and no bridge command taken while
 // a command waits there; a wide operand or an FLDCW never there.
 int p2i_xq2_n = 0, p2i_xq2_reg = 0, p2i_xq2_st = 0, p2i_xq2_full = 0;
@@ -1043,6 +1230,7 @@ always @(posedge clk) begin
             p2i_dlq_n = p2i_dlq_n - 1;
         end
         if (spec_drop && (p2i_dlq_n != 0) && p2i_dlq[p2i_dlq_n-1].spec) p2i_dlq_n = p2i_dlq_n - 1;
+        if (rg_drop && (p2i_dlq_n != 0)) p2i_dlq_n = p2i_dlq_n - 1;                                        // (rgiss)
         if (dq_enq) begin
             if (dl_go !== dl_any) $fatal(1, "P2I DL MISMATCH: a command queued beside a load that is not over");
             if (p2i_dlq_n >= (q3_on ? 3 : 2)) $fatal(1, "P2I DL MISMATCH: a command for a full queue (%0d)", p2i_dlq_n);

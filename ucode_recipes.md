@@ -98,5 +98,6 @@ with no RNI, bus operation or jump.
 | `BF5` | `05FFAB87C7` | `1BFFFFFF1F` |
 | `AEF` | `05FFAB87C7` | `1BFFFFFF1F` |
 | `692` | `05E2AB87C7` | `1BFFFFFF1F` |
+| `8D1` | `05FFAB87C7` | `1BFFFFFF1F` |
 
-Reads: 24.
+Reads: 25.

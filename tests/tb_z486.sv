@@ -118,6 +118,13 @@ module tb_z486 #(
     reg [7:0] read_index = 8'd0;
     // A 4-dword read is a cache line: wrapping order from the requested dword.
     reg read_line = 1'b0;
+    // P2i Lab (xord): the Fast core reads a line in a 486's order, dword first XOR n (l1_cache.sv); +p2i_xord_off: round the line
+`ifdef P2I_CORE_FAST
+    bit         xord = 1'b1;
+`else
+    bit         xord = 1'b0;
+`endif
+    initial if ($test$plusargs("p2i_xord_off")) xord = 1'b0;
 
     // Memory behavior with same-cycle ready/valid accept when idle.
     always @(posedge clk) begin
@@ -128,7 +135,7 @@ module tb_z486 #(
         if (read_active) begin
             reg [31:0] byte_addr;
             byte_addr = read_line
-                ? {read_base[31:4], read_base[3:2] + read_index[1:0], 2'b00}
+                ? {read_base[31:4], xord ? read_base[3:2] ^ read_index[1:0] : read_base[3:2] + read_index[1:0], 2'b00}
                 : read_base + {22'h0, read_index, 2'b00};
             resp_valid <= 1'b1;
             din <= {mem[byte_addr+3], mem[byte_addr+2],

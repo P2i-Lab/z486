@@ -36,7 +36,6 @@ module tb_protected_mode #(
     reg         din_ram_r = 1'b0;
     wire [31:0] din_mem = (resp_valid && din_ram_r) ? din : (din ^ 32'h5AC3_96F1);
     reg   [1:0] ram_size_tb = (MEM_SIZE > 32'h0400_0000) ? 2'd3 : (MEM_SIZE > 32'h0200_0000) ? 2'd2 : (MEM_SIZE > 32'h0100_0000) ? 2'd1 : 2'd0;
-    reg         ready;
     reg         resp_valid;
     reg  [31:0] dma_addr = 32'h0;               // P2i Lab (dmafill): +dma_period, at the end
     reg         dma_valid = 1'b0;
@@ -44,6 +43,119 @@ module tb_protected_mode #(
     reg         nmi = 0;
     wire        inta;
     wire        triple_fault_reset;
+    localparam int MEM_ARR = (MEM_SIZE < 32'h0040_0000) ? 32'h0040_0000 : MEM_SIZE;      // (swA)
+    int unsigned mem_lim = MEM_SIZE;                                                      // (swA) +mem_4m, +a20_port, +a20_off: 4 MB
+    reg         ready_r;
+    // P2i Lab (swA): the A20 gate at port 92h, as the board has it
+    bit         a20_port = 1'b0;
+    reg         a20_gate = 1'b1;
+    int         a20_lead = 2, a20_wait = 5, a20_cnt = 0;
+    wire        a20_sel  = a20_port && valid && io && write && !inta && (addr[31:2] == 30'h24) && be[2];
+    wire        ready    = ready_r && !(a20_sel && (a20_cnt < a20_wait + a20_lead));
+    longint     a20_n [0:9] = '{default: 0};
+    initial begin
+        a20_port = $test$plusargs("a20_port");
+        if ($test$plusargs("a20_off")) a20_gate = 1'b0;
+        void'($value$plusargs("a20_lead=%d", a20_lead));
+        void'($value$plusargs("a20_wait=%d", a20_wait));
+        if ($test$plusargs("a20_port") || $test$plusargs("a20_off") || $test$plusargs("mem_4m")) mem_lim = MEM_ARR;
+    end
+    function automatic logic [31:0] io_word(input logic [15:0] p);
+        io_word = (p == 16'h00FC) ? cycle : ((p == 16'h0090) && a20_port) ? {8'hFF, 6'd0, a20_gate, 1'b0, 16'hFFFF} : 32'hFFFFFFFF;
+    endfunction
+    always @(posedge clk) if (reset_n) begin
+        if (!a20_sel || ready) a20_cnt <= 0;
+        else                   a20_cnt <= a20_cnt + 1;
+        if (a20_sel && (a20_cnt == a20_wait - 1)) begin
+            a20_gate <= dout[17];
+            if (a20_gate != dout[17]) a20_n[0] <= a20_n[0] + 1;
+        end
+        // with the gate off (a clock after it moved: a20_r) no write may leave with bit 20; a read may: a line asked for before
+        if (!dut.a20_r && !a20_gate && valid && ready && !io && !inta && addr[20]) begin
+            if (write) $fatal(1, "P2I A20GATE: a write to %08x leaves the processor while the gate is off", {addr, 2'b00});
+            a20_n[1] <= a20_n[1] + 1;
+        end
+        // coverage: what the core's own mask changed
+        if (!dut.a20_r) begin
+            if (dut.memory_inst.cache_unit_inst.fast_store_accepted && dut.memory_inst.cache_unit_inst.fast_store_phys_addr_raw[20]) a20_n[2] <= a20_n[2] + 1;
+            if (dut.memory_inst.cache_unit_inst.dcache_vipt_resolve_valid && dut.memory_inst.cache_unit_inst.dcache_vipt_resolve_phys_addr_raw[20]) begin
+                a20_n[3] <= a20_n[3] + 1;
+                if (dut.memory_inst.cache_unit_inst.dcache_vipt_resolve_hit) a20_n[4] <= a20_n[4] + 1;
+            end
+            if (dut.memory_inst.cache_unit_inst.normal_cache_req && !dut.memory_inst.cache_unit_inst.fast_store_valid && dut.memory_inst.cache_unit_inst.dcache_req_phys_addr_raw[20]) begin
+                if (dut.memory_inst.cache_unit_inst.dcache_req_write ? dut.memory_inst.cache_unit_inst.dcache_cpu_wr_ready : dut.memory_inst.cache_unit_inst.dcache_cpu_ready)
+                    a20_n[dut.memory_inst.cache_unit_inst.dcache_req_write ? 5 : 6] <= a20_n[dut.memory_inst.cache_unit_inst.dcache_req_write ? 5 : 6] + 1;
+            end
+            if (dut.memory_inst.cache_unit_inst.icache_req_valid && dut.memory_inst.cache_unit_inst.icache_req_accepted && dut.memory_inst.cache_unit_inst.icache_req_phys_addr_raw[20]) a20_n[7] <= a20_n[7] + 1;
+            if (dut.memory_inst.cache_unit_inst.dcache_req_valid && !dut.memory_inst.cache_unit_inst.normal_cache_req && !dut.memory_inst.cache_unit_inst.dcache_req_is_io &&
+                dut.memory_inst.cache_unit_inst.dcache_req_phys_addr_raw[20]) a20_n[8] <= a20_n[8] + 1;
+            if (dut.fmv_vid_push && dut.fmv_page_r[8]) a20_n[9] <= a20_n[9] + 1;
+        end
+    end
+    final if (a20_port || !a20_gate)
+        $display("[TB] a20: changes %0d, bus reads with bit 20 and the gate off %0d; masked by the core: direct stores %0d, direct loads %0d (hits %0d), stores of the paging unit %0d, its loads %0d, code lines %0d, clocks of its other requests %0d, video double words %0d",
+                 a20_n[0], a20_n[1], a20_n[2], a20_n[3], a20_n[4], a20_n[5], a20_n[6], a20_n[7], a20_n[8], a20_n[9]);
+
+    // P2i Lab (ferr13, 2026-12-24): THE BOARD'S COPROCESSOR ERROR LOGIC, as the machine's system.sv has it: +ferr_irq13: a rise of FERR# sets the line of IRQ 13, which asks for
+    // interrupt 75h until it is acknowledged; a write to port F0h takes the line away and sets IGNNE# if FERR# is up; IGNNE# falls with FERR#. The PC's interrupt
+    // controller forgets a request whose line falls before it is acknowledged: a CPU that comes too late gets vector 77h (IRQ 15). An interrupt of the bench's own (port E8,
+    // +fuzz_irq_period) goes first, as IRQ 0 does. +ferr_lat=N: clocks from FERR#'s rise to INTR (default 8); +ferr_ilat=N: from the OUT to its effect (default 2).
+    // IN from port F0h: 5Ah, acknowledged requests, rises of FERR#, then bit 3 the request, 2 the line, 1 IGNNE#, 0 FERR# (without the switch all ones, as before).
+    bit          ferr_on = 1'b0;
+    int unsigned ferr_lat = 8, ferr_ilat = 2;
+    wire         x87_ferr;
+    reg          ferr_d = 1'b0, ferr_irq = 1'b0, ferr_irr = 1'b0, ferr_ign = 1'b0, ferr_f0 = 1'b0, ferr_ack = 1'b0, ferr_inta = 1'b0;
+    int unsigned ferr_cnt = 0, ferr_icnt = 0, ferr_gap = 0, ferr_spur = 0;
+    longint      ferr_rises = 0, ferr_acks = 0, ferr_outs = 0, ferr_ign_n = 0, ferr_up_n = 0;
+    initial begin
+        ferr_on = $test$plusargs("ferr_irq13");
+        void'($value$plusargs("ferr_lat=%d", ferr_lat));
+        void'($value$plusargs("ferr_ilat=%d", ferr_ilat));
+    end
+    wire         ferr_req = ferr_irr && (ferr_cnt == 0);
+    wire         intr_pin = ferr_on ? ((intr || ferr_req) && (ferr_gap == 0)) : intr;       // (low for some clocks behind an acknowledge, as the controller's output)
+    always @(posedge clk) if (ferr_on) begin
+        ferr_d <= x87_ferr && reset_n;
+        if (ferr_gap != 0) ferr_gap <= ferr_gap - 1;
+        if (ferr_cnt != 0) ferr_cnt <= ferr_cnt - 1;
+        if (reset_n && x87_ferr && !ferr_d) begin
+            ferr_irq <= 1'b1;
+            if (!ferr_irq) begin ferr_irr <= 1'b1; ferr_cnt <= ferr_lat; end
+            ferr_rises <= ferr_rises + 1;
+            if ($test$plusargs("trace_io")) $display("[TB] FERR# up at cycle %0d", cycle);
+        end
+        if (ferr_ack) begin ferr_irr <= 1'b0; ferr_acks <= ferr_acks + 1; end
+        if (ferr_inta) ferr_gap <= 4;
+        if (ferr_icnt != 0) ferr_icnt <= ferr_icnt - 1;
+        if (ferr_f0) begin ferr_icnt <= ferr_ilat; ferr_outs <= ferr_outs + 1; end
+        if (!x87_ferr) ferr_ign <= 1'b0;
+        if ((ferr_icnt == 1) || (ferr_f0 && (ferr_ilat == 0))) begin
+            ferr_irq <= 1'b0; ferr_irr <= 1'b0; ferr_ign <= x87_ferr;
+        end
+        if (ferr_ign) ferr_ign_n <= ferr_ign_n + 1;
+        if (x87_ferr) ferr_up_n <= ferr_up_n + 1;
+    end
+    final if (ferr_on) $display("[TB] ferr coverage: FERR# rose %0d times (up for %0d clocks), interrupts 75h %0d, 77h %0d, writes to F0h %0d, clocks with IGNNE# %0d",
+                                ferr_rises, ferr_up_n, ferr_acks, ferr_spur, ferr_outs, ferr_ign_n);
+    function automatic logic [31:0] io_rd(input logic [15:0] p);
+        io_rd = ((p == 16'h00FC) || ((p == 16'h0090) && a20_port)) ? io_word(p) :           // (swA)
+                (ferr_on && (p == 16'h00F0)) ? {8'h5A, ferr_acks[7:0], ferr_rises[7:0], 4'd0, ferr_irr, ferr_irq, ferr_ign, x87_ferr} : 32'hFFFFFFFF;
+    endfunction
+
+    // P2i Lab (2026-12-24): the menu's CPU Speed: +cpu_speed=N (0 full, 1 15 MHz, 2 30, 3 56, 4 to 7: 6, 5, 4, 3 MHz);
+    // +cpu_speed_fuzz=P: every P clocks full, 15, 30 or 56 MHz, by a counter of its own ($urandom would move the random interrupts)
+    logic  [2:0] p2i_speed = 3'd0;
+    int unsigned p2i_speed_fuzz = 0, p2i_speed_cnt = 0;
+    logic [15:0] p2i_speed_l = 16'hB5A1;
+    initial begin
+        void'($value$plusargs("cpu_speed=%d", p2i_speed));
+        void'($value$plusargs("cpu_speed_fuzz=%d", p2i_speed_fuzz));
+    end
+    always @(posedge clk) if (reset_n && (p2i_speed_fuzz != 0)) begin
+        p2i_speed_cnt <= (p2i_speed_cnt + 1 >= p2i_speed_fuzz) ? 0 : p2i_speed_cnt + 1;
+        p2i_speed_l   <= {p2i_speed_l[14:0], p2i_speed_l[15] ^ p2i_speed_l[13] ^ p2i_speed_l[12] ^ p2i_speed_l[10]};
+        if (p2i_speed_cnt == 0) p2i_speed <= {1'b0, p2i_speed_l[4], p2i_speed_l[9]};
+    end
 
     // Instantiate the z486 CPU
     z486 #(
@@ -70,15 +182,15 @@ module tb_protected_mode #(
         .ready(ready),
         .resp_valid(resp_valid),
         .line_resp_valid(1'b0),
-        .intr(intr),
+        .intr(intr_pin),
         .nmi(nmi),
         .inta(inta),
-        .x87_ferr(),
-        .x87_ignne(1'b0),
+        .x87_ferr(x87_ferr),
+        .x87_ignne(ferr_ign),
         .snoop_addr(dma_addr),
         .snoop_valid(dma_valid),
-        .a20_enable(1'b1),
-        .cpu_speed_sel(3'd0),
+        .a20_enable(a20_gate),                       // P2i Lab (swA)
+        .cpu_speed_sel(p2i_speed),
         .pace_sel(2'd0),
         .fast_off_req(1'b0),
         .cache_off_req(1'b0),
@@ -96,7 +208,7 @@ module tb_protected_mode #(
 
     // The regular tests use 512KB. Snapshot replay overrides this parameter
     // with the captured physical-memory size.
-    reg [7:0] mem [0:MEM_SIZE-1];
+    reg [7:0] mem [0:MEM_ARR-1];
 
     // Instruction counting
     wire instruction_boundary = dut.uc_is_rni && dut.uc_active;
@@ -660,6 +772,25 @@ module tb_protected_mode #(
     // A 4-dword read is a cache line: return it in wrapping order from the
     // requested dword (critical word first; in order for an aligned request).
     reg rd_line = 1'b0;
+    // P2i Lab (xord): the Fast core reads a line in a 486's order, dword first XOR n (l1_cache.sv); +p2i_xord_off: round the line
+`ifdef P2I_CORE_FAST
+    bit         xord = 1'b1;
+`else
+    bit         xord = 1'b0;
+`endif
+    initial if ($test$plusargs("p2i_xord_off")) xord = 1'b0;
+    // "P2I XORD": the dword that the memory gives to a data line that is being filled is the one the cache writes it as
+    reg [29:0]  xord_at = 30'd0;
+    reg         xord_v = 1'b0;
+    longint     p2i_xord_n = 0;
+    always @(posedge clk) if (reset_n && resp_valid && xord_v && (dut.memory_inst.cache_unit_inst.dcache_inst.state == 3'd3) &&
+                              dut.memory_inst.cache_unit_inst.dcache_inst.mem_resp_valid) begin
+        if (dut.memory_inst.cache_unit_inst.dcache_inst.fill_addr_dw !== xord_at)
+            $fatal(1, "P2I XORD MISMATCH: the memory gives the dword at %08x, the cache writes it to %08x", {xord_at, 2'b00},
+                   {dut.memory_inst.cache_unit_inst.dcache_inst.fill_addr_dw, 2'b00});
+        p2i_xord_n <= p2i_xord_n + 1;
+    end
+    final $display("[tb] xord coverage: dwords of data lines compared %0d", p2i_xord_n);
     // Idle cycles between dwords (+mem_beat_gap=N; 1 models x16 SDRAM).
     int mem_beat_gap = 0;
     // P2i Lab: +mem_wr_latency=N keeps the memory busy N - 1 cycles after a memory write
@@ -673,7 +804,7 @@ module tb_protected_mode #(
     initial for (int i = 0; i < 4096; i++) mem_top[i] = 8'h00;
     function automatic logic [31:0] open_word(input logic [31:0] a);
         if (a[31:12] == ((20'h01000 << ram_size_tb) - 20'd1)) open_word = {mem_top[a[11:0] + 12'd3], mem_top[a[11:0] + 12'd2], mem_top[a[11:0] + 12'd1], mem_top[a[11:0]]};
-        else if (a >= MEM_SIZE)    open_word = 32'hFFFFFFFF;
+        else if (a >= mem_lim)    open_word = 32'hFFFFFFFF;
         else                       open_word = {mem[a+3], mem[a+2], mem[a+1], mem[a+0]};
     endfunction
     function automatic logic is_ram(input logic [31:0] a);          // (what din_mem shows as it is)
@@ -681,6 +812,13 @@ module tb_protected_mode #(
     endfunction
     int wr_wait_count = 0;
     longint wr_count = 0, wr_blocked = 0;
+    // P2i Lab (vwpass): +mem_vga_beside: a write to A0000h-BFFFFh is taken while the memory is being read, a clock after it is shown, as the
+    // MiSTer's main_memory.sv does it (the video memory is another memory). Without it such a write waits for the end of the read
+    bit mem_vga_beside = 1'b0;
+    initial mem_vga_beside = $test$plusargs("mem_vga_beside");
+    longint vga_beside_n = 0;
+    wire vga_beside = mem_vga_beside && valid && write && !io && (addr[31:17] == 15'h5) && !inta_resp_pending && !rd_io_pending && (wr_wait_count == 0);
+    final if (mem_vga_beside) $display("[TB] video writes taken beside a read of the memory: %0d", vga_beside_n);
     wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending ||
                    (wr_wait_count != 0);
     always @(posedge clk) begin
@@ -704,8 +842,16 @@ module tb_protected_mode #(
             $fatal(1, "x87 transaction escaped to external I/O: addr=%08x write=%b",
                    {addr, 2'b00}, write);
 
-        ready <= !rd_busy;
+        ready_r <= !rd_busy || (vga_beside && !ready);                 // (vwpass)
+        if (vga_beside && ready && rd_busy) begin
+            reg [31:0] vb_addr;
+            vb_addr = {addr, 2'b00};
+            if (mem_wrap_writes && (vb_addr >= mem_lim)) vb_addr = vb_addr & (mem_lim - 1);
+            for (int b = 0; b < 4; b++) if (be[b] && (vb_addr < mem_lim)) mem[vb_addr + b] <= dout[8*b +: 8];
+            vga_beside_n <= vga_beside_n + 1;
+        end
         resp_valid <= 1'b0;
+        ferr_f0 <= 1'b0; ferr_ack <= 1'b0; ferr_inta <= 1'b0;                 // (ferr13)
         // Don't clear din - hold it stable for page walker timing
 
         // Handle pending read with latency countdown, then return one DWORD per cycle.
@@ -720,17 +866,18 @@ module tb_protected_mode #(
             reg [31:0] byte_addr;
             reg [31:0] rd_open;
             byte_addr = rd_line
-                ? {rd_byte_addr[31:4], rd_byte_addr[3:2] + rd_index[1:0], 2'b00}
+                ? {rd_byte_addr[31:4], xord ? rd_byte_addr[3:2] ^ rd_index[1:0] : rd_byte_addr[3:2] + rd_index[1:0], 2'b00}
                 : rd_byte_addr + {22'd0, rd_index, 2'b00};
             din_ram_r <= !rd_io_pending && is_ram(byte_addr);        // (ramin)
+            xord_at <= byte_addr[31:2]; xord_v <= rd_line;            // (xord)
             rd_open = open_word(byte_addr);
-            if (byte_addr >= MEM_SIZE)
-                byte_addr = byte_addr & (MEM_SIZE - 1);
+            if (byte_addr >= mem_lim)
+                byte_addr = byte_addr & (mem_lim - 1);
 
             resp_valid <= 1'b1;
             rd_wait_count <= mem_beat_gap;
             if (rd_io_pending) begin
-                din <= (rd_byte_addr[15:0] == 16'h00FC) ? cycle : 32'hFFFFFFFF;
+                din <= io_rd(rd_byte_addr[15:0]);
             end else if (mem_open) begin
                 din <= rd_open;
             end else begin
@@ -763,7 +910,7 @@ module tb_protected_mode #(
 
             if (inta) begin
                 // INTA bus cycle handling
-                ready <= 1'b0;
+                ready_r <= 1'b0;
                 inta_resp_pending <= 1'b1;
                 if (!inta_first) begin
                     inta_first <= 1'b1;
@@ -772,10 +919,16 @@ module tb_protected_mode #(
                         $display("INTA cycle 1 (dummy)");
                 end else begin
                     inta_first <= 1'b0;
-                    inta_resp_data <= {24'h0, intr_vector};
-                    intr <= 1'b0;
+                    if (ferr_on && !intr) begin                                // (ferr13)
+                        inta_resp_data <= ferr_req ? 32'h75 : 32'h77;
+                        if (ferr_req) ferr_ack <= 1'b1; else ferr_spur <= ferr_spur + 1;
+                    end else begin
+                        inta_resp_data <= {24'h0, intr_vector};
+                        intr <= 1'b0;
+                    end
+                    ferr_inta <= 1'b1;
                     if ($test$plusargs("trace_io"))
-                        $display("INTA cycle 2: vector=0x%02X", intr_vector);
+                        $display("INTA cycle 2: vector=0x%02X", (ferr_on && !intr) ? (ferr_req ? 8'h75 : 8'h77) : intr_vector);
                 end
             end else if (!write) begin
                 // Read
@@ -792,10 +945,11 @@ module tb_protected_mode #(
                     reg [31:0] rd_open1;
                     byte_addr = {addr, 2'b00};
                     if (mem_latency <= 1) din_ram_r <= is_ram(byte_addr);      // (ramin)
+                    if (mem_latency <= 1) begin xord_at <= byte_addr[31:2]; xord_v <= (burst_len == 8'd4); end      // (xord)
                     rd_open1 = open_word(byte_addr);
 
-                    if (byte_addr >= MEM_SIZE)
-                        byte_addr = byte_addr & (MEM_SIZE - 1);
+                    if (byte_addr >= mem_lim)
+                        byte_addr = byte_addr & (mem_lim - 1);
 
                     if ($test$plusargs("trace_mem"))
                         $display("MEM RD @%08x count=%0d first=%08x", byte_addr, burstcount,
@@ -811,14 +965,14 @@ module tb_protected_mode #(
                     // programs can assert instruction intervals.
                     resp_valid <= 1'b1;
                     din_ram_r <= 1'b0;                              // (ramin)
-                    din <= ({addr[15:2], 2'b00} == 16'h00FC) ? cycle : 32'hFFFFFFFF;
+                    din <= io_rd({addr[15:2], 2'b00});
                 end
                 rd_remaining <= (mem_latency <= 1 && burst_len > 8'd1) ?
                                 (burst_len - 8'd1) : burst_len;
-                ready <= (mem_latency <= 1 && burst_len <= 8'd1);
+                ready_r <= (mem_latency <= 1 && burst_len <= 8'd1);
             end else begin
                 // Write (P2i Lab: not ready while the model is busy with it, +mem_wr_latency)
-                ready <= io || (mem_wr_latency <= 1);
+                ready_r <= io || (mem_wr_latency <= 1);
                 if (io) begin
                 // I/O writes - check result ports
                 reg [15:0] port;
@@ -865,7 +1019,7 @@ module tb_protected_mode #(
                                     $value$plusargs("dump_lo=%h", dump_lo) &&
                                     $value$plusargs("dump_hi=%h", dump_hi)) begin
                                     fd = $fopen(dump_file, "w");
-                                    for (int unsigned a = dump_lo; a < dump_hi && a < MEM_SIZE; a++)
+                                    for (int unsigned a = dump_lo; a < dump_hi && a < mem_lim; a++)
                                         $fwrite(fd, "%02x\n", mem[a]);
                                     $fclose(fd);
                                 end
@@ -953,7 +1107,8 @@ module tb_protected_mode #(
 
                 // Signal instruction delay (0xF0) - low 16 bits are retired instruction delay
                 // 0 means use cycle delay mode.
-                if (port == 16'h00F0) begin
+                if ((port == 16'h00F0) && ferr_on) ferr_f0 <= 1'b1;             // (ferr13)
+                else if (port == 16'h00F0) begin
                     signal_delay_instr <= dout[15:0];
                     if ($test$plusargs("trace_io"))
                         $display("SIGNAL CFG: instruction delay=%0d", dout[15:0]);
@@ -987,13 +1142,13 @@ module tb_protected_mode #(
                 // P2i Lab: +mem_wrap_writes stores a write above the memory at the address a read
                 // there reads (wrapped), so a program can read back what it wrote into the VGA
                 // aperture (A0000h-BFFFFh lands on 20000h-3FFFFh): p2i_vgapost
-                if (mem_wrap_writes && (byte_addr >= MEM_SIZE))
-                    byte_addr = byte_addr & (MEM_SIZE - 1);
+                if (mem_wrap_writes && (byte_addr >= mem_lim))
+                    byte_addr = byte_addr & (mem_lim - 1);
 
                 if (mem_open && (byte_addr[31:12] == ((20'h01000 << ram_size_tb) - 20'd1))) begin          // (ramin)
                     for (int b = 0; b < 4; b++) if (be[b]) mem_top[byte_addr[11:0] + b[11:0]] <= dout[8*b +: 8];
                 end
-                if (byte_addr < MEM_SIZE) begin
+                if (byte_addr < mem_lim) begin
                     if (be[0]) mem[byte_addr+0] <= dout[7:0];
                     if (be[1]) mem[byte_addr+1] <= dout[15:8];
                     if (be[2]) mem[byte_addr+2] <= dout[23:16];
@@ -1095,7 +1250,7 @@ module tb_protected_mode #(
             $display("[TB] Loaded %0d raw memory bytes from %s",
                      raw_mem_bytes, raw_memfile);
         end else if ($value$plusargs("mem=%s", memfile)) begin
-            for (int i = 0; i < MEM_SIZE; i++)
+            for (int i = 0; i < MEM_ARR; i++)
                 mem[i] = 8'h00;
             $readmemh(memfile, mem);
             $display("[TB] Loaded memory from %s", memfile);
@@ -1378,6 +1533,59 @@ module tb_protected_mode #(
         reset_n = 1;
         #1;
 
+        p2i_rst_state(1'b0);                                                        // P2i Lab (+reset_at, at the end)
+        start_state;
+        $display("[TB] CPU reset complete, starting execution");
+        $display("");
+
+        // P2i Lab (2026-12-24): +reset_at=N: N clocks behind its start the processor is reset (+reset_len=L clocks, 16; the MiSTer holds it for thousands at its Reset
+        // and for 15 after a triple fault), the bench's memory and signals go back to their start, and the program runs again from its first instruction. The words
+        // behind the mark 5E5E5E5E must be those of a first start, and the clocks, too. What the reset leaves is compared with what it left the first time.
+        if ($value$plusargs("reset_at=%d", reset_at)) begin
+            void'($value$plusargs("reset_len=%d", reset_len));
+            repeat (reset_at) @(posedge clk);
+            #1;
+            $display("IO WR port=00e4 data=5e5e5e5e");
+            $display("[TB] reset at cycle %0d, CS:EIP %04X:%08X, microcode %03X, CR0 %08X, EFLAGS %08X", cycle, dut.CS, dut.EIP, dut.uc_addr, dut.CR0, dut.EFLAGS);
+            reset_n = 0;
+            repeat (reset_len) @(posedge clk);
+            #1;
+            for (int i = 0; i < mem_lim; i++) mem[i] = 8'h00;
+            $readmemh(memfile, mem);
+            for (int i = 0; i < 4096; i++) mem_top[i] = 8'h00;
+            intr = 1'b0; nmi = 1'b0; intr_request = 1'b0; nmi_request = 1'b0; intr_delay = 0; signal_delay_cycles = 50; signal_delay_instr = 0;
+            intr_instr_remaining = 0; nmi_instr_remaining = 0; intr_hardwired_load_arm = 1'b0; nmi_pulse_cycles = 1; nmi_hold_count = 0;
+            inta_first = 1'b0; inta_resp_pending = 1'b0; intr_vector = 8'h20;
+            rd_wait_count = 0; rd_remaining = 8'd0; rd_index = 8'd0; rd_io_pending = 1'b0; wr_wait_count = 0; resp_valid = 1'b0;
+            test_status = 8'h00; test_data = 32'h0; test_done = 1'b0; e4_n = 0; e4_s = 32'd0;
+            cycle = 0; instruction_count = 0; prev_instruction_boundary = 1'b0; hlt_halted = 1'b0;
+            vipt_ea_interlock_cycles = 0; vipt_store_wait_issues = 0; vipt_store_replays = 0; vipt_store_replay_pending = 1'b0;
+            dma_valid = 1'b0; dma_wait = 0;
+            @(negedge clk);
+            reset_n = 1;
+            #1;
+            p2i_rst_state(1'b1);
+            start_state;
+        end
+    end
+
+    int reset_at = 0, reset_len = 16;
+    logic [31:0] rst_w [0:63];
+    // What the reset leaves of the program's registers, before the bench writes its own start state: kept the first time, compared the second time
+    task p2i_rst_state(input bit again);
+        automatic logic [31:0] w [0:63];
+        for (int k = 0; k < 64; k++) w[k] = 32'd0;
+        w[0] = {dut.CS, dut.DS}; w[1] = {dut.SS, dut.ES}; w[2] = {dut.FS, dut.GS}; w[3] = {dut.LDTR, dut.TR}; w[4] = dut.EIP; w[5] = dut.EFLAGS; w[6] = dut.CR0;
+        w[7] = dut.CR2; w[8] = dut.CR3; w[9] = dut.DR6; w[10] = dut.DR7; for (int k = 0; k < 4; k++) w[11 + k] = dut.DR03[k];
+        w[15] = dut.seg_unit.gdt_base; w[16] = {12'd0, dut.seg_unit.gdt_limit}; w[17] = dut.seg_unit.idt_base; w[18] = {12'd0, dut.seg_unit.idt_limit};
+        for (int k = 0; k < 8; k++) {w[20 + 3 * k], w[21 + 3 * k], w[22 + 3 * k]} = 96'(dut.seg_unit.desc_cache[k]);
+        for (int k = 0; k < 64; k++) begin
+            if (!again) rst_w[k] = w[k];
+            else if (rst_w[k] !== w[k]) $display("P2I RESET MISMATCH: register word %0d is %08x behind the second reset, %08x behind the first", k, w[k], rst_w[k]);
+        end
+    endtask
+
+    task start_state;
         // Initialize CPU state immediately after reset release, before the next
         // clock edge. Write the compact hidden-descriptor bank directly.
         dut.CS = init_cs[15:0];
@@ -1429,10 +1637,7 @@ module tb_protected_mode #(
 
         if (snapshot_mode)
             -> load_snapshot_x87_state;
-
-        $display("[TB] CPU reset complete, starting execution");
-        $display("");
-    end
+    endtask
 
     // Main test loop
     always @(posedge clk) begin
@@ -1499,7 +1704,7 @@ module tb_protected_mode #(
                     for (int range_index = 0; range_index < checksum_count; range_index++) begin
                         checksum[range_index] = 64'hcbf29ce484222325;
                         for (int i = 0; i < checksum_bytes[range_index]; i++) begin
-                            if ((checksum_start[range_index] + i) < MEM_SIZE) begin
+                            if ((checksum_start[range_index] + i) < mem_lim) begin
                                 int unsigned a;
                                 a = checksum_start[range_index] + i;
                                 checksum[range_index] = checksum[range_index] ^
@@ -1849,7 +2054,7 @@ module tb_protected_mode #(
             else if (dma_room && !(valid && ready && write)) begin
                 dma_valid <= 1'b0;
                 dma_n <= dma_n + 1;
-                if (dma_mode == 2) mem[dma_addr & (MEM_SIZE - 1)] <= dma_rng[15:8];
+                if (dma_mode == 2) mem[dma_addr & (mem_lim - 1)] <= dma_rng[15:8];
                 if ((dut.memory_inst.cache_unit_inst.dcache_inst.state == 3'd3) &&
                     (dut.memory_inst.cache_unit_inst.dcache_inst.req_addr_r[31:4] == dma_addr[31:4]))
                     dma_d <= dma_d + 1;
@@ -1860,7 +2065,7 @@ module tb_protected_mode #(
         end else if (!test_done && ((dma_rng[31:8] % dma_period) == 0)) begin
             automatic logic [2:0] k = (dma_rng[2:0] < dma_rng[5:3]) ? dma_rng[2:0] : dma_rng[5:3];
             automatic logic [31:0] a = dma_lines[k] + {28'd0, dma_rng[11:8]};
-            automatic logic [31:0] m = a & (MEM_SIZE - 1);
+            automatic logic [31:0] m = a & (mem_lim - 1);
             if ((dma_mode != 2) || ((a >= 32'h0002_0000) && (a < 32'h0002_F000)) ||
                 ((a > 32'h0001_0000) && (a < 32'h0001_FFFF) && (mem[m] == 8'hCC) &&
                  (mem[m - 1] == 8'hCC) && (mem[m + 1] == 8'hCC))) begin
@@ -1879,7 +2084,7 @@ module tb_protected_mode #(
     // address bits: a tag entry is the valid bit and the bits above the set.)
     int audit_bad = 0, audit_d = 0, audit_i = 0;
     function automatic logic [31:0] audit_mem(input logic [31:0] a);
-        automatic logic [31:0] m = a & (MEM_SIZE - 1);
+        automatic logic [31:0] m = a & (mem_lim - 1);
         return {mem[m + 3], mem[m + 2], mem[m + 1], mem[m]};
     endfunction
     task cache_audit;

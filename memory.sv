@@ -31,6 +31,9 @@ module memory #(
     input      [31:0]  dcache_req_wdata,
     input      [31:0]  dcache_direct_wdata,
     input      [31:0]  store_wdata_live,     // P2i Lab (stdat): the word's store data, not placed (z486.sv mem_wdata)
+    input              store_wd_own,         // P2i Lab (stnear, data_access.sv): the same by its parts
+    input      [31:0]  store_wd_dest,
+    input      [31:0]  store_wd_rest,
     input              dcache_wd_live,       // P2i Lab (stdat): the demand request's data are these (paging_unit.sv)
     input       [1:0]  dcache_wd_off,
     input       [1:0]  dcache_wd_size,
@@ -82,12 +85,21 @@ module memory #(
     input       [3:0]  fast_store_be,
     input      [31:0]  fast_store_wdata,
     output             fast_store_accepted,
+    input              fmv_vid_wr,           // P2i Lab (fmvid, bus_unit.sv): REP MOVSD's short loop writes to the video memory
+    input              fmv_vid_push,
+    input      [31:2]  fmv_vid_addr,
+    output             vwq_full,
     output             dcache_wr_ready,      // the L1 takes a direct store this cycle (registered)
 
     // Non-owning hardwired-load preread. A miss is retried through the demand
     // request interface above; this port never starts a fill by itself.
     input              dcache_vipt_probe_valid,
     input              dcache_vipt_probe_d2,      // P2i Lab (probesel): it is a direct load's at its issue
+    input      [11:0]  dcache_vipt_pra_sum,       // P2i Lab (prad, l1_cache.sv)
+    input      [11:0]  dcache_vipt_pra_oth,
+    input              dcache_vipt_pra_ea,
+    input              dcache_vipt_pra_iss,
+    input      [1:0]   dcache_vipt_pra_ld,
     input      [11:0]  dcache_vipt_probe_offset,
     output             dcache_vipt_probe_ready,
     output             dcache_vipt_probe_accepted,
@@ -102,9 +114,14 @@ module memory #(
     output             dcache_vipt_resolve_hit,
     output             dcache_vipt_hit_core,  // P2i Lab: the same hit without resolve_valid
     output     [31:0]  dcache_vipt_resolve_data,
+    input      [1:0]   dcache_vipt_res_lane,       // P2i Lab (hvfold, l1_cache.sv)
+    input      [1:0]   dcache_vipt_res_tb,
+    output     [16:0]  dcache_vipt_res_ba,
+    output     [16:0]  dcache_vipt_res_bb,
     input              dcache_vipt_resolve_fill,
     output             dcache_vipt_fill_start,
     output             dcache_vipt_miss_retry,     // P2i Lab (fillrp): the miss may be tried again
+    output             dcache_fill_wr_open,        // P2i Lab (sthold): a store that comes now is held behind a fill
     output             dcache_vipt_fill_resp_valid,
     output     [31:0]  dcache_vipt_fill_resp_data,
     output             dcache_fill_now,            // P2i Lab (dinmem): see l1_cache.sv
@@ -215,6 +232,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_req_be(dcache_req_be),
     .dcache_req_wdata(dcache_req_wdata),
     .store_wdata_live(store_wdata_live),     // P2i Lab (stdat)
+    .store_wd_own(store_wd_own), .store_wd_dest(store_wd_dest), .store_wd_rest(store_wd_rest),   // P2i Lab (stnear)
     .dcache_wd_live(dcache_wd_live),
     .dcache_wd_off(dcache_wd_off),
     .fast_store_other(fast_store_other),
@@ -237,6 +255,8 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .fast_store_accepted(fast_store_accepted),
     .dcache_vipt_probe_valid(dcache_vipt_probe_valid),
     .dcache_vipt_probe_d2(dcache_vipt_probe_d2),
+    .dcache_vipt_pra_sum(dcache_vipt_pra_sum), .dcache_vipt_pra_oth(dcache_vipt_pra_oth), .dcache_vipt_pra_ea(dcache_vipt_pra_ea),   // P2i Lab (prad)
+    .dcache_vipt_pra_iss(dcache_vipt_pra_iss), .dcache_vipt_pra_ld(dcache_vipt_pra_ld),
     .dcache_vipt_probe_offset(dcache_vipt_probe_offset),
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
@@ -251,9 +271,14 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_resolve_hit(dcache_vipt_resolve_hit),
     .dcache_vipt_hit_core(dcache_vipt_hit_core),
     .dcache_vipt_resolve_data(dcache_vipt_resolve_data),
+    .dcache_vipt_res_lane(dcache_vipt_res_lane),       // P2i Lab (hvfold)
+    .dcache_vipt_res_tb(dcache_vipt_res_tb),
+    .dcache_vipt_res_ba(dcache_vipt_res_ba),
+    .dcache_vipt_res_bb(dcache_vipt_res_bb),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
     .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
+    .dcache_fill_wr_open(dcache_fill_wr_open),
     .dcache_vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),
     .dcache_vipt_fill_resp_data(dcache_vipt_fill_resp_data),
     .dcache_fill_now(dcache_fill_now), .dcache_fill_sq_be(dcache_fill_sq_be),                    // P2i Lab (dinmem)
@@ -322,6 +347,7 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_req_be(dcache_req_be),
     .dcache_direct_wdata(dcache_direct_wdata),
     .store_wdata_live(store_wdata_live),     // P2i Lab (stdat)
+    .store_wd_own(store_wd_own), .store_wd_dest(store_wd_dest), .store_wd_rest(store_wd_rest),   // P2i Lab (stnear)
     .dcache_wd_live(dcache_wd_live),
     .dcache_wd_off(dcache_wd_off),
     .dcache_wd_size(dcache_wd_size),
@@ -354,6 +380,7 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .dcache_rd_bus(dcache_rd_bus),             // P2i Lab (oprlate)
     // Execution core: WR_FAST store in flight
     .fast_store_valid(fast_store_valid),
+    .fmv_vid_wr(fmv_vid_wr), .fmv_vid_push(fmv_vid_push), .fmv_vid_addr(fmv_vid_addr), .vwq_full(vwq_full),       // P2i Lab (fmvid)
     // FPU: coprocessor data-port cycles
     .x87_req_selected(x87_req_selected),
     .x87_req_accepted(x87_req_accepted),

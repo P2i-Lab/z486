@@ -224,6 +224,8 @@ typedef struct packed {
     logic nested_task;
     logic io_ok;
     logic no_interrupt;
+    logic no_int_ndb;           // P2i Lab (dbglast): the same but for a data breakpoint,
+    logic dbg_now;              //   and that breakpoint
     logic x87_not_busy;
     logic x87_error;
     logic task_16bit;
@@ -1653,7 +1655,6 @@ localparam logic [5:0] FPU_FRSTOR       = 6'h3F;  // FPU Restore State (287 vs 3
 // Common microcode addresses returned by protection unit
 // (0x000 = test passed, non-zero = exception handler or special routine)
 localparam logic [11:0] PROT_CONTINUE           = 12'h000;  // Test passed, continue
-localparam logic [11:0] PROT_GP_FAULT           = 12'h801;  // General Protection Fault (#GP)
 localparam logic [11:0] PROT_STACK_FAULT        = 12'h863;  // Stack Fault (#SS)
 localparam logic [11:0] PROT_SEGMENT_NOT_PRESENT= 12'h871;  // Segment Not Present (#NP)
 localparam logic [11:0] PROT_GATE_HANDLER       = 12'h5B3;  // Gate handler (not a fault)
@@ -1884,5 +1885,123 @@ function automatic [27:0] src_tn_predecode(input [5:0] s);
         src_tn_predecode = k;
     end
 endfunction
+
+// P2i Lab (ivsrc, timing only, both cores, 2026-12-24): WHAT A MICROCODE WORD ADDS TO MAKE AN ADDRESS (IND and its linear address, address_unit.sv),
+// decoded with the word. The two operands came through the trees of all sources (forty registers, then the registers' forms) and over the way from the data
+// unit's middle to the address unit: with the addition behind them among the longest paths of every compile. The words that write IND use few of these
+// sources. Each operand has a tree of its own now (data_unit.sv, iv_a and iv_b): two gates.
+//   [9:0] the first operand's picks among {TMPB, TMPC, SIGMA}, {TMPG, TMPE, COUNTR}, {EIP, TMPH, the immediate}, {SLCTR, TMPD, TMPeIP}, {EA, LDTR, SLCTR
+//   without its low three bits}; [10] all ones; [11] IND itself; [12] a register that the word or the instruction names, or OPR_R (0 when it names none).
+//   [14:13] the second one's pick among {TMPB, TMPC, SIGMA}; [15] IMM8; [16] a register or OPR_R; [26:17] a constant {bit 31, bits 30:8, bits 7:0};
+//   [27] WORDSZ, [28] NEGWSZ, [29] INCREM; [30] the step (IN+D); [31] the displacement that a Jcc's first word has held.
+// Checks "P2I IVSRC MISMATCH" (simulation): the operands against the former ones (address_unit.sv), and no word of the memory asks for a source that is not
+// here (ucode_rom.sv).
+function automatic [9:0] ivs_const(input [5:0] a);
+    case (a)
+        ALUSRC_ALLONES, ALUSRC_CONST_NEG1: ivs_const = 10'h3FF;
+        ALUSRC_CONST_NEG2:  ivs_const = 10'h3FE;
+        ALUSRC_CONST_NEG4:  ivs_const = 10'h3FC;
+        ALUSRC_CONST_FC:    ivs_const = 10'h2FC;
+        ALUSRC_CONST_8:     ivs_const = 10'h008;
+        ALUSRC_CONST_40:    ivs_const = 10'h040;
+        ALUSRC_CONST_0D:    ivs_const = 10'h00D;
+        ALUSRC_CONST_5D:    ivs_const = 10'h05D;
+        ALUSRC_CONST_1:     ivs_const = 10'h001;
+        ALUSRC_CONST_2:     ivs_const = 10'h002;
+        ALUSRC_CONST_16:    ivs_const = 10'h010;
+        ALUSRC_CONST_3:     ivs_const = 10'h003;
+        ALUSRC_CONST_4:     ivs_const = 10'h004;
+        ALUSRC_CONST_6:     ivs_const = 10'h006;
+        ALUSRC_CONST_7:     ivs_const = 10'h007;
+        ALUSRC_CONST_0F:    ivs_const = 10'h00F;
+        ALUSRC_CONST_65:    ivs_const = 10'h065;
+        ALUSRC_CONST_1F:    ivs_const = 10'h01F;
+        ALUSRC_CONST_60:    ivs_const = 10'h060;
+        ALUSRC_CONST_9:     ivs_const = 10'h009;
+        ALUSRC_CONST_29:    ivs_const = 10'h029;
+        ALUSRC_CONST_70:    ivs_const = 10'h070;
+        ALUSRC_CONST_73:    ivs_const = 10'h073;
+        ALUSRC_CONST_71:    ivs_const = 10'h047;
+        default:            ivs_const = 10'h000;
+    endcase
+endfunction
+function automatic [31:0] ivs_predecode(input [36:0] w);
+    logic        pa, al, sr, pl, dl, jn, bl, f8;
+    logic [5:0]  s, a;
+    logic [31:0] k;
+    begin
+        s  = w[23:18];
+        a  = w[36:31];
+        pa = (w[5:0] == BUSOP_IND_PLUS_ALU);
+        al = (w[5:0] == BUSOP_IND_ALU2);
+        sr = (w[5:0] == BUSOP_IND_SRC) || (w[5:0] == BUSOP_RD_FMV) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_IND_FMV);
+        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS);
+        dl = (w[5:0] == BUSOP_IN_PLUS_D) || (w[5:0] == BUSOP_WR_STEP) || (w[5:0] == BUSOP_RD_STEP);
+        jn = pa && (w[17:11] == ALUJMP_JNcond);
+        bl = (pa && !jn) || pl || al;
+        f8 = al && (w[30:24] == DEST_DES_IO) && (a == ALUSRC_SIGMA);                    // the x87's port, 800000F8h (ucode_rom.sv, fpu_f8_predecode)
+        k  = 32'd0;
+        if (pa || sr)
+            case (s)
+                SRC_TMPB:    k[1:0] = 2'd1;
+                SRC_TMPC:    k[1:0] = 2'd2;
+                SRC_SIGMA:   k[1:0] = 2'd3;
+                SRC_TMPG:    k[3:2] = 2'd1;
+                SRC_TMPE:    k[3:2] = 2'd2;
+                SRC_COUNTR:  k[3:2] = 2'd3;
+                SRC_EIP:     k[5:4] = 2'd1;
+                SRC_TMPH:    k[5:4] = 2'd2;
+                SRC_IMM:     k[5:4] = 2'd3;
+                SRC_TMP_TR:  k[7:6] = 2'd1;
+                SRC_TMPD:    k[7:6] = 2'd2;
+                SRC_TMPeIP:  k[7:6] = 2'd3;
+                SRC_EA:      k[9:8] = 2'd1;
+                SRC_LDTR:    k[9:8] = 2'd2;
+                SRC_SLCTR:   k[9:8] = 2'd3;
+                SRC_NEG1:    k[10]  = 1'b1;
+                SRC_IRF2:    k[11]  = 1'b1;
+                default: ;
+            endcase
+        else
+            k[11] = !al;
+        k[12] = pa || sr;
+        if (bl) begin
+            case (a)
+                ALUSRC_TMPB:  k[14:13] = 2'd1;
+                ALUSRC_TMPC:  k[14:13] = 2'd2;
+                ALUSRC_SIGMA: k[14:13] = f8 ? 2'd0 : 2'd3;
+                ALUSRC_IMM8:  k[15]    = 1'b1;
+                default: ;
+            endcase
+            k[26:17] = f8 ? 10'h2F8 : ivs_const(a);
+            k[27]    = (a == ALUSRC_WORDSZ);
+            k[28]    = (a == ALUSRC_NEGWSZ);
+            k[29]    = (a == ALUSRC_INCREM);
+        end
+        k[16] = bl;
+        k[30] = dl;
+        k[31] = jn;
+        ivs_predecode = k;
+    end
+endfunction
+// synthesis translate_off
+// whether both operands of a word have their source among these (for the check of the whole memory, ucode_rom.sv)
+function automatic logic ivs_known(input [36:0] w);
+    logic        pa, al, sr, pl;
+    logic [31:0] k;
+    logic        sk, ak;
+    begin
+        pa = (w[5:0] == BUSOP_IND_PLUS_ALU);
+        al = (w[5:0] == BUSOP_IND_ALU2);
+        sr = (w[5:0] == BUSOP_IND_SRC) || (w[5:0] == BUSOP_RD_FMV) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_IND_FMV);
+        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS);
+        k  = ivs_predecode(w);
+        sk = (src_tn_predecode(w[23:18]) == 28'd0) || (k[11:0] != 12'd0);               // a source beside the tree (a register, OPR_R, 0), or one of the picks
+        ak = (w[36:34] == 3'd0) || (w[36:31] == ALUSRC_DSTREG) || (w[36:31] == ALUSRC_SRCREG) || (w[36:31] == ALUSRC_OPR_R) ||
+             (w[36:31] == ALUSRC_ZERO) || (w[36:31] == ALUSRC_CONST_0) || (k[15:13] != 3'd0) || (k[29:17] != 13'd0);
+        ivs_known = (!(pa || sr) || sk) && (!((pa && (w[17:11] != ALUJMP_JNcond)) || pl || al) || ak);
+    end
+endfunction
+// synthesis translate_on
 
 endpackage

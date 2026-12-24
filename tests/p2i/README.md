@@ -232,6 +232,14 @@ Both run from `tests/` on the x87 build of the protected-mode bench
   code, behind a shorter limit, with a breakpoint on the target, in virtual 8086 mode; behind a Jcc whose flags the
   instruction in front makes. Port E4: each part's number, then the number of checks, 11, the number of #PF and of
   traps. `+p2i_dtc_break=1` to `5` must fail. Passes on both cores (about 14 M clocks).
+- `p2i_dtcmode.asm`, `.json`: the same bytes run in 16- and 32-bit protected mode, virtual 8086 mode and real mode, which
+  follow each other by far JMP, CALL, RET, IRET, INT, MOV CR0 and LMSW; each change goes straight to a relative branch,
+  into lines whose targets were kept decoded in the mode before (dtc, dtcmode, decoder.sv). Port E4: the number of runs,
+  51h; after a failure the run, EAX, the value expected. On the Fast core each `+p2i_dtcmode_break=1` to `4` and
+  `+p2i_dtc_break=3` must fail. Passes on both cores (about 13000 clocks).
+- `p2i_tgtpfx.asm`, `.json`: taken branches with prefix bytes behind them that never run, some to a line that comes in the
+  very clock of the flush (romln, prefetch.sv and decoder.sv). Port E4: BX, 1C2h, and the sum of the bytes it named, 96h.
+  On the Fast core `+p2i_romln_break=4` must fail. Passes on both cores (about 12000 clocks).
 - `p2i_gprw.asm`, `.json`: two writes of one register, or of its parts, that follow each other at once (loads,
   deferred shifts, ALU results, POP, LODS): the younger one's bytes win and the older one's others stay (data_unit.sv,
   gprwr, gprport). Each pair, and the instruction that reads the register behind it, run with NOPs between them, then
@@ -443,3 +451,37 @@ Each of these programs fails on a core without the correction it is named after 
   `p2i_img16` (`+p2i_x87img_off`), `p2i_x87fylz`, `p2i_x87dnl` (`+p2i_fldde_off`), `p2i_x87wait`.
 - `p2i_segld`, `p2i_segld1`, `p2i_segld2` (`gen_p2i_segld.py`): the instruction right behind a load of a segment register, 635 pairs;
   `p2i_ldsles_rm_dr`, `p2i_ldsles_v86_dr` (`gen_p2i_dr.py`): LDS and LES of real and virtual-8086 mode with a debug register armed.
+- Faults behind other instructions (the versions of 24 December 2026): `p2i_espst`, `p2i_espst2`, `p2i_espst3`, `p2i_late1` to `p2i_late4` (`+p2i_espst_off`), `p2i_clwait` to
+  `p2i_clwait3` (`+p2i_clwait_off`), `p2i_slotlim`, `p2i_slotlim2` (`+p2i_slotlim_off`; the Fast core only), `p2i_gp0` (`+p2i_gp0_off`).
+- An instruction at the end of its page, the next page absent: `p2i_lastin`, `p2i_lastin2`, `p2i_larpf`, `p2i_repnp`, `p2i_reppf` (`+p2i_repflt_off`), `p2i_dpfirst` to
+  `p2i_dpfirst4` (`+p2i_dpfirst_off`), `p2i_split1`, `p2i_split2`, `p2i_stkp1` to `p2i_stkp4` (level 3, stacks beside the edge of a page; no switch: right before, too).
+- Random code whose pages keep vanishing (`realcpu/` made the words): `p2i_rptflt1` to `p2i_rptflt3` (`+p2i_rptflt_off`: the processor stands still), `p2i_rpg2` to
+  `p2i_rpg21` (32-bit and 16-bit code of level 3, virtual-8086 code, the same under a monitor and with task switches; the first of the 21 is left out: it reads its
+  own code, which two versions of NASM encode differently; several of them fail with `+p2i_dpfirst_off`,
+  `+p2i_repflt_off`, `+p2i_clwait_off` or `+p2i_vmtsk_off`; `p2i_rpg5` is code of level 0 that loads CR0, CR3, the tables and the debug registers itself).
+- Faults inside faults: `p2i_dfpf`, `p2i_dfcls`, `p2i_dblmat` (its words are new) (`+p2i_dfcls_off`, `+p2i_dovst_break`), `p2i_vmback` (`+p2i_vmback_off`), `p2i_tskcpl`, `p2i_tskcpl2` (`+p2i_tskcpl_off`).
+- Modes and tasks: `p2i_csrpl` (`+p2i_csrpl_off`: into protected mode and back without a far jump), `p2i_csrpl2` to `p2i_csrpl5` (`+p2i_cssis_off`, `+p2i_cssis_break`, `+p2i_cskeep_break`: a return
+  refused, or one that succeeds onto an absent page or with an interrupt waiting, from that window), `p2i_vmtsk` (`+p2i_vmtsk_off`: a task switch into virtual-8086 mode).
+- The ways between the modes, walked one by one (each case of the first seven is one instruction or one way): `p2i_modes1` to `p2i_modes8` (real and protected mode: MOV CR0, LMSW and SMSW from and to every register and
+  memory form and refused values of CR0, instructions right behind MOV CR0 and LMSW, single step, breakpoints, waiting interrupts, tables, selectors, random sequences), `p2i_vcpi`, `p2i_dpmi`, `p2i_v86gate`, `p2i_v86tasks`, `p2i_iomap`, `p2i_cgparm`, `p2i_v86seg` (virtual-8086 mode as
+  memory managers and Windows use it). `p2i_modes3` to `p2i_modes5` have no entry for the bench's random interrupts (`+fuzz_irq_period`).
+- The A20 gate, moved by the program (`+a20_port`): `p2i_a20a` (as DOS programs do), `p2i_a20b` (the page tables under the gate), `p2i_a20c` (code by every alias), `p2i_a20d`, `p2i_a20e` (random accesses in real and
+  virtual-8086 mode).
+- Page tables: `p2i_cr3walk` (`+p2i_cr3walk_off`, `+p2i_cr3walk_break=1`: a page walk of the prefetch that began before a load of CR3), `p2i_pfagain` (`+p2i_pfagain_off`, `+p2i_pfagain_break=1..3`: a page
+  that the prefetch was refused before CR3, CR0 or an INVLPG changed the tables), `p2i_pgoff` (`+p2i_cr3walk_break=3`: the same in the clock in which paging goes off), `p2i_rmwwalk1`, `p2i_rmwwalk2`
+  (`+p2i_rmwwalk_off`, `+p2i_rmwwalk_break`: ADD, OR and the like to a table's entry that the walk of a code page is reading), `p2i_cr3front` (39 kinds of access right in front of MOV CR3
+  or INVLPG: each belongs to the old tables; no switch: right before, too).
+- The end of the code segment in real mode: `p2i_ptleft` to `p2i_ptleft4` (`+p2i_ptleft_off`: the processor stands still), `p2i_sbrlim` to `p2i_sbrlim4` (`+p2i_sbrlim_off`, `+p2i_firstlim_off`).
+- Events: `p2i_dr7ice`, `p2i_dr7ice2` (`+p2i_dr7ice_off`: the processor stands still), `p2i_nmitrap` to `p2i_nmitrap3` (`+p2i_nmihold_off`), `p2i_dbgrep1`, `p2i_dbgrep2` (`+p2i_dbglast_break=1|2`).
+- Changes for speed that must not show: `p2i_pushm`, `p2i_spopen`, `p2i_spopen2` (`+p2i_spopen_off`, `+p2i_spopen_break=1..4`), `p2i_xord` (`+p2i_xord_off`), `p2i_sthold`, `p2i_sthold2`, `p2i_smcq`,
+  `p2i_memrnd1`, `p2i_memrnd2` (`+p2i_sthold_break=1..5`, `+p2i_plru_break=1..3`), `p2i_shall`, `p2i_shpair` (`+p2i_shplain_break=1..6`), `p2i_ldsh0` to `p2i_ldsh2` (`+p2i_oprsh_break`),
+  `p2i_eafwd` (`+p2i_easel_break=1..4`, `+p2i_eafwd_break=1..3`), `p2i_stkone` (`+p2i_stkone_break`), `p2i_ivsrc` (`+p2i_ivsrc_break=1..5`), `p2i_hvfold` (`+p2i_hvfold_break=1..4`), `p2i_lockpfx`
+  (`+p2i_entflat_break=1..3`), `p2i_dtcmode`, `p2i_tgtpfx`.
+- The picture copy (`REP MOVSD` onto the video memory and elsewhere): `p2i_fmvid` (with `+mem_vga_beside` and memory pauses), `p2i_fmvpg` to `p2i_fmvpg3` (`+p2i_fmvpg_break=1`, `+p2i_fmvid_break=1..5`; the second and the third
+  with `+mem_wrap_writes`, the third also with `+p2i_wscnp_off`).
+- x87: `p2i_nowait` (`+p2i_nowait_off`, `+p2i_nowait_break`: FLDCW, FLDENV and FRSTOR with an error pending and CR0.NE = 0), `p2i_ferr1` to `p2i_ferr3` (a DOS program's x87 errors by interrupt 13; also with `+ferr_irq13`), `p2i_x87_stale64` (`+p2i_stale64_break`: the Fast core stands still), `p2i_x87rg1` to `p2i_x87rg3` (`+p2i_rgiss_off`, `+p2i_rgiss_break=1..3`).
+
+The machine around the processor, which the bench can move as well: `+cpu_speed=N` is the menu's CPU Speed (0 full, 1 to 7: 15, 30, 56, 6, 5, 4, 3 MHz), `+cpu_speed_fuzz=P` changes it every P clocks,
+`+z486_fast_toggle=N` and `+z486_cache_toggle=N` switch the fast paths and the caches off and on again, `+reset_at=N` resets the processor in the middle of a program and starts the program again (the words behind the
+mark 5E5E5E5E must be those of a first start), `+a20_off` starts with the A20 gate closed and `+a20_port` lets the program move it (`+a20_wait=N`, `+a20_lead=N`), `+ferr_irq13` joins the coprocessor's error line
+to interrupt 13 as an AT does (`+ferr_lat=N`, `+ferr_ilat=N`), `+mem_4m` gives 4 MB of memory. No program may give other words with them, but for those that count clocks.

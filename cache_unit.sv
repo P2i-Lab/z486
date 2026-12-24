@@ -32,6 +32,9 @@ module cache_unit
     input  logic [3:0] dcache_req_be,
     input  logic [31:0] dcache_req_wdata,
     input  logic [31:0] store_wdata_live,   // P2i Lab (stdat): the word's store data, not placed
+    input  logic store_wd_own,              // P2i Lab (stnear, data_access.sv): the same by its parts
+    input  logic [31:0] store_wd_dest,
+    input  logic [31:0] store_wd_rest,
     input  logic dcache_wd_live,            // P2i Lab (stdat): the demand request's data are these, at this offset
     input  logic [1:0] dcache_wd_off,
     input  logic dcache_req_is_io,
@@ -55,6 +58,11 @@ module cache_unit
     output logic fast_store_accepted,
     input  logic dcache_vipt_probe_valid,
     input  logic dcache_vipt_probe_d2,      // P2i Lab (probesel): it is a direct load's at its issue
+    input  logic [11:0] dcache_vipt_pra_sum,    // P2i Lab (prad, l1_cache.sv): the probe's address by its pieces, and what decides about the read port
+    input  logic [11:0] dcache_vipt_pra_oth,
+    input  logic        dcache_vipt_pra_ea,
+    input  logic        dcache_vipt_pra_iss,
+    input  logic [1:0]  dcache_vipt_pra_ld,
     input  logic [11:0] dcache_vipt_probe_offset,
     output logic dcache_vipt_probe_ready,
     output logic dcache_vipt_probe_accepted,
@@ -69,9 +77,14 @@ module cache_unit
     output logic dcache_vipt_resolve_hit,
     output logic dcache_vipt_hit_core,          // P2i Lab: the same hit without resolve_valid
     output logic [31:0] dcache_vipt_resolve_data,
+    input  logic [1:0]  dcache_vipt_res_lane,   // P2i Lab (hvfold, l1_cache.sv)
+    input  logic [1:0]  dcache_vipt_res_tb,
+    output logic [16:0] dcache_vipt_res_ba,
+    output logic [16:0] dcache_vipt_res_bb,
     input  logic dcache_vipt_resolve_fill,      // a miss may fill at once
     output logic dcache_vipt_fill_start,        // the miss's fill started
     output logic dcache_vipt_miss_retry,        // P2i Lab (fillrp): the miss may be tried again
+    output logic dcache_fill_wr_open,           // P2i Lab (sthold): a store that comes now is held behind a fill
     output logic dcache_vipt_fill_resp_valid,   // its missing dword
     output logic [31:0] dcache_vipt_fill_resp_data,
     output logic        dcache_fill_now,        // P2i Lab (dinmem): see l1_cache.sv
@@ -178,6 +191,7 @@ wire [31:0] dcache_store_patch_addr;
 wire [31:0] dcache_store_patch_data;
 wire  [3:0] dcache_store_patch_be;
 wire        dcache_store_patch_valid;
+wire        dcache_store_waits;                 // P2i Lab (spopen): the data cache -> the instruction cache
 wire  [7:0] icache_fill_idx;            // P2i Lab (fline)
 wire        dcache_ifill_store_hit;     // P2i Lab (fline)
 // dcache_mem_addr: port
@@ -383,6 +397,7 @@ l1_cache #(
     .cpu_din(dcache_cpu_wdata),
     .cpu_din_live(store_wdata_live),         // P2i Lab (stdat)
     .cpu_din_sel(dcache_cpu_wd_live),
+    .cpu_din_own(store_wd_own), .cpu_din_dest(store_wd_dest), .cpu_din_rest(store_wd_rest),   // P2i Lab (stnear)
     .cpu_din_off(dcache_cpu_wd_off),
     .cpu_dout(dcache_cpu_dout),
     .cpu_be(dcache_cpu_be),
@@ -404,9 +419,14 @@ l1_cache #(
     .store_patch_data(dcache_store_patch_data),
     .store_patch_be(dcache_store_patch_be),
     .store_patch_valid(dcache_store_patch_valid),
+    .store_waits(dcache_store_waits),               // P2i Lab (spopen)
+    .fill_wr_open(dcache_fill_wr_open),             // P2i Lab (sthold)
     .vipt_probe_offset(dcache_vipt_probe_offset),
     .vipt_probe_valid(dcache_vipt_probe_valid),
     .vipt_probe_d2(dcache_vipt_probe_d2),
+    .vipt_pra_sum(dcache_vipt_pra_sum), .vipt_pra_oth(dcache_vipt_pra_oth), .vipt_pra_ea(dcache_vipt_pra_ea),   // P2i Lab (prad)
+    .vipt_pra_iss(dcache_vipt_pra_iss), .vipt_pra_ld(dcache_vipt_pra_ld), .cpu_prio_st(fast_store_vnf), .cpu_prio_fs(fast_store_valid),
+    .cpu_prio_pg(dcache_req_preread_priority),
     .vipt_probe_ready(dcache_vipt_probe_ready),
     .vipt_probe_accepted(dcache_vipt_probe_accepted),
     .vipt_probe_direct_accepted(dcache_vipt_probe_direct_accepted),
@@ -418,6 +438,10 @@ l1_cache #(
     .vipt_resolve_sel_a(dcache_vipt_resolve_sel_a),
     .vipt_resolve_valid(dcache_vipt_resolve_valid),
     .vipt_resolve_data(dcache_vipt_resolve_data),
+    .vipt_res_lane(dcache_vipt_res_lane),           // P2i Lab (hvfold)
+    .vipt_res_tb(dcache_vipt_res_tb),
+    .vipt_res_ba(dcache_vipt_res_ba),
+    .vipt_res_bb(dcache_vipt_res_bb),
     .vipt_resolve_hit(dcache_vipt_resolve_hit_cache),
     .vipt_resolve_hit_core(dcache_vipt_hit_core_cache),
     // Device windows are not cacheable: their misses take the CPU port.
@@ -446,7 +470,7 @@ l1_cache #(
 
 // P2i Lab (fline, 2026-12-05): an instruction-cache line fill does not read memory while a store
 // to its line is still on its way there (dcache_ifill_store_hit: a queued store, or the store in
-// S_SPRE / S_LOOKUP, with the fill line's address bits 11:4, a superset of the line). A fill that
+// S_SPRE / S_LOOKUP or held in S_FILL, with the fill line's address bits 11:4, a superset of the line). A fill that
 // took the memory port in a gap of the drain read memory under a store to its line still queued
 // behind three later ones, and returned the old code (code written, three more stores, then a CALL
 // to it: tests/p2i/p2i_smc_hot). Stores taken after the fill's request are written into the fill
@@ -492,6 +516,7 @@ l1_icache #(
     .patch_data(icache_write_patch_data),
     .patch_be(icache_write_patch_be),
     .patch_valid(icache_write_patch_valid),
+    .store_waits(dcache_store_waits),
     .invalidate_addr(icache_inv_addr),
     .invalidate_valid(icache_inv_valid),
     .cache_enable(cache_enable)

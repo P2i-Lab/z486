@@ -138,6 +138,7 @@ module dsp_mul (
             p2i_mm_ref <= $signed({is_signed && multiplicand[31], multiplicand}) * $signed({is_signed && multiplier[31], multiplier});
             p2i_mm_v   <= reset_n;
         end
+        if (!reset_n) p2i_mm_v <= 1'b0;
         if (reset_n && p2i_mm_v && (mm_sum !== p2i_mm_ref[63:0]))
             $fatal(1, "P2I MULMID MISMATCH: product %016x, the operands' is %016x", mm_sum, p2i_mm_ref[63:0]);
         if (reset_n && (cycle_count == 2'd1)) begin

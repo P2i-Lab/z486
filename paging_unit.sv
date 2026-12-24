@@ -348,6 +348,7 @@ paging_tlb tlb_inst (
 logic       walk_request;
 wire        walk_done;
 wire        walk_fault;
+wire        walk_old;                  // P2i Lab (cr3walk): the walk began before the last load of CR3 or switch of paging (paging_walker.sv)
 wire [2:0]  walk_fault_code;
 wire [19:0] walk_result_pfn;
 wire        walk_result_writable;
@@ -367,7 +368,13 @@ reg        dcache_req_valid_r;
 reg [31:0] dcache_req_phys_addr_r;
 reg        dcache_req_write_r;
 reg [3:0]  dcache_req_be_r;
-reg [31:0] dcache_req_wdata_r;
+// P2i Lab (space, 2026-12-23): +p2i_pgsp_break=N (simulation only): broken versions for the checks of this file's space changes, which say
+// which number is theirs
+logic [3:0] pgsp_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pgsp_break=%d", pgsp_break_sim)) pgsp_break_sim = 4'd0;
+reg [31:0] dcache_req_wdata_r;                                    // (pgwd, below: the former register, for the check)
+// synthesis translate_on
 // P2i Lab (xraw, timing only, 2026-12-17): the data of an OUT as they came, with their offset and size; their bytes are placed
 // behind the register. The first half of an OUT across a double word comes from here too (a double word is placed by its
 // offset, a word at offset 3 alike). See mem_wdata in z486.sv.
@@ -377,9 +384,11 @@ logic [1:0] xraw_break_sim = 2'd0;   // +p2i_xraw_break=2 (z486.sv)
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_xraw_break=%d", xraw_break_sim)) xraw_break_sim = 2'd0;
 // synthesis translate_on
-wire [31:0] dcache_io_wdata = (xraw_break_sim == 2'd2)   ? dcache_io_raw_r :
+// synthesis translate_off
+wire [31:0] dcache_io_wdata = (xraw_break_sim == 2'd2)   ? dcache_io_raw_r :                                      // (pgwd: for the checks)
                               (dcache_io_size_r == 2'd2) ? split_write_first(dcache_io_raw_r, dcache_io_off_r, 2'd2)
                                                          : shift_write_data(dcache_io_raw_r, dcache_io_size_r, dcache_io_off_r);
+// synthesis translate_on
 reg        dcache_io_wdata_valid_r;
 reg        dcache_req_is_io_r;
 reg        dcache_req_is_inta_r;
@@ -435,6 +444,23 @@ wire        walker_ahead = walker_chain_wait && !dcache_req_valid_r;
 wire        walker_chain = walker_chain_wait && dcache_rd_normal_done && dcache_rdata_normal[PTE_P];   // (walkrd)
 wire [31:0] walkq_pde_addr = {(walkq_break_sim == 4'd4) ? 20'd0 : cr3[31:12], tlb_lookup_addr_r[31:22], 2'b00};
 
+// P2i Lab (cr3walk): paging_walker.sv
+reg         pg_was_r;
+always_ff @(posedge clk) pg_was_r <= reset_n && pg_enable;
+logic [1:0] cr3walk_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_cr3walk_break=%d", cr3walk_break_sim)) cr3walk_break_sim = 2'd0;
+longint p2i_cw_n = 0, p2i_cw_f = 0;
+always @(posedge clk) if (reset_n) begin
+    if (tlb_update_valid && (walker_inst.saved_cr3 !== cr3) && !walker_inst.cr3walk_off_sim)
+        $fatal(1, "P2I CR3WALK MISMATCH: page %05x of the tables at %08x enters the TLB, CR3 is %08x", tlb_lookup_addr[31:12], walker_inst.saved_cr3, cr3);
+    if ((state == PG_PF_WALKING) && walk_done && walk_fault && !walk_old && !pg_enable && !pf_redirect_queued && !walker_inst.cr3walk_off_sim)
+        $fatal(1, "P2I CR3WALK MISMATCH: the tables refuse the prefetch's page %05x though paging is off", tlb_lookup_addr[31:12]);
+    if (walk_done && walk_old) begin p2i_cw_n <= p2i_cw_n + 1; if (walk_fault) p2i_cw_f <= p2i_cw_f + 1; end
+end
+final if (p2i_cw_n > 0) $display("[paging_unit] cr3walk coverage: walks of former tables %0d, refusals %0d", p2i_cw_n, p2i_cw_f);
+// synthesis translate_on
+
 paging_walker #(.WALKQ(WALKQ)) walker_inst (
     .clk            (clk),
     .reset_n        (reset_n),
@@ -460,7 +486,10 @@ paging_walker #(.WALKQ(WALKQ)) walker_inst (
     .mem_rd_ready   (walker_rd_ready),
     .mem_pending    (walk_biu_pending),
     .chain_wait     (walker_chain_wait),
-    .chain_index    (walker_chain_index)
+    .chain_index    (walker_chain_index),
+    .tables_new     (cr3_write || (pg_enable != pg_was_r)),    // P2i Lab (cr3walk)
+    .pg_new         (pg_enable != pg_was_r),
+    .walk_old       (walk_old)
 );
 
 // synthesis translate_off
@@ -490,11 +519,14 @@ reg  write_will_post; // registered live_store_posts, valid in the PG_MEM_TLB cy
 wire pf_tlb_user_ok = (pf_cpl != 2'd3) || tlb_user;
 
 reg [31:0] req_linear;       // Linear address
-reg [1:0]  req_op_size;      // Operand size
+wire [1:0] req_op_size = dcache_io_size_r;      // Operand size   (pgwd: taken in the same clock as the request)
 //  req_is_write declared above (forward declaration for Gowin)
-reg [31:0] req_wdata;        // Write data
+// synthesis translate_off
+reg [31:0] req_wdata;        // Write data   (pgwd: the former registers, for the check)
+reg [1:0]  p2i_pw_size, p2i_pw_off;
+// synthesis translate_on
 //  req_cpl declared above (forward declaration for Gowin)
-reg [1:0]  req_offset;       // Address offset [1:0]
+wire [1:0] req_offset = dcache_io_off_r;        // Address offset [1:0]   (pgwd)
 reg        req_check_only;   // CW: check write only, no bus write
 
 // Crossing detection (from latched values)
@@ -745,22 +777,61 @@ assign dcache_req_be = early_present ? mem_be :
                        (req_crossing ? calc_be_first(req_op_size, req_offset) :
                                        calc_be(req_op_size, req_offset)) :
                        dcache_req_be_r;
-assign dcache_req_wdata = req_mem_present ?
-                          (req_crossing ? split_write_first(req_wdata, req_offset, req_op_size) :
-                                          shift_write_data(req_wdata, req_op_size, req_offset)) :
-                          dcache_io_wdata_valid_r ? dcache_io_wdata :        // (xraw)
-                                                   dcache_req_wdata_r;
+// P2i Lab (pgwd, space only, 2026-12-23): ONE REGISTER AND ONE PLACER FOR THE DATA OF EVERY REQUEST OF THIS UNIT. The registers of an OUT's data
+// (iocap, below) take the word's data, offset and size in every idle clock without a request in service, so in the one in which any request is
+// taken, and keep them until its end. A write to memory had the data a second time, and the bytes that go out a third time, placed.
+// Whatever goes out is the data turned by the offset, cut to the enabled bytes: a whole operand, the first half of one across two double
+// words, or its second half. A walk's entry comes from the walker, which holds it until its write has ended. Between requests nobody looks
+// (dcache_wd_live). Check "P2I PGWD" (simulation: the former registers, all 32 bits). +p2i_pgsp_break=N (simulation only, broken versions
+// for it): 1, a walk writes the operand's data into its entry; 2, the bytes that are not enabled are not cleared.
+wire [1:0]  pw_off = (xraw_break_sim == 2'd2) ? 2'd0 : dcache_io_off_r;
+wire [31:0] pw_rot = pw_off[1] ? (pw_off[0] ? {dcache_io_raw_r[7:0],  dcache_io_raw_r[31:8]}  : {dcache_io_raw_r[15:0], dcache_io_raw_r[31:16]})
+                               : (pw_off[0] ? {dcache_io_raw_r[23:0], dcache_io_raw_r[31:24]} : dcache_io_raw_r);
+wire [3:0]  pw_be  = (req_mem_present ? (req_crossing ? calc_be_first(req_op_size, req_offset) : calc_be(req_op_size, req_offset))
+                                      : dcache_req_be_r) | {4{pgsp_break_sim == 4'd2}};
+wire [31:0] pw_wd  = pw_rot & {{8{pw_be[3]}}, {8{pw_be[2]}}, {8{pw_be[1]}}, {8{pw_be[0]}}};
+wire        pw_wk  = walk_biu_pending && (pgsp_break_sim != 4'd1);
+assign dcache_req_wdata = pw_wk ? walker_mem_wdata : pw_wd;
 // External direct requests need the same payload but not the cache-admission
 // qualifier. Keep the live TLB hit and early-write-present cone off the
 // external data register by selecting only from request stage ownership.
-assign dcache_direct_wdata = dcache_req_valid_r
-                           ? (dcache_io_wdata_valid_r ? dcache_io_wdata      // (xraw)
-                                                     : dcache_req_wdata_r)
-                           : (req_crossing
-                               ? split_write_first(req_wdata, req_offset,
-                                                   req_op_size)
-                               : shift_write_data(req_wdata, req_op_size,
-                                                  req_offset));      // (stdat: the live write's data: dcache_wd_live)
+// (stdat: the live write's data: dcache_wd_live; pgwd: neither of the two names the live write any more, they are the same)
+assign dcache_direct_wdata = dcache_req_wdata;
+// synthesis translate_off
+wire [31:0] p2i_pw_old  = req_mem_present ? (req_crossing ? split_write_first(req_wdata, p2i_pw_off, p2i_pw_size)
+                                                          : shift_write_data(req_wdata, p2i_pw_size, p2i_pw_off))
+                                          : dcache_io_wdata_valid_r ? dcache_io_wdata : dcache_req_wdata_r;
+wire [31:0] p2i_pw_oldd = dcache_req_valid_r ? (dcache_io_wdata_valid_r ? dcache_io_wdata : dcache_req_wdata_r)
+                                             : (req_crossing ? split_write_first(req_wdata, p2i_pw_off, p2i_pw_size)
+                                                             : shift_write_data(req_wdata, p2i_pw_size, p2i_pw_off));
+longint p2i_pw_n [0:4];
+initial for (int k = 0; k < 5; k++) p2i_pw_n[k] = 0;
+always @(posedge clk) if (reset_n) begin
+    // (a read's data say nothing; they are compared too, but for a walk's reads)
+    if (dcache_req_valid && !dcache_wd_live && (dcache_req_write || !walk_biu_pending) &&
+        ((dcache_req_wdata !== p2i_pw_old) || (dcache_direct_wdata !== p2i_pw_oldd)))
+        $fatal(1, "P2I PGWD MISMATCH: a request's data %08x, before %08x %08x (at %08x, bytes %b, write %b I/O %b walk %b, offset %0d size %0d, state %0d)",
+               dcache_req_wdata, p2i_pw_old, p2i_pw_oldd, dcache_req_phys_addr, dcache_req_be, dcache_req_write, dcache_req_is_io,
+               walk_biu_pending, dcache_io_off_r, dcache_io_size_r, state);
+    if (dcache_rq_x87 && dcache_req_write_r && (x87_req_wdata !== dcache_io_wdata))
+        $fatal(1, "P2I PGWD MISMATCH: an x87 port's data %08x, before %08x", x87_req_wdata, dcache_io_wdata);
+    if (((state == PG_MEM_TLB) || (state == PG_WALKING) || (state == PG_WALK_LOOKUP) || (state == PG_CROSS_WAIT1) || (state == PG_CROSS_PREP2) ||
+         (state == PG_CROSS_TLB2) || (state == PG_CROSS_WALK2) || (state == PG_CROSS_LOOKUP2) || (state == PG_CROSS_WAIT2) ||
+         (state == PG_XPW_BACK)) &&
+        ({req_op_size, req_offset, dcache_io_raw_r} !== {p2i_pw_size, p2i_pw_off, req_wdata}))
+        $fatal(1, "P2I PGWD MISMATCH: the request in service: size %0d offset %0d data %08x, before %0d %0d %08x (state %0d)", req_op_size,
+               req_offset, dcache_io_raw_r, p2i_pw_size, p2i_pw_off, req_wdata, state);
+    if (dcache_req_valid && !dcache_wd_live && dcache_req_write && dcache_req_accepted) begin
+        if (walk_biu_pending) p2i_pw_n[0] <= p2i_pw_n[0] + 1;
+        else if (dcache_req_is_io) p2i_pw_n[1] <= p2i_pw_n[1] + 1;
+        else if (req_mem_present) p2i_pw_n[2] <= p2i_pw_n[2] + 1;
+        else if (opr_offset_r != 2'd0) p2i_pw_n[3] <= p2i_pw_n[3] + 1;
+        else p2i_pw_n[4] <= p2i_pw_n[4] + 1;
+    end
+end
+final $display("[paging_unit] pgwd coverage: writes of a walk %0d, of an OUT %0d, from the TLB's clock %0d, second halves %0d, behind a walk %0d",
+               p2i_pw_n[0], p2i_pw_n[1], p2i_pw_n[2], p2i_pw_n[3], p2i_pw_n[4]);
+// synthesis translate_on
 // synthesis translate_off
 // P2I STDAT: a write's data as they were selected and placed before, against those that the cache places now.
 wire [31:0] p2i_sd_old = (early_wr_present && !dcache_req_valid_r) ? shift_write_data(mem_wdata, mem_op_size, linear_addr[1:0])
@@ -791,7 +862,7 @@ always_ff @(posedge clk)
         dcache_io_off_r  <= idle_request_linear[1:0];                             // (an OUT across a double word: linear_addr, the same)
         dcache_io_size_r <= mem_op_size;
     end
-assign x87_req_wdata = dcache_io_wdata;                 // (xraw)
+assign x87_req_wdata = pw_wd;                           // (xraw, pgwd)
 // P2i Lab (x87be, timing only, 2026-12-20): an x87 port request always stands in the request's registers (dcache_req_is_x87_r): its fields
 // came to the bridge through the selects of the idle state's two live requests, behind their address. Check "P2I X87BE".
 // +p2i_x87be_break (simulation only, a broken version for it): all four bytes are enabled.
@@ -929,7 +1000,7 @@ end
 
 // TLB update on successful page walk
 always_comb begin
-    tlb_update_valid = walk_done && !walk_fault;
+    tlb_update_valid = walk_done && !walk_fault && !(walk_old && (cr3walk_break_sim != 2'd1));     // (cr3walk)
     tlb_update_vpn = tlb_lookup_addr[31:12];
     tlb_update_pfn = walk_result_pfn;
     tlb_update_writable = walk_result_writable;
@@ -1102,10 +1173,14 @@ wire [31:0] opr_b = {opr_byte_of(dcache_rd_din, ol3[1:0]), opr_byte_of(dcache_rd
 wire [3:0]  ol_v = {ol3[2], ol2[2], ol1[2], ol0[2]};
 wire        opr_take_c = !opr_sink && !dcache_rd_x87 && !dcache_rd_bus && !fast_opr_commit;
 `Z486_KEEP_NODE wire [3:0]  opr_gc = {4{opr_take_c}} & ol_v;
-`Z486_KEEP_NODE wire [31:0] opr_oth = opr_sink      ? opr_pl_ones :
-                                      dcache_rd_x87 ? opr_pl_x87 :
-                                      (dcache_rd_bus && (oprlate_break_sim != 2'd3)) ?
-                                          ({{8{ol_v[3]}}, {8{ol_v[2]}}, {8{ol_v[1]}}, {8{ol_v[0]}}} & opr_b) : 32'd0;
+// P2i Lab (oprx87, space only, 2026-12-23): the x87's data need no placing: its ports are read at double words' addresses only (idle_x87_io_req) and
+// into OPR_R's byte 0, so that a byte is the port's own or, above the operand's size, 0 (ol_v); a switched-off x87's all ones alike.
+// Check "P2I OPRLATE" (below). +p2i_pgsp_break=3 (simulation only, a broken version for it): a double word's upper half
+// is not taken. (The x87 clears the bytes above the size itself, too.)
+wire [3:0]  ol_x = ol_v & ~{{2{(pgsp_break_sim == 4'd3) && dcache_rd_x87}}, 2'b00};
+`Z486_KEEP_NODE wire [31:0] opr_oth = {{8{ol_x[3]}}, {8{ol_x[2]}}, {8{ol_x[1]}}, {8{ol_x[0]}}} &
+                                      ({32{opr_sink}} | (dcache_rd_x87 ? dcache_rdata_x87 :
+                                                         (dcache_rd_bus && (oprlate_break_sim != 2'd3)) ? opr_b : 32'd0));
 `Z486_KEEP_NODE wire        opr_go = !fast_opr_commit;
 `Z486_KEEP_NODE wire [3:0]  opr_gd  = {4{fast_opr_commit}} & fast_opr_dg;                                            // (dinopr)
 `Z486_KEEP_NODE wire [31:0] opr_rst = ({32{opr_go}} & opr_oth) | ({32{fast_opr_commit}} & fast_opr_oth) |            // (oprone)
@@ -1352,11 +1427,13 @@ always_ff @(posedge clk or negedge reset_n) begin
         fault_code <= 3'b000;
         rd_ind_active <= 1'b0;
         req_linear <= 32'h0;
-        req_op_size <= 2'b0;
         req_is_write <= 1'b0;
-        req_wdata <= 32'h0;
+        // synthesis translate_off
+        req_wdata <= 32'h0;                    // (pgwd)
+        p2i_pw_size <= 2'b0;
+        p2i_pw_off <= 2'b0;
+        // synthesis translate_on
         req_cpl <= 2'b0;
-        req_offset <= 2'b0;
         req_crossing <= 1'b0;
         req_linear2 <= 32'h0;
         req_check_only <= 1'b0;
@@ -1378,7 +1455,9 @@ always_ff @(posedge clk or negedge reset_n) begin
         dcache_req_phys_addr_r <= 32'h0;
         dcache_req_write_r <= 1'b0;
         dcache_req_be_r <= 4'h0;
-        dcache_req_wdata_r <= 32'h0;
+        // synthesis translate_off
+        dcache_req_wdata_r <= 32'h0;           // (pgwd)
+        // synthesis translate_on
         dcache_io_wdata_valid_r <= 1'b0;
     end else begin
         // Default: clear one-shot signals
@@ -1770,6 +1849,8 @@ always_ff @(posedge clk or negedge reset_n) begin
                     if (pf_redirect_queued) begin
                         pf_ack_toggle_r <= ~pf_ack_toggle_r;
                         state <= PG_IDLE;
+                    end else if (walk_old && (cr3walk_break_sim != 2'd2)) begin
+                        state <= PG_IDLE;                      // P2i Lab (cr3walk): the former tables' answer: the line is looked up again
                     end else if (walk_fault) begin
                         // Prefetch page fault: silently ack with fault flag.
                         // The fetch's own address: the lookup register is
@@ -1814,11 +1895,13 @@ end
 // Latch mem request parameters (shared by crossing and TLB miss paths)
 task automatic latch_mem_request(input [31:0] addr, input crossing);
     req_linear <= addr;
-    req_op_size <= mem_op_size;
     req_is_write <= is_write_access;
+    // synthesis translate_off
+    p2i_pw_size <= mem_op_size;                                                        // (pgwd)
     req_wdata <= mem_wdata;
+    p2i_pw_off <= addr[1:0];
+    // synthesis translate_on
     req_cpl <= cpl;
-    req_offset <= addr[1:0];
     req_crossing <= crossing;
     req_check_only <= mem_check_only;
     xpw_ok_r <= 1'b0;                                                                  // (xpw)
@@ -1881,7 +1964,9 @@ task automatic emit_walker_biu_req();
     dcache_req_phys_addr_r <= walker_mem_addr;
     dcache_req_write_r <= walker_mem_wr;
     dcache_req_be_r <= 4'b1111;
-    dcache_req_wdata_r <= walker_mem_wdata;
+    // synthesis translate_off
+    dcache_req_wdata_r <= walker_mem_wdata;                                            // (pgwd)
+    // synthesis translate_on
     dcache_io_wdata_valid_r <= 1'b0;
     dcache_req_is_io_r <= 1'b0;
     dcache_req_is_inta_r <= 1'b0;
@@ -1897,7 +1982,9 @@ task automatic emit_single(input [31:0] phys_addr);
     dcache_req_write_r <= req_is_write;
     // req_offset == phys_addr[1:0] (paging preserves bits [11:0])
     dcache_req_be_r <= calc_be(req_op_size, req_offset);
-    dcache_req_wdata_r <= shift_write_data(req_wdata, req_op_size, req_offset);
+    // synthesis translate_off
+    dcache_req_wdata_r <= shift_write_data(req_wdata, p2i_pw_size, p2i_pw_off);        // (pgwd)
+    // synthesis translate_on
     dcache_io_wdata_valid_r <= 1'b0;
     dcache_req_is_io_r <= 1'b0;
     dcache_req_is_inta_r <= 1'b0;
@@ -1916,7 +2003,9 @@ task automatic emit_first_half(input [31:0] phys_addr);
     dcache_req_phys_addr_r <= phys_addr;
     dcache_req_write_r <= req_is_write;
     dcache_req_be_r <= calc_be_first(req_op_size, req_offset);
-    dcache_req_wdata_r <= split_write_first(req_wdata, req_offset, req_op_size);
+    // synthesis translate_off
+    dcache_req_wdata_r <= split_write_first(req_wdata, p2i_pw_off, p2i_pw_size);       // (pgwd)
+    // synthesis translate_on
     dcache_io_wdata_valid_r <= 1'b0;
     dcache_req_is_io_r <= 1'b0;
     dcache_req_is_inta_r <= 1'b0;
@@ -1936,7 +2025,9 @@ task automatic emit_second_half(input [31:0] phys_addr);
     dcache_req_phys_addr_r <= phys_addr;
     dcache_req_write_r <= req_is_write;
     dcache_req_be_r <= calc_be_second(req_op_size, req_offset);
-    dcache_req_wdata_r <= split_write_second(req_wdata, req_offset, req_op_size);
+    // synthesis translate_off
+    dcache_req_wdata_r <= split_write_second(req_wdata, p2i_pw_off, p2i_pw_size);      // (pgwd)
+    // synthesis translate_on
     dcache_io_wdata_valid_r <= 1'b0;
     dcache_req_is_io_r <= 1'b0;
     dcache_req_is_inta_r <= 1'b0;

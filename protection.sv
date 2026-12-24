@@ -110,6 +110,12 @@ logic        cpl_transition_r;
 logic  [1:0] pending_cpl_r;
 
 wire is_6x = (uc_aluop[6:4] == 3'b110);
+// P2i Lab (gp0): a refused port goes to AD6, the short #GP(0) prologue. +p2i_gp0_off (simulation only): to 85B, as before; to be given
+// together with the former ucode.hex.
+logic gp0_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_gp0_off")) gp0_off_sim = 1'b1;
+// synthesis translate_on
 wire is_ptsav = is_6x && !uc_aluop[3];
 assign is_ptovrr = (uc_aluop == ALUJMP_PTOVRR);
 wire [5:0] test_const = is_ptovrr ? saved_test_const_r : uc_alu_src;
@@ -624,7 +630,7 @@ always_comb begin
         //----------------------------------------------------------------------
         TST_PORTIO_BIT: begin
             // this is a hack
-            pla_test_addr = s1_desc_low16_nonzero ? UADDR_GENERAL_FAULT1 : 12'h000;
+            pla_test_addr = s1_desc_low16_nonzero ? (gp0_off_sim ? UADDR_GENERAL_FAULT1 : 12'hAD6) : 12'h000;       // (gp0)
         end
 
         TST_SEL_ARPL: begin
@@ -1617,6 +1623,25 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (ptleft, a correction, both cores, 2026-12-24): A TEST WHOSE RESULT PASSES WHILE NO WORD RUNS IS OVER TOO. An x87 instruction whose
+// first word starts the test of CR0 (FNINIT, FNCLEX, FNSTENV, FNSAVE, FLDENV, FRSTOR, FBLD, FBSTP) and that crosses the end of the code segment
+// (offset FFFFh in real mode), or is longer than 15 bytes, is refused in that word's clock; the result passed two clocks later, beside the
+// fault's suppressed words, and nothing noted it. In protected mode the fault's own delivery holds a test, which ended the matter; in real
+// mode it has none: the next repeating word (of DIV, IDIV, AAM, AAD, in the 486 core MUL and IMUL too, or the wait inside an interrupt's acknowledge) stood still for ever. Check "P2I
+// PTLEFT". +p2i_ptleft_off (simulation): as before. +p2i_ptleft_break (a broken version for the check): the same.
+logic       ptleft_off_sim = 1'b0, ptleft_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ptleft_off")) ptleft_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_ptleft_break")) ptleft_break_sim = 1'b1;
+longint     p2i_pl_n = 0;
+always @(posedge clk) begin
+    if (reset_n && test_inflight_r && !s1_valid && !s2_valid && !ptleft_off_sim)
+        $fatal(1, "P2I PTLEFT MISMATCH: a protection test is noted as in flight with both stages of the pipeline empty (last test %02x)", s2_test_const);
+    if (reset_n && test_inflight_r && pipe_en && result_valid && !uc_exec_writeback) p2i_pl_n <= p2i_pl_n + 1;
+end
+final if (p2i_pl_n != 0) $display("[protection] ptleft coverage: results that passed while no word ran %0d", p2i_pl_n);
+// synthesis translate_on
+
 // Protection register and command-pipeline ownership. These registers form a
 // single domain with the PLA result pipeline and therefore live here rather
 // than beside the microsequencer.
@@ -1661,7 +1686,8 @@ always_ff @(posedge clk) begin
             // lost. FRSTOR's delay slots (49A, 4A6) have no bus operation.
             redirect_prev_bus_r <= (redirect_taken && (s2_test_const != FPU_FSAVE) &&
                                     (s2_test_const != FPU_FRSTOR)) || sel_refused_ns;                            // (selrd)
-        end
+        end else if (pipe_en && result_valid && !ptleft_off_sim && !ptleft_break_sim)                            // (ptleft)
+            test_inflight_r <= 1'b0;
     end
 end
 

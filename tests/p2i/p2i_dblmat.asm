@@ -1,6 +1,6 @@
-; p2i_dblmat: which second faults make a double fault: every first event with every way for its delivery to fail (dblde). The words demanded are ours;
-; those of a real Intel processor (i5, /dev/kvm) differ in cases 5b 5c 5d 5e 5f 60 61 62 63 64 (hexadecimal): CR2 of a page fault on a gate or
-; descriptor: the i5's is that of the lower double word.
+; p2i_dblmat: the matrix of double faults: every fault in the delivery of every other one (dovst, dfcls). The words demanded are ours; those of a real
+; Intel processor (i5, /dev/kvm) differ in cases 5b 5c 5d 5e 5f 60 61 62 63 64 (hexadecimal): CR2 of a page fault on a gate or a descriptor names its
+; upper double word.
 BITS 32
 ORG 0
 STATUS_PORT equ 0xE0
