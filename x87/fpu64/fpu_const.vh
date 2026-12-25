@@ -196,4 +196,5 @@ initial begin
     regs[209] = 80'h3FFADD0DD0DD0DD0DD0E;   // KT2
     regs[210] = 80'h3FF9B327A4416087CF99;   // KT3
     regs[211] = 80'h3FF891371AAF3611E47B;   // KT4
+    regs[212] = 80'h3FFEB8AA3B295C17F0BC;   // KL0H
 end

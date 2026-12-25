@@ -194,6 +194,9 @@ wire shared_request = ENABLE_SHARED_MAILBOX && (cpu_addr[31:13] == 19'h67);
 // simulation checks every clock out of reset that the selected terms equal the terms of
 // vipt_resolve_phys_addr ("P2I TLBSEL", block before endmodule). +p2i_tlbsel_break=1 (simulation
 // only, a broken version for that check): B is taken where A should be.
+// P2i Lab (pgsel, timing only, 2026-12-24): since then B is the address of the page whenever paging is on (data_access.sv), match or not, and nobody asks
+// for this cache's answer without a match. So all of these look at B alone, one compare in each way instead of two; A and the select stand for the
+// checks (tlbsel_break has nothing left to break: +p2i_pgsel_break, data_access.sv).
 logic [3:0] tlbsel_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_tlbsel_break=%d", tlbsel_break_sim)) tlbsel_break_sim = 4'd0;
@@ -232,6 +235,41 @@ initial if ($test$plusargs("p2i_a20vga_off")) a20vga_off_sim = 1'b1;
 // synthesis translate_on
 wire vga_request = (cpu_addr[31:17] == 15'h5) && !a20vga_off_sim;
 wire request_uncacheable = !cache_enable || cpu_uncacheable || shared_request || vga_request;
+// P2i Lab (reqwin, timing only, both cores, 2026-12-24): THE WINDOWS OF A REQUEST'S ADDRESS IN TWO GATES. Whether a request is uncacheable (the mailbox CE000-CFFFF, the
+// VGA window) and whether it writes the BIOS area (but for the mailbox) was decoded in a chain of five gates behind the live translation: -4.29 ns from the
+// translation TLB's page number to req_uncacheable_r and req_pw_a_r. The address is split into four groups of six bits or less, each in one gate; the
+// second gate is the register's. The mailbox is taken out of the BIOS area where it can be seen in few bits: in the part with address bits 21:18.
+// Checks "P2I REQCAP" (the registers, as before) and "P2I REQWIN" (the decode, whatever the parameters are). +p2i_reqwin_break=N (simulation only, broken
+// versions for it): 1, a window is seen in every megabyte; 2, address bit 13 is not looked at.
+logic [1:0] reqwin_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_reqwin_break=%d", reqwin_break_sim)) reqwin_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire rqw_h = (cpu_addr[31:28] == 4'd0) && ((cpu_addr[21:20] == 2'b00) || (reqwin_break_sim == 2'd1));      // below 1 MB: this part,
+`Z486_KEEP_NODE wire rqw_l = (cpu_addr[27:22] == 6'd0);                                                                   //   and this one
+wire                 rqw_v = (cpu_addr[19:17] == 3'b101);                                                                 // A0000-BFFFF
+`Z486_KEEP_NODE wire rqw_s = (cpu_addr[19:14] == 6'b110011);                                                              // CC000-CFFFF
+`Z486_KEEP_NODE wire rqw_m = (cpu_addr[17:13] == 5'b00111);                                                               // the mailbox in the BIOS area
+wire                 rqw_13 = cpu_addr[13] || (reqwin_break_sim == 2'd2);
+wire                 rqw_unc = !cache_enable || cpu_uncacheable ||
+                               (rqw_h && rqw_l && ((rqw_v && !a20vga_off_sim) || (rqw_s && rqw_13 && ENABLE_SHARED_MAILBOX)));
+wire                 rqw_pwc = (cpu_addr[21:18] == 4'b0011) && !(rqw_m && ENABLE_SHARED_MAILBOX);
+// synthesis translate_off
+longint p2i_rqw_n [0:2] = '{default: 0};
+always @(posedge clk) if (!reset && (^cpu_addr !== 1'bx)) begin
+    if (({rqw_h && rqw_l && rqw_v, rqw_h && rqw_l && rqw_s && rqw_13} !== {cpu_addr[31:17] == 15'h5, cpu_addr[31:13] == 19'h67}) ||
+        (rqw_unc !== request_uncacheable) || (((cpu_addr[31:22] == 10'd0) && rqw_pwc) !== ((cpu_addr[31:18] == 14'h0003) && !shared_request)) ||
+        (((cpu_addr[31:18] == 14'h0003) && !rqw_m) !== ((cpu_addr[31:18] == 14'h0003) && (cpu_addr[31:13] != 19'h67))))
+        $fatal(1, "P2I REQWIN MISMATCH: address %08x: by its parts %b%b %b%b%b, uncacheable %b (before %b), BIOS area %b", cpu_addr, rqw_h, rqw_l, rqw_v, rqw_s, rqw_m,
+               rqw_unc, request_uncacheable, rqw_pwc);
+    if (cpu_valid && cpu_ready) begin
+        p2i_rqw_n[0] <= p2i_rqw_n[0] + 1;
+        if (cpu_addr[31:17] == 15'h5)  p2i_rqw_n[1] <= p2i_rqw_n[1] + 1;
+        if (cpu_addr[31:13] == 19'h67) p2i_rqw_n[2] <= p2i_rqw_n[2] + 1;
+    end
+end
+final $display("[l1_cache] reqwin coverage: requests taken %0d, of the VGA window %0d, of the mailbox %0d", p2i_rqw_n[0], p2i_rqw_n[1], p2i_rqw_n[2]);
+// synthesis translate_on
 `ifdef VERILATOR
 // Simulation harness switch: a loaded snapshot whose BIOS keeps state in its
 // shadow (SeaBIOS runs interrupt handlers on a stack at 0xE0000-0xEFFFF)
@@ -713,28 +751,35 @@ wire [TAG_BITS-1:0] vipt_resolve_tag_b = vipt_resolve_phys_b[TAG_MSB:TAG_LSB];
 // that set: its old tag stays valid until the last dword while the data RAM
 // already holds part of the new line (fill_probe_mask: fpmask, below).
 wire [3:0] fill_probe_mask;
-`Z486_KEEP_NODE wire [3:0] vipt_hit_vec_a;               // P2i Lab (tlbsel, hvfold)
-`Z486_KEEP_NODE wire [3:0] vipt_hit_vec_b;
+// (pgsel) The hit goes straight to the data: the vectors that gate the ways' words are copies of the compare's last gate, one beside each user (it was a
+// gate behind the choice of the address, with the longest hops of a load's way on both of its sides), and the way of a store that raced the probe
+// joins the compare's other terms (vw_pw).
+`Z486_KEEP_NODE wire [4*HVG-1:0] hv_pb;                  // three bits of a way's tag and of the address are alike, group by group
+`Z486_KEEP_NODE wire [3:0]       hv_vb;                  // the way is valid, not under a fill, and the bit that A20 masks is alike
+wire [3:0]                       hv_ax;                  //   (that bit differs)
+`Z486_KEEP_NODE wire [3:0]       vipt_hit_vec_b;         // P2i Lab (tlbsel, hvfold): for the hit
+`Z486_KEEP_NODE wire [3:0]       vw_hv;                  //   for the dword (vwsel, below)
+`Z486_KEEP_NODE wire [3:0]       he_hv;                  //   for the bytes (hvfold, below)
 genvar hv_w, hv_g;
 generate
 for (hv_w = 0; hv_w < 4; hv_w = hv_w + 1) begin : g_hv
-    wire [TAG_BITS-1:0] xa = hv_t[hv_w] ^ vipt_resolve_tag_a;
     wire [TAG_BITS-1:0] xb = hv_t[hv_w] ^ vipt_resolve_tag_b;
-    wire [3*HVG-1:0] oa = {xa[TAG_BITS-1:HVA+1], xa[HVA-1:0]};
     wire [3*HVG-1:0] ob = {xb[TAG_BITS-1:HVA+1], xb[HVA-1:0]};
-    `Z486_KEEP_NODE wire [HVG-1:0] pa;
-    `Z486_KEEP_NODE wire [HVG-1:0] pb;
-    `Z486_KEEP_NODE wire va = hv_v[hv_w] && !fill_probe_mask[hv_w] && !xa[HVA];
-    `Z486_KEEP_NODE wire vb = hv_v[hv_w] && !fill_probe_mask[hv_w] && !xb[HVA];
     for (hv_g = 0; hv_g < HVG; hv_g = hv_g + 1) begin : g_p
-        assign pa[hv_g] = (oa[3*hv_g +: 3] == 3'd0) || ((hvfold_break_sim == 3'd1) && (hv_g == HVG - 1));
-        assign pb[hv_g] = (ob[3*hv_g +: 3] == 3'd0) || ((hvfold_break_sim == 3'd1) && (hv_g == HVG - 1));
+        assign hv_pb[hv_w*HVG + hv_g] = (ob[3*hv_g +: 3] == 3'd0) || ((hvfold_break_sim == 3'd1) && (hv_g == HVG - 1));
     end
-    assign vipt_hit_vec_a[hv_w] = va && (&pa);
-    assign vipt_hit_vec_b[hv_w] = vb && (&pb);
+    assign hv_ax[hv_w] = xb[HVA];
+    assign hv_vb[hv_w] = hv_v[hv_w] && !fill_probe_mask[hv_w] && !xb[HVA];
+    assign vipt_hit_vec_b[hv_w] = hv_vb[hv_w] && (&hv_pb[hv_w*HVG +: HVG]);
+    assign vw_hv[hv_w]          = hv_vb[hv_w] && (&hv_pb[hv_w*HVG +: HVG]);
+    assign he_hv[hv_w]          = hv_vb[hv_w] && (&hv_pb[hv_w*HVG +: HVG]);
 end
 endgenerate
-wire [3:0] vipt_hit_vec = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
+wire [3:0] vipt_hit_vec = vipt_hit_vec_b;
+// synthesis translate_off
+wire [3:0] vipt_hit_vec_a = hv_v & ~fill_probe_mask & {hv_t[3] == vipt_resolve_tag_a, hv_t[2] == vipt_resolve_tag_a,          // (pgsel: for the checks)
+                                                       hv_t[1] == vipt_resolve_tag_a, hv_t[0] == vipt_resolve_tag_a};
+// synthesis translate_on
 // A probe may preread in the cycle a store patches the same dword (the probe
 // shares the read port with a store's S_LOOKUP). Take the registered patch
 // value over the RAM read that raced it; set/word bits are page-offset bits.
@@ -755,8 +800,7 @@ initial if (!$value$plusargs("p2i_spre_break=%d", spre_break_sim)) spre_break_si
 // P2i Lab (tlbsel): page-offset bits compared with B's (see vipt_patch_addr_eq), page number with
 // A's and B's, selected last.
 wire vipt_store_addr_eq = (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
-    (vipt_sel_a ? (req_addr_r[31:12] == vipt_resolve_phys_a[31:12])
-                : (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]));
+    (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]);                    // (pgsel)
 logic spopen_nob_sim = 1'b0;            // (spopen: a broken version, set below)
 // P2i Lab (sthold, the Fast core only, 2026-12-23): ONE STORE IS TAKEN WHILE A LINE IS BEING FILLED. The missing dword goes to its load at once and the program
 // runs on, but the cache took no store before the line's last dword, six clocks later: a store waited for it and with it everything behind. The
@@ -798,14 +842,13 @@ logic [1:0] vwsel_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_vwsel_break=%d", vwsel_break_sim)) vwsel_break_sim = 2'd0;
 // synthesis translate_on
-`Z486_KEEP_NODE wire [3:0]  vw_hv  = {(vipt_sel_a ? vipt_hit_vec_a[3] : vipt_hit_vec_b[3]) && (vwsel_break_sim != 2'd3),
-                                      vipt_sel_a ? vipt_hit_vec_a[2:0] : vipt_hit_vec_b[2:0]};
 `Z486_KEEP_NODE wire [31:0] vw_01  = ({32{vw_hv[0]}} & rd_data0_r) | ({32{vw_hv[1]}} & rd_data1_r);
-`Z486_KEEP_NODE wire [31:0] vw_23  = ({32{vw_hv[2]}} & rd_data2_r) | ({32{vw_hv[3]}} & rd_data3_r);
+`Z486_KEEP_NODE wire [31:0] vw_23  = ({32{vw_hv[2]}} & rd_data2_r) | ({32{vw_hv[3] && (vwsel_break_sim != 2'd3)}} & rd_data3_r);
 `Z486_KEEP_NODE wire        vw_pok = patch_fwd_valid_r && vipt_patch_addr_eq && (vwsel_break_sim != 2'd1);
-`Z486_KEEP_NODE wire        vw_pa  = vipt_hit_vec_a[patch_fwd_way_r];
-`Z486_KEEP_NODE wire        vw_pb  = vipt_hit_vec_b[patch_fwd_way_r];
-`Z486_KEEP_NODE wire        vw_pf  = vw_pok && (vipt_sel_a ? vw_pa : vw_pb);
+`Z486_KEEP_NODE wire [3:0]  vw_po  = {4{vw_pok}} & (4'b0001 << patch_fwd_way_r);                      // (pgsel) the way that it wrote, ...
+`Z486_KEEP_NODE wire [3:0]  vw_pv  = hv_v & ~fill_probe_mask & ~hv_ax & vw_po;
+`Z486_KEEP_NODE wire [3:0]  vw_pw  = vw_pv & {&hv_pb[3*HVG +: HVG], &hv_pb[2*HVG +: HVG], &hv_pb[HVG +: HVG], &hv_pb[0 +: HVG]};       //   ... when it hits
+`Z486_KEEP_NODE wire        vw_pf  = |vw_pw;
 `Z486_KEEP_NODE wire [3:0]  vw_ste = {4{store_seen && req_valid_r &&                                                          // (sthold)
                                         req_write_r && !req_protect_write_r && (req_addr_r[11:2] == vipt_resolve_phys_b[11:2]) &&
                                         (vwsel_break_sim != 2'd2)}} & req_be_r;
@@ -816,34 +859,27 @@ logic vweq_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_vweq_break")) vweq_break_sim = 1'b1;
 // synthesis translate_on
-wire [20:0] vq_xa = {1'b0, req_addr_r[31:12] ^ vipt_resolve_phys_a[31:12]};
 wire [20:0] vq_xb = {1'b0, req_addr_r[31:12] ^ vipt_resolve_phys_b[31:12]};
-`Z486_KEEP_NODE wire [6:0]  vq_a;
 `Z486_KEEP_NODE wire [6:0]  vq_b;
 genvar vq_g;
 generate
 for (vq_g = 0; vq_g < 7; vq_g = vq_g + 1) begin : g_vweq
-    assign vq_a[vq_g] = (vq_xa[3*vq_g +: 3] == 3'd0) || (vweq_break_sim && (vq_g == 6));
     assign vq_b[vq_g] = (vq_xb[3*vq_g +: 3] == 3'd0) || (vweq_break_sim && (vq_g == 6));
 end
 endgenerate
-`Z486_KEEP_NODE wire        vq_a0  = &vq_a[3:0];
 `Z486_KEEP_NODE wire        vq_b0  = &vq_b[3:0];
-`Z486_KEEP_NODE wire        vw_ea  = vq_a0 && (&vq_a[6:4]);
-`Z486_KEEP_NODE wire        vw_eb  = vq_b0 && (&vq_b[6:4]);
 // synthesis translate_off
+wire        vw_eb = vq_b0 && (&vq_b[6:4]);                              // (pgsel: its two readers have it in their own gate)
 longint p2i_vq_n [0:1] = '{default: 0};
 always @(posedge clk)
-    if (!reset && (^{req_addr_r[31:12], vipt_resolve_phys_a[31:12], vipt_resolve_phys_b[31:12]} !== 1'bx)) begin
-        if ((vw_ea !== (req_addr_r[31:12] == vipt_resolve_phys_a[31:12])) || (vw_eb !== (req_addr_r[31:12] == vipt_resolve_phys_b[31:12])))
-            $fatal(1, "P2I VWEQ MISMATCH: page %05x against %05x: %b, against %05x: %b", req_addr_r[31:12], vipt_resolve_phys_a[31:12], vw_ea,
-                   vipt_resolve_phys_b[31:12], vw_eb);
-        if (vw_ea) p2i_vq_n[0] <= p2i_vq_n[0] + 1;
-        if (vw_eb) p2i_vq_n[1] <= p2i_vq_n[1] + 1;
+    if (!reset && (^{req_addr_r[31:12], vipt_resolve_phys_b[31:12]} !== 1'bx)) begin
+        if (vw_eb !== (req_addr_r[31:12] == vipt_resolve_phys_b[31:12]))
+            $fatal(1, "P2I VWEQ MISMATCH: page %05x against %05x: %b", req_addr_r[31:12], vipt_resolve_phys_b[31:12], vw_eb);
+        if (vw_eb) p2i_vq_n[!vipt_resolve_sel_a] <= p2i_vq_n[!vipt_resolve_sel_a] + 1;
     end
 final $display("[l1_cache] vweq coverage: clocks with the store's page, by the sidecar %0d, by the address %0d", p2i_vq_n[0], p2i_vq_n[1]);
 // synthesis translate_on
-`Z486_KEEP_NODE wire [3:0]  vw_sb  = vw_ste & {4{vipt_sel_a ? vw_ea : vw_eb}};
+`Z486_KEEP_NODE wire [3:0]  vw_sb  = vw_ste & {4{vq_b0 && (&vq_b[6:4])}};                                                    // (pgsel)
 genvar vw_g;
 generate
 for (vw_g = 0; vw_g < 4; vw_g = vw_g + 1) begin : g_vwsel
@@ -867,9 +903,8 @@ wire [1:0] he_l1 = (hvfold_break_sim == 3'd2) ? vipt_res_lane : {vipt_res_lane[1
 `Z486_KEEP_NODE wire [16:0] he_p  = {patch_fwd_data_r[{vipt_res_tb, 3'd7}], hv_byte1(patch_fwd_data_r, vipt_res_lane), hv_byte0(patch_fwd_data_r, vipt_res_lane)};
 `Z486_KEEP_NODE wire [16:0] he_s  = {req_din_r[{vipt_res_tb, 3'd7}], hv_byte1(req_din_r, vipt_res_lane), hv_byte0(req_din_r, vipt_res_lane)};
 `Z486_KEEP_NODE wire [2:0]  he_st = {vw_ste[vipt_res_tb], vw_ste[he_l1], vw_ste[vipt_res_lane]} & {3{hvfold_break_sim != 3'd3}};
-`Z486_KEEP_NODE wire [2:0]  he_sv = he_st & {3{vipt_sel_a ? vw_ea : vw_eb}};
-`Z486_KEEP_NODE wire [3:0]  he_hv = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
-`Z486_KEEP_NODE wire        he_pf = vw_pok && (vipt_sel_a ? vw_pa : vw_pb) && (hvfold_break_sim != 3'd4);
+`Z486_KEEP_NODE wire [2:0]  he_sv = he_st & {3{vq_b0 && (&vq_b[6:4])}};                                                      // (pgsel)
+`Z486_KEEP_NODE wire        he_pf = (|vw_pw) && (hvfold_break_sim != 3'd4);
 `Z486_KEEP_NODE wire [16:0] he_01 = ({17{he_hv[0]}} & he_w0) | ({17{he_hv[1]}} & he_w1);
 `Z486_KEEP_NODE wire [16:0] he_23 = ({17{he_hv[2]}} & he_w2) | ({17{he_hv[3]}} & he_w3);
 wire [16:0] he_m = {he_sv[2], {8{he_sv[1]}}, {8{he_sv[0]}}};
@@ -928,13 +963,10 @@ final $display("[l1_cache] vwsel coverage: direct hits %0d, with a racing store'
 // P2i Lab (tlbsel): the terms of each address, selected last; device pages: vipt_vga_a/b, vipt_out_a/b.
 // P2i Lab (hitfar, timing only, 2026-12-23): no line beyond the RAM is ever kept (ramin), so only an address of 128 MB or more, which the tags
 // do not tell from the RAM's, can hit by mistake: the size and bits 26:24 are left to the start of a fill. Check "P2I WBTOK" (the whole test).
-wire vipt_far_a = ramin[2] ? (|vipt_resolve_phys_a[31:27]) : vipt_out_a;
 wire vipt_far_b = ramin[2] ? (|vipt_resolve_phys_b[31:27]) : vipt_out_b;
 // (hvfold: the hit's own copy of the ways, and what else it asks, side by side: one gate behind them)
-`Z486_KEEP_NODE wire       hc_ok = cache_enable && (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !vipt_far_a)
-                                                               : (!shared_resolve_b && !vipt_vga_b && !vipt_far_b));
-`Z486_KEEP_NODE wire [3:0] hc_hv = vipt_sel_a ? vipt_hit_vec_a : vipt_hit_vec_b;
-assign vipt_resolve_hit_core = hc_ok && (|hc_hv);
+`Z486_KEEP_NODE wire       hc_ok = cache_enable && !shared_resolve_b && !vipt_vga_b && !vipt_far_b;                       // (pgsel)
+assign vipt_resolve_hit_core = hc_ok && (|vipt_hit_vec_b);
 assign vipt_resolve_hit = vipt_resolve_valid && vipt_resolve_hit_core;
 // synthesis translate_off
 // P2i Lab: the old expression of vipt_resolve_hit, every cycle out of reset ("P2I WBTOK MISMATCH").
@@ -980,8 +1012,7 @@ wire fill_ends_now = FILLNEXT && !fillnext_off_sim && (state == S_FILL) && mem_r
 wire fill_open_now = !cpu_valid_nf && !(fill_held && (sthold_break_sim != 3'd4)) && (((state == S_IDLE) && ready_r && !probe_in_fill) ||          // (fsnf)
                                        (fill_ends_now && (!probe_in_fill || (fillnext_break_sim == 4'd2))));
 wire vipt_fill_start_now = vipt_resolve_valid && vipt_resolve_fill && cache_enable &&
-                           (vipt_sel_a ? (!shared_resolve_a && !vipt_vga_a && !(vipt_out_a && ramin[2]) && !(|vipt_hit_vec_a))
-                                       : (!shared_resolve_b && !vipt_vga_b && !(vipt_out_b && ramin[2]) && !(|vipt_hit_vec_b))) &&
+                           !shared_resolve_b && !vipt_vga_b && !(vipt_out_b && ramin[2]) && !(|vipt_hit_vec_b) &&          // (pgsel)
                            fill_open_now;
 assign vipt_fill_start = vipt_fill_start_now;
 // synthesis translate_off
@@ -1745,11 +1776,21 @@ wire [BRAM_ADDR_BITS-1:0] preread_bram_addr = {preread_set, preread_word};
 function automatic logic pra_probe(input logic pg, input logic st, input logic iss, input logic yields, input logic spre, input logic open);
     pra_probe = !pg && (!st || (iss && yields)) && (!spre || (iss && open));
 endfunction
-`Z486_KEEP_NODE wire pra_open  = vipt_pra_ld[0] && spre_open && (prad_break_sim != 3'd3);
-`Z486_KEEP_NODE wire pra_yield = vipt_pra_ld[1] && (prad_break_sim != 3'd2);
-`Z486_KEEP_NODE wire pra_s0 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
-`Z486_KEEP_NODE wire pra_s1 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
-`Z486_KEEP_NODE wire pra_s2 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield, spre_now, pra_open);
+// P2i Lab (praone, timing only, 2026-12-24): THE THREE SELECTS IN ONE GATE EACH. They have six inputs, but synthesis shared a part of them: the direct store, a late
+// signal, went through a gate of its own (pra_probe) in front of all three, in two compiles of three. D2's two answers come once for each select
+// now, so that there is nothing to share. The same function: check "P2I PRAD". +p2i_praone_break (simulation only, a broken version for it): for
+// ways 0 and 1 a store never gives way.
+logic praone_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_praone_break")) praone_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [2:0] pra_open;
+`Z486_KEEP_NODE wire [2:0] pra_yield;
+assign pra_open  = {3{vipt_pra_ld[0] && spre_open && (prad_break_sim != 3'd3)}};
+assign pra_yield = {3{vipt_pra_ld[1] && (prad_break_sim != 3'd2)}} & {1'b1, !praone_break_sim, 1'b1};
+`Z486_KEEP_NODE wire pra_s0 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield[0], spre_now, pra_open[0]);
+`Z486_KEEP_NODE wire pra_s1 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield[1], spre_now, pra_open[1]);
+`Z486_KEEP_NODE wire pra_s2 = pra_probe(cpu_prio_pg, cpu_prio_st, vipt_pra_iss, pra_yield[2], spre_now, pra_open[2]);
 wire                      pra_ea = vipt_pra_ea || (prad_break_sim == 3'd1);
 wire [BRAM_ADDR_BITS-1:0] pra_m  = vipt_pra_sum[SET_MSB:BYTE_OFFSET_BITS];
 wire [BRAM_ADDR_BITS-1:0] pra_o  = vipt_pra_oth[SET_MSB:BYTE_OFFSET_BITS];
@@ -2060,8 +2101,8 @@ final $display("[l1_cache] probesel coverage: probe's address without a probe %0
 // as soon as the state machine leaves the write port (plru_sm). One place: a hit that comes while another waits is not counted, and two hits one
 // behind the other in a set may lose one: only the choice of a way depends on these bits, never what is read. All writes of plru_set stand here
 // now; the state chooses the address, and nothing late. Check "P2I PLRU" (below): the former statements and a queue of their own.
-// +p2i_plru_off (simulation): as before. +p2i_plru_break=N (simulation only, broken versions for the check): 1, the way always from the first
-// address's compare; 2, the set of the clock's own read; 3, a waiting hit takes a fill's write; 4, a waiting hit is lost to the next one.
+// +p2i_plru_off (simulation): as before. +p2i_plru_break=N (simulation only, broken versions for the check): 1, every hit counts
+// for way 0; 2, the set of the clock's own read; 3, a waiting hit takes a fill's write; 4, a waiting hit is lost to the next one.
 `ifdef P2I_CORE_FAST
 localparam PLQ = 1;
 `else
@@ -2076,22 +2117,19 @@ initial begin
 end
 // synthesis translate_on
 reg                 plq_v_r = 1'b0;
-reg                 plq_sel_r;
-reg  [3:0]          plq_ha_r, plq_hb_r;
+reg  [3:0]          plq_hb_r;
 reg  [SET_BITS-1:0] plq_set_r;
 reg  [2:0]          plq_old_r;
 wire       plru_ini = (state == S_RESET_INIT);
 wire       plru_lkp = (state == S_LOOKUP);
 wire       plru_fil = (state == S_FILL) && fill_last_word && !((plru_break_sim == 3'd3) && plq_v_r);
 wire       plru_sm  = plru_ini || plru_lkp || plru_fil;
-wire [3:0] plq_hv   = (plq_sel_r || (plru_break_sim == 3'd1)) ? plq_ha_r : plq_hb_r;
+wire [3:0] plq_hv   = (plru_break_sim == 3'd1) ? {3'd0, |plq_hb_r} : plq_hb_r;                     // (pgsel)
 always_ff @(posedge clk)
     if (reset)
         plq_v_r <= 1'b0;
     else if (PLQ && (!plq_v_r || !plru_sm || (plru_break_sim == 3'd4))) begin
         plq_v_r   <= vipt_resolve_valid && !plru_off_sim;
-        plq_sel_r <= vipt_sel_a;
-        plq_ha_r  <= vipt_hit_vec_a;
         plq_hb_r  <= vipt_hit_vec_b;
         plq_set_r <= (plru_break_sim == 3'd2) ? preread_set : vipt_resolve_phys_b[SET_MSB:SET_LSB];       // (tlbsel: the page offset is B's)
         plq_old_r <= rd_plru_r;
@@ -2649,11 +2687,10 @@ always_ff @(posedge clk)
         req_off_r <= cpu_din_off;
         req_be_r <= cpu_be;
         req_write_r <= cpu_write;
-        req_uncacheable_r <= request_uncacheable;
-        req_pw_a_r <= PROTECT_UMA_ROM && !sim_uma_rom_writable && cpu_write && !shared_request &&
-                      (cpu_addr[31:28] == 4'd0);
-        req_pw_b_r <= (cpu_addr[27:22] == 6'd0) || (reqcap_break_sim == 4'd2);
-        req_pw_c_r <= (cpu_addr[21:18] == 4'b0011);
+        req_uncacheable_r <= rqw_unc;                                                     // (reqwin)
+        req_pw_a_r <= PROTECT_UMA_ROM && !sim_uma_rom_writable && cpu_write && (cpu_addr[31:28] == 4'd0);
+        req_pw_b_r <= rqw_l || (reqcap_break_sim == 4'd2);
+        req_pw_c_r <= rqw_pwc;                                                            // (reqwin: but for the mailbox)
     end
 // synthesis translate_off
 logic [38:0] p2i_rqc_ref;

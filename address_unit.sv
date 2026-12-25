@@ -11,6 +11,7 @@ module address_unit
     input  logic        instr_issue,           // Latch the next architectural address
     input  dec_entry_t  instr,
     input  logic        d2_start,            // Latch D2 base/index selection
+    input  logic        d2_start_rst,        // P2i Lab (easrst): the same, or a reset, for the registers that have one
     input  ea_dec_t     d2_ea_d1,            // Predecoded D2 address recipe
     input  ea_dec_t     d2_ea_raw,           // P2i Lab (earraw): the same from D1's ModR/M and SIB bytes as they stand,
     input  logic        d2_ea_on,            //   whether there is a ModR/M byte,
@@ -26,6 +27,7 @@ module address_unit
     input  logic [31:0] moffs_lit,           // P2i Lab (mofflit): the address of a moffs operand (instr.immediate), not extended
     output gpr_ref_t    ea_base,             // GPR read request to data unit
     output gpr_ref_t    ea_index,            // Second GPR read request to data unit
+    output logic [1:0]  ea_vk,               // P2i Lab (eavld): whether the address has {an index, a base}, once more
     output logic [2:0]  ea_base_cmp,         // P2i Lab (eafold): copies of the two register numbers, for the writers' compares
     output logic [2:0]  ea_index_cmp,
     output logic [19:0] ea_sel_b,            // P2i Lab (easel): what stands in the address's first term, for bits 31-16 and 15-0:
@@ -262,17 +264,28 @@ wire        eas_16 = (d2_kept ? d2_ea_kept.is16 : (d2_ea_raw.is16 && d2_ea_on)) 
 (* preserve, dont_merge *) reg [17:0] ea_sel_x_r;
 (* preserve, dont_merge *) reg [1:0]  ea_sc0_r, ea_sc1_r;
 always_ff @(posedge clk)
-    if (!reset_n) begin
-        ea_sel_b_r <= 20'd0;
-        ea_sel_x_r <= 18'd0;
-        ea_sc0_r <= 2'd0;
-        ea_sc1_r <= 2'd0;
-    end else if (d2_start) begin
-        ea_sel_b_r <= {eas[9:0] & {10{!eas_16}}, eas[9:0]};
-        ea_sel_x_r <= {eas[18:10] & {9{!eas_16}}, eas[18:10]};
-        ea_sc0_r <= eas[20:19];
-        ea_sc1_r <= eas[20:19];
+    if (d2_start_rst) begin                                                      // (easrst: d2_start or a reset, in one line)
+        if (!reset_n) begin
+            ea_sel_b_r <= 20'd0;
+            ea_sel_x_r <= 18'd0;
+            ea_sc0_r <= 2'd0;
+            ea_sc1_r <= 2'd0;
+        end else begin
+            ea_sel_b_r <= {eas[9:0] & {10{!eas_16}}, eas[9:0]};
+            ea_sel_x_r <= {eas[18:10] & {9{!eas_16}}, eas[18:10]};
+            ea_sc0_r <= eas[20:19];
+            ea_sc1_r <= eas[20:19];
+        end
     end
+// synthesis translate_off
+longint p2i_ers_n = 0;
+always @(posedge clk) if ((^{reset_n, d2_start}) !== 1'bx) begin
+    if (d2_start_rst !== (d2_start || !reset_n))
+        $fatal(1, "P2I EASRST MISMATCH: the address's selects load %b, D2 loads %b (reset %b)", d2_start_rst, d2_start, !reset_n);
+    if (reset_n && d2_start) p2i_ers_n <= p2i_ers_n + 1;
+end
+final $display("[address_unit] easrst coverage: loads of the address's selects %0d", p2i_ers_n);
+// synthesis translate_on
 assign ea_sel_b = ea_sel_b_r;
 assign ea_sel_x = ea_sel_x_r;
 // synthesis translate_off
@@ -401,11 +414,18 @@ assign issue_linear_low[0] = lin_la[0] ^ lin_lb[0] ^ issue_seg_base[0];
 assign issue_linear_low[1] = lin_la[1] ^ lin_lb[1] ^ issue_seg_base[1] ^
                              (((lin_la[0] & lin_lb[0]) | (issue_seg_base[0] & (lin_la[0] ^ lin_lb[0]))) & !linlow_break_sim);
 
+// P2i Lab (popwrap, both cores, 2026-12-24): POP INTO MEMORY BY ESP, THE 16-BIT STACK GOES ROUND. The address is worked out with the ESP behind the pop: with SS.B = 0 only SP
+// counts on, and ESP's upper half stays (SP = FFFEh, POP WORD [ESP+4]: SS:0004, not SS:10004). Test: ms_s30. +p2i_popwrap_off (simulation): as before.
+logic popwrap_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_popwrap_off")) popwrap_off_sim = 1'b1;
+// synthesis translate_on
+wire split_wrap = !ss_stack32 && (split_ea_adjust[2] ? &ea_term_a_live[15:2] : (split_ea_adjust[1] && &ea_term_a_live[15:1])) && !popwrap_off_sim;
 always_ff @(posedge clk) begin
     if (!reset_n)
         ea_partial_r <= 32'd0;
     else if (split_ea_prepare)
-        ea_partial_r <= ea_term_a_live + ea_term_b_live + split_ea_adjust;
+        ea_partial_r <= ea_term_a_live + ea_term_b_live + {{16{split_wrap}}, 13'd0, split_ea_adjust};
 end
 
 // P2i Lab (eaidx, timing only, 2026-12-17): the registers' numbers and what goes with them are decoded for both instructions that D2 can
@@ -473,6 +493,28 @@ always @(posedge clk)
         ((ea_base.valid && (ea_base_cmp_r !== ea_base.index)) || (ea_index.valid && (ea_index_cmp_r !== ea_index.index))))
         $fatal(1, "P2I EAFOLD MISMATCH: copies of the register numbers %0d %0d, the numbers %0d %0d", ea_base_cmp_r, ea_index_cmp_r,
                ea_base.index, ea_index.index);
+// synthesis translate_on
+// P2i Lab (eavld, timing only, both cores, 2026-12-24): WHETHER THE ADDRESS HAS A BASE, OR AN INDEX, once more for the gates that put a write on its way in the
+// register's place (data_unit.sv, ea_fwd). The bit also holds back the register's own 32 bits: with 40 readers it stood 2.2 ns from those gates, in front
+// of the address's two lowest bits, which an x87 operand's read at the issue waits for (-4.83 ns), and of the data cache's address. Loaded as the first
+// one: check "P2I EAVLD". +p2i_eavld_break (simulation only, a broken version for it): the index's copy is the base's.
+logic eavld_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_eavld_break")) eavld_break_sim = 1'b1;
+// synthesis translate_on
+(* preserve, dont_merge *) reg [1:0] ea_vk_r;
+always_ff @(posedge clk) if (d2_start) ea_vk_r <= {eavld_break_sim ? ear[10] : ear[6], ear[10]};
+assign ea_vk = ea_vk_r;
+// synthesis translate_off
+logic   p2i_evk_on = 1'b0;                                                                  // (not reset: from the first instruction in D2 on)
+longint p2i_evk_n [0:1] = '{default: 0};
+always @(posedge clk) begin
+    if (!reset_n) p2i_evk_on <= 1'b0; else if (d2_start) p2i_evk_on <= 1'b1;
+    if (reset_n && p2i_evk_on && (ea_vk_r !== {ea_index.valid, ea_base.valid}))
+        $fatal(1, "P2I EAVLD MISMATCH: the address has {an index, a base} %b, before %b%b", ea_vk_r, ea_index.valid, ea_base.valid);
+    if (reset_n && instr_issue) for (int k = 0; k < 2; k++) if (ea_vk_r[k]) p2i_evk_n[k] <= p2i_evk_n[k] + 1;
+end
+final $display("[address_unit] eavld coverage: issues with a base %0d, with an index %0d", p2i_evk_n[0], p2i_evk_n[1]);
 // synthesis translate_on
 always_ff @(posedge clk) begin
     if (d2_start) begin

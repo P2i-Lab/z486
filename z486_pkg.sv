@@ -1750,8 +1750,13 @@ function automatic logic page_beyond_ram(input logic [19:0] pfn, input logic [2:
     page_beyond_ram = ramin[2] ? ((|pfn[19:15]) || (pfn[14] && !(&ramin[1:0])) || (pfn[13] && !ramin[1]) || (pfn[12] && !(|ramin[1:0])))
                                : (pfn[19:10] == 10'h03E);
 endfunction
-function automatic logic is_device_page(input logic [19:0] pfn, input logic [2:0] ramin);
-    is_device_page = (pfn[19:5] == 15'h5) || page_beyond_ram(pfn, ramin);
+// P2i Lab (a20cls, 2026-12-24): THE CLASS IS THE CLASS OF THE ADDRESS BEHIND THE A20 GATE. With the gate off, pages 1A0h to 1BFh are the video memory (cache_unit.sv
+// takes the bit away on the way to the bus), but passed for RAM: they went through the data cache's store queue, while pages 0A0h to 0BFh went around it, and
+// nothing kept the two in order: a load by one address did not see the store before it by the other, and of two stores the older one could stay. ramin[3] = 1:
+// the gate is off (z486.sv). The TLB keeps the class with its entries: a change of the gate empties it. Test: sa_vd1, sa_vd2, sa_u1, sa_u2.
+// +p2i_a20cls_off (simulation): as before.
+function automatic logic is_device_page(input logic [19:0] pfn, input logic [3:0] ramin);
+    is_device_page = ({pfn[19:9], pfn[8] && !ramin[3], pfn[7:5]} == 15'h5) || page_beyond_ram(pfn, ramin[2:0]);
 endfunction
 
 // P2i Lab (d2pre, timing only, 2026-12-17): what the decision to issue asks of the instruction in D2 beside its data. It was

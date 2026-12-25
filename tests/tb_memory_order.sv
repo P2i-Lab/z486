@@ -170,6 +170,7 @@ module tb_memory_order;
         .icache_req_accepted(icache_req_accepted),
         .icache_req_complete(icache_req_complete),
         .icache_rdata(icache_rdata),
+        .icache_vid_go(1'b1), .icache_vid_ref(),    // P2i Lab (vidcode)
 
         .snoop_addr(snoop_addr),
         .snoop_valid(snoop_valid),

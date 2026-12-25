@@ -80,6 +80,17 @@ module fpu_arith (
                                    // the start cycle; 0 (the 486 settings) keeps every cycle as before
     input      [1:0]  kz_a,        // P2i Lab (ksel, the Fast core): the start of a multiplication: the zero
     input      [1:0]  kz_b,        // 16-bit chunks at the low end of a's and b's significands, at most 3
+    input      [63:0] cv,          // P2i Lab (cvtx): OP_FROMI's integer in its start's clock, where a[63:0] is 0; else 0
+`ifdef P2I_CORE_FAST
+    input             mo_q,        // P2i Lab (mulop): the operands of a multiplication from their sources: the first one is
+    input             mo_r,        // mo_p (mo_q) or mo_s, the second one mo_p (mo_r) or mo_l; which low chunks are zero in each
+    input      [63:0] mo_s,
+    input      [63:0] mo_p,
+    input      [63:0] mo_l,
+    input      [2:0]  mo_zs,
+    input      [2:0]  mo_zp,
+    input      [2:0]  mo_zl,
+`endif
 
     output reg        busy,
     output reg        done,        // one-cycle pulse: z and the flags are valid
@@ -646,7 +657,50 @@ wire [6:0]  xd_oth   = !se_set ? r_dist : { xd6(xd_i), xd_i[5:4], xd3(xd_i, xd_l
 (* keep *) wire xd_add = se_set && !op_int_r;
 wire [6:0]  xd_sab   = xd_add ? { xd6(xd_ab[14:0]), xd_ab[5:4], xd3(xd_ab[14:0], xd_lim) } : xd_oth;
 wire [6:0]  xd_sba   = xd_add ? { xd6(xd_ba[14:0]), xd_ba[5:4], xd3(xd_ba[14:0], xd_lim) } : xd_oth;
-wire [6:0]  rsh_d    = e_ge ? xd_sab : xd_sba;
+// P2i Lab (shfar, timing only, both cores, 2026-12-24): A SHIFT BY 64 AND MORE. Bit 6 of the distance was "one of the nine upper bits of the exponents'
+// difference is set", of the larger exponent's side: three gates behind the carry chain, in front of 59 readers and the whole shifter (-4.46 ns). It is a
+// chain's last carry now: a - b - 64 is not negative, one chain a side, and either side will do (the difference is below 0 on the other one, or so far below it
+// that its own side tells the same). An integer's shift (FIST, FRNDINT) comes from the exponent's bits. Check "P2I SHFAR": the former bit, whenever the unit
+// works. +p2i_shfar_break=N (simulation only, broken versions for it): 1, a second operand with the larger exponent is not told; 2, an integer's shift is not.
+function far64;                                            // a - b is 64 or more: the constant -64 goes into the chain's two operands
+    input [14:0] p;
+    input [14:0] q;
+    reg   [15:0] v, w, m, n;
+    reg   [16:0] s;
+    begin
+        v = { 1'b0, p };
+        w = { 1'b1, ~q };
+        m = { ~(v[15:6] ^ w[15:6]), v[5:0] };
+        n = { v[14:6] | w[14:6], 1'b0, w[5:0] };
+        s = { m, 1'b1 } + { n, 1'b1 };                     // (the carry in, + 1)
+        far64 = !s[16];
+    end
+endfunction
+reg  [1:0]  shfar_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_shfar_break=%d", shfar_break_sim)) shfar_break_sim = 2'd0;
+// synthesis translate_on
+wire        xf_ab    = far64(ea_eff[14:0], eb_eff[14:0]);
+wire        xf_ba    = far64(eb_eff[14:0], ea_eff[14:0]) && (shfar_break_sim != 2'd1);
+// (403Eh less the exponent has an upper bit set: not for 3FFFh to 403Eh)
+wire        xf_i     = (sh_break_sim == 2'd2) ? xd6(xd_i) :
+                       !((ea_eff[14:0] == 15'h3FFF) || ((ea_eff[14:6] == 9'h100) && (ea_eff[5:0] != 6'h3F))) && (shfar_break_sim != 2'd2);
+wire        xf_oth   = se_set ? xf_i : r_dist[6];
+wire [6:0]  rsh_d    = { xd_add ? (xf_ab || xf_ba) : xf_oth, e_ge ? xd_sab[5:0] : xd_sba[5:0] };
+// synthesis translate_off
+longint     p2i_shf_n [0:2] = '{default: 0};
+always @(posedge clk) if (rst_n && (state != S_IDLE)) begin
+    if (rsh_d[6] !== (e_ge ? xd_sab[6] : xd_sba[6]))
+        $fatal(1, "P2I SHFAR MISMATCH: a shift by 64 and more %b, before %b (exponents %04x %04x, an addition %b, state %0d)", rsh_d[6], !rsh_d[6], ea_eff[14:0],
+               eb_eff[14:0], xd_add, state);
+    if (sh_set && xd_add && xf_ab)  p2i_shf_n[0] <= p2i_shf_n[0] + 1;
+    if (sh_set && xd_add && xf_ba)  p2i_shf_n[1] <= p2i_shf_n[1] + 1;
+    if (sh_set && !xd_add && xf_oth) p2i_shf_n[2] <= p2i_shf_n[2] + 1;
+end
+final if ((p2i_shf_n[0] + p2i_shf_n[1] + p2i_shf_n[2]) != 0)
+    $display("[fpu_arith] shfar coverage: additions with the first exponent larger by 64 and more %0d, the second one %0d, integers' shifts by 64 and more %0d",
+             p2i_shf_n[0], p2i_shf_n[1], p2i_shf_n[2]);
+// synthesis translate_on
 (* keep *) wire rsh_iny = (state == S_ALIGN) || (xd_add && ((xexp_break_sim == 2'd3) ? (e_ge && !e_eq) : e_ge));
 wire [66:0] rsh_in   = rsh_iny ? Y : X;
 // synthesis translate_off
@@ -887,11 +941,57 @@ always @(posedge clk) if (rst_n) begin
 end
 final $display("[z486] zshr coverage: %0d products with the count of their start", p2i_zs_n);
 // synthesis translate_on
+`ifdef P2I_CORE_FAST
+// P2i Lab (mulop, timing only, 2026-12-24; see fpu_core): what R27 (the operand with more zero chunks is the multiplier) and R28 (its first chunk
+// that is not zero) load at a start: each source's chunk from what the source says of itself (mo_ch), then one gate for the source; whether x has
+// more zero chunks at its low end than y is one gate of six bits (mo_gt), for each pair of sources that can meet, and the exchange stands once for each
+// of the two registers. Check "P2I MULOP": the former choice from a and b, at every start of a multiplication. +p2i_mulop_break=N (simulation only,
+// broken versions for it): 1, the bus's chunk is port 1's; 2, port 1's word is not taken as the first operand; 3, the multiplicand is not exchanged.
+reg  [1:0]  mulop_break_sim = 2'd0;
+function [15:0] mo_ch; input [63:0] m; input [2:0] z;
+    mo_ch = (z[1] && z[0]) ? (z[2] ? m[63:48] : m[47:32]) : (z[0] ? m[31:16] : m[15:0]);
+endfunction
+function mo_gt; input [2:0] x; input [2:0] y;
+    mo_gt = (x[0] && !y[0]) || ((&x[1:0]) && !(&y[1:0])) || ((&x) && !(&y));
+endfunction
+wire        mo_gql   = mo_gt(mo_zp, mo_zl);                    // port 1's word and the bus
+wire        mo_gsq   = mo_gt(mo_zs, mo_zp);                    // ST(0)'s register and port 1's word
+wire        mo_gsl   = mo_gt(mo_zs, mo_zl);                    // ST(0)'s register and the bus
+(* keep *) wire mo_xa = !mswap_off_sim && !mul1_nosw_sim && (mo_q ? mo_gql : mo_r ? mo_gsq : mo_gsl) && (mulop_break_sim != 2'd3);
+(* keep *) wire mo_xc = !mswap_off_sim && !mul1_nosw_sim && (mo_q ? mo_gql : mo_r ? mo_gsq : mo_gsl);
+wire        mo_q1    = mo_q && (mulop_break_sim != 2'd2);
+wire [15:0] mo_cs    = mo_ch(mo_s, mo_zs);
+wire [15:0] mo_cp    = mo_ch(mo_p, mo_zp);
+wire [15:0] mo_cl    = mo_ch(mo_l, (mulop_break_sim == 2'd1) ? mo_zp : mo_zl);
+wire [63:0] mo_a     = mo_xa ? (mo_r ? mo_p : mo_l) : (mo_q1 ? mo_p : mo_s);
+wire [15:0] mo_c     = mo_xc ? (mo_q1 ? mo_cp : mo_cs) : (mo_r ? mo_cp : mo_cl);
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_mulop_break=%d", mulop_break_sim)) mulop_break_sim = 2'd0;
 wire        ms_swap  = fast && !mswap_off_sim && !mul1_nosw_sim && (ms_kx > ms_ky);
 wire [15:0] ms_cx    = (ms_kx == 2'd0) ? ma[15:0] : (ms_kx == 2'd1) ? ma[31:16] :
                        (ms_kx == 2'd2) ? ma[47:32] : ma[63:48];
 wire [15:0] ms_cy    = (ms_ky == 2'd0) ? mb[15:0] : (ms_ky == 2'd1) ? mb[31:16] :
                        (ms_ky == 2'd2) ? mb[47:32] : mb[63:48];
+integer     mulop_n = 0, mulop_x = 0, mulop_s = 0;
+always @(posedge clk)
+    if (rst_n && start && fast && (op == OP_MUL)) begin
+        mulop_n <= mulop_n + 1;
+        if (ms_swap) mulop_x <= mulop_x + 1;
+        if (!mo_q) mulop_s <= mulop_s + 1;
+        if ({ mo_a, mo_c } !== { ms_swap ? mb : ma, ms_swap ? ms_cx : ms_cy })
+            $fatal(1, "P2I MULOP MISMATCH: %h x %h (port 1 first %b second %b): multiplicand %h chunk %h, before %h %h", ma, mb, mo_q, mo_r, mo_a, mo_c,
+                   ms_swap ? mb : ma, ms_swap ? ms_cx : ms_cy);
+    end
+final $display("[fpu_arith] mulop coverage: %0d multiplications started, %0d of them exchanged, %0d with the first operand from ST(0)'s register", mulop_n, mulop_x,
+               mulop_s);
+// synthesis translate_on
+`else
+wire        ms_swap  = fast && !mswap_off_sim && !mul1_nosw_sim && (ms_kx > ms_ky);
+wire [15:0] ms_cx    = (ms_kx == 2'd0) ? ma[15:0] : (ms_kx == 2'd1) ? ma[31:16] :
+                       (ms_kx == 2'd2) ? ma[47:32] : ma[63:48];
+wire [15:0] ms_cy    = (ms_ky == 2'd0) ? mb[15:0] : (ms_ky == 2'd1) ? mb[31:16] :
+                       (ms_ky == 2'd2) ? mb[47:32] : mb[63:48];
+`endif
 wire        mul1_on  = r_fast && !mul1_off_sim;
 // P2i Lab (ychunk, space only, 2026-12-23): the chunk of Y and the chunk of X that chunk_r may take, a multiplexer each (there were two each): Y's
 // next one in S_MUL; in S_SETUP the one behind the first with R28, else the first; X's likewise (R27's swap, and S_NORMB, where the
@@ -1026,8 +1126,13 @@ always @(posedge clk) begin : unit
             // R28 (mul1): the DSP input registers as S_SETUP will choose them (a multiplication;
             // harmless for the other operations); not at the 486 settings
             if (fast) begin
+`ifdef P2I_CORE_FAST
+                mul_a   <= mo_a;                           // (mulop)
+                chunk_r <= mo_c;
+`else
                 mul_a   <= ms_swap ? mb : ma;
                 chunk_r <= ms_swap ? ms_cx : ms_cy;
+`endif
             end
 `ifdef P2I_CORE_FAST
             // R25 (rnd1m): add, sub, mul, div, sqrt may finish in S_RND1
@@ -1541,7 +1646,7 @@ always @(posedge clk) begin : unit
     2'd1:    xn = { rnd_sig, 3'b000 };
     2'd2:    xn = { Q, r11_st, 1'b0 };
     2'd3:    xn = R[67:1];
-    default: xn = 67'd0;
+    default: xn = { cv, 3'b000 };        // P2i Lab (cvtx): 0 but in the start's clock of OP_FROMI
     endcase
     case (xv)
     2'd1:    xw = { add_r[67] && (state == S_ADD) && !r_sub, add_r[66:0] };
@@ -1809,10 +1914,19 @@ wire        o_div = (op == 2'd3);
 wire        sa    = a[39] ^ (o_sub && rev);
 wire        sb    = b[39] ^ (o_sub && !rev);
 wire        lt    = ({ a[38:24], a[22:0] } < { b[38:24], b[22:0] }) && !bz;                  // (bz: fcvx)
-wire [14:0] d_ab  = a[38:24] - b[38:24];
-wire [14:0] d_ba  = b[38:24] - a[38:24];
-wire [14:0] d     = lt ? d_ba : d_ab;
-wire [23:0] sml   = lt ? a[23:0] : b[23:0];
+// P2i Lab (spexp, timing only, 2026-12-24): how far the smaller one is shifted, from the exponents alone: the two differences, a - b and b - a, and
+// the borrow of the first one, el: b's exponent is the larger one, and b is no zero (bz stands behind the top place, where it keeps the carry).
+// Before, the compare of exponent and fraction (lt) stood in front of the one subtractor that the two differences shared, and of the
+// whole shift. With equal exponents the distance is 0 either way and only the number to shift depends on the fractions: a's comes in the
+// last gate (eq_a). Check "P2I SPEXP": the former distance and registers, in every clock of the operand state. +p2i_spexp_break=N (simulation
+// only, broken versions for it): 1, equal exponents always shift b's number; 2, bz is not looked at; 3, a far number's lost bits are not told.
+reg  [1:0]  spexp_break_sim = 2'd0;
+(* keep *) wire [16:0] d_ab = { 1'b1, bz && (spexp_break_sim != 2'd2), a[38:24] } - { 2'b00, b[38:24] };
+(* keep *) wire [14:0] d_ba = b[38:24] - a[38:24];
+wire        el    = !d_ab[16];
+wire [4:0]  d     = el ? d_ba[4:0] : d_ab[4:0];
+wire [23:0] sml   = el ? a[23:0] : b[23:0];
+wire        eq_a  = lt && !el && (spexp_break_sim != 2'd1);
 // P2i Lab (sp24al, timing only, 2026-12-17): the alignment in two parts: by 4, 8 ... 28 places here, by 0 to 3 in the result
 // state (ss below). This state is full (the registers' bypasses, the compare of the two numbers, the shift), the result
 // state had two nanoseconds left. The bits that the first part loses: those of sh0's digits below the shift (none of its
@@ -1820,12 +1934,17 @@ wire [23:0] sml   = lt ? a[23:0] : b[23:0];
 wire [25:0] sh0   = { sml, 2'b00 };
 wire [25:0] sh4a  = (d[3:2] == 2'd3) ? { 12'd0, sh0[25:12] } : (d[3:2] == 2'd2) ? { 8'd0, sh0[25:8] } :
                     (d[3:2] == 2'd1) ? { 4'd0, sh0[25:4] } : sh0;
-wire [25:0] sh4b  = d[4] ? { 16'd0, sh4a[25:16] } : sh4a;
 wire [6:0]  nza   = { |a[23:22], |a[21:18], |a[17:14], |a[13:10], |a[9:6], |a[5:2], |a[1:0] };
 wire [6:0]  nzb   = { |b[23:22], |b[21:18], |b[17:14], |b[13:10], |b[9:6], |b[5:2], |b[1:0] };
-wire [6:0]  nz4   = lt ? nza : nzb;
-wire        lost4 = |(nz4 & ~(7'h7F << d[4:2]));
-wire        far   = (d[14:5] != 10'd0);
+// (spexp: the lost bits and "32 places or more" for each of the two differences; el chooses last)
+wire        lo_ab = |(nzb & ~(7'h7F << d_ab[4:2])) && (brk != 3'd1);
+wire        lo_ba = |(nza & ~(7'h7F << d_ba[4:2])) && (brk != 3'd1);
+wire        fr_ab = (d_ab[14:5] != 10'd0);
+wire        fr_ba = (d_ba[14:5] != 10'd0);
+wire        far   = el ? fr_ba : fr_ab;
+(* keep *) wire sk_ab = fr_ab ? b[23] && (spexp_break_sim != 2'd3) : lo_ab;
+(* keep *) wire sk_ba = fr_ba ? a[23] && (spexp_break_sim != 2'd3) : lo_ba;
+wire [25:0] sh4_n = far ? 26'd0 : d[4] ? { 16'd0, sh4a[25:16] } : eq_a ? { a[23:0], 2'b00 } : sh4a;
 
 reg  [23:0] bs;                     // the larger significand
 reg  [25:0] sh4;                    // the smaller one, aligned but for the last 0 to 3 places (dl)
@@ -1843,17 +1962,41 @@ end
 // P2I SP24AL: the former register, loaded with the whole alignment. +p2i_sp24al_break (simulation only, a broken version
 // for this check): the bits lost by the second part are forgotten
 initial if ($test$plusargs("p2i_sp24al_break")) al_brk_sim = 1'b1;
-wire [25:0] sh1   = (d[4:3] == 2'd3) ? { 24'd0, sh0[25:24] } : (d[4:3] == 2'd2) ? { 16'd0, sh0[25:16] } :
-                    (d[4:3] == 2'd1) ? { 8'd0, sh0[25:8] } : sh0;
-wire        sk1   = (d[4:3] == 2'd3) ? (sh0[23:2] != 22'd0) : (d[4:3] == 2'd2) ? (sh0[15:2] != 14'd0) :
-                    (d[4:3] == 2'd1) ? (sh0[7:2] != 6'd0) : 1'b0;
-wire [25:0] sh2   = sh1 >> d[2:0];
-wire        sk2   = |(sh1[6:0] & ~(7'h7F << d[2:0]));
+// (spexp: from the former distance and the former smaller number)
+wire [14:0] rf_d  = lt ? b[38:24] - a[38:24] : a[38:24] - b[38:24];
+wire [23:0] rf_s  = lt ? a[23:0] : b[23:0];
+wire [25:0] rf_0  = { rf_s, 2'b00 };
+wire        rf_f  = (rf_d[14:5] != 10'd0);
+wire [25:0] rf_4a = rf_0 >> { rf_d[3:2], 2'b00 };
+wire [25:0] rf_4  = rf_f ? 26'd0 : rf_d[4] ? { 16'd0, rf_4a[25:16] } : rf_4a;
+wire [6:0]  rf_n  = lt ? nza : nzb;
+wire        rf_k  = rf_f ? rf_s[23] : (|(rf_n & ~(7'h7F << rf_d[4:2])) && (brk != 3'd1));
+initial if (!$value$plusargs("p2i_spexp_break=%d", spexp_break_sim)) spexp_break_sim = 2'd0;
+integer     spexp_n = 0, spexp_e = 0, spexp_z = 0, spexp_f = 0;
+always @(posedge clk) if (rst_n && en) begin
+    if ({ d, sh4_n, el ? sk_ba : sk_ab } !== { rf_d[4:0], rf_4, rf_k })
+        $fatal(1, "P2I SPEXP MISMATCH: %h and %h (b zero %b): distance %0d shifted %h lost %b, before %0d %h %b", a, b, bz, d, sh4_n, el ? sk_ba : sk_ab,
+               rf_d, rf_4, rf_k);
+    if (go) begin
+        spexp_n = spexp_n + 1;
+        if (eq_a) spexp_e = spexp_e + 1;
+        if (bz)   spexp_z = spexp_z + 1;
+        if (far)  spexp_f = spexp_f + 1;
+    end
+end
+final $display("[fpu_sp24] spexp coverage: %0d operations started, equal exponents with a's fraction smaller %0d, b a zero %0d, 32 places or more %0d",
+               spexp_n, spexp_e, spexp_z, spexp_f);
+wire [25:0] sh1   = (rf_d[4:3] == 2'd3) ? { 24'd0, rf_0[25:24] } : (rf_d[4:3] == 2'd2) ? { 16'd0, rf_0[25:16] } :
+                    (rf_d[4:3] == 2'd1) ? { 8'd0, rf_0[25:8] } : rf_0;
+wire        sk1   = (rf_d[4:3] == 2'd3) ? (rf_0[23:2] != 22'd0) : (rf_d[4:3] == 2'd2) ? (rf_0[15:2] != 14'd0) :
+                    (rf_d[4:3] == 2'd1) ? (rf_0[7:2] != 6'd0) : 1'b0;
+wire [25:0] sh2   = sh1 >> rf_d[2:0];
+wire        sk2   = |(sh1[6:0] & ~(7'h7F << rf_d[2:0]));
 reg  [26:0] ss_ref;
 reg         ss_on = 1'b0;
 always @(posedge clk) begin
     if (en) begin
-        ss_ref <= far ? { 26'd0, sml[23] } : { sh2, (sk1 || sk2) && (brk != 3'd1) };
+        ss_ref <= rf_f ? { 26'd0, rf_s[23] } : { sh2, (sk1 || sk2) && (brk != 3'd1) };
         ss_on  <= 1'b1;
     end
     if (rst_n && ss_on && (ss !== ss_ref)) begin
@@ -1948,8 +2091,8 @@ wire [14:0] mes   = mex + mey + { 14'd0, !o_div };      // + 4000h below: ea + e
 
 always @(posedge clk) if (en) begin
     bs  <= lt ? b[23:0] : a[23:0];
-    sh4 <= far ? 26'd0 : sh4b;
-    sk4 <= far ? sml[23] : (lost4 && (brk != 3'd1));
+    sh4 <= sh4_n;                                        // (spexp)
+    sk4 <= el ? sk_ba : sk_ab;
     dl  <= d[1:0];
     be  <= lt ? b[38:24] : a[38:24];
     sg  <= lt ? sb : sa;

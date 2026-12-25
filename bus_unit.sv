@@ -260,6 +260,12 @@ wire ext_icache_req = icache_mem_valid && (busbyp ? !direct_wait_r : !ext_direct
                       !ext_posted_req && !ext_dcache_req &&
                       !direct_rd_pending && (!dcache_read_pending || ovlap_sim);
 wire ext_direct_go = ext_direct_req && !(busbyp && (ext_dcache_req || ext_icache_req));
+// synthesis translate_off
+// P2I VIDCODE (l1_icache.sv): an instruction's read of the video memory goes to the bus behind every write to it that was taken before
+always @(posedge clk)
+    if (reset_n && !ext_valid_r && ext_icache_req && (icache_mem_addr[31:17] == 15'h5) && (icache_mem_burstcount == 8'd1) && (vwq_any || direct_rd_pending))
+        $fatal(1, "P2I VIDCODE MISMATCH: the instruction read at %08x goes before a write that waits, or beside a read", icache_mem_addr);
+// synthesis translate_on
 
 localparam [1:0] EXT_SRC_NONE   = 2'd0;
 localparam [1:0] EXT_SRC_DIRECT = 2'd1;
@@ -318,7 +324,8 @@ wire ext_cpu_direct_accept = ext_direct_accept && !ext_posted_r;
 
 // P2i Lab: an access around the L1 (video memory, I/O) taken by the bus, for bus486
 always_ff @(posedge clk) begin
-    bm_unc_v  <= reset_n && ext_direct_accept && !ext_inta_r;
+    bm_unc_v  <= reset_n && ((ext_direct_accept && !ext_inta_r) ||
+                             (!BUSBYP && ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE) && ext_burstcount_r[0]));      // (vidcode): code read from the video memory waits like a data read
     bm_unc_wr <= ext_write_r;
     bm_unc_io <= ext_io_r;
 end

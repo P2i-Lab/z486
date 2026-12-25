@@ -37,6 +37,14 @@ module shifter
     input  logic        sh1c_np,            // P2i Lab (shplain): the same, for the packing: no captured operand
     input  logic [10:0] sh1c_rt,            //   a rotate's other half, the register again: the packing's enables
     input  logic [6:0]  sh1c_sg,            //   SAR's other half, the register's sign: likewise
+    input  logic        shp_np,             // P2i Lab (shfold): the packing leaves the captured operands out
+    input  logic [28:0] shp_en,             //   and takes the register's pieces by these (z486.sv shp_dec)
+    input  logic [31:0] reg_lo,             //   DSTREG's two halves, registers 0-3 and 4-7, as they are,
+    input  logic [31:0] reg_hi,
+    input  logic        ld_v,               //   and a plain load's data that stand for one of them: valid, for which (ldeq)
+    input  logic        ld_lo,
+    input  logic        ld_hi,
+    input  logic [31:0] ld_data,
 `endif
     input  logic        carry_in,           // Carry captured at instruction start
     input  logic        shift_right,
@@ -68,6 +76,8 @@ module shifter
     output logic [1:0]  data_size,
     output logic [31:0] result,
     output logic [31:0] setup_result,       // SHIFT1 result consumed by data unit
+    output logic [31:0] setup_rest,         // P2i Lab (sgrest): the same, but for SAR's,
+    output logic        setup_fill,         //   which is its operand's sign in every bit
     output logic        bit_test_cf,        // Direct BITTST operand tap (bypasses barrel)
     output logic        count_nonzero,      // Captured count enables SHIFT2 commit
     output logic        flags_commit,       // SHIFT2 deferred flags are ready
@@ -210,6 +220,7 @@ initial for (int k = 0; k < 4; k++) p2i_shcap_n[k] = 0;
 always_comb begin
     case (source_class)
         4'd1:    p2i_shc_old = sigma;
+        4'd2:    p2i_shc_old = gpr_dst_shift_size;                 // (regop)
         4'd4:    p2i_shc_old = immediate;
         4'd5:    p2i_shc_old = tmpb;
         4'd6:    p2i_shc_old = tmpc;
@@ -288,7 +299,7 @@ final $display("[shifter] shclass coverage: executed shifter words with a GPR te
 // (shcap) the ALU operand that is no register of the instruction, by the word's own code
 logic [31:0] alu_other_ref;
 always @(posedge clk)
-    if (p2i_shifts && !sh1c_fast && (shift_alu_r !== alu_other_ref))
+    if (p2i_shifts && !sh1c_fast && (alu_source != ALUSRC_DSTREG) && (alu_source != ALUSRC_SRCREG) && (shift_alu_r !== alu_other_ref))
         $fatal(1, "P2I SHCAP MISMATCH: the ALU operand %08x, by the code %02x %08x (word %02x)", shift_alu_r, alu_source, alu_other_ref, aluop);
 always_comb begin
     case (alu_source)
@@ -320,23 +331,33 @@ end
 //   swap = 0: high = the source operand, low = the ALU operand.
 // Every select is a flop (swap, captured, source_class, alu_source).
 // P2i Lab (shopr): the memory operand joins at this level, in the same LUT as the swap select.
-`Z486_KEEP_NODE wire [31:0] pre_hi = swap ? shift_alu_r : (shift2_operand_r | ({32{shift_sig_r}} & sigma));                // (shcap)
-`Z486_KEEP_NODE wire [31:0] pre_lo = swap ? (shift2_operand_r | ({32{shift_sig_r}} & sigma)) : shift_alu_r;
-// P2i Lab (shplain): which operand stands in which half: the high one is the ALU's with swap set, the source's without. Of the two only
-// these can be a register: the ALU operand DSTREG or SRCREG (alu_d, alu_s, alu_g: one of them), the source DSTREG (src_d: a bit test).
-// The packing's enables (shpk_e*) take these terms straight from the registers, one gate behind them and the size. A half that is no
-// register comes from pre_hi / pre_lo; in a one-word shift that is left out (sh1c_np: the captured operand is not its own).
 `ifdef P2I_CORE_FAST
-wire src_g = src_d || sh1c_np;                                   // the source's half is not pre_hi / pre_lo
-wire [10:0] rt = sh1c_rt;
-wire [6:0]  sg = sh1c_sg;
+wire pre_np = shp_np;                                           // (shfold: nothing of them in a one-word shift)
 `else
-wire src_g = src_d;
-wire [10:0] rt = 11'd0;
-wire [6:0]  sg = 7'd0;
+wire pre_np = 1'b0;
 `endif
-// The ALU operand as such, for the bit test's carry.
-assign alu_value = alu_g ? (alu_s ? gpr_src_shift_size : gpr_dst_shift_size) : shift_alu_r;
+`Z486_KEEP_NODE wire [31:0] pre_hi = {32{!pre_np}} & (swap ? shift_alu_r : (shift2_operand_r | ({32{shift_sig_r}} & sigma)));                // (shcap)
+`Z486_KEEP_NODE wire [31:0] pre_lo = {32{!pre_np}} & (swap ? (shift2_operand_r | ({32{shift_sig_r}} & sigma)) : shift_alu_r);
+// The ALU operand as such, for the bit test's carry. (regop, data_unit.sv: a register too stands in shift_alu_r when the word comes)
+assign alu_value = shift_alu_r;
+// synthesis translate_off
+longint p2i_rgo_n [0:2] = '{default: 0};
+always @(posedge clk) if (p2i_shifts && !sh1c_fast) begin
+    if ((alu_source == ALUSRC_DSTREG) && (shift_alu_r !== gpr_dst_shift_size))
+        $fatal(1, "P2I REGOP MISMATCH: DSTREG taken a clock before %08x, as the word reads it %08x (size %0d, word %02x)", shift_alu_r, gpr_dst_shift_size,
+               data_size, aluop);
+    if ((alu_source == ALUSRC_SRCREG) && (shift_alu_r !== gpr_src_shift_size))
+        $fatal(1, "P2I REGOP MISMATCH: SRCREG taken a clock before %08x, as the word reads it %08x (size %0d, word %02x)", shift_alu_r, gpr_src_shift_size,
+               data_size, aluop);
+    if (!captured && (source_class == 4'd2) && (shift2_operand_r !== gpr_dst_shift_size))
+        $fatal(1, "P2I REGOP MISMATCH: a bit test's register taken a clock before %08x, as the word reads it %08x (size %0d)", shift2_operand_r,
+               gpr_dst_shift_size, data_size);
+    if (alu_source == ALUSRC_DSTREG) p2i_rgo_n[(aluop == ALUJMP_BITTST) ? 1 : 0] <= p2i_rgo_n[(aluop == ALUJMP_BITTST) ? 1 : 0] + 1;
+    if (alu_source == ALUSRC_SRCREG) p2i_rgo_n[2] <= p2i_rgo_n[2] + 1;
+end
+final $display("[shifter] regop coverage: words that shift DSTREG %0d, bit tests of it %0d, words that shift with SRCREG as the ALU operand %0d", p2i_rgo_n[0], p2i_rgo_n[1],
+               p2i_rgo_n[2]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2i Lab: check of fwd5-shop ("P2I SHOP MISMATCH"). p2i_shop_sv_ref / p2i_shop_av_ref are the
@@ -413,7 +434,7 @@ always @(posedge clk)
         $fatal(1, "P2I SHOP MISMATCH: the shifter's operation %02x on ALU source %02x", aluop, alu_source);
 // (shplain: the two halves are the packing's own now, checked behind it, "P2I SHPACK")
 always @(posedge clk)
-    if (p2i_shifts && !$isunknown(alu_source) && (alu_value !== p2i_shop_av_ref))                     // (shcap: in every word that shifts)
+    if (p2i_shifts && !sh1c_fast && !$isunknown(alu_source) && (alu_value !== p2i_shop_av_ref))                     // (shcap: in every word that shifts)
         $fatal(1, "P2I SHOP MISMATCH: alusrc=%02x alu=%08x ref=%08x", alu_source, alu_value, p2i_shop_av_ref);
 longint p2i_shop_edges = 0, p2i_shop_hd = 0, p2i_shop_hs = 0, p2i_shop_ld = 0, p2i_shop_ls = 0;
 always @(posedge clk) begin
@@ -456,164 +477,126 @@ wire [63:0] shift_input_old = data_size == 2'd0 ? {high_word, low_word[7:0]} :
                               data_size == 2'd1 ? shift_input_w :
                                                     {high_word, low_word};
 // synthesis translate_on
-// P2i Lab (shpack): every bit of the barrel input is, for each value of the controls, one bit of
-// one of the four GPR views, of pre_hi / pre_lo, or 0: the old size format (shvw_format), high_word
-// / low_word, shift_input_w and shift_input folded into one AND-OR per bit, whose enables are
-// functions of flops only (data_size, instr_is_shxd, swap, hi_gpr / hi_src / lo_gpr / lo_src and
-// the two select bits). Generated by edit_b17_shpack.py, which checked it against a model of the
-// old structure for every bit and every value of the controls; check SHPACK below. (shplain: the double shift's enables are registers of its own.)
-// P2i Lab (shpkb, timing only, 2026-12-23): each size in one gate behind the registers (data_size's choice in it). The enables stood
-// three gates behind op_size, and on through the barrel to SIGMA that was the slowest path of a compile. Check SHPACK.
-// +p2i_shpkb_break (simulation only, a broken version for it): a captured operand's own size is not used.
-logic shpkb_brk_sim = 1'b0;
+// P2i Lab (shfold, timing only, 2026-12-24): THE COUNT'S UPPER PART GOES INTO THE PACKING. The barrel's input of 64 bits was put together from
+// the registers' halves, the load that is forwarded and the captured operands, then shifted by the count's six bits: eight gates and their wires
+// from a register to the held shift, the longest family of three compiles. Now 48 bits are put together that are already moved by the count's
+// bits 5-4 (shift_m), and shifted by 0-15 in two steps. There are two kinds of words, and each has zeros where the other one packs:
+//  - the microcode's own: both operands stand in registers (shcap, regop) and pass four gates: which half (pre_*), the size (shi_*: the
+//    former packing, whose size codes are one gate behind the registers), bits 5-4 (shm_k), the join;
+//  - a one-word shift (the Fast core): which piece of the register, or of the load that stands for it, or of SAR's sign goes where is known at the
+//    issue for the operation, the size, the register and the count: shp_en (z486.sv), one gate behind registers with the load's choice; one gate that
+//    takes the pieces (shn_*, shs_*), then the join. The register file, its read, these two, two for the shift: six gates.
+// shift_low is the bit below shift_m, the last one that goes out if the count's lower part is 0 (made for SHR and SAR, the only ones that use it).
+// The same in every word that shifts: check "P2I SHFOLD" against the former packing (shift_input_old), in all 48 bits, but for those that a one-word
+// SAR of a byte or word leaves above its operand (nobody's: the result's bits above the size). The former enables' switches +p2i_shclass_break,
+// +p2i_shplain_break=3 to 6 and sh1c_rt / sh1c_sg have nothing left to break here.
+// +p2i_shpkb_break (simulation only, a broken version for it): a captured operand's own size is not used. +p2i_shpk2_break=1: bits 31-16 without
+// the second operand's upper half. +p2i_shfold_break=N: 1, a load's data are not taken; 2, the register's upper half is not moved down; 3, a word's
+// sign is not taken for SAR by 16 and more; 4, shift_low is lost; 5 (z486.sv).
+logic       shpkb_brk_sim = 1'b0;
+logic [1:0] shpk2_break_sim = 2'd0;
+logic [2:0] shplain_break_sim = 3'd0;                           // (shplain: 1 and 2, the counts below)
+logic [2:0] shfold_break_sim = 3'd0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_shpkb_break")) shpkb_brk_sim = 1'b1;
-// synthesis translate_on
-wire shpk_cap = captured && !shpkb_brk_sim;
-`Z486_KEEP_NODE wire shpk_b = shpk_cap ? (shift1_size == 2'd0) : (op_size == 2'd0);
-`Z486_KEEP_NODE wire shpk_w = shpk_cap ? (shift1_size == 2'd1) : (op_size == 2'd1);
-`Z486_KEEP_NODE wire shpk_d = shpk_cap ? shift1_size[1] : op_size[1];
-// P2i Lab (shplain): the enables, each one gate behind the size and the registers. The three words of a 16-bit SHLD / SHRD have flags of
-// their own (sx_ws_r, sx_wd_r, sx_n_r), set with the count; their source is always the captured one. Of the forms that the former
-// enables had for them those with a register as the source are gone.
-// +p2i_shplain_break=N (simulation only, broken versions for the checks SHPACK and SHPLAIN): 1, SHL by more than the width takes the
-// former count, 31; 2, SHR and SAR lose the count's bit 4 for a byte; 3, a rotate's other half misses a dword's upper part; 4, a
-// one-word shift takes the captured operand; 5, a 16-bit SHLD's third word is left out; 6, SAR's sign is a word's for a byte.
-logic [2:0] shplain_break_sim = 3'd0;
-// synthesis translate_off
-initial if (!$value$plusargs("p2i_shplain_break=%d", shplain_break_sim)) shplain_break_sim = 3'd0;
-// synthesis translate_on
-wire src_gb = (shplain_break_sim == 3'd4) ? src_d : src_g;
-`Z486_KEEP_NODE wire shpk_e0  = (!shpk_b && shpk_r2d && (swap ? src_d : alu_d)) || rt[0];
-`Z486_KEEP_NODE wire shpk_e1  = (!shpk_r2d && (swap ? src_d : alu_d)) || rt[1];
-`Z486_KEEP_NODE wire shpk_e2  = (shpk_b && shpk_r2d && (swap ? src_d : alu_d)) || rt[2];
-`Z486_KEEP_NODE wire shpk_e3  = swap ? !src_gb : !alu_g;
-`Z486_KEEP_NODE wire shpk_e4  = !shpk_b && !swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e5  = !swap && alu_s && !shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e6  = shpk_b && !swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e7  = (shpk_b && !shpk_r2d && (swap ? alu_d : src_d)) || rt[3];
-`Z486_KEEP_NODE wire shpk_e8  = (shpk_r2d ? (shpk_b && (swap ? alu_d : src_d)) : (!shpk_b && (swap ? src_d : alu_d))) || rt[4];
-`Z486_KEEP_NODE wire shpk_e9  = shpk_b && (swap ? !alu_g : !src_gb);
-`Z486_KEEP_NODE wire shpk_e10 = !shpk_b && (swap ? !src_gb : !alu_g);
-`Z486_KEEP_NODE wire shpk_e11 = shpk_b && swap && alu_s && !shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e12 = alu_s && (shpk_r2s ? (shpk_b && swap) : (!shpk_b && !swap));
-`Z486_KEEP_NODE wire shpk_e13 = (shpk_w && shpk_r2d && (swap ? alu_d : src_d)) || rt[5];
-`Z486_KEEP_NODE wire shpk_e14 = (shpk_d && shpk_r2d && (swap ? src_d : alu_d)) || (rt[6] && (shplain_break_sim != 3'd3));
-`Z486_KEEP_NODE wire shpk_e15 = (shpk_w && !shpk_r2d && (swap ? alu_d : src_d)) || rt[7];
-`Z486_KEEP_NODE wire shpk_e16 = (shpk_d && !shpk_r2d && (swap ? src_d : alu_d)) || (rt[8] && (shplain_break_sim != 3'd3));
-`Z486_KEEP_NODE wire shpk_e17 = shpk_w && (swap ? !alu_g : !src_gb);
-`Z486_KEEP_NODE wire shpk_e18 = shpk_d && (swap ? !src_gb : !alu_g);
-`Z486_KEEP_NODE wire shpk_e19 = shpk_w && swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e20 = shpk_d && !swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e21 = shpk_w && swap && alu_s && !shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e22 = shpk_d && !swap && alu_s && !shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e23 = (shpk_d && shpk_r2d && (swap ? alu_d : src_d)) || rt[9];
-`Z486_KEEP_NODE wire shpk_e24 = (shpk_d && !shpk_r2d && (swap ? alu_d : src_d)) || rt[10];
-`Z486_KEEP_NODE wire shpk_e25 = (shpk_d && (swap ? !alu_g : !src_gb)) || sx_wd_r;
-`Z486_KEEP_NODE wire shpk_e26 = shpk_w && sx_n_r && (swap ? !alu_g : !src_gb);
-wire                 shpk_e27 = sx_ws_r && (shplain_break_sim != 3'd5);
-`Z486_KEEP_NODE wire shpk_e28 = shpk_d && swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e29 = shpk_d && swap && alu_s && !shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e31 = (shpk_d && shpk_r2d && (swap ? alu_d : src_d)) || rt[9];
-`Z486_KEEP_NODE wire shpk_e33 = (shpk_d && !shpk_r2d && (swap ? alu_d : src_d)) || rt[10];
-`Z486_KEEP_NODE wire shpk_e34 = shpk_d && (swap ? !alu_g : !src_gb);
-`Z486_KEEP_NODE wire shpk_e36 = shpk_d && swap && alu_s && shpk_r2s;
-`Z486_KEEP_NODE wire shpk_e38 = shpk_d && swap && alu_s && !shpk_r2s;
-// P2i Lab (shpk2, timing only, 2026-12-17): the same AND-OR in two levels. Written as one line per bit (seven to eleven terms)
-// Quartus chained it, three or four LUTs one behind the other, and a one-word SAR's sign took two more in front. Here kept
-// nodes of three terms each (six inputs), and one LUT per bit that ORs them, one more term and the sign fill. Checks: SHPACK
-// (below) and P2I SH1C MISMATCH (input). +p2i_shpk2_break=1 (simulation only, a broken version for them): bits 31-16 without
-// the second operand's upper half.
-logic [1:0] shpk2_break_sim = 2'd0;
-// synthesis translate_off
 initial if (!$value$plusargs("p2i_shpk2_break=%d", shpk2_break_sim)) shpk2_break_sim = 2'd0;
+initial if (!$value$plusargs("p2i_shplain_break=%d", shplain_break_sim)) shplain_break_sim = 3'd0;
+initial if (!$value$plusargs("p2i_shfold_break=%d", shfold_break_sim)) shfold_break_sim = 3'd0;
 // synthesis translate_on
-`Z486_KEEP_NODE wire [7:0] shpn_0_a = ({8{shpk_e0}} & gpr_dst_hi[7:0]) |
-                                  ({8{shpk_e2}} & gpr_dst_lo[15:8]) |
-                                  ({8{shpk_e4}} & gpr_src_hi[7:0]);
-`Z486_KEEP_NODE wire [7:0] shpn_0_b = ({8{shpk_e5}} & gpr_src_lo[7:0]) |
-                                  ({8{shpk_e6}} & gpr_src_lo[15:8]) |
-                                  ({8{shpk_e3}} & pre_lo[7:0]);
-`Z486_KEEP_NODE wire [7:0] shpn_8_a = ({8{shpk_e0}} & gpr_dst_hi[15:8]) |
-                                  ({8{shpk_e7}} & gpr_dst_lo[7:0]) |
-                                  ({8{shpk_e4}} & gpr_src_hi[15:8]);
-`Z486_KEEP_NODE wire [7:0] shpn_8_b = ({8{shpk_e11}} & gpr_src_lo[7:0]) |
-                                  ({8{shpk_e12}} & gpr_src_lo[15:8]) |
-                                  ({8{shpk_e9}} & pre_hi[7:0]);
-`Z486_KEEP_NODE wire [7:0] shpn_8_c = ({8{shpk_e8}} & gpr_dst_lo[15:8]) |
-                                  ({8{shpk_e10}} & pre_lo[15:8]);
-`Z486_KEEP_NODE wire [15:0] shpn_16_a = ({16{shpk_e13}} & gpr_dst_hi[15:0]) |
-                                  ({16{shpk_e14}} & gpr_dst_hi[31:16]) |
-                                  ({16{shpk_e15}} & gpr_dst_lo[15:0]);
-`Z486_KEEP_NODE wire [15:0] shpn_16_b = ({16{shpk_e16}} & gpr_dst_lo[31:16]) |
-                                  ({16{shpk_e19}} & gpr_src_hi[15:0]) |
-                                  ({16{shpk_e20}} & gpr_src_hi[31:16]);
-`Z486_KEEP_NODE wire [15:0] shpn_16_c = ({16{shpk_e21}} & gpr_src_lo[15:0]) |
-                                  ({16{shpk_e22}} & gpr_src_lo[31:16]) |
-                                  ({16{shpk_e17}} & pre_hi[15:0]);
-`Z486_KEEP_NODE wire [15:0] shpn_16_d = ({16{shpk_e9}} & pre_hi[23:8]) |
-                                  ({16{shpk_e18 && (shpk2_break_sim != 2'd1)}} & pre_lo[31:16]);
-`Z486_KEEP_NODE wire [7:0] shpn_32_a = ({8{shpk_e23}} & gpr_dst_hi[7:0]) |
-                                  ({8{shpk_e24}} & gpr_dst_lo[7:0]) |
-                                  ({8{shpk_e28}} & gpr_src_hi[7:0]);
-`Z486_KEEP_NODE wire [7:0] shpn_32_b = ({8{shpk_e29}} & gpr_src_lo[7:0]) |
-                                  ({8{shpk_e25}} & pre_hi[7:0]) |
-                                  ({8{shpk_e26}} & pre_hi[23:16]);
-`Z486_KEEP_NODE wire [7:0] shpn_40_a = ({8{shpk_e23}} & gpr_dst_hi[15:8]) |
-                                  ({8{shpk_e28}} & gpr_src_hi[15:8]) |
-                                  ({8{shpk_e29}} & gpr_src_lo[15:8]);
-`Z486_KEEP_NODE wire [7:0] shpn_40_b = ({8{shpk_e25}} & pre_hi[15:8]) |
-                                  ({8{shpk_e26}} & pre_hi[31:24]) |
-                                  ({8{shpk_e27}} & pre_lo[15:8]);
-`Z486_KEEP_NODE wire [15:0] shpn_48_a = ({16{shpk_e31}} & gpr_dst_hi[31:16]) |
-                                  ({16{shpk_e33}} & gpr_dst_lo[31:16]) |
-                                  ({16{shpk_e36}} & gpr_src_hi[31:16]);
-`Z486_KEEP_NODE wire [15:0] shpn_48_b = ({16{shpk_e34}} & pre_hi[31:16]) |
-                                  ({16{shpk_e27}} & pre_lo[15:0]) |
-                                  ({16{shpk_e38}} & gpr_src_lo[31:16]);
-// The sign fill of a one-word SAR (sh1c: its other half has class 0, where the two-word recipe had SHIFT1's {32{sign}}): the
-// register's sign at the operand size, in bits 39-8 of a byte's input, 47-16 of a word's, 63-32 of a dword's; one node for each
-// group of bits, from the register views. 0 in every other word and in the other cores.
-// P2i Lab (shplain): its enables are registers (z486.sv sh1c_sg_r): {ed1, ed0, ebw, ew1, ew0, eb1, eb0}.
-wire shpf_eb0 = sg[0], shpf_eb1 = sg[1], shpf_ew0 = sg[2], shpf_ew1 = sg[3], shpf_ed0 = sg[5], shpf_ed1 = sg[6];
-wire shpf_ebw = sg[4] || ((shplain_break_sim == 3'd6) && sg[0]);
-// P2i Lab (shreg): bits 39-32 take a dword's fill here and a byte's or word's below: both together went through one more LUT
-// that the eight bits shared
-`Z486_KEEP_NODE wire [7:0] shpn_32_c = ({8{shpk_e27}} & pre_lo[7:0]) | {8{shpf_ed0 && gpr_dst_lo[31]}} | {8{shpf_ed1 && gpr_dst_hi[31]}};
-`Z486_KEEP_NODE wire shpf_b  = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_eb1 && gpr_dst_lo[15]);
-`Z486_KEEP_NODE wire shpf_bw = (shpf_eb0 && gpr_dst_lo[7]) || (shpf_ebw && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
-`Z486_KEEP_NODE wire shpf_w  = (shpf_ew0 && gpr_dst_lo[15]) || (shpf_ew1 && gpr_dst_hi[15]);
-`Z486_KEEP_NODE wire shpf_d  = (shpf_ed0 && gpr_dst_lo[31]) || (shpf_ed1 && gpr_dst_hi[31]);
-wire [63:0] shift_input = {
-    shpn_48_a | shpn_48_b | {16{shpf_d}},
-    shpn_40_a | shpn_40_b | ({8{shpk_e24}} & gpr_dst_lo[15:8]) | {8{shpf_w}} | {8{shpf_d}},
-    shpn_32_a | shpn_32_b | shpn_32_c | ({8{shpk_e9}} & pre_hi[31:24]) | {8{shpf_bw}},
-    shpn_16_a | shpn_16_b | shpn_16_c | shpn_16_d | {16{shpf_bw}},
-    shpn_8_a | shpn_8_b | shpn_8_c | {8{shpf_b}},
-    shpn_0_a | shpn_0_b | ({8{shpk_e1}} & gpr_dst_lo[7:0])};
+wire shi_cap = captured && !shpkb_brk_sim;
+`Z486_KEEP_NODE wire [1:0]  shi_s  = shi_cap ? shift1_size : op_size;                                       // the size: b 0, w 1, d 2
+`Z486_KEEP_NODE wire [1:0]  shi_c  = {((shi_cap ? shift1_size : op_size) == 2'd1) && !sx_wd_r, ((shi_cap ? shift1_size : op_size) == 2'd0) || sx_ws_r};
+`Z486_KEEP_NODE wire [15:0] shi_0  = {(shi_s == 2'd0) ? pre_hi[7:0] : pre_lo[15:8], pre_lo[7:0]};           // bits 15-0 of the former input
+`Z486_KEEP_NODE wire [15:0] shi_1  = (shi_s == 2'd0) ? pre_hi[23:8] : (shi_s == 2'd1) ? pre_hi[15:0] : (pre_lo[31:16] & {16{shpk2_break_sim != 2'd1}});
+`Z486_KEEP_NODE wire [15:0] shi_2  = {(shi_c == 2'd0) ? pre_hi[15:8] : (shi_c == 2'd1) ? 8'd0          : (shi_c == 2'd2) ? pre_hi[31:24] : pre_lo[15:8],
+                                      (shi_c == 2'd0) ? pre_hi[7:0]  : (shi_c == 2'd1) ? pre_hi[31:24] : (shi_c == 2'd2) ? pre_hi[23:16] : pre_lo[7:0]};
+`Z486_KEEP_NODE wire [15:0] shi_3  = ({16{shi_s[1]}} & pre_hi[31:16]) | ({16{sx_ws_r}} & pre_lo[15:0]);
+`Z486_KEEP_NODE wire [47:0] shm_k  = {(count[5:4] == 2'd0) ? shi_2 : (count[5:4] == 2'd1) ? shi_3 : 16'd0,
+                                      (count[5:4] == 2'd0) ? shi_1 : (count[5:4] == 2'd1) ? shi_2 : (count[5:4] == 2'd2) ? shi_3 : 16'd0,
+                                      (count[5:4] == 2'd0) ? shi_0 : (count[5:4] == 2'd1) ? shi_1 : (count[5:4] == 2'd2) ? shi_2 : shi_3};
+`Z486_KEEP_NODE wire        shm_l  = (count[5:4] == 2'd1) ? shi_0[15] : (count[5:4] == 2'd2) ? shi_1[15] : (count[5:4] == 2'd3) ? shi_2[15] : 1'b0;
+`ifdef P2I_CORE_FAST
+localparam logic [28:0] SHP_HI = 29'h154A_5514;                 // the enables that take reg_hi: m_h d2_h d1_h sb_h s1_h s0_h D_hiU D_hi0 C_hiU C_hi0 A_hiU A_hi0
+wire        shl_v = ld_v && (shfold_break_sim != 3'd1);
+wire [28:0] shp_e = shp_en & ~((shfold_break_sim == 3'd2) ? 29'h0000_0018 : 29'd0) & ~((shfold_break_sim == 3'd3) ? 29'h0001_0000 : 29'd0);
+`Z486_KEEP_NODE wire [28:0] shp_r = shp_e & ~(({29{ld_v && ld_lo}} & ~SHP_HI) | ({29{ld_v && ld_hi}} & SHP_HI));     // from the register
+`Z486_KEEP_NODE wire shl_a0 = shl_v && ((shp_e[0] && ld_lo) || (shp_e[2] && ld_hi)),   shl_a1 = shl_v && shp_e[1] && ld_lo;     // from the load's data
+`Z486_KEEP_NODE wire shl_au = shl_v && ((shp_e[3] && ld_lo) || (shp_e[4] && ld_hi)),   shl_b1 = shl_v && shp_e[6] && ld_lo;
+`Z486_KEEP_NODE wire shl_b0 = shl_v && ((shp_e[5] && ld_lo) || (shp_e[2] && ld_hi)),   shl_c0 = shl_v && ((shp_e[7] && ld_lo) || (shp_e[8] && ld_hi));
+`Z486_KEEP_NODE wire shl_cu = shl_v && ((shp_e[9] && ld_lo) || (shp_e[10] && ld_hi)),  shl_d0 = shl_v && ((shp_e[11] && ld_lo) || (shp_e[12] && ld_hi));
+`Z486_KEEP_NODE wire shl_du = shl_v && ((shp_e[13] && ld_lo) || (shp_e[14] && ld_hi)), shl_07 = shl_v && shp_e[15] && ld_lo;
+`Z486_KEEP_NODE wire shl_0f = shl_v && ((shp_e[16] && ld_lo) || (shp_e[17] && ld_hi)), shl_1f = shl_v && ((shp_e[18] && ld_lo) || (shp_e[19] && ld_hi));
+`Z486_KEEP_NODE wire shl_b7 = shl_v && shp_e[20] && ld_lo,                             shl_bf = shl_v && ((shp_e[21] && ld_lo) || (shp_e[22] && ld_hi));
+`Z486_KEEP_NODE wire shl_1w = shl_v && ((shp_e[23] && ld_lo) || (shp_e[24] && ld_hi)), shl_2w = shl_v && ((shp_e[25] && ld_lo) || (shp_e[26] && ld_hi));
+`Z486_KEEP_NODE wire shl_m  = shl_v && ((shp_e[27] && ld_lo) || (shp_e[28] && ld_hi));
+`Z486_KEEP_NODE wire [15:0] shn_a = {({8{shp_r[5]}} & reg_lo[15:8]) | ({8{shp_r[6]}} & reg_lo[7:0])  | ({8{shp_r[2]}} & reg_hi[15:8]),
+                                     ({8{shp_r[0]}} & reg_lo[7:0])  | ({8{shp_r[1]}} & reg_lo[15:8]) | ({8{shp_r[2]}} & reg_hi[7:0])};
+`Z486_KEEP_NODE wire [15:0] shn_b = ({16{shp_r[3]}} & reg_lo[31:16]) | ({16{shp_r[4]}} & reg_hi[31:16]);
+`Z486_KEEP_NODE wire [15:0] shn_l = {({8{shl_b0}} & ld_data[15:8]) | ({8{shl_b1}} & ld_data[7:0])  | ({8{shl_au}} & ld_data[31:24]),
+                                     ({8{shl_a0}} & ld_data[7:0])  | ({8{shl_a1}} & ld_data[15:8]) | ({8{shl_au}} & ld_data[23:16])};
+`Z486_KEEP_NODE wire [15:0] shn_c = ({16{shp_r[7]}} & reg_lo[15:0]) | ({16{shp_r[8]}} & reg_hi[15:0]) | ({16{shp_r[9]}} & reg_lo[31:16]);
+`Z486_KEEP_NODE wire [15:0] shn_d = ({16{shp_r[10]}} & reg_hi[31:16]) | ({16{shl_c0}} & ld_data[15:0]) | ({16{shl_cu}} & ld_data[31:16]);
+`Z486_KEEP_NODE wire [15:0] shn_e = ({16{shp_r[11]}} & reg_lo[15:0]) | ({16{shp_r[12]}} & reg_hi[15:0]) | ({16{shp_r[13]}} & reg_lo[31:16]);
+`Z486_KEEP_NODE wire [15:0] shn_f = ({16{shp_r[14]}} & reg_hi[31:16]) | ({16{shl_d0}} & ld_data[15:0]) | ({16{shl_du}} & ld_data[31:16]);
+`Z486_KEEP_NODE wire shs_0r = (shp_r[15] && reg_lo[7]) || (shp_r[16] && reg_lo[15]) || (shp_r[17] && reg_hi[15]);        // SAR's sign: bits 7-0
+`Z486_KEEP_NODE wire shs_0l = (shl_07 && ld_data[7]) || (shl_0f && ld_data[15]);
+`Z486_KEEP_NODE wire shs_1r = (shp_r[20] && reg_lo[7]) || (shp_r[18] && reg_lo[15]) || (shp_r[19] && reg_hi[15]);        //   15-8
+`Z486_KEEP_NODE wire shs_1l = (shl_b7 && ld_data[7]) || (shl_1f && ld_data[15]);
+`Z486_KEEP_NODE wire shs_br = (shp_r[20] && reg_lo[7]) || (shp_r[21] && reg_lo[15]) || (shp_r[22] && reg_hi[15]);        //   47-16, a byte's or word's
+`Z486_KEEP_NODE wire shs_bl = (shl_b7 && ld_data[7]) || (shl_bf && ld_data[15]);
+`Z486_KEEP_NODE wire shs_d1 = (shp_r[23] && reg_lo[31]) || (shp_r[24] && reg_hi[31]) || (shl_1w && ld_data[31]);         //   31-16, a dword's
+`Z486_KEEP_NODE wire shs_d2 = (shp_r[25] && reg_lo[31]) || (shp_r[26] && reg_hi[31]) || (shl_2w && ld_data[31]);         //   47-32, a dword's
+`Z486_KEEP_NODE wire shs_mr = (shp_r[15] && reg_lo[7]) || (shp_r[27] && reg_lo[15]) || (shp_r[28] && reg_hi[15]);        // the bit below shift_m
+`Z486_KEEP_NODE wire shs_ml = (shl_07 && ld_data[7]) || (shl_m && ld_data[15]);
+`Z486_KEEP_NODE wire [47:0] shift_m = {shm_k[47:32] | shn_e | shn_f | {16{shs_br}} | {16{shs_bl}} | {16{shs_d2}},
+                                       shm_k[31:16] | shn_c | shn_d | {16{shs_br}} | {16{shs_bl}} | {16{shs_d1}},
+                                       shm_k[15:0]  | shn_a | shn_b | shn_l | {{8{shs_1r}}, {8{shs_0r}}} | {{8{shs_1l}}, {8{shs_0l}}}};
+wire        shift_low = (shm_l || shs_mr || shs_ml) && (shfold_break_sim != 3'd4);
+`else
+wire [47:0] shift_m   = shm_k;
+wire        shift_low = shm_l && (shfold_break_sim != 3'd4);
+`endif
+// the shift by the count's bits 3-0: by 0, 4, 8, 12, then by 0 to 3
+wire [35:0] shf_a = (count[3:2] == 2'd0) ? shift_m[35:0] : (count[3:2] == 2'd1) ? shift_m[39:4] : (count[3:2] == 2'd2) ? shift_m[43:8] : shift_m[47:12];
+wire [32:0] shifted = (count[1:0] == 2'd0) ? shf_a[32:0] : (count[1:0] == 2'd1) ? shf_a[33:1] : (count[1:0] == 2'd2) ? shf_a[34:2] : shf_a[35:3];
+wire [15:0] shf_o = {shift_m[14:0], shift_low};
+wire [3:0]  shf_p = (count[3:2] == 2'd0) ? shf_o[3:0] : (count[3:2] == 2'd1) ? shf_o[7:4] : (count[3:2] == 2'd2) ? shf_o[11:8] : shf_o[15:12];
+wire        last_out_lsb = shf_p[count[1:0]];                   // the last bit that goes out to the right
 // synthesis translate_off
-wire shpk_sgn = shpk_b ? (shpk_r2d ? gpr_dst_lo[15] : gpr_dst_lo[7]) :      // (for the check P2I SH1C MISMATCH (input))
-                shpk_w ? (shpk_r2d ? gpr_dst_hi[15] : gpr_dst_lo[15]) :
-                         (shpk_r2d ? gpr_dst_hi[31] : gpr_dst_lo[31]);
-// synthesis translate_on
-// synthesis translate_off
-// P2i Lab: SHPACK check (shpack): the packing is the barrel's former input, in every word that shifts (shplain: before in every clock).
-// And the flags of a double shift's three words: what the word's own registers say.
-wire p2i_shw = reset_n && exec && ((aluop == ALUJMP_SHIFT) || (aluop == ALUJMP_SHIFT2) || (aluop == ALUJMP_BITTST));
-wire [2:0] p2i_sx = {instr_is_shxd && captured && (data_size == 2'd1) && swap, instr_is_shxd && captured && (data_size == 2'd1) && !swap,
-                     !(instr_is_shxd && captured)};
+// P2I SHFOLD: the former packing moved by the count's bits 5-4, in every word that shifts, and the last bit out to the right; and the flags of a
+// double shift's three words: what the word's own registers say. Coverage: one-word shifts by the count's bit 4, with a load's data.
+wire        p2i_shw = reset_n && exec && ((aluop == ALUJMP_SHIFT) || (aluop == ALUJMP_SHIFT2) || (aluop == ALUJMP_BITTST));
+wire [2:0]  p2i_sx = {instr_is_shxd && captured && (data_size == 2'd1) && swap, instr_is_shxd && captured && (data_size == 2'd1) && !swap,
+                      !(instr_is_shxd && captured)};
+wire [47:0] p2i_shm_mask = !p2i_sar1 ? 48'hffff_ffff_ffff : (data_size == 2'd0) ? 48'h0000_00ff_ffff : (data_size == 2'd1) ? 48'h0000_ffff_ffff : 48'hffff_ffff_ffff;
+wire [63:0] p2i_shm_all = shift_input_old >> {count[5:4], 4'd0};
+wire        p2i_shm_lsb = instr_is_shxd ? shift_right : ((operation == SHR) || (operation == SAR) || (operation == RCR));
+longint     p2i_shf_n [0:3] = '{default: 0};
 always @(posedge clk)
     if (p2i_shw) begin
-        if (shift_input !== shift_input_old)
-            $fatal(1, "P2I SHPACK MISMATCH: input %016x old %016x (size %0d shxd %b swap %b alu %b%b%b src %b%b r2 %b%b one-word %b %b %b)",
-                   shift_input, shift_input_old, data_size, instr_is_shxd, swap, alu_g, alu_s, alu_d, src_d, src_g, shpk_r2s, shpk_r2d,
-                   sh1c_fast, rt, sg);
+        if (((shift_m ^ p2i_shm_all[47:0]) & p2i_shm_mask) !== 48'd0)
+            $fatal(1, "P2I SHFOLD MISMATCH: the barrel's bits %012x, by the former packing %012x (size %0d count %0d shxd %b swap %b one-word %b operation %0d, DSTREG %08x)",
+                   shift_m, p2i_shm_all[47:0], data_size, count, instr_is_shxd, swap, sh1c_fast, operation, gpr_dst_shift_size);
+        if (is_shift2 && p2i_shm_lsb && (count != 6'd0) && (last_out_lsb !== shift_input_old[count - 6'd1]))
+            $fatal(1, "P2I SHFOLD MISMATCH: the last bit out %b, by the former packing %b (size %0d count %0d one-word %b operation %0d)", last_out_lsb,
+                   shift_input_old[count - 6'd1], data_size, count, sh1c_fast, operation);
         if ({sx_ws_r, sx_wd_r, sx_n_r || (data_size != 2'd1)} !== {p2i_sx[2:1], p2i_sx[0] || (data_size != 2'd1)})
-            $fatal(1, "P2I SHPACK MISMATCH: a double shift's words %b%b%b, by the word %b (size %0d)", sx_ws_r, sx_wd_r, sx_n_r, p2i_sx, data_size);
+            $fatal(1, "P2I SHFOLD MISMATCH: a double shift's words %b%b%b, by the word %b (size %0d)", sx_ws_r, sx_wd_r, sx_n_r, p2i_sx, data_size);
+        if (sh1c_fast) p2i_shf_n[{1'b0, count_raw_r[4]}] <= p2i_shf_n[{1'b0, count_raw_r[4]}] + 1; else p2i_shf_n[3] <= p2i_shf_n[3] + 1;
+`ifdef P2I_CORE_FAST
+        if (sh1c_fast && ld_v && (ld_lo || ld_hi)) p2i_shf_n[2] <= p2i_shf_n[2] + 1;
+`endif
     end
+`ifdef P2I_CORE_FAST
+always @(posedge clk) if (reset_n && exec && (shp_np !== sh1c_fast) && ((aluop == ALUJMP_SHIFT) || (aluop == ALUJMP_SHIFT2) || (aluop == ALUJMP_BITTST)))
+    $fatal(1, "P2I SHFOLD MISMATCH: a word that shifts (%02x) runs with a one-word shift's enables %b, it is one %b", aluop, shp_np, sh1c_fast);
+`endif
+final $display("[shifter] shfold coverage: one-word shifts by less than 16 %0d, by 16 or more %0d, of a load's data %0d; the microcode's words that shift %0d",
+               p2i_shf_n[0], p2i_shf_n[1], p2i_shf_n[2], p2i_shf_n[3]);
+wire shpk_sgn = data_size == 2'd0 ? (shpk_r2d ? gpr_dst_lo[15] : gpr_dst_lo[7]) :      // (for the check P2I SH1C MISMATCH (input))
+                data_size == 2'd1 ? (shpk_r2d ? gpr_dst_hi[15] : gpr_dst_lo[15]) :
+                                    (shpk_r2d ? gpr_dst_hi[31] : gpr_dst_lo[31]);
 // synthesis translate_on
-wire [63:0] shifted = shift_input >> count;
-wire        last_out_lsb = shift_input[count-1];
 // SHIFT2 width has only three architectural values. Spell out these taps so
 // flag retirement does not infer full variable-index muxes after the barrel.
 wire        last_out_msb = data_size == 2'd0 ? shifted[8] :
@@ -632,7 +615,7 @@ longint     p2i_shp_n [0:5];
 initial for (int k = 0; k < 6; k++) p2i_shp_n[k] = 0;
 always @(posedge clk)
     if (p2i_shw && (aluop != ALUJMP_BITTST) && !pre_terms[1]) begin
-        if (((result ^ p2i_result_old) & (overflow ? p2i_wmask : 32'hffff_ffff)) !== 32'd0)
+        if (((result ^ p2i_result_old) & ((overflow || p2i_sar1) ? p2i_wmask : 32'hffff_ffff)) !== 32'd0)               // (shfold)
             $fatal(1, "P2I SHPLAIN MISMATCH: result %08x, before %08x (size %0d count %0d, before %0d, raw %0d, operation %0d, by the width or more %b)",
                    result, p2i_result_old, data_size, count, p2i_cnt_old, count_raw_r, operation, overflow);
         if (!overflow && (count !== p2i_cnt_old))
@@ -703,21 +686,25 @@ assign flags_sf = fv_sf_raw;
 assign flags_raw   = flags_value_r;                                     // P2i Lab (condlast)
 assign flags_lanes = {fv_size[1], fv_size != 2'd0, 1'b1};
 
+// P2i Lab (sgrest, timing only, 2026-12-24): THE SIGN OF A SAR'S SETUP goes to SIGMA by itself, past the choice among the other shifts' setups.
+`Z486_KEEP_NODE wire setup_sar = !instr_is_shxd && (shift_operation == SAR);
+assign setup_fill   = setup_sar && ((op_size == 2'd0) ? alu_dst[7] : (op_size == 2'd1) ? alu_dst[15] : alu_dst[31]);
+assign setup_result = setup_rest | {32{setup_fill}};
 always_comb begin
-    setup_result = alu_dst;
+    setup_rest = alu_dst;
     if (!instr_is_shxd) begin
         case (shift_operation)
             // Width is only 8/16/32: fixed taps avoid a width-dependent
             // bit-placement mux and mask/shift chain in SHIFT1 setup.
-            RCL:     setup_result = op_size == 2'd0 ? {24'd0, instr_cf, alu_dst[7:1]} :
+            RCL:     setup_rest   = op_size == 2'd0 ? {24'd0, instr_cf, alu_dst[7:1]} :
                                     op_size == 2'd1 ? {16'd0, instr_cf, alu_dst[15:1]} :
                                                          {instr_cf, alu_dst[31:1]};
-            RCR:     setup_result = {alu_dst, instr_cf};
+            RCR:     setup_rest   = {alu_dst, instr_cf};
             SHL,
             SHR,
-            SAL:     setup_result = 32'd0;
-            SAR:     setup_result = {32{dst_sign}};
-            default: setup_result = alu_dst;
+            SAL,
+            SAR:     setup_rest   = 32'd0;                        // (sgrest: SAR's sign: setup_fill)
+            default: setup_rest   = alu_dst;
         endcase
     end
 end
@@ -1036,7 +1023,7 @@ always @(posedge clk) begin
     if (reset_n && exec && is_shift2 && count_nonzero) begin
         p2i_fv_old <= p2i_result_old;
         p2i_fv_sz <= data_size;
-        p2i_fv_m <= overflow ? p2i_wmask : 32'hffff_ffff;
+        p2i_fv_m <= (overflow || p2i_sar1) ? p2i_wmask : 32'hffff_ffff;                    // (shfold)
         p2i_fv_on <= 1'b1;
     end
 end
@@ -1204,9 +1191,10 @@ always @(posedge clk) begin
         vlo = operation[0] ? vd : vfill;
         vinp = (op_size == 2'd0) ? {24'd0, vhi, vlo[7:0]} :
                (op_size == 2'd1) ? {16'd0, vhi, vlo[15:0]} : {vhi, vlo};
-        if ((shift_input !== vinp) || (shpk_sgn !== vsg))
-            $fatal(1, "P2I SH1C MISMATCH (input): op %0d size %0d register %08x: input %016x, model %016x; sign %b, model %b",
-                   operation, op_size, vd, shift_input, vinp, shpk_sgn, vsg);
+        vinp = vinp >> {count[5:4], 4'd0};                                    // (shfold)
+        if ((((shift_m ^ vinp[47:0]) & p2i_shm_mask) !== 48'd0) || (shpk_sgn !== vsg))
+            $fatal(1, "P2I SH1C MISMATCH (input): op %0d size %0d register %08x: input %012x, model %012x; sign %b, model %b",
+                   operation, op_size, vd, shift_m, vinp[47:0], shpk_sgn, vsg);
         case (operation)
             ROL:     vr = ((vd << vk) | (vd >> (vw - vk))) & vm;
             ROR:     vr = ((vd >> vk) | (vd << (vw - vk))) & vm;

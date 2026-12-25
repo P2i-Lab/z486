@@ -98,6 +98,8 @@ module cache_unit
     output logic icache_req_accepted,
     output logic icache_req_complete,
     output logic [127:0] icache_rdata,
+    input  logic icache_vid_go,         // P2i Lab (vidcode, l1_icache.sv)
+    output logic icache_vid_ref,
 
     // Bus interface unit: request routing and D-cache CPU response
     input  logic x87_req_selected,
@@ -519,6 +521,8 @@ l1_icache #(
     .store_waits(dcache_store_waits),
     .invalidate_addr(icache_inv_addr),
     .invalidate_valid(icache_inv_valid),
+    .vid_go(icache_vid_go),                                     // P2i Lab (vidcode)
+    .cpu_vid_ref(icache_vid_ref),
     .cache_enable(cache_enable)
 );
 

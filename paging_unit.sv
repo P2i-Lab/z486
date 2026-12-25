@@ -82,7 +82,8 @@ module paging_unit
     output              vipt_tlb_user,
     output              vipt_tlb_dirty,
     output              vipt_tlb_is_vga_mem,
-    input         [2:0] ramin,                 // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
+    output       [3:0]  vipt_tlb_raw,          // P2i Lab (xhit): the sidecar entry's {writable, user, dirty, device page}, before the match
+    input         [3:0] ramin,                 // P2i Lab (ramin, a20cls): the installed RAM, the A20 gate (z486_pkg.sv)
 
     // A qualified side-effect-free VIPT finalize commits a fully formatted
     // result to the normal operand register. Rejected probes use demand paging.
@@ -325,6 +326,7 @@ paging_tlb tlb_inst (
     .vipt_user      (vipt_tlb_user),
     .vipt_dirty     (vipt_tlb_dirty),
     .vipt_is_vga_mem(vipt_tlb_is_vga_mem),
+    .vipt_raw       (vipt_tlb_raw),          // P2i Lab (xhit)
     .vipt_refill_valid(vipt_refill_valid),
     .vipt_refill_linear(tlb_lookup_addr_r),
     .vipt_refill_pfn(tlb_physical_addr[31:12]),

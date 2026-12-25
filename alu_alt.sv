@@ -29,6 +29,7 @@ module alu_alt
     output [31:0] part_sum,
     output [31:0] part_other,
     output        part_fill,
+    output [1:0]  part_fill_k,  // P2i Lab (sgrest): {it is the sign of a word, of a byte}: the data unit makes the fill itself
     output [3:0]  sel_sum,
     output [3:0]  sel_other,
     output [3:0]  sel_fill,
@@ -108,13 +109,15 @@ wire carry31 = add_sum33[32];
                                  (op == ALU_ANDN) ? 3'd6 :
                                  is_not           ? 3'd2 :
                                  (is_extend || ext_b || is_decimal || (op == ALU_PASS)) ? 3'd0 : 3'd1;
-`Z486_KEEP_NODE wire [31:0] other = (oth == 3'd0) ? dst :
-                                    (oth == 3'd1) ? src :
-                                    (oth == 3'd2) ? ~dst :
-                                    (oth == 3'd3) ? (src & dst) :
-                                    (oth == 3'd4) ? (src | dst) :
-                                    (oth == 3'd5) ? (src ^ dst) :
-                                                    (dst & ~src);
+// P2i Lab (sgrest, timing only, 2026-12-24): one gate a bit: the function's answers to {src, dst} = 11, 10, 01, 00 are made once for all bits.
+`Z486_KEEP_NODE wire [3:0]  oth_t = (oth == 3'd0) ? 4'b1010 :        // dst
+                                    (oth == 3'd1) ? 4'b1100 :        // src
+                                    (oth == 3'd2) ? 4'b0101 :        // ~dst
+                                    (oth == 3'd3) ? 4'b1000 :        // src & dst
+                                    (oth == 3'd4) ? 4'b1110 :        // src | dst
+                                    (oth == 3'd5) ? 4'b0110 :        // src ^ dst
+                                                    4'b0010;         // dst & ~src
+`Z486_KEEP_NODE wire [31:0] other = ({32{oth_t[3]}} & src & dst) | ({32{oth_t[2]}} & src & ~dst) | ({32{oth_t[1]}} & ~src & dst) | ({32{oth_t[0]}} & ~src & ~dst);
 
 // The sign of the operand, for the sign extensions and SIGN.
 wire ext_word  = is_extend && is_word;          // byte to word or dword: bits 31:8 are the extension
@@ -140,6 +143,7 @@ assign result = (~sel1 & ~sel0 & other) | (~sel1 & sel0 & add_sum) | (sel1 & ~se
 assign part_sum   = add_sum;
 assign part_other = other;
 assign part_fill  = fill;
+assign part_fill_k = {fill_15, fill_7};
 assign sel_sum    = {sel_16 == 2'd1, sel_8 == 2'd1, sel_4 == 2'd1, sel_0 == 2'd1};
 assign sel_other  = {sel_16 == 2'd0, sel_8 == 2'd0, sel_4 == 2'd0, sel_0 == 2'd0};
 assign sel_fill   = {sel_16 == 2'd2, sel_8 == 2'd2, sel_4 == 2'd2, sel_0 == 2'd2};

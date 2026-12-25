@@ -142,6 +142,8 @@ module memory #(
     output             icache_req_accepted, // Prefetch request ownership transferred
     output             icache_req_complete, // Full instruction line is valid
     output     [127:0] icache_rdata,
+    input              icache_vid_go,       // P2i Lab (vidcode, l1_icache.sv): the program needs the line: read the video memory too
+    output             icache_vid_ref,      //   with icache_req_complete: a line of the video memory, not read
 
     // External memory writers invalidate both caches.
     input      [31:0]  snoop_addr,
@@ -289,6 +291,8 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .icache_req_accepted(icache_req_accepted),
     .icache_req_complete(icache_req_complete),
     .icache_rdata(icache_rdata),
+    .icache_vid_go(icache_vid_go),               // P2i Lab (vidcode)
+    .icache_vid_ref(icache_vid_ref),
     // Bus interface unit: request routing and D-cache CPU response
     .x87_req_selected(x87_req_selected),
     .normal_cache_req(normal_cache_req),

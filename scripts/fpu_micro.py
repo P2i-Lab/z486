@@ -100,6 +100,7 @@ def tan_fix(x):
 tab('TTN', [K(T.from_fix(tan_fix(T.to_fix(F(j, 32))))) for j in range(26)])
 tab('TSC', [K(1 + T.from_fix(tan_fix(T.to_fix(F(j, 32)))) ** 2) for j in range(26)])   # 1 + tan^2 a
 tab('KT', [K(F(1, 3)), K(F(2, 15)), K(F(17, 315)), K(F(62, 2835)), K(F(1382, 155925))])
+const('KL0H', K(F(1, 2) / T.LN2))                                            # log2(1 + x) / 2x of a tiny x
 assert len(ORDER) <= 240
 
 def cval(name): return CONST[name][1]
@@ -603,11 +604,27 @@ lab(p + 'yzero')
 op('MUL', 'T7', 'ST0', 'ST1')                                       # +-0: the sign of x xor y
 end(E_ST1POP)
 lab(p + 'vtiny')
-# |x| < 2^-64: log2(1 + x) = x / ln 2 (the next term is below 2^-64): (y / ln 2) x, the last
-# product with x exact (UE unmasked: wrapped, full precision)
-op('MUL', 'T6', 'ST1', 'KL0')
-fin('MUL', 'T7', 'T6', 'ST0')
+# |x| < 2^-64: log2(1 + x) = x / ln 2 (the next term is below 2^-64): (x / ln 2) y, the last
+# product with y exact (UE unmasked: wrapped, full precision); x / ln 2 of a normal x is normal.
+# A denormal x would lose bits there: (y / (2 ln 2)) (2 x), with 2 x exact.
+bcl('ST0', C_DEN, p + 'vden')
+op('MUL', 'T6', 'ST0', 'KL0')
+fin('MUL', 'T7', 'T6', 'ST1')
+jmp(p + 'vend')
+lab(p + 'vden')
+bcl('ST1', C_DEN, p + 'vdd')
+op('MUL', 'T6', 'ST1', 'KL0H')                                      # (P2i Lab, fylbig) y / (2 ln 2): y / ln 2 goes beyond the largest number for |y| >= 2^16384 ln 2
+op('ADD', 'T5', 'ST0', 'ST0')                                       # 2 x, exact
+fin('MUL', 'T7', 'T6', 'T5')
+lab(p + 'vend')
 tiny_ue(p + 'v', E_ST1POP)
+lab(p + 'vdd')                                                      # both denormal: 2^64 x is exact and normal; the scale goes out of a wrapped result again
+op('DIV', 'T6', 'ST0', 'TWOM64')
+op('MUL', 'T6', 'T6', 'KL0')
+fin('MUL', 'T7', 'T6', 'ST1')
+bcl('T7', C_DEN | C_ZERO, p + 'vend')                               # UE masked: 0 or one unit, right as it is
+op('MUL', 'T7', 'T7', 'TWOM64')
+jmp(p + 'vend')
 lab(p + 'wide')
 # outside the documented range (a real x87 still computes): log2 of the rounded 1 + x; for
 # x <= -1 a real x87 returns x itself, with PE (no IE)

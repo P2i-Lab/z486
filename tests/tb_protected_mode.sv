@@ -819,6 +819,18 @@ module tb_protected_mode #(
     longint vga_beside_n = 0;
     wire vga_beside = mem_vga_beside && valid && write && !io && (addr[31:17] == 15'h5) && !inta_resp_pending && !rd_io_pending && (wr_wait_count == 0);
     final if (mem_vga_beside) $display("[TB] video writes taken beside a read of the memory: %0d", vga_beside_n);
+    // P2i Lab (vidcode, 2026-12-24): +mem_vga_ones: a line read (burst 4) of A0000h-BFFFFh gives four double words of ones, as the MiSTer's
+    // main_memory.sv answers it where the VGA answers (one VGA read would leave the line waiting); single reads there read the memory
+    bit mem_vga_ones = 1'b0;
+    initial mem_vga_ones = $test$plusargs("mem_vga_ones");
+    longint vga_line_n = 0, vga_one_n = 0;
+    reg rd_vga_ones = 1'b0;
+    wire vga_line_rd = valid && !write && !io && !inta && (addr[31:17] == 15'h5) && (burstcount == 8'd4);
+    always @(posedge clk) if (reset_n && valid && ready && !rd_busy) begin
+        if (vga_line_rd) vga_line_n <= vga_line_n + 1;
+        if (!write && !io && !inta && (addr[31:17] == 15'h5) && (burstcount == 8'd1)) vga_one_n <= vga_one_n + 1;
+    end
+    final if ((vga_line_n + vga_one_n) != 0) $display("[TB] video window: lines read %0d (all ones %0d), single reads %0d", vga_line_n, mem_vga_ones, vga_one_n);
     wire rd_busy = (rd_wait_count != 0) || (rd_remaining != 0) || inta_resp_pending ||
                    (wr_wait_count != 0);
     always @(posedge clk) begin
@@ -878,6 +890,8 @@ module tb_protected_mode #(
             rd_wait_count <= mem_beat_gap;
             if (rd_io_pending) begin
                 din <= io_rd(rd_byte_addr[15:0]);
+            end else if (rd_vga_ones) begin                                // (vidcode)
+                din <= 32'hFFFFFFFF;
             end else if (mem_open) begin
                 din <= rd_open;
             end else begin
@@ -939,6 +953,7 @@ module tb_protected_mode #(
                 rd_index <= (mem_latency <= 1) ? 8'd1 : 8'd0;
                 rd_wait_count <= (mem_latency <= 1) ? mem_beat_gap : (mem_latency - 1);
                 rd_io_pending <= io;
+                rd_vga_ones <= mem_vga_ones && vga_line_rd;                   // (vidcode)
 
                 if (!io) begin
                     reg [31:0] byte_addr;
@@ -957,7 +972,8 @@ module tb_protected_mode #(
                                   mem[byte_addr+1], mem[byte_addr+0]});
                     if (mem_latency <= 1) begin
                         resp_valid <= 1'b1;
-                        din <= mem_open ? rd_open1 : {mem[byte_addr+3], mem[byte_addr+2],
+                        din <= (mem_vga_ones && vga_line_rd) ? 32'hFFFFFFFF :  // (vidcode)
+                               mem_open ? rd_open1 : {mem[byte_addr+3], mem[byte_addr+2],
                                                       mem[byte_addr+1], mem[byte_addr+0]};
                     end
                 end else if (mem_latency <= 1) begin

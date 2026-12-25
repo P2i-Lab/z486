@@ -72,10 +72,12 @@ module data_access
     input  logic                    mem_servicing,
     input  logic                    paging_demand_idle,
     input  logic [1:0]              pg_cpl,
+    input  logic [1:0]              iss_cpl,              // P2i Lab (xrdcpl): the level of the instruction in D2
     input  logic                    vipt_tlb_dirty,
+    input  logic [3:0]              vipt_tlb_raw,         // P2i Lab (xhit): {writable, user, dirty, device page}, without the hit
     input  logic                    vipt_tlb_hit,
     input  logic                    vipt_tlb_is_vga_mem,
-    input  logic [2:0]              ramin,                        // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
+    input  logic [3:0]              ramin,                        // P2i Lab (ramin, a20cls): the installed RAM, the A20 gate (z486_pkg.sv)
     input  logic [31:0]             vipt_tlb_phys_addr,
     input  logic [31:0]             vipt_tlb_pfn_addr,            // P2i Lab (tlbsel): the sidecar's PFN address
     input  logic [31:0]             vipt_tlb_linear_q,            // P2i Lab (tlbsel): the sidecar preread's linear address
@@ -160,6 +162,9 @@ module data_access
     output logic                    vipt_load_capw2,         // P2i Lab (capw): the upper bit of the captured register's number
     output logic [7:0]              vipt_load_cap_oh,        // P2i Lab (capreg, below): the captured register, one bit each
     output logic [31:0]             vipt_load_caps_data,     //   else this dword, formatted
+    output logic [3:0]              vipt_load_capk,          // P2i Lab (capmis): {a load waits for its line; its operand is a double word, a byte; sign-extended},
+    output logic [32:0]             vipt_load_capf,          //   that line's double word: {bits 31:16, the operand's sign, its second byte, its first one},
+    output logic [31:0]             vipt_load_capo,          //   and the other two sources' operand, formatted
     output logic [2:0]              vipt_load_alu_dst_capture_dst,
     output logic [1:0]              vipt_load_alu_dst_capture_size,
     output logic                    vipt_load_alu_dst_capture_imm,    // P2i Lab (cmpd): an immediate
@@ -172,6 +177,7 @@ module data_access
     output logic [7:0]              vipt_load_wb_fwd_mask_r,   // forwarded GPR (not an M3 ALU load)
     output logic                    vipt_load_wb_fwd_v_r,      // P2i Lab (eatwo): the same as a valid bit and a number
     output logic [2:0]              vipt_load_wb_fwd_ix_r,
+    output logic [2:0]              vipt_load_wb_fwd_vc_r,     // P2i Lab (ldeq): the valid bit for the readers of {the shifter, SRCREG, DSTREG}
     output logic [2:0]              vipt_load_wb_dst_r,
     output logic [7:0]              vipt_load_wb_woh_r,        // P2i Lab (splitw): the register it names (a byte's own), one bit each
     output logic                    vipt_load_wb_is_alu_r,
@@ -280,6 +286,7 @@ module data_access
     output logic [7:0]              vipt_replay_dst_onehot,   // P2i Lab (payfree): its destination, also before the slot holds it
     output logic                    vipt_load_slow_busy,
     output logic                    vipt_load_front,      // P2i Lab (clwait): a direct load waits behind an older one that has not ended
+    output logic                    ucrd_miss_o,          // P2i Lab (clwuc): a microcode read has missed and its double word is on its way
     output logic                    vipt_load_slow_wait_r,
     output logic                    vipt_seg_fault,      // P2i Lab: a dropped direct load's #GP / #SS
     output logic                    vipt_seg_wait,       // P2i Lab (ldlim): it waits for the store in front, or is raised
@@ -312,6 +319,8 @@ reg        vipt_load_slow_req_r;
 // A direct-load miss whose line fill the L1 started from the probe itself
 // waits for the missing dword there instead of entering paging.
 reg        vipt_load_fill_wait_r;
+`Z486_KEEP logic [2:0] wb_fwd_vc_k;                   // P2i Lab (ldeq): copies of vipt_load_wb_fwd_v_r, one for each group of readers
+assign vipt_load_wb_fwd_vc_r = wb_fwd_vc_k;
 wire       vipt_load_fill_done = vipt_load_fill_wait_r && dcache_vipt_fill_resp_valid;
 assign     ret_redirect = vipt_load_wb_valid_r && vipt_load_wb_ret_r;
 reg [31:0] vipt_load_wb_data_r;
@@ -716,10 +725,12 @@ initial if (!$value$plusargs("p2i_stdat_break=%d", stdat_break_sim)) stdat_break
 // P2i Lab (xstore): part 2 of a crossing direct store is pending (st_x2_r); part 1 holds its word, as
 // does a part 2 the L1 or paging cannot take yet (st_x_stall; see st_route_pre below)
 reg        st_x2_r;
-wire       st_x_stall;
+wire       st_x_wait, st_x1_go;           // (xhit: st_x_stall in two parts: a part 2 that waits; a part 1)
 // P2i Lab (x1cross): an RMW's store is taken when the cache can take one (fast_store_accepted with fast_store_valid, its own)
-assign stall_fast_store = (rmw_store_due && !(dcache_wr_ready && (paging_demand_idle || rmwwalk_off_sim) && !rmw_fast_x_r)) || st_x_stall ||      // (rmwwalk)
-                          (fmv_wr && !fmv_wr_ready) || (fmv_rd && !fmv_rd_ready);      // P2i Lab (fmv)
+`Z486_KEEP_NODE wire st_f_oth;             // P2i Lab (xhit): every term but the crossing store's first part, whose gate is the stall's
+assign st_f_oth = (rmw_store_due && !(dcache_wr_ready && (paging_demand_idle || rmwwalk_off_sim) && !rmw_fast_x_r)) || st_x_wait ||      // (rmwwalk)
+                  (fmv_wr && !fmv_wr_ready) || (fmv_rd && !fmv_rd_ready);              // P2i Lab (fmv)
+assign stall_fast_store = st_f_oth || st_x1_go;
 // A qualified RMW whose D2 preread was denied (for example by an older store
 // still in L1 lookup in the same set) holds its overlay entry uStep and
 // replays the preread from the registered linear address, instead of taking
@@ -915,7 +926,7 @@ wire [31:0] vipt_resolve_linear = rd_fast_valid_r                // (rslvp: the 
 // chose among the tokens' own addresses with paging off: five of them and a copy (rdcopy). In a clock without a resolve the L1 may load another
 // address into its registers, with no request beside it. Checks "P2I RSLVP" and "P2I RESOLVQ". +p2i_dasp_break=7 (simulation only, a
 // broken version for the first): the next double word's address.
-wire [31:0] vipt_resolve_phys = (dcache_vipt_resolve_sel_a ? dcache_vipt_resolve_phys_a : dcache_vipt_resolve_phys_b) ^
+wire [31:0] vipt_resolve_phys = (dcache_vipt_resolve_sel_a ? dcache_vipt_resolve_phys_a : vipt_tlb_linear_q) ^      // (pgsel)
                                 {29'd0, dasp_break_sim == 4'd7, 2'b00};
 // P2i Lab (onephys, space only, 2026-12-23): ONE REGISTER FOR THE ADDRESS THAT A MISSED READ TAKES TO THE PAGING UNIT, a direct load's or a microcode
 // read's: the two never wait together (a read asks for no load on the slow path, a load for no read in flight), and nothing resolves while one waits.
@@ -1007,7 +1018,19 @@ reg        vipt_rp_lss_r;
 hardwired_load_token_t vipt_load_replay2_r;
 // P2i Lab (clwait, z486.sv): a direct load that issued behind one that missed stands in the replay slot while the older one is on the slow path or, probing
 // again, in EX; in the second place while the older one is in the replay slot.
-assign vipt_load_front = vipt_load_slow_busy || vipt_load_replay2_r.valid || (vipt_load_replay_r.valid && vipt_load_ex_r.valid);
+// P2i Lab (clwuc, both cores, 2026-12-24): or a MICROCODE read that has missed (MOV r,m and MOV AL/eAX,moffs by word 019, POP r and POP ESP by 09F; no others have
+// their last word in the wait behind the read). A read in the paging unit (the L1 was not free in its clock) needs no wait: mem_opt_wait holds the pipeline, and the
+// fault stands as a level until the data has come. Its last word may run
+// in the clock behind the read when the page is known, so the younger instruction's first clock is its delay slot, which waits (stall_ucrd) for the
+// missing dword; the code limit's fault did not wait and the register kept what it had. The younger word cannot have a read of its own in its
+// first clock. +p2i_clwuc_off (simulation): as before. Program tests/p2i/p2i_clwuc.
+logic clwuc_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_clwuc_off") || $test$plusargs("p2i_clwuc_break")) clwuc_off_sim = 1'b1;
+// synthesis translate_on
+assign ucrd_miss_o = ucrd_miss_busy && !clwuc_off_sim;
+assign vipt_load_front = vipt_load_slow_busy || vipt_load_replay2_r.valid || (vipt_load_replay_r.valid && vipt_load_ex_r.valid) ||
+                         ucrd_miss_o;
 reg         rpl2_new_r;                // (isslin) the second place took D2's fields with the last edge
 reg  [15:0] rpl2_hi_r;
 wire [31:0] vipt_rp2_lin = {rpl2_new_r ? lin_iss[31:16] : rpl2_hi_r, vipt_load_replay2_r.linear_addr[15:0]};
@@ -1159,9 +1182,41 @@ logic [2:0] capreg_break_sim = 3'd0;
 initial if (!$value$plusargs("p2i_capreg_break=%d", capreg_break_sim)) capreg_break_sim = 3'd0;
 // synthesis translate_on
 wire        capreg_brk6 = (capreg_break_sim == 3'd6) && dcache_vipt_fill_start;
-wire [31:0] caps_raw = vipt_load_fill_wait_r ? fill_cap_data : vipt_xm_r ? vipt_xm_data : OPR_R;
-assign vipt_load_caps_data = format_hardwired_load(caps_raw, (vipt_load_fill_wait_r && (capreg_break_sim != 3'd4)) ? vipt_load_slow_r.lane : 2'd0,
-                                                   vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+// P2i Lab (capmis, timing only, both cores, 2026-12-24): A MISSING DOUBLE WORD ON ITS WAY TO THE REGISTER THAT THE NEXT INSTRUCTION READS. It is one of the last
+// signals of its clock (the memory's data, with the store queue's bytes on them), and it went through the choice among three sources, the shift to the
+// operand's first byte, the extension and the bytes that the register keeps: eight gates. As for a load that hits (wbcap), each byte goes to its place alone: its operand's
+// first and second byte are picked here (cm_b0, cm_b1), the sign a gate later, and they enter the register's last gate (data_unit.sv lc_f*). The other
+// two sources, a crossing load's double word and paging's, from registers, come formatted as before. A double word that waits for a line never crosses
+// one. Checks "P2I CAPMIS", "P2I CAPREG", "P2I WBCAP" (the former values). +p2i_capmis_break=N (simulation only, broken versions for them): 1, a
+// missing byte's sign is the second byte's; 2, AH..BH miss it; 3, a missing double word's upper half is lost.
+logic [1:0] capmis_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_capmis_break=%d", capmis_break_sim)) capmis_break_sim = 2'd0;
+// synthesis translate_on
+wire [1:0]  cm_ln = (capreg_break_sim != 3'd4) ? vipt_load_slow_r.lane : 2'd0;
+`Z486_KEEP_NODE wire [7:0] cm_b0 = cm_ln[1] ? (cm_ln[0] ? fill_cap_data[31:24] : fill_cap_data[23:16]) : (cm_ln[0] ? fill_cap_data[15:8]  : fill_cap_data[7:0]);
+`Z486_KEEP_NODE wire [7:0] cm_b1 = cm_ln[1] ? (cm_ln[0] ? 8'd0                 : fill_cap_data[31:24]) : (cm_ln[0] ? fill_cap_data[23:16] : fill_cap_data[15:8]);
+wire        cm_by = (vipt_load_slow_r.mem_size == 2'd0);
+wire        cm_dw = vipt_load_slow_r.mem_size[1];
+wire        cm_sx = (vipt_load_slow_r.result_kind == LOAD_RESULT_SIGN_EXTEND);
+`Z486_KEEP_NODE wire cm_sg = (cm_by && (capmis_break_sim != 2'd1)) ? cm_b0[7] : cm_b1[7];
+assign vipt_load_capk = {vipt_load_fill_wait_r, cm_dw, cm_by, cm_sx};
+assign vipt_load_capf = {fill_cap_data[31:16], cm_sg, cm_b1, cm_b0};
+assign vipt_load_capo = format_hardwired_load(vipt_xm_r ? vipt_xm_data : OPR_R, 2'd0, vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
+assign vipt_load_caps_data = vipt_load_fill_wait_r ? {cm_dw ? fill_cap_data[31:16] : {16{cm_sg && cm_sx}}, cm_by ? {8{cm_sg && cm_sx}} : cm_b1, cm_b0} : vipt_load_capo;
+// synthesis translate_off
+longint p2i_cmi_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n && vipt_load_fill_wait_r) begin
+    if (vipt_load_slow_r.mem_size[1] && (vipt_load_slow_r.lane != 2'd0))
+        $fatal(1, "P2I CAPMIS MISMATCH: a double word that starts at byte %0d waits for a line", vipt_load_slow_r.lane);
+    if (vipt_load_fill_done) begin
+        p2i_cmi_n[cm_dw ? 2 : cm_by ? 0 : 1] <= p2i_cmi_n[cm_dw ? 2 : cm_by ? 0 : 1] + 1;
+        if (cm_sx && cm_sg && !cm_dw) p2i_cmi_n[3] <= p2i_cmi_n[3] + 1;
+    end
+end
+final $display("[data_access] capmis coverage: loads that waited for a line: bytes %0d, words %0d, double words %0d, with a sign to extend %0d", p2i_cmi_n[0],
+               p2i_cmi_n[1], p2i_cmi_n[2], p2i_cmi_n[3]);
+// synthesis translate_on
 // synthesis translate_off
 wire [31:0] p2i_caps_old = format_hardwired_load(vipt_load_fill_done ? fill_cap_data : vipt_xm_r ? vipt_xm_data : OPR_R,
                                                  vipt_load_fill_done ? vipt_load_slow_r.lane : 2'd0, vipt_load_slow_r.mem_size, vipt_load_slow_r.result_kind);
@@ -1731,9 +1786,22 @@ logic [3:0] resolvq_break_sim = 4'd0;
 initial if (!$value$plusargs("p2i_resolvq_break=%d", resolvq_break_sim)) resolvq_break_sim = 4'd0;
 // synthesis translate_on
 assign dcache_vipt_resolve_phys_a = vipt_tlb_pfn_addr;
-assign dcache_vipt_resolve_phys_b = ((resolvq_break_sim == 4'd1) && ucrd_valid_r && ucrd_xb_r) ? ucrd_linear_r
+// P2i Lab (pgsel, timing only, 2026-12-24): THE PAGING BIT CHOOSES THE ADDRESS THAT THE L1 COMPARES ITS TAGS WITH, not the sidecar's match. The match (the
+// sidecar's memory, two gates) chose between the tags' answers for the two addresses, inside the L1, in the middle of every load's way to its
+// registers. With paging on, nobody asks for the L1's answer without a match (each of its takers has it among its own terms: vipt_translation_ok,
+// ucrd_translation_ok, rd_fast_page_write_ok): the page that the sidecar's entry names may stand there in every clock. So B is the resolving
+// address whenever it is used, chosen in front of the compare by a register, and the L1 looks at B alone. The address kept for a fill or for the
+// paging unit is chosen as before (vipt_resolve_phys). Check "P2I PGSEL" (simulation, below). +p2i_pgsel_break=N (simulation only, broken versions
+// for it): 1, the linear address with paging too; 2, the entry's page without paging.
+logic [1:0] pgsel_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pgsel_break=%d", pgsel_break_sim)) pgsel_break_sim = 2'd0;
+// synthesis translate_on
+wire [31:0] vipt_lin_b = ((resolvq_break_sim == 4'd1) && ucrd_valid_r && ucrd_xb_r) ? ucrd_linear_r
                                   : ((resolvq_break_sim == 4'd2) && vipt_ex_xb_r) ? vipt_ex_lin
                                   : vipt_tlb_linear_q;
+`Z486_KEEP_NODE wire [31:0] vipt_pg_lin = ((vipt_page_enabled && (pgsel_break_sim != 2'd1)) || (pgsel_break_sim == 2'd2)) ? vipt_tlb_pfn_addr : vipt_lin_b;
+assign dcache_vipt_resolve_phys_b = vipt_pg_lin;
 assign dcache_vipt_resolve_sel_a = vipt_page_enabled && vipt_tlb_hit;
 // synthesis translate_off
 // P2i Lab (resolvq): the former B; the clocks in which the L1's resolve outputs are read
@@ -1755,13 +1823,13 @@ always @(posedge clk)
                    dcache_vipt_resolve_phys_addr, p2i_rs_old, vipt_page_enabled, vipt_load_ex_r.valid, rd_fast_valid_r, rd_fast_finish,
                    ucrd_valid_r);
         if (!vipt_page_enabled && rd_fast_finish && rd_fast_hit && rd_fast_xm_r) p2i_rs_xm_n <= p2i_rs_xm_n + 1;
-        if (p2i_rq_used && (dcache_vipt_resolve_phys_b != p2i_rq_old_b))
+        if (p2i_rq_used && (vipt_lin_b != p2i_rq_old_b))                                  // (pgsel)
             $fatal(1, "P2I RESOLVQ: B %08x, former %08x (paging %0d; EX %0d probed %0d xb %0d; RMW_FAST %0d probed %0d; microcode read %0d xb %0d; resolve_valid %0d)",
-                   dcache_vipt_resolve_phys_b, p2i_rq_old_b, vipt_page_enabled, vipt_load_ex_r.valid,
+                   vipt_lin_b, p2i_rq_old_b, vipt_page_enabled, vipt_load_ex_r.valid,
                    vipt_load_ex_probed_r, vipt_ex_xb_r, rd_fast_valid_r, rd_fast_probed_r, ucrd_valid_r,
                    ucrd_xb_r, dcache_vipt_resolve_valid);
         if (p2i_rq_used && !vipt_page_enabled) p2i_rq_used_n <= p2i_rq_used_n + 1;
-        if (dcache_vipt_resolve_phys_b != p2i_rq_old_b) p2i_rq_diff_n <= p2i_rq_diff_n + 1;
+        if (vipt_lin_b != p2i_rq_old_b) p2i_rq_diff_n <= p2i_rq_diff_n + 1;
         if (!vipt_page_enabled && ucrd_valid_r && ucrd_xb_r) p2i_rq_uxb_n <= p2i_rq_uxb_n + 1;
         if (!vipt_page_enabled && vipt_load_ex_r.valid && vipt_load_ex_probed_r && vipt_ex_xb_r)
             p2i_rq_exb_n <= p2i_rq_exb_n + 1;
@@ -1976,7 +2044,7 @@ always_ff @(posedge clk) begin
         vipt_xm_r <= 1'b0;
         vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre)
         vipt_load_wb_fwd_mask_r <= 8'd0;
-        vipt_load_wb_fwd_v_r <= 1'b0;          // P2i Lab (eatwo)
+        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
         vipt_load_overlap_r <= 1'b0;
         vipt_seg_fault_r <= 1'b0;
         vipt_sf_r <= 1'b0;                     // P2i Lab (ldlim)
@@ -2027,7 +2095,7 @@ always_ff @(posedge clk) begin
         vipt_rp_up_r <= 1'b0;
         vipt_load_wb_valid_r <= 1'b0;
         vipt_load_wb_fwd_mask_r <= 8'd0;
-        vipt_load_wb_fwd_v_r <= 1'b0;          // P2i Lab (eatwo)
+        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
         // P2i Lab: the fault of a token dropped in its EX cycle, raised in the next one (and then
         // cleared with the flush below)
         // (ldlim: or behind the store in front; both are cleared below with any fault)
@@ -2153,7 +2221,7 @@ always_ff @(posedge clk) begin
             end else if (vipt_load_ex_hit && !wb_fault) begin  // P2i Lab: = !any_fault here
                 vipt_load_wb_valid_r <= 1'b1;
                 vipt_load_wb_fwd_mask_r <= wbo_fm;         // P2i Lab (wbone: the token's other fields, before this block)
-                vipt_load_wb_fwd_v_r <= wbo_fv;
+                {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{wbo_fv}};
             end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
                 vipt_ex_xb_r <= 1'b0;              // P2i Lab (xload): a second dword's miss
                 if (dcache_vipt_fill_start && !ucrd_valid_r) begin
@@ -2210,7 +2278,7 @@ always_ff @(posedge clk) begin
         if (wbo_slow) begin
             vipt_load_wb_valid_r <= 1'b1;
             vipt_load_wb_fwd_mask_r <= wbo_fm;
-            vipt_load_wb_fwd_v_r <= wbo_fv;
+            {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{wbo_fv}};
         end
 
         if (q_flush || any_fault || interrupt_entry) begin
@@ -2238,7 +2306,7 @@ always_ff @(posedge clk) begin
         if (q_flush || wb_fault || interrupt_entry) begin
             vipt_load_wb_valid_r <= 1'b0;
             vipt_load_wb_fwd_mask_r <= 8'd0;
-            vipt_load_wb_fwd_v_r <= 1'b0;          // P2i Lab (eatwo)
+            {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
         end
     end
 end
@@ -2563,6 +2631,23 @@ wire rd_fast_hit = rd_fast_valid_r && rd_fast_page_write_ok &&
                    (rd_fast_x_r ? rd_fast_xm_r
                                 : (rd_fast_probed_r && rd_fast_contained && dcache_vipt_hit_core));          // (oprsel)
 assign rd_fast_finish = rd_fast_valid_r && i_first && uc_exec;
+// synthesis translate_off
+// P2I PGSEL: the address in front of the L1's tags is the resolving one in every clock in which a token resolves and its page is known; and nobody takes
+// the L1's answer while it is not
+longint p2i_pgs_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (p2i_rq_used && (!vipt_page_enabled || vipt_tlb_hit) && (dcache_vipt_resolve_phys_b !== p2i_rs_old))
+        $fatal(1, "P2I PGSEL MISMATCH: the L1 compares its tags with %08x, the resolving address is %08x (paging %b, linear %08x)", dcache_vipt_resolve_phys_b,
+               p2i_rs_old, vipt_page_enabled, vipt_tlb_linear_q);
+    if (vipt_page_enabled && !vipt_tlb_hit && (dcache_vipt_resolve_valid || vipt_ex_hit_side || vipt_ex_xa_hit || rd_fast_hit || ucrd_hit_raw))
+        $fatal(1, "P2I PGSEL MISMATCH: the L1's answer is taken without the page (resolve %b; EX %b, crossing %b; RMW %b; microcode read %b)",
+               dcache_vipt_resolve_valid, vipt_ex_hit_side, vipt_ex_xa_hit, rd_fast_hit, ucrd_hit_raw);
+    if (p2i_rq_used) p2i_pgs_n[!vipt_page_enabled ? 0 : !vipt_tlb_hit ? 1 : (vipt_tlb_pfn_addr[31:12] == vipt_tlb_linear_q[31:12]) ? 2 : 3] <=
+                         p2i_pgs_n[!vipt_page_enabled ? 0 : !vipt_tlb_hit ? 1 : (vipt_tlb_pfn_addr[31:12] == vipt_tlb_linear_q[31:12]) ? 2 : 3] + 1;
+end
+final $display("[data_access] pgsel coverage: resolves without paging %0d, without a match %0d, in a page at its own address %0d, at another %0d", p2i_pgs_n[0],
+               p2i_pgs_n[1], p2i_pgs_n[2], p2i_pgs_n[3]);
+// synthesis translate_on
 // A microcode read hit writes OPR_R as paging does for a single access: the
 // operand shifted down from its byte lane and zero-extended from its size.
 // P2i Lab (xucrd): in phase B the operand from the first dword (ucrd_xa_r) and the resolving one
@@ -3090,8 +3175,10 @@ final $display("[data_access] prbq coverage: loads issued beside a store that yi
 // synthesis translate_on
 // +p2i_ucrd0_break=1 (simulation only, a broken version for the check): the D2 address is loaded over a read that misses
 logic [3:0] ucrd0_break_sim = 4'd0;
+logic       xrdcpl_off_sim = 1'b0;          // +p2i_xrdcpl_off (simulation only): an x87 operand read at its issue takes the level of the word in EX, as before 24 December 2026
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_ucrd0_break=%d", ucrd0_break_sim)) ucrd0_break_sim = 4'd0;
+initial xrdcpl_off_sim = $test$plusargs("p2i_xrdcpl_off");
 // "P2I UCRD0": the registers as the exact acceptance loads them, compared while a token is in flight
 reg  [37:0] p2i_u0_ref;
 longint     p2i_u0_n = 0;
@@ -3099,7 +3186,7 @@ always @(posedge clk)
     if (!reset_n) p2i_u0_ref <= 38'd0;
     else begin
         if (ucrd_take) p2i_u0_ref <= {ind_linear, ucrd_size_now, pg_cpl, x87_direct_mem_req, i_first || x87_direct_mem_req};
-        if (x87_iss_taken) p2i_u0_ref <= {issue_load_linear[31:2], issue_load_low, 2'd2, pg_cpl, 1'b1, 1'b1};
+        if (x87_iss_taken) p2i_u0_ref <= {issue_load_linear[31:2], issue_load_low, 2'd2, xrdcpl_off_sim ? pg_cpl : iss_cpl, 1'b1, 1'b1};      // (xrdcpl)
         if (ucrd_valid_r && !ucrd_hit_raw && (!ucrd_iss_r || (X87FILL && dcache_vipt_fill_start)) && uc_bus_or_dly)
             p2i_u0_ref[0] <= 1'b1;
         if (ucrd_busy && ({ucrd_linear_r, ucrd_size_r, ucrd_cpl_r, ucrd_x87_r, ucrd_strict_r} !== p2i_u0_ref))
@@ -3281,13 +3368,32 @@ logic       stpost_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_stpost_break")) stpost_break_sim = 1'b1;
 // synthesis translate_on
-wire        st_post_pg = vipt_tlb_hit && !vipt_tlb_is_vga_mem && (vipt_tlb_dirty || (st_cw_word && cwfast_break_sim));
-`Z486_KEEP_NODE wire st_post_u = vipt_page_enabled ? (st_post_pg && vipt_tlb_user && (vipt_tlb_writable || (st_cw_word && cwfast_break_sim)))
-                                                   : !(st_dev_iss || st_dev_exe);
-`Z486_KEEP_NODE wire st_post_s = vipt_page_enabled ? (st_post_pg && (vipt_tlb_writable || !CR0[16] || (st_cw_word && cwfast_break_sim)))
-                                                   : !(st_dev_iss || st_dev_exe);
-wire        st_postable = (st_user && !stpost_break_sim) ? st_post_u : st_post_s;
+// P2i Lab (sthit, timing only, both cores, 2026-12-24): THE PAGE'S HIT LAST IN A DIRECT STORE'S ROUTE AND IN ITS TAKING TOO (the stall: xhit, below). It went
+// through the page's rights in front of the paging unit's request, the bus unit's registers and the cache's address (-4.74 and -4.40 ns at 110 MHz).
+// The rights stand beside it now, from the memory's bits without the hit (vipt_tlb_raw), the level choosing last: for the route (0) and for the
+// taking (1) by themselves, so that the hit enters the last gate of each. The same function: check "P2I STPOST" (both). +p2i_sthit_break=N
+// (simulation only, broken versions for it): 1, the page's Dirty bit is not looked at; 2, a page that a program may not touch, in the store's taking.
+logic [1:0] sthit_break_sim = 2'd0;
 // synthesis translate_off
+initial if (!$value$plusargs("p2i_sthit_break=%d", sthit_break_sim)) sthit_break_sim = 2'd0;
+// synthesis translate_on
+wire        st_cwb = st_cw_word && cwfast_break_sim;                                                       // (0 but in a broken version of cwfast)
+wire        st_pa0 = vipt_page_enabled && !vipt_tlb_raw[0] && (vipt_tlb_raw[1] || st_cwb || (sthit_break_sim == 2'd1));
+`Z486_KEEP_NODE wire st_pa_u = st_pa0 && vipt_tlb_raw[2] && (vipt_tlb_raw[3] || st_cwb);                   // a program's store
+`Z486_KEEP_NODE wire st_pa_s = st_pa0 && (vipt_tlb_raw[3] || !CR0[16] || st_cwb);                          // the system's
+`Z486_KEEP_NODE wire [1:0] st_po_a;                                                                        // paging on, if the entry is that page's
+`Z486_KEEP_NODE wire [1:0] st_po_b;                                                                        // paging off
+assign st_po_a[0] = (st_user && !stpost_break_sim) ? st_pa_u : st_pa_s;
+assign st_po_a[1] = (st_user && !stpost_break_sim && (sthit_break_sim != 2'd2)) ? st_pa_u : st_pa_s;
+assign st_po_b    = {2{!vipt_page_enabled && !(st_dev_iss || st_dev_exe)}};
+wire        st_postable = st_po_b[0] || (st_po_a[0] && vipt_tlb_hit);
+// synthesis translate_off
+wire        st_post_pg = vipt_tlb_hit && !vipt_tlb_is_vga_mem && (vipt_tlb_dirty || (st_cw_word && cwfast_break_sim));
+wire        st_post_u = vipt_page_enabled ? (st_post_pg && vipt_tlb_user && (vipt_tlb_writable || (st_cw_word && cwfast_break_sim))) : !(st_dev_iss || st_dev_exe);
+wire        st_post_s = vipt_page_enabled ? (st_post_pg && (vipt_tlb_writable || !CR0[16] || (st_cw_word && cwfast_break_sim))) : !(st_dev_iss || st_dev_exe);
+always @(posedge clk) if (reset_n && ((st_po_b[1] || (st_po_a[1] && vipt_tlb_hit)) !== st_postable))
+    $fatal(1, "P2I STPOST MISMATCH: a direct store is allowed for its taking %b, for its route %b (program's %b system's %b, level %0d, page hit %b)",
+           st_po_b[1] || (st_po_a[1] && vipt_tlb_hit), st_postable, st_post_u, st_post_s, pg_cpl, vipt_tlb_hit);
 int p2i_stpost_n [0:3] = '{default: 0};
 always @(posedge clk)
     if (reset_n) begin
@@ -3316,15 +3422,32 @@ initial if (!$value$plusargs("p2i_fmvid_break=%d", fmvid_break_sim)) fmvid_break
 assign      fmv_wr_ready = (fmv_vid ? (!vwq_full || (fmvid_break_sim == 3'd1)) : dcache_wr_ready) &&
                            paging_demand_idle && !vipt_load_slow_req_r && !rmw_store_valid;
 wire        fmv_wr_nf = fmv_wr && mem_op_eligible && uc_data_busreq && fmv_wr_ready;                              // (fsnf)
-assign      fmv_wr_take = fmv_wr_nf && !gp_fault_trigger;
+// P2i Lab (fmvnf, timing only, 2026-12-24): THE FAULT IN FRONT OF OPR_R. This take decides whether a read's data that waited behind the write go into OPR_R:
+// the only way from the segment check to the select of its 32 new bits, the end of the slowest path of a compile (-5.07 ns). No fault comes from the
+// loop's words: the routine enters it and goes on only where the next double words of both sides are in their pages and segments (as for fmv_vid_push).
+// Check "P2I FMV" (below): any fault beside such a word stops the simulation, and the take is the store's, which looks at the fault.
+// +p2i_fmvnf_break (simulation only, a broken version for it): nor does it ask whether the L1 can take the write.
+logic       fmvnf_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_fmvnf_break")) fmvnf_break_sim = 1'b1;
+// synthesis translate_on
+assign      fmv_wr_take = fmv_wr_nf || (fmvnf_break_sim && fmv_wr);
 assign st_route = st_x2_r || (st_route_pre && st_postable) || fmv_wr || fmv_rd;
 assign      fmv_vid_push = fmv_wr_nf && fmv_vid && !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe);       // (fmvid; no fault comes from the loop's words)
 assign      st_vid_ok = !hardwired_off && sidecar_valid_r && ind_linear_valid && !mem_is_io && st_pg_any &&
                         (vipt_page_enabled ? (vipt_tlb_hit && (vipt_tlb_is_vga_mem || (fmvid_break_sim == 3'd2))) : (st_dev_iss || st_dev_exe));
 // P2i Lab (fmvpg): the sidecar holds this page, its entry was there and nothing wrote the table since it was asked
 assign      st_pg_known = sidecar_valid_r && ind_linear_valid && (st_pg_iss || st_pg_exe) && (!vipt_page_enabled || vipt_tlb_hit);
-`Z486_KEEP_NODE wire st_take1_nf = ((st_route_pre && st_postable && st_wr_word) || (fmv_wr_nf && !fmv_vid)) &&     // (fsnf)
-                       !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd);
+`Z486_KEEP_NODE wire st_t1_r = st_route_pre && st_wr_word;                                                 // (sthit: one gate behind the hit)
+`Z486_KEEP_NODE wire st_t1_f = fmv_wr_nf && !fmv_vid;
+`Z486_KEEP_NODE wire st_t1_s = stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd;
+`Z486_KEEP_NODE wire st_take1_nf = (st_t1_f || (st_t1_r && (st_po_b[1] || (st_po_a[1] && vipt_tlb_hit)))) && !st_t1_s;      // (fsnf)
+// synthesis translate_off
+always @(posedge clk) if (reset_n && (st_take1_nf !== (((st_route_pre && st_postable && st_wr_word) || (fmv_wr_nf && !fmv_vid)) &&
+                                                       !(stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd))))
+    $fatal(1, "P2I STHIT MISMATCH: a direct store is taken %b, before %b (route %b allowed %b, REP MOVS %b, stalled %b)", st_take1_nf, !st_take1_nf, st_route_pre,
+           st_postable, st_t1_f, st_t1_s);
+// synthesis translate_on
 wire        st_take1 = st_take1_nf && !gp_fault_trigger;
 wire        st_x2_take = st_x2_r && dcache_wr_ready && paging_demand_idle;
 assign st_take = st_x2_r ? st_x2_take : st_take1;
@@ -3346,9 +3469,25 @@ final $display("[data_access] fsnf coverage: direct stores refused by their segm
 // word's access), the pages and the segment fault come last. Two of three compiles at 100 MHz failed on this term. st_x1 loads the
 // second part's registers, as before. Check "P2I X1LAST": the two differ only beside another stall.
 wire        st_x1 = st_take1 && st_cross && !st_x2_r;
-`Z486_KEEP_NODE wire st_x1_rest = !hardwired_off && mem_op_elig_ns && uc_data_busreq && uc_is_mem_busop && st_wr_word && !mem_is_io &&
-                                  sidecar_valid_r && ind_linear_valid && st_xok && paging_demand_idle && !ucrd_busy &&
-                                  !vipt_load_slow_req_r && !rmw_store_valid && dcache_wr_ready && st_postable && !st_x2_r;
+// P2i Lab (xhit, timing only, both cores, 2026-12-24): THE PAGE'S HIT LAST IN THE STALL OF A CROSSING STORE. Whether the sidecar TLB holds the page went through
+// the page's rights, the store's other terms and the stall's OR, three gates, in front of whatever waits when the processor stalls: -4.33 ns (the
+// general registers, the prefetch queue, the exception's registers). The rights come as the memory's bits now, without the hit (vipt_tlb_raw); what
+// stalls if the entry is that page's (st_x1_a) and what stalls without paging (st_x1_b) are ready beside it, and the hit enters the stall's own gate.
+// The same function: check "P2I XHIT" (below). +p2i_xhit_break=N (simulation only, broken versions for it): 1, the page's Dirty bit is not looked at;
+// 2, nor the hit; 3, a device's page without paging is not.
+logic [1:0] xhit_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xhit_break=%d", xhit_break_sim)) xhit_break_sim = 2'd0;
+// synthesis translate_on
+wire        st_x1_r0 = !hardwired_off && mem_op_elig_ns && uc_data_busreq && uc_is_mem_busop && st_wr_word && !mem_is_io &&
+                       sidecar_valid_r && ind_linear_valid && st_xok && paging_demand_idle && !ucrd_busy &&
+                       !vipt_load_slow_req_r && !rmw_store_valid && dcache_wr_ready && !st_x2_r;
+`Z486_KEEP_NODE wire st_x1_a = st_x1_r0 && vipt_page_enabled && !vipt_tlb_raw[0] && (vipt_tlb_raw[1] || (xhit_break_sim == 2'd1)) &&
+                               ((st_user && !stpost_break_sim) ? (vipt_tlb_raw[3] && vipt_tlb_raw[2]) : (vipt_tlb_raw[3] || !CR0[16]));
+`Z486_KEEP_NODE wire st_x1_b = st_x1_r0 && !vipt_page_enabled && !((st_dev_iss || st_dev_exe) && (xhit_break_sim != 2'd3));
+// synthesis translate_off
+wire        st_x1_rest = st_x1_r0 && st_postable;
+// synthesis translate_on
 logic [1:0] x1last_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_x1last_break=%d", x1last_break_sim)) x1last_break_sim = 2'd0;
@@ -3361,8 +3500,19 @@ logic       xflt_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_xflt_break")) xflt_break_sim = 1'b1;       // (a broken version for the check: no fault is looked at)
 // synthesis translate_on
-wire        st_x1_s = st_cross && st_pg_any && (x1last_break_sim != 2'd1) && st_x1_rest && !(gp_early && !xflt_break_sim);
+wire        st_x1_s = st_cross && st_pg_any && (x1last_break_sim != 2'd1) && (st_x1_b || (st_x1_a && (vipt_tlb_hit || (xhit_break_sim == 2'd2)))) &&
+                      !(gp_early && !xflt_break_sim);                                                     // (xhit: st_x1_rest)
 // synthesis translate_off
+longint     p2i_xht_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if ((st_x1_b || (st_x1_a && (vipt_tlb_hit || (xhit_break_sim == 2'd2)))) !== st_x1_rest)
+        $fatal(1, "P2I XHIT MISMATCH: a crossing store's first part goes by the page %b, before %b (paging %b hit %b bits %b, level %0d, device page %b%b)",
+               !st_x1_rest, st_x1_rest, vipt_page_enabled, vipt_tlb_hit, vipt_tlb_raw, pg_cpl, st_dev_iss, st_dev_exe);
+    if (st_x1_a && vipt_tlb_hit) p2i_xht_n[0] <= p2i_xht_n[0] + 1;
+    if (st_x1_a && !vipt_tlb_hit) p2i_xht_n[1] <= p2i_xht_n[1] + 1;
+    if (st_x1_b) p2i_xht_n[2] <= p2i_xht_n[2] + 1;
+end
+final $display("[data_access] xhit coverage: writes that the page allows %0d, not the entry's page %0d, without paging %0d", p2i_xht_n[0], p2i_xht_n[1], p2i_xht_n[2]);
 // P2I X1LAST (2026-12-18; x1cross 2026-12-20): the stall's copy is st_x1 in every clock without another stall
 wire        p2i_x1_other = stall_wio || stall_x87_direct || stall_invlpg || stall_rmw_probe || stall_ucrd || (mem_op_elig_ns && !mem_op_eligible);
 int         p2i_x1l_n = 0, p2i_x1l_o = 0, p2i_x1l_f = 0, p2i_x1l_e = 0;
@@ -3381,7 +3531,8 @@ always @(posedge clk)
 final $display("[data_access] x1last coverage: crossing stores' first parts %0d, the stall's copy beside another stall %0d, crossing stores held in their fault's clock %0d, with a fault that registers give %0d",
                p2i_x1l_n, p2i_x1l_o, p2i_x1l_f, p2i_x1l_e);
 // synthesis translate_on
-assign st_x_stall = (st_x1_s && (xstore_break_sim != 4'd3)) || (st_x2_r && !st_x2_take);
+assign st_x1_go  = st_x1_s && (xstore_break_sim != 4'd3);
+assign st_x_wait = st_x2_r && !st_x2_take;
 // The pacer's misaligned-access clocks for a crossing store that paging did not split
 assign xstore_cross_event = st_x2_take;
 // synthesis translate_off
@@ -3738,7 +3889,9 @@ always_ff @(posedge clk) begin
         if (ucrd_ld) begin
             ucl_lo_r <= ucrd_linear_d;                            // (easel)
             ucrd_size_r <= ucfree_w ? ucrd_size_now : 2'd2;
-            ucrd_cpl_r <= pg_cpl;
+            // P2i Lab (xrdcpl): an x87 operand read at its issue: the level of its own instruction, not of the word in EX (the last one of the instruction
+            // in front, which has the supervisor's right behind a descriptor's read: MOV Sreg, LAR, IRETD ...; that let level 3 read a supervisor page)
+            ucrd_cpl_r <= (ucfree_w || xrdcpl_off_sim) ? pg_cpl : iss_cpl;
             ucrd_x87_r <= !ucfree_w || x87_direct_mem_req;
             ucrd_strict_r <= !ucfree_w || i_first || x87_direct_mem_req;
         end

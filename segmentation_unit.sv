@@ -20,6 +20,7 @@ module seg_limit_check (
     input  logic        ed_big,          //   whose upper bound is 4 GB
     input  logic [1:0]  size,            // the access's bytes less one
     input  logic        brk,
+    input  logic        rwf,             // P2i Lab (gpflat): the segment may not be written or read: in the second half only, for the fault's last gate (z486.sv)
     output logic        fault,
     output logic        rm8,             // P2i Lab (roomlim): eight bytes from the offset are inside the limit, and inside 64 KB with a 16-bit address
     output logic        rm16,            //   sixteen, and one more
@@ -72,7 +73,8 @@ module seg_limit_check (
     `Z486_KEEP_NODE wire ee = ed_big ? (ehi && elo) : (eho || elo);        // (limx)
     `Z486_KEEP_NODE wire fs = (m0 && en_sz[0]) || (m1 && en_sz[1]) || (m2 && en_sz[2]);
     `Z486_KEEP_NODE wire fo = (en_ob && ob) || (en_ed && (!ob || ee));
-    assign part = {fs, fo};
+    `Z486_KEEP_NODE wire fo_p = (en_ob && ob) || (en_ed && (!ob || ee)) || rwf;          // (gpflat)
+    assign part = {fs, fo_p};
     assign fault = fs || fo;
     // P2i Lab (roomlim, space only, 2026-12-23): the room behind the offset (room8, room16, below) from this subtraction, not from a third one behind the
     // choice between the two registers. Checks "P2I ROOM8", "P2I ROOM16" as before.
@@ -112,6 +114,12 @@ module segmentation_unit
     input      [2:0]   exec_xd_ix,         // P2i Lab (xdidx, xdpre): the descriptor register that the word reads, whatever names it
     input              exec_xd_sts,        // P2i Lab (xdpre): the word is STSSAF and selects no segment (a register beside the word)
     input      [1:0]   exec_seg_wcs,       //   and holds SDES, SDEL (the same; whether it writes: exec_seg_go)
+    input      [3:0]   exec_seg_wck,       // P2i Lab (segsrc): and SBRM, SAR, SLIM, SDEH: its own kind, for the choice of the data
+    input      [10:0]  exec_seg_sel,       // P2i Lab (segwt): the descriptor register that it writes, a bit for each (ucode_rom.sv, wdst_predecode),
+    input      [2:0]   exec_seg_sr,        //   the instruction's segment field,
+    input      [3:0]   exec_seg_cnt,       //   the segment that COUNTR names
+    input      [31:0]  exec_seg_sval,      // P2i Lab (segsrc): the value of SAR, SLIM, SDEH and a table's base or limit, from the registers that they read
+    input      [31:0]  exec_seg_tval,      //   the one of SDES and SDEL
     // P2i Lab: the microcode word's own payload and STSSAF / CTSSAF (exact under uc_exec), and
     // the INIT_SEG target of an issuing instruction, so that i_issue selects at the last level.
     input      [31:0]  exec_seg_data,
@@ -166,6 +174,7 @@ module segmentation_unit
     input              check_en,           // Limit check enabled this cycle
     input              is_mem_op,          // Memory operation (needs limit check)
     input              is_write,           // Write operation (needs writable check)
+    input              is_write_wd,        // P2i Lab (gpflat): the word in execution writes, or checks the right to: a register beside it
 
     output             eff_mask_pending,   // Next (addr_size || is_dtable): 0 => mask offset to 16b
     output     [31:0]  seg_base_exec,      // Pending base excluding issue-only INIT_SEG
@@ -185,6 +194,7 @@ module segmentation_unit
     input  logic au_instr_issue,
     input  dec_entry_t au_instr,
     input  logic au_d2_start,
+    input  logic au_d2_start_rst,    // P2i Lab (easrst): the same, or a reset
     input  ea_dec_t au_d2_ea,
     input  ea_dec_t au_d2_ea_raw,         // P2i Lab (earraw, address_unit.sv)
     input  logic au_d2_ea_on,
@@ -206,6 +216,7 @@ module segmentation_unit
     // Datapath: I-bus base/index reads and E-stage operands
     output gpr_ref_t au_ea_base,
     output gpr_ref_t au_ea_index,
+    output logic [1:0] au_ea_vk,          // P2i Lab (eavld)
     output logic [2:0] au_ea_base_cmp,         // P2i Lab (eafold)
     output logic [2:0] au_ea_index_cmp,
     output logic [19:0] au_ea_sel_b,           // P2i Lab (easel)
@@ -609,12 +620,20 @@ wire limit_violated = seg_expdown_r
                     ? (!start_out_of_bounds || ed_end_fault)
                     : (start_out_of_bounds | size_fault);
 
+// P2i Lab (rmdown, both cores, 2026-12-24): REAL MODE KEEPS THE DIRECTION THAT A DESCRIPTOR LEFT. A segment register loaded with an expand-down descriptor keeps it, with its limit
+// and size, on the way back to real mode, until a load in protected mode: its accesses are checked as in protected mode (Intel asks programs to load ordinary segments
+// first). It was taken for an ordinary one there. Tests: ms_s30, ms_s31. +p2i_rmdown_off (simulation): as before.
+logic rmdown_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_rmdown_off")) rmdown_off_sim = 1'b1;
+// synthesis translate_on
+wire seg_down = seg_expdown_r && !is_dtable && (pe || !rmdown_off_sim);
 // Real mode: a boundary-crossing access always faults (even SS -> #SS, e.g.
 // POPAD at SP=0xFFFE); only start-out-of-bounds keeps the 16-bit-stack wrap.
-wire rm_limit_fault = !pe && (size_fault ||
+wire rm_limit_fault = !pe && !seg_down && (size_fault ||
                       (start_out_of_bounds && !(is_stack_fault && !addr_size)));
 
-wire pm_limit_fault = pe && limit_violated && !is_dtable;
+wire pm_limit_fault = (pe || seg_down) && limit_violated && !is_dtable;
 
 wire seg_writable = (seg_sel == SEG_ES) ? (!desc_cache[SEG_ES].seg_type[3] && desc_cache[SEG_ES].seg_type[1]) :
                     (seg_sel == SEG_CS) ? vm :
@@ -631,11 +650,19 @@ wire write_fault = pe && is_write && !seg_writable && !is_dtable;
 function automatic logic desc_readable(input seg_desc_t d);
     desc_readable = d.S && (!d.seg_type[3] || d.seg_type[1]);
 endfunction
-wire seg_readable = (seg_sel == SEG_ES) ? desc_readable(desc_cache[SEG_ES]) :
+// P2i Lab (csread, both cores, 2026-12-24): a read of data through CS asks for a readable code segment, too: a far transfer accepts an execute-only one.
+// Tests: ms_cs04, lvV4_c1, lvV4_w1, lvV24_a, lvV24_h. +p2i_csread_off (simulation): as before.
+logic csread_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_csread_off")) csread_off_sim = 1'b1;
+// synthesis translate_on
+// (Without S: a far JMP in real mode leaves the rights 82h in CS, S = 0, and a program may read through CS between PE = 1 and its next far jump.)
+wire seg_readable = (seg_sel == SEG_CS) ? (!desc_cache[SEG_CS].seg_type[3] || desc_cache[SEG_CS].seg_type[1] || csread_off_sim) :
+                    (seg_sel == SEG_ES) ? desc_readable(desc_cache[SEG_ES]) :
                     (seg_sel == SEG_DS) ? desc_readable(desc_cache[SEG_DS]) :
                     (seg_sel == SEG_FS) ? desc_readable(desc_cache[SEG_FS]) :
                     (seg_sel == SEG_GS) ? desc_readable(desc_cache[SEG_GS]) :
-                    1'b1;  // CS/SS: checked at load; TR/IDT/GDT/IO: none
+                    1'b1;  // SS: checked at load; TR/IDT/GDT/IO: none
 wire read_fault = pe && !vm && !is_write && !seg_readable && !is_dtable;
 
 // P2i Lab (owntwo): the limit check on both registers of the offset
@@ -649,18 +676,26 @@ always @(posedge clk) owntwo_old_sim <= off_own;
 // synthesis translate_on
 wire        lc_own  = (owntwo_break_sim == 2'd1) ? owntwo_old_sim : off_own;
 wire        lc_full = addr_size || is_dtable;
-wire        lc_ed   = pe && !is_dtable && seg_expdown_r;
-wire        lc_up   = !pe || (!is_dtable && !seg_expdown_r);                     // the last byte counts: real mode, or an expand-up segment
-wire        lc_ob   = pe ? (!is_dtable && !seg_expdown_r) : !(is_stack_fault && !addr_size);
+wire        lc_ed   = seg_down;                                                  // (rmdown)
+wire        lc_up   = is_dtable ? !pe : !seg_down;                               // the last byte counts: an ordinary segment, or real mode's table
+wire        lc_ob   = !seg_down && (pe ? !is_dtable : !(is_stack_fault && !addr_size));
 wire [4:0]  lc_en   = {lc_ed, lc_ob, lc_up && (access_size == 2'd3), lc_up && access_size[1], lc_up && (access_size != 2'd0)};
+logic [1:0] gpflat35_sim = 2'd0;                                                 // +p2i_gpflat_break=3, =5 (z486.sv)
+// synthesis translate_off
+integer p2i_gpfb;
+initial if ($value$plusargs("p2i_gpflat_break=%d", p2i_gpfb)) gpflat35_sim = {p2i_gpfb == 5, p2i_gpfb == 3};
+// synthesis translate_on
+`Z486_KEEP_NODE wire rwf_w = pe && !seg_writable && !is_dtable;                    // P2i Lab (gpflat): the segment's part of the two permissions, from registers
+`Z486_KEEP_NODE wire rwf_r = pe && !vm && !seg_readable && !is_dtable;
+wire        rwf_wd = ((is_write_wd && !gpflat35_sim[1]) ? rwf_w : rwf_r) || x87_wrap;   // rw_fault of the word in execution
 wire [1:0]  lim_rm8, lim_rm16;                                                   // (roomlim: of the issue's register, of the word's)
 `Z486_KEEP_NODE wire [4:0] lc_iss = lc_en & {5{lc_own}};
 `Z486_KEEP_NODE wire [4:0] lc_exe = lc_en & {5{!lc_own}};
 seg_limit_check lim_iss (.off(off_iss), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_iss[2:0]), .en_ob(lc_iss[3]), .en_ed(lc_iss[4]),
-                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[1]), .part(lim_p[3:2]),
+                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .rwf(1'b0), .fault(lim_f[1]), .part(lim_p[3:2]),
                          .rm8(lim_rm8[1]), .rm16(lim_rm16[1]));                  // (roomlim)
 seg_limit_check lim_exe (.off(off_exe), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_exe[2:0]), .en_ob(lc_exe[3]), .en_ed(lc_exe[4]),
-                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .fault(lim_f[0]), .part(lim_p[1:0]),
+                         .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .rwf(rwf_wd && !gpflat35_sim[0]), .fault(lim_f[0]), .part(lim_p[1:0]),
                          .rm8(lim_rm8[0]), .rm16(lim_rm16[0]));
 assign rw_fault = write_fault || read_fault || x87_wrap;                         // (xwrap)
 assign offset_top = offset[31];
@@ -912,14 +947,17 @@ wire         wc_sbrm, wc_sar, wc_slim, wc_sdeh, wc_sdes, wc_sdel, wc_desc;      
 assign       {wc_desc, wc_sbrm, wc_sar, wc_slim, wc_sdeh, wc_sdes, wc_sdel} = exec_seg_go;
 wire         wb_null = (slctr[15:2] == 14'b0);
 wire         wc_null = wc_sdel && wb_null;
-wire [3:0]   wb_tgt  = effective_target(exec_seg_target);
-// P2i Lab (xdpre, timing only, 2026-12-17): SDES and SDEL by the word's own bits: whether such a word writes (protected mode, no gate)
-// is looked at in the registers' enables alone; where it does not, nobody reads the index.
-wire         wc_sdx  = |exec_seg_wcs;
-wire [2:0]   wb_idx  = wc_sdx ? desc_index(desc_write_seg)
-                     : wc_sbrm ? exec_seg_target[2:0] : desc_index(wb_tgt);
-wire         wb_val  = wc_sdx ? 1'b1
-                     : wc_sbrm ? (exec_seg_target[2:0] < 3'd6) : desc_target_valid(wb_tgt);
+// P2i Lab (segwt, timing only, 2026-12-24): THE DESCRIPTOR REGISTER THAT A WORD WRITES. It was a number behind six gates: the target out of four places,
+// the register of the load in progress for a word that names none, the number of either, its decode, the segments written at once; then the enables
+// at the other side of the chip. Each of the eight registers has its own select now, two gates behind registers: the word's own bit for it,
+// predecoded (wdst_predecode, ucode_rom.sv), the instruction's segment field, the segment that COUNTR names, or the load in progress (SDES, SDEL,
+// a target that says none, the tail of a load). Check "P2I SEGWT": the former selects, for every word that writes a descriptor.
+// +p2i_segwt_break=N (simulation only, broken versions for it): 1, a load's tail goes to the segment that its word names; 2, a word whose
+// COUNTR names no segment writes nothing; 3, the load in progress is the one of the instruction's segment field.
+logic [1:0]  segwt_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_segwt_break=%d", segwt_break_sim)) segwt_break_sim = 2'd0;
+// synthesis translate_on
 // P2i Lab (v86a, 2026-12-23): SAR and SLIM may write the six segment registers at once (IRETD to virtual mode), SAR the four data ones (the
 // entry from there to level 0). +p2i_v86a_break=N (simulation only, broken versions for the checks): 1 GS is left out, 2 CS.
 wire         wb_all  = (exec_seg_target == SEG_ALL);
@@ -928,28 +966,106 @@ logic [1:0]  v86a_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_v86a_break=%d", v86a_break_sim)) v86a_break_sim = 2'd0;
 // synthesis translate_on
-wire [7:0]   wb_sel  = (wb_val ? (8'h01 << wb_idx) : 8'h00) |
+wire         sw_tail = wc_desc && (segwt_break_sim != 2'd1);
+wire         sw_cur  = sw_tail || exec_seg_sel[10] || (exec_seg_sel[9] && !exec_irf_own && (segwt_break_sim != 2'd2));
+wire [3:0]   sw_ld   = (segwt_break_sim == 2'd3) ? {1'b0, exec_seg_sr} : desc_write_seg;
+logic [7:0]  sw_own, sw_cnt, sw_dws;
+always_comb begin
+    for (int k = 0; k < 8; k++) begin
+        sw_own[k] = !sw_tail && (exec_seg_sel[k] || ((k < 6) && exec_seg_sel[8] && (exec_seg_sr == 3'(k))));
+        sw_cnt[k] = !sw_tail && (k < 6) && exec_seg_sel[9] && (exec_seg_cnt == 4'(k));
+        sw_dws[k] = (sw_ld == ((k < 6) ? 4'(k) : (k == 6) ? SEG_TR : SEG_LDT));
+    end
+    sw_dws[0] = (sw_ld == SEG_ES) || ((|exec_seg_wcs) && !desc_target_valid(sw_ld));                  // (SDES, SDEL: as the number's decode gave)
+    if ((v86a_break_sim == 2'd1) && (wb_all || wb_dsg)) sw_own[5] = 1'b0;
+    if ((v86a_break_sim == 2'd2) && wb_all)             sw_own[1] = 1'b0;
+end
+`Z486_KEEP_NODE wire [7:0] wb_sel = sw_own | sw_cnt | ({8{sw_cur}} & sw_dws);
+// synthesis translate_off
+// the former number and its decode
+wire [3:0]   wb_tgt  = effective_target(exec_seg_target);
+wire         wc_sdx  = |exec_seg_wcs;
+wire [2:0]   wb_idx  = wc_sdx ? desc_index(desc_write_seg)
+                     : wc_sbrm ? exec_seg_target[2:0] : desc_index(wb_tgt);
+wire         wb_val  = wc_sdx ? 1'b1
+                     : wc_sbrm ? (exec_seg_target[2:0] < 3'd6) : desc_target_valid(wb_tgt);
+wire [7:0]   p2i_wb_sel = (wb_val ? (8'h01 << wb_idx) : 8'h00) |
                        {2'b00, (wb_all || wb_dsg) && (v86a_break_sim != 2'd1), {2{wb_all || wb_dsg}}, wb_all, wb_all && (v86a_break_sim != 2'd2),
                         wb_all || wb_dsg};
+longint p2i_sgw_n [0:4];
+initial for (int k = 0; k < 5; k++) p2i_sgw_n[k] = 0;
+always @(posedge clk) if (reset_n && wb_go && (exec_seg_go != 7'd0)) begin
+    if (wb_sel !== p2i_wb_sel)
+        $fatal(1, "P2I SEGWT MISMATCH: a word (%b) writes the descriptor registers %b, before %b (target %0d, load in progress %0d)", exec_seg_go, wb_sel,
+               p2i_wb_sel, exec_seg_target, desc_write_seg);
+    if (sw_tail)              p2i_sgw_n[0] <= p2i_sgw_n[0] + 1;
+    else if (exec_seg_sel[8]) p2i_sgw_n[1] <= p2i_sgw_n[1] + 1;
+    else if (exec_seg_sel[9]) p2i_sgw_n[2] <= p2i_sgw_n[2] + 1;
+    else if (sw_cur)          p2i_sgw_n[3] <= p2i_sgw_n[3] + 1;
+    else                      p2i_sgw_n[4] <= p2i_sgw_n[4] + 1;
+end
+final $display("[segmentation_unit] segwt coverage: descriptor writes by a load's tail %0d, the segment field %0d, COUNTR %0d, for the load in progress %0d, by the word itself %0d",
+               p2i_sgw_n[0], p2i_sgw_n[1], p2i_sgw_n[2], p2i_sgw_n[3], p2i_sgw_n[4]);
+// synthesis translate_on
 wire         wg_bh   = wc_sbrm || wc_sdeh || wc_desc || wc_null;
 wire         wg_bl   = wc_sbrm || wc_sdes || wc_desc || wc_null;
 wire         wg_lh   = wc_slim || (wc_sdeh && (segwb_break_sim != 2'd3)) || wc_desc || wc_null;
 wire         wg_ll   = wc_slim || wc_sdel || (wc_desc && !ldfend2_break_sim);
 wire         wg_ar   = wc_sar  || wc_sdes || wc_desc || wc_null || (wc_sdeh && !sdehar_break_sim);                          // (sdehar)
 wire         wg_gd   = wc_sar  || wc_sdeh || wc_desc || wc_null;
-wire [7:0]   wb_bh   = wc_sdeh ? exec_seg_dval[31:24] : wc_desc ? desc_hi[31:24] : {8{!wc_sbrm}};
-wire [23:0]  wb_bl   = wc_sbrm ? {4'h0, exec_seg_dval[15:0], 4'h0}
+// P2i Lab (segsrc, timing only, 2026-12-24): WHERE A DESCRIPTOR'S FIELDS COME FROM. SAR, SLIM and SDEH write the word's first operand, SDES and SDEL
+// its second one. The ways of all their sources, the general registers with a load's data and the selectors among them, ended at the limits, the
+// rights and the upper halves of the bases; but such words read only TMPB, TMPC, SIGMA, TMPG, TMPE, COUNTR, MDTMP, OPR_R and constants, and
+// TMPB, TMPC and TMPD (checked over the whole microcode, ucode_rom.sv, wsrc_known). The data unit gives these by themselves (seg_sval, seg_tval); SBRM
+// alone, a selector's move, keeps the whole operand. And which of the data goes in is the word's own kind, a register: whether it writes is the enables'.
+// Checks "P2I SEGSRC" and "P2I SEGWB". +p2i_segsrc_break=N (simulation only, broken versions for it): 1, SDEH's G and D/B from SAR's place; 2, SDEL's limit
+// from the first operand; 3 (data_unit.sv), SIGMA is left out.
+logic [1:0]  segsrc_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_segsrc_break=%d", segsrc_break_sim)) segsrc_break_sim = 2'd0;
+// synthesis translate_on
+wire         wk_sbrm, wk_sar, wk_slim, wk_sdeh, wk_sdes, wk_sdel;
+assign       {wk_sbrm, wk_sar, wk_slim, wk_sdeh, wk_sdes, wk_sdel} = {exec_seg_wck, exec_seg_wcs};
+wire [7:0]   wb_bh   = wc_desc ? desc_hi[31:24] : wk_sdeh ? exec_seg_sval[31:24] : {8{!wk_sbrm}};
+wire [23:0]  wb_bl   = (wk_sbrm && !wc_desc) ? {4'h0, exec_seg_dval[15:0], 4'h0}
+                     : wc_desc ? {desc_hi[7:0], desc_lo[31:16]}
+                     : wk_sdes ? exec_seg_tval[23:0] : 24'hFF_FFFF;
+wire [3:0]   wb_lh   = wc_desc ? desc_hi[19:16] : wk_sdel ? 4'hF : exec_seg_sval[19:16];
+wire [15:0]  wb_ll   = wc_desc ? desc_lo[15:0]
+                     : (wk_sdel && (segsrc_break_sim != 2'd2)) ? (exec_seg_tval[15:0] | {16{wb_null}}) : exec_seg_sval[15:0];
+wire [7:0]   wb_ar   = wc_desc ? desc_hi[15:8] : (wk_sar || wk_sdeh) ? exec_seg_sval[15:8]       // {P, DPL, S, type}
+                     : wk_sdes ? exec_seg_tval[31:24] : {segwb_break_sim != 2'd2, 7'h00};
+wire [1:0]   wb_gd   = wc_desc ? desc_hi[23:22] : (wk_sdeh && (segsrc_break_sim != 2'd1)) ? exec_seg_sval[23:22]        // {G, D/B}
+                     : (wk_sar || (wk_sdeh && (segsrc_break_sim == 2'd1))) ? exec_seg_sval[7:6] : 2'b00;
+// synthesis translate_off
+wire [7:0]   p2i_wb_bh = wc_sdeh ? exec_seg_dval[31:24] : wc_desc ? desc_hi[31:24] : {8{!wc_sbrm}};
+wire [23:0]  p2i_wb_bl = wc_sbrm ? {4'h0, exec_seg_dval[15:0], 4'h0}
                      : wc_sdes ? exec_seg_aval[23:0]
                      : wc_desc ? {desc_hi[7:0], desc_lo[31:16]} : 24'hFF_FFFF;
-wire [3:0]   wb_lh   = wc_desc ? desc_hi[19:16] : wc_sdel ? 4'hF : exec_seg_dval[19:16];
-wire [15:0]  wb_ll   = wc_desc ? desc_lo[15:0]
+wire [3:0]   p2i_wb_lh = wc_desc ? desc_hi[19:16] : wc_sdel ? 4'hF : exec_seg_dval[19:16];
+wire [15:0]  p2i_wb_ll = wc_desc ? desc_lo[15:0]
                      : wc_sdel ? (exec_seg_aval[15:0] | {16{wb_null}}) : exec_seg_dval[15:0];
-wire [7:0]   wb_ar   = (wc_sar || wc_sdeh) ? exec_seg_dval[15:8]       // {P, DPL, S, type}
+wire [7:0]   p2i_wb_ar = (wc_sar || wc_sdeh) ? exec_seg_dval[15:8]
                      : wc_sdes ? exec_seg_aval[31:24]
                      : wc_desc ? desc_hi[15:8] : {segwb_break_sim != 2'd2, 7'h00};
-wire [1:0]   wb_gd   = wc_sar  ? exec_seg_dval[7:6]        // {G, D/B}
+wire [1:0]   p2i_wb_gd = wc_sar  ? exec_seg_dval[7:6]
                      : wc_sdeh ? exec_seg_dval[23:22]
                      : wc_desc ? desc_hi[23:22] : 2'b00;
+longint p2i_sgs_n [0:5];
+initial for (int k = 0; k < 6; k++) p2i_sgs_n[k] = 0;
+always @(posedge clk) if (reset_n && wb_go) begin
+    if ((exec_seg_go != 7'd0) &&
+        ((wg_bh && (wb_bh !== p2i_wb_bh)) || (wg_bl && (wb_bl !== p2i_wb_bl)) || (wg_lh && (wb_lh !== p2i_wb_lh)) || (wg_ll && (wb_ll !== p2i_wb_ll)) ||
+         (wg_ar && (wb_ar !== p2i_wb_ar)) || (wg_gd && (wb_gd !== p2i_wb_gd))))
+        $fatal(1, "P2I SEGSRC MISMATCH: a word (%b) writes base %02x %06x limit %01x %04x rights %02x %b, before %02x %06x %01x %04x %02x %b", exec_seg_go,
+               wb_bh, wb_bl, wb_lh, wb_ll, wb_ar, wb_gd, p2i_wb_bh, p2i_wb_bl, p2i_wb_lh, p2i_wb_ll, p2i_wb_ar, p2i_wb_gd);
+    if (((exec_seg_cmd == SEG_CMD_SBAS) || (exec_seg_cmd == SEG_CMD_SLIM_TABLE)) && (exec_seg_sval !== exec_seg_dval))
+        $fatal(1, "P2I SEGSRC MISMATCH: a table's base or limit %08x, before %08x", exec_seg_sval, exec_seg_dval);
+    for (int k = 0; k < 6; k++) if (exec_seg_go[k]) p2i_sgs_n[k] <= p2i_sgs_n[k] + 1;
+end
+final $display("[segmentation_unit] segsrc coverage: SBRM %0d, SAR %0d, SLIM %0d, SDEH %0d, SDES %0d, SDEL %0d", p2i_sgs_n[5], p2i_sgs_n[4], p2i_sgs_n[3],
+               p2i_sgs_n[2], p2i_sgs_n[1], p2i_sgs_n[0]);
+// synthesis translate_on
 // synthesis translate_off
 // The premise of the two sources (SAR / SLIM / SDEH / SDES / SDEL: also checked at SSRT below).
 always @(posedge clk)
@@ -1023,15 +1139,15 @@ always_ff @(posedge clk) begin
         // synthesis translate_on
         if (wb_go && (exec_seg_cmd == SEG_CMD_SBAS)) begin
             if (dt_target_idt)
-                idt_base <= exec_seg_dval;
+                idt_base <= exec_seg_sval;                                    // (segsrc)
             else
-                gdt_base <= exec_seg_dval;
+                gdt_base <= exec_seg_sval;
         end
         if (wb_go && (exec_seg_cmd == SEG_CMD_SLIM_TABLE)) begin
             if (dt_target_idt)
-                idt_limit <= {4'h0, exec_seg_dval[15:0]};
+                idt_limit <= {4'h0, exec_seg_sval[15:0]};                     // (segsrc)
             else
-                gdt_limit <= {4'h0, exec_seg_dval[15:0]};
+                gdt_limit <= {4'h0, exec_seg_sval[15:0]};
         end
 
         if (seg_cmd_valid) begin
@@ -1235,11 +1351,11 @@ wire         ssf_w_dv = (wc_sar || wc_slim || wc_sdeh) && ssr_tgt_ss;           
 wire         ssf_w_av = (wc_sdes || wc_sdel) && (desc_write_seg == SEG_SS);
 wire         ssf_av   = wc_sdes
                       ? flat_ss_f(desc_cache[2].G, desc_cache[2].D_B, desc_cache[2].limit,
-                                  exec_seg_aval[27:24])
+                                  exec_seg_tval[27:24])                                       // (segsrc)
                       : (slctr[15:2] == 14'b0)
                       ? flat_ss_f(1'b0, 1'b0, 20'hFFFFF, 4'h0)
                       : flat_ss_f(desc_cache[2].G, desc_cache[2].D_B,
-                                  {desc_cache[2].limit[19:16], exec_seg_aval[15:0]},
+                                  {desc_cache[2].limit[19:16], exec_seg_tval[15:0]},
                                   desc_cache[2].seg_type);
 wire         ssf_w_rg = wc_desc && ssr_tgt_ss;
 wire         ssf_rg   = flat_ss_f(ss_room_desc.G, ss_room_desc.D_B, ss_room_desc.limit,
@@ -1250,11 +1366,11 @@ wire         ssf_next = ssf_rest && !(ssr_exec && ssf_w_dv && !ssrlate_break_sim
 wire         dsf_w_dv = (wc_sar || wc_slim || wc_sdeh) && ssr_tgt_ds;              // (segcmd)
 wire         dsf_w_av = (wc_sdes || wc_sdel) && (desc_write_seg == SEG_DS);
 wire         dsf_av   = wc_sdes
-                      ? flat_ds_f(desc_cache[3].G, desc_cache[3].limit, exec_seg_aval[27:24])
+                      ? flat_ds_f(desc_cache[3].G, desc_cache[3].limit, exec_seg_tval[27:24])
                       : (slctr[15:2] == 14'b0)
                       ? flat_ds_f(1'b0, 20'hFFFFF, 4'h0)
                       : flat_ds_f(desc_cache[3].G,
-                                  {desc_cache[3].limit[19:16], exec_seg_aval[15:0]},
+                                  {desc_cache[3].limit[19:16], exec_seg_tval[15:0]},
                                   desc_cache[3].seg_type);
 wire         dsf_w_rg = wc_desc && ssr_tgt_ds;
 wire         dsf_rg   = flat_ds_f(ss_room_desc.G, ss_room_desc.limit, ss_room_desc.seg_type);
@@ -1894,6 +2010,7 @@ address_unit address_unit_inst (
     .instr_issue(au_instr_issue),
     .instr(au_instr),
     .d2_start(au_d2_start),
+    .d2_start_rst(au_d2_start_rst),  // P2i Lab (easrst)
     .d2_ea_d1(au_d2_ea),
     .d2_ea_raw(au_d2_ea_raw),
     .d2_ea_on(au_d2_ea_on),
@@ -1909,6 +2026,7 @@ address_unit address_unit_inst (
     .moffs_lit(au_moffs_lit),
     .ea_base(au_ea_base),
     .ea_index(au_ea_index),
+    .ea_vk(au_ea_vk),                      // P2i Lab (eavld)
     .ea_base_cmp(au_ea_base_cmp),              // P2i Lab (eafold)
     .ea_index_cmp(au_ea_index_cmp),
     .ea_sel_b(au_ea_sel_b),                    // P2i Lab (easel)

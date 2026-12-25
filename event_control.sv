@@ -804,7 +804,7 @@ always_ff @(posedge clk) begin
         if (direct_wb_retire && uc_active && !instr_eip_written && !any_fault)
             debug_ip <= EIP;
 
-        fault_suppress_delay_slot <= any_fault || any_fault_r ||
+        fault_suppress_delay_slot <= any_fault || any_fault_r || gp_fault_r ||           // (gp_fault_r: P2i Lab, clwst: behind a redirect that waited)
                                      (fault_suppress_delay_slot && stall);
 
         if (i_issue) begin

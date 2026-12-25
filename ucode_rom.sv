@@ -59,6 +59,8 @@ module ucode_rom
     output      [2:0]  q_alu_ix,          // P2i Lab (alucpy): the same for the ALU source's field
     output      [5:0]  q_alu_tree,
     output      [1:0]  q_wr_sel,          // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
+    output      [14:0] q_wdst,            // P2i Lab (segwt, gpdst): what the word writes, see wdst_predecode
+    output      [8:0]  q_xw,              // P2i Lab (xwpre): what the word is to the x87 and to the segment check, see xw_predecode
     output      [31:0] q_ivs,             // P2i Lab (ivsrc): what the word adds to make an address (z486_pkg.sv, ivs_predecode), in registers of its own
     output             q_fpu_f8
 );
@@ -95,6 +97,8 @@ reg [8:0] q_ind_ctrl_r;
 (* preserve, dont_merge *) reg [27:0] q_src_tree_r = 28'd0;           // P2i Lab (srcoh): z486_pkg.sv, src_tn_predecode
 (* preserve, dont_merge *) reg [2:0] q_alu_ix_r = 3'd0;              // P2i Lab (alucpy, timing only, 2026-12-20): the ALU source's field
 (* preserve, dont_merge *) reg [5:0] q_alu_tree_r = 6'd0;
+(* preserve, dont_merge *) reg [14:0] q_wdst_r = 15'h2400;           // P2i Lab (segwt, gpdst): that of the all-zero word
+(* preserve, dont_merge *) reg [8:0] q_xw_r = 9'h000;                // P2i Lab (xwpre; nothing of it in the all-zero word)
 (* preserve, dont_merge *) reg [31:0] q_ivs_r = 32'h0000_0800;        // P2i Lab (ivsrc; the all-zero word keeps IND)
 reg q_fpu_f8_r;
 
@@ -529,6 +533,10 @@ initial begin
         if ((^microcode_rom[k][36:0] !== 1'bx) && !ivs_known(microcode_rom[k][36:0]))
             $fatal(1, "P2I IVSRC MISMATCH: word %03x adds a source to IND that its operands do not have (source %02x, ALU source %02x)", k,
                    microcode_rom[k][23:18], microcode_rom[k][36:31]);
+    for (int k = 0; k < UCODE_ROM_DEPTH; k++)                                           // P2i Lab (segsrc, extdst)
+        if ((^microcode_rom[k][36:0] !== 1'bx) && !wsrc_known(microcode_rom[k][36:0]))
+            $fatal(1, "P2I SEGSRC MISMATCH: word %03x writes a descriptor, CR0 or LDTR from a source that it was not known to read (%02x, ALU source %02x)", k,
+                   microcode_rom[k][23:18], microcode_rom[k][36:31]);
     // synthesis translate_on
 end
 
@@ -629,6 +637,69 @@ function automatic [2:0] em_pre_predecode(input [36:0] w);
                             sp[7] && (sp[6:4] == 3'd0) && ((sp[3:0] == SEG_IDT) || (sp[3:0] == SEG_GDT) || (sp[3:0] == SEG_IO)), sp[7]};
     end
 endfunction
+// P2i Lab (xwpre, timing only, both cores, 2026-12-24): WHAT A WORD IS TO THE X87 AND TO THE SEGMENT CHECK, decoded with the word. The seven bits of
+// its destination were compared behind the register of the word, whose bits have 110 readers all over the chip: a gate and two long ways in front of the
+// x87's operand request and its store's wait, and with them of the fault (z486.sv, gpflat) and of the stall. In registers of their own:
+//   {it writes or checks the right to, REP MOVS's write, a bus operation that the segment check looks at by itself, the x87's LDCW, STATUS, STORE2, STORE,
+//    LOAD3, LOAD2 word}
+// Check "P2I XWPRE" (simulation, below): the decode of the word in execution, in every clock. +p2i_xwpre_break=N (simulation only, broken versions for
+// it): 1, the third word of an m80 load counts as the second too; 2, a write of OPR_R is not checked; 3, REP MOVS's write is none.
+function automatic [8:0] xw_predecode(input [36:0] w);
+    logic [8:0] mc;
+    begin
+        mc = mem_ctrl_predecode(w);
+        xw_predecode = {mc[1] || (mc[2] && !w[2]), w[5:0] == BUSOP_WR_FMV, mc[0] && (w[5:0] != BUSOP_RD_D), w[30:24] == DEST_USTEP_X87_LDCW, w[30:24] == DEST_USTEP_X87_STATUS,
+                        w[30:24] == DEST_USTEP_X87_STORE2, w[30:24] == DEST_USTEP_X87_STORE, w[30:24] == DEST_USTEP_X87_LOAD3, w[30:24] == DEST_USTEP_X87_LOAD2};
+    end
+endfunction
+logic [1:0] xwpre_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_xwpre_break=%d", xwpre_break_sim)) xwpre_break_sim = 2'd0;
+// synthesis translate_on
+// P2i Lab (segwt, gpdst, timing only, 2026-12-24): WHAT THE WORD WRITES, for the writes themselves.
+// [14:11] a general register: {the registers' own ALU writes it (USTEP_ALU), it takes the word's value, one byte (AL, AH), of the operand's size}.
+// [10:0] a descriptor register: {the one of the load in progress (SDES, SDEL, and a target that names none), the one that COUNTR names, the one of the
+// instruction's segment field, the word's own: a bit for each of ES to GS, TR and LDTR, several when it writes the six or the four at once}.
+function automatic [14:0] wdst_predecode(input [36:0] w);
+    logic [8:0] sp;
+    logic [6:0] ds;
+    logic       sx, nm, rg, by, os, al;
+    logic [7:0] own;
+    begin
+        sp  = seg_pre_predecode(w);                                                     // {DESCSW, UPDATE_SEG, irf, sr, mrm, target}
+        ds  = w[30:24];
+        sx  = (w[5:0] == BUSOP_SDES) || (w[5:0] == BUSOP_SDEL);
+        nm  = sx || (sp[6:4] != 3'd0);
+        own = (sp[3:0] == SEG_ALL) ? 8'h3F : (sp[3:0] == SEG_DSEGS) ? 8'h39 : (sp[3:0] == SEG_TR) ? 8'h40 : (sp[3:0] == SEG_LDT) ? 8'h80 :
+              (sp[3:0] <= SEG_GS) ? (8'h01 << sp[2:0]) : 8'h00;
+        al  = (ds == DEST_USTEP_ALU);
+        by  = (ds == DEST_AL) || (ds == DEST_AH);
+        os  = (ds == DEST_DSTREG) || (ds == DEST_SRCREG) || (ds == DEST_eAX_AL) || (ds == DEST_eDX_AH);
+        rg  = by || os || (ds == DEST_EAX) || (ds == DEST_EDX) || (ds == DEST_ESP) || (ds == DEST_eSP) || (ds == DEST_EBP) || (ds == DEST_AX) ||
+              (ds == DEST_BP) || (ds == DEST_eCX) || (ds == DEST_eSI) || (ds == DEST_eDI) || (ds == DEST_IRF) || (al && (w[17:11] == ALUJMP_PASS));
+        wdst_predecode = {al, rg, by, os || al,
+                          sx || (!nm && (sp[3:0] == SEG_NONE)), sp[6] && !sx, sp[5] && !sx, nm ? 8'h00 : own};
+    end
+endfunction
+// synthesis translate_off
+// P2i Lab (segsrc): the sources of the words that write a descriptor, for the whole microcode: SAR, SLIM, SDEH and a table's base or limit read one of
+// ten, SDES and SDEL one of four; CR0's (extdst) one of the ten too, LDTR's the selector in work or OPR_R.
+function automatic logic wsrc_known(input [36:0] w);
+    logic [5:0] sr, al;
+    logic       t10, wd, wx;
+    begin
+        sr  = w[23:18];
+        al  = w[36:31];
+        t10 = (sr == SRC_ZERO) || (sr == SRC_TMPB) || (sr == SRC_TMPC) || (sr == SRC_SIGMA) || (sr == SRC_TMPG) || (sr == SRC_TMPE) || (sr == SRC_COUNTR) ||
+              (sr == SRC_MDTMP) || (sr == SRC_OPR_R) || (sr == SRC_NEG1);
+        wd  = (w[5:0] == BUSOP_SAR) || (w[5:0] == BUSOP_SLIM) || (w[5:0] == BUSOP_SDEH) || ((w[5:0] == BUSOP_SBAS) && (w[30:24] == DEST_DESPTR)) ||
+              (w[30:24] == DEST_CR0);
+        wx  = (w[5:0] == BUSOP_SDES) || (w[5:0] == BUSOP_SDEL);
+        wsrc_known = (!wd || t10) && (!wx || (al == ALUSRC_ZERO) || (al == ALUSRC_TMPB) || (al == ALUSRC_TMPC) || (al == ALUSRC_TMPD)) &&
+                     ((w[30:24] != DEST_LDTR) || (sr == SRC_TMP_TR) || (sr == SRC_OPR_R));
+    end
+endfunction
+// synthesis translate_on
 // +p2i_segpre_break=N (simulation only, broken versions for the check "P2I SEGPRE" in z486.sv): 1, a word whose target is the
 // address's segment takes DS; 2, no UPDATE_SEG for the words of REP MOVS's short loop.
 logic [1:0] segpre_break_sim = 2'd0;
@@ -639,7 +710,15 @@ initial if (!$value$plusargs("p2i_segpre_break=%d", segpre_break_sim)) segpre_br
 // The executing word comes from port A, or from port B when the issuing
 // instruction's first word was read ahead there. The select is registered, so
 // the mux adds no late control to the ROM-output registers.
-wire [39:0] q_mem = q_sel_b ? q_mem_b : q_mem_a;
+// P2i Lab (romsel, timing only, both cores, 2026-12-24): THE WORD'S OWN SELECT. Synthesis built this select once with the copies below, which stand by the data
+// unit's registers: the port's choice, behind the next instruction's class and its successor's right to the slot, went there (3.3 ns) and back to the
+// word (2.0). The word has its own gates now, and the number of the source register takes the port and COUNTR's register in one gate instead of two.
+// Check "P2I ROMSEL" (below). +p2i_romsel_break (simulation only, a broken version for it): port A's word says whether COUNTR names the register.
+`Z486_KEEP_NODE wire [39:0] q_mem = q_sel_b ? q_mem_b : q_mem_a;
+logic romsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_romsel_break")) romsel_break_sim = 1'b1;
+// synthesis translate_on
 reg  [50:0] q_r;
 // P2i Lab (timing study 8, ucpre): the x87 F8 predecode as a kept node, so that the late q_ce (the
 // microsequencer's advance, through the dead-slot select) reaches q_fpu_f8_r through its enable or
@@ -657,7 +736,7 @@ wire fpu_f8_next = (q_sel_b ^ f8sel_break_sim) ? fpu_f8_b : fpu_f8_a;
 // of the next instruction, the latest signal of the decode stage, and the predecodes stood behind it: each port's word is decoded
 // now, and the select comes last, one LUT in front of each register. Check "P2I PREDSEL" (simulation, below); +p2i_predsel_break
 // (simulation only, a broken version for it): the ports exchanged.
-localparam int PRED_W = 177;
+localparam int PRED_W = 201;
 // P2i Lab (dlm, timing only, 2026-12-20): an x87 instruction does not go direct in the clock in which the word in execution writes CR0.
 // The compare of the word's 7 bits stood in front of the whole choice of the next instruction's path. It is made with the word.
 // Check "P2I WRCR0" (z486.sv). +p2i_wrcr0_break (simulation only, a broken version for it): no word writes CR0.
@@ -668,7 +747,9 @@ logic wrcr0_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_wrcr0_break")) wrcr0_break_sim = 1'b1;
 // synthesis translate_on
 function automatic [PRED_W-1:0] word_predecode(input [36:0] w);
-    word_predecode = {ivs_predecode(w),                                                                            // [176:145] (ivsrc)
+    word_predecode = {wdst_predecode(w),                                                                           // [200:186] (segwt, gpdst)
+                      xw_predecode(w),                                                                             // [185:177] (xwpre)
+                      ivs_predecode(w),                                                                            // [176:145] (ivsrc)
                       (w[36:31] == ALUSRC_DSTREG) || (w[36:31] == ALUSRC_SRCREG),                                   // [144] (shplain)
                       em_pre_predecode(w),                                                                         // [143:141] (effpre)
                       src_tn_predecode(w[23:18]),                                                                  // [140:113] (srcoh)
@@ -702,12 +783,13 @@ always @(posedge clk)
         $fatal(1, "P2I PREDSEL MISMATCH: %h, the decode of the selected word (port %0d) %h", pred_n, q_sel_b, word_predecode(q_mem[36:0]));
 // synthesis translate_on
 
-`Z486_KEEP_NODE wire [2:0] src_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[20:18] : q_mem_a[20:18];                    // P2i Lab (srccpy)
+`Z486_KEEP_NODE wire [2:0] src_ix_d   = (q_sel_b ^ predsel_break_sim) ? ((romsel_break_sim ? pred_a[82] : pred_b[82]) ? irf_ix : q_mem_b[20:18])
+                                                                   : (pred_a[82] ? irf_ix : q_mem_a[20:18]);            // P2i Lab (srccpy, romsel)
 `Z486_KEEP_NODE wire [2:0] alu_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[33:31] : q_mem_a[33:31];                    // P2i Lab (alucpy)
 `Z486_KEEP_NODE wire [5:0] alu_tree_n = (q_sel_b ^ predsel_break_sim) ? q_mem_b[36:31] : q_mem_a[36:31];
 always_ff @(posedge clk) begin
     if (q_ce) begin
-        q_src_ix_r <= pred_n[82] ? irf_ix : src_ix_n;       // P2i Lab (srccpy; irfix: pred_n[82], the source is the register that COUNTR names)
+        q_src_ix_r <= src_ix_d;                              // P2i Lab (srccpy; irfix: pred_n[82], the source is the register that COUNTR names)
         q_src_tree_r <= pred_n[140:113];                     // P2i Lab (srcoh)
         q_alu_ix_r   <= alu_ix_n;                            // P2i Lab (alucpy)
         q_alu_tree_r <= alu_tree_n;
@@ -733,6 +815,13 @@ always_ff @(posedge clk) begin
             q_seg_pre_r <= seg_pre_predecode(q_mem[36:0]) & 9'h17F;
         // synthesis translate_on
         q_fpu_f8_r <= fpu_f8_next;              // P2i Lab (ucpre)
+        q_wdst_r <= pred_n[200:186];             // P2i Lab (segwt, gpdst)
+        q_xw_r <= pred_n[185:177];              // P2i Lab (xwpre)
+        // synthesis translate_off
+        if ((xwpre_break_sim == 2'd1) && pred_n[178]) q_xw_r[0] <= 1'b1;
+        if ((xwpre_break_sim == 2'd2) && (q_mem[5:0] == BUSOP_WR_OPR)) q_xw_r[6] <= 1'b0;
+        if (xwpre_break_sim == 2'd3) q_xw_r[7] <= 1'b0;
+        // synthesis translate_on
     end
 end
 
@@ -772,6 +861,8 @@ assign q_src_tree = q_src_tree_r;
 assign q_alu_ix = q_alu_ix_r;
 assign q_alu_tree = q_alu_tree_r;
 assign q_wr_sel = q_wr_sel_r;
+assign q_wdst = q_wdst_r;
+assign q_xw = q_xw_r;
 assign q_ivs = q_ivs_r;
 assign q_fpu_f8 = q_fpu_f8_r;
 
@@ -787,6 +878,25 @@ always_ff @(posedge clk)
     if ((^q[36:0] !== 1'bx) &&
         (q_shift_sigma_sel !== shift_sigma_predecode(q[17:11])))
         $fatal(1, "SHIFT SIGMA PREDECODE MISMATCH");
+longint p2i_xw_n [0:7] = '{default: 0};                                                 // P2i Lab (xwpre)
+always_ff @(posedge clk) begin
+    if ((^q[36:0] !== 1'bx) && (q_xw !== xw_predecode(q[36:0])))
+        $fatal(1, "P2I XWPRE MISMATCH: beside the word %b, its decode %b (word %h)", q_xw, xw_predecode(q[36:0]), q[36:0]);
+    for (int k = 0; k < 8; k++) if (q_xw[k] && q_ce) p2i_xw_n[k] <= p2i_xw_n[k] + 1;
+end
+final $display("[ucode_rom] xwpre coverage: words with a check of their own %0d, REP MOVS writes %0d, x87 LOAD2 %0d LOAD3 %0d STORE %0d STORE2 %0d STATUS %0d LDCW %0d",
+               p2i_xw_n[6], p2i_xw_n[7], p2i_xw_n[0], p2i_xw_n[1], p2i_xw_n[2], p2i_xw_n[3], p2i_xw_n[4], p2i_xw_n[5]);
+longint p2i_rsl_n = 0;                                                                  // P2i Lab (romsel)
+always_ff @(posedge clk) if (q_ce && (^q_mem[36:0] !== 1'bx)) begin
+    if (src_ix_d !== (pred_n[82] ? irf_ix : q_mem[20:18]))
+        $fatal(1, "P2I ROMSEL MISMATCH: the next word's source register %0d, before %0d (port %b, by COUNTR %b)", src_ix_d, pred_n[82] ? irf_ix : q_mem[20:18],
+               q_sel_b, pred_n[82]);
+    if (q_sel_b && (pred_a[82] != pred_b[82])) p2i_rsl_n <= p2i_rsl_n + 1;
+end
+final $display("[ucode_rom] romsel coverage: first words beside a word of the other port with COUNTR's register %0d", p2i_rsl_n);
+always_ff @(posedge clk)                                                                // P2i Lab (segwt, gpdst)
+    if ((^q[36:0] !== 1'bx) && (q_wdst !== wdst_predecode(q[36:0])))
+        $fatal(1, "P2I SEGWT MISMATCH: what the word writes, beside it %h, its decode %h (word %h)", q_wdst, wdst_predecode(q[36:0]), q[36:0]);
 // P2i Lab: UCPRE check (ucpre): the F8 predecode register is the predecode of the registered word.
 always_ff @(posedge clk)
     if ((^q[36:0] !== 1'bx) && (q_fpu_f8 !== fpu_f8_predecode(q[36:0])))

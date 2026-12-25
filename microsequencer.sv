@@ -131,6 +131,8 @@ module microsequencer
     output logic [2:0]  uc_alu_ix,           // P2i Lab (alucpy): copies of the ALU source's field for the data unit
     output logic [5:0]  uc_alu_tree,
     output logic [1:0]  uc_wr_sel,           // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
+    output logic [14:0] uc_wdst,             // P2i Lab (segwt, gpdst): what the word writes, predecoded
+    output logic [8:0]  uc_xw,               // P2i Lab (xwpre): what the word is to the x87 and to the segment check
     output logic [31:0] uc_ivs,              // P2i Lab (ivsrc): what the word adds to make an address
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
@@ -522,6 +524,8 @@ ucode_rom microcode_rom_inst (
     .q_alu_ix(uc_alu_ix),                    // P2i Lab (alucpy)
     .q_alu_tree(uc_alu_tree),
     .q_wr_sel(uc_wr_sel),
+    .q_wdst(uc_wdst),                        // P2i Lab (segwt, gpdst)
+    .q_xw(uc_xw),                            // P2i Lab (xwpre)
     .q_ivs(uc_ivs),                          // P2i Lab (ivsrc)
     .q_fpu_f8(uc_fpu_f8)
 );

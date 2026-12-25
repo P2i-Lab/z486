@@ -24,6 +24,7 @@ module hardwired_control
     output logic        branch_redirect_ns,  //   branch_redirect if nothing stalls
     output logic        branch_first,        // P2i Lab (brsel): a branch's first word is in EX
     output logic        branch_redirect_be,  // P2i Lab (flushtwo): the same, for the units behind D2
+    output logic        branch_redirect_pf,  // P2i Lab (pqown): the same, for the fetch unit
     input  logic        i_rni,
     input  logic        i_rni_delay,
     input  logic        rni_own,             // P2i Lab (rnidk): the executing word's own RNI, without the x87's rni_kill
@@ -359,8 +360,7 @@ endfunction
 //   destination field all but the MOV family (88-8B, A0-A3, B0-BF, C6/C7),
 //                     LEA, POP, RET and relative branches
 //   ECX               shifts and SHLD/SHRD by CL; ESP for a stack operation.
-function automatic logic [7:0] pb_read_mask(input dec_entry_t e);
-    logic [7:0] mask;
+function automatic logic [3:0] pb_read_kind(input dec_entry_t e);                  // P2i Lab (pbncmp): {byte registers, reads the destination, the source, ECX}
     logic op_byte, src_read, dst_read, ecx_read;
     logic [7:0] o;
     begin
@@ -387,6 +387,14 @@ function automatic logic [7:0] pb_read_mask(input dec_entry_t e);
                (o == 8'hC6) || (o == 8'hC7) || (o[7:3] == 5'b01011)));
         ecx_read = e.has_0f ? ((o == 8'hA5) || (o == 8'hAD))
                             : ((o == 8'hD2) || (o == 8'hD3) || e.loop1);      // (P2i Lab, loop1)
+        pb_read_kind = {op_byte, dst_read, src_read, ecx_read};
+    end
+endfunction
+function automatic logic [7:0] pb_read_mask(input dec_entry_t e);
+    logic [7:0] mask;
+    logic op_byte, src_read, dst_read, ecx_read;
+    begin
+        {op_byte, dst_read, src_read, ecx_read} = pb_read_kind(e);
         mask = e.stack_op ? 8'h10 : 8'h00;
         if (dst_read) mask[op_byte ? {1'b0, e.dst_reg_sel[1:0]} : e.dst_reg_sel] = 1'b1;
         if (src_read) mask[op_byte ? {1'b0, e.src_reg_sel[1:0]} : e.src_reg_sel] = 1'b1;
@@ -399,24 +407,49 @@ wire [7:0] pbn_read_mask = pb_read_mask(pb_next_instr);
 // A byte or word load into a register (MOV, MOVZX/MOVSX, POP) merges into its
 // destination's prior value, captured from the forwarded register view. An
 // ALU load's M3 result is not in that view.
-function automatic logic [7:0] pb_merge_mask(input dec_entry_t e);
+function automatic logic pb_merge_kind(input dec_entry_t e);                       // P2i Lab (pbncmp)
     logic [7:0] o;
-    logic merge;
     begin
         o = e.opcode;
-        merge = (e.operand_size != 2'd2) &&
+        pb_merge_kind = (e.operand_size != 2'd2) &&
             (e.has_0f ? ((o == 8'hB6) || (o == 8'hB7) || (o == 8'hBE) || (o == 8'hBF))
                       : ((o == 8'h8A) || (o == 8'h8B) || (o == 8'hA0) || (o == 8'hA1) ||
                          (o[7:3] == 5'b01011)));
+    end
+endfunction
+function automatic logic [7:0] pb_merge_mask(input dec_entry_t e);
+    begin
         pb_merge_mask = 8'h00;
         // MOVZX/MOVSX name their destination in the ModRM reg field.
-        if (merge)
+        if (pb_merge_kind(e))
             pb_merge_mask[e.has_0f ? e.src_reg_sel :
                           (e.operand_size == 2'd0) ? {1'b0, e.dst_reg_sel[1:0]} :
                                                      e.dst_reg_sel] = 1'b1;
     end
 endfunction
 wire [7:0] pbn_merge_mask = pb_merge_mask(pb_next_instr);
+// P2i Lab (pbncmp, timing only, both cores, 2026-12-24): DOES THE NEXT INSTRUCTION READ THAT REGISTER? The numbers of its registers come late out of D1's decoder. Each
+// was spread into eight lines, and the line of the load's or the shift's register was picked out of them: four gates behind the decoder, three more to the
+// right to the slot (-4.69 ns at 110 MHz). The numbers are compared now, and the two masks are left for the checks. The same function: check "P2I PBNCMP".
+// +p2i_pbncmp_break (simulation only, a broken version for it): bit 2 of the source register's number is not looked at.
+logic pbncmp_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_pbncmp_break")) pbncmp_break_sim = 1'b1;
+// synthesis translate_on
+function automatic logic pb_reads(input dec_entry_t e, input logic [2:0] ix, input logic brk);           // pb_read_mask(e)[ix]
+    logic op_byte, src_read, dst_read, ecx_read;
+    begin
+        {op_byte, dst_read, src_read, ecx_read} = pb_read_kind(e);
+        pb_reads = (e.stack_op && (ix == 3'd4)) || (ecx_read && (ix == 3'd1)) ||
+                   (dst_read && (e.dst_reg_sel[1:0] == ix[1:0]) && (op_byte ? !ix[2] : (e.dst_reg_sel[2] == ix[2]))) ||
+                   (src_read && (e.src_reg_sel[1:0] == ix[1:0]) && (op_byte ? !ix[2] : ((e.src_reg_sel[2] == ix[2]) || brk)));
+    end
+endfunction
+function automatic logic pb_merges(input dec_entry_t e, input logic [2:0] ix);                           // pb_merge_mask(e)[ix]
+    pb_merges = pb_merge_kind(e) &&
+                (e.has_0f ? (e.src_reg_sel == ix)
+                          : ((e.dst_reg_sel[1:0] == ix[1:0]) && ((e.operand_size == 2'd0) ? !ix[2] : (e.dst_reg_sel[2] == ix[2]))));
+endfunction
 
 // The slot is the predecessor's RNI word, a clock after this decision. A shift
 // older than the predecessor has committed by then (D2 EA reads forward it),
@@ -439,7 +472,7 @@ wire sh1c_brkdep = 1'b0;
 wire [2:0] pred_shift_widx = wide_widx(issue_instr.dst_reg_sel, issue_instr.operand_size == 2'd0);
 wire pbn_shift_conf = (issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) && !sh1c_brkdep &&
     (pb_next_ea.base_sel[pred_shift_widx] || pb_next_ea.index_sel[pred_shift_widx] ||
-     pbn_read_mask[pred_shift_widx]);
+     pb_reads(pb_next_instr, pred_shift_widx, pbncmp_break_sim));                  // (pbncmp)
 // The successor's recipe class, from its opcode and ModR/M fields alone
 // (pb_b1_class.svh, generated from the recipe table and checked against it in
 // simulation). Taken from the D1 entry point, the entry ROMs and the recipe
@@ -503,7 +536,7 @@ wire pbn_safe = (!pbn_reads_flags || !pred_writes_flags || pbn_jcc || pbn_cfrd) 
      !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                   issue_recipe.commit_sel == RECIPE_COMMIT_ESP)) &&
     !(mem_hazard && (pb_next_ea.base_sel[mem_widx] || pb_next_ea.index_sel[mem_widx] ||
-                     pbn_read_mask[mem_widx])) &&
+                     pb_reads(pb_next_instr, mem_widx, pbncmp_break_sim))) &&      // (pbncmp)
     !pbn_shift_conf;
 wire skel_type = pb_b1_type(issue_instr, issue_recipe);
 // A decision taken at an instruction's issue must use that instruction's TF:
@@ -622,6 +655,16 @@ initial if (!$value$plusargs("p2i_pbok_break=%d", pbok_break_sim)) pbok_break_si
 // synthesis translate_on
 wire iss_b  = iss_ns;
 wire ld_iss = iss_ns && (d2_direct || (pbok_break_sim == 2'd3));
+// P2i Lab (pbhit, timing only, both cores, 2026-12-24): THE ISSUE LAST. It stood in front of each reason for the successor's right to the slot: the data cache's hit went
+// through the issue, a reason, their OR and the register's own gate, across the chip (-4.34 ns). The reasons are worked out for the case that the
+// instruction in D2 issues (pbh_*1) and for the case that none does (pbh_*0), and the issue chooses in the registers' own gate. The same function: check
+// "P2I PBOK" as before. +p2i_pbhit_break=N (simulation only, broken versions for it): 1, a right that waits for its load outlives an issue; 2, the right
+// behind the last word of a recipe is lost when nothing issues.
+logic [1:0] pbhit_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pbhit_break=%d", pbhit_break_sim)) pbhit_break_sim = 2'd0;
+// synthesis translate_on
+wire ldi_ns = d2_direct || (pbok_break_sim == 2'd3);                              // the instruction in D2 issues as a direct load, if it issues
 wire pred_store = !b1m_st_off_sim && !d2_direct &&
     !issue_recipe.writes_flags && !issue_recipe.writes_srcreg &&
     (((issue_instr.recipe_early == RECIPE_EARLY_STORE) &&
@@ -639,22 +682,39 @@ wire pbn_safe_m = (pred_regonly || (pred_store && !pbn_x87d) || x87ds_brk_st) &&
     !ea_conflict(pred1_we, pred1_widx, pb_next_ea, pb_next_instr,
                  issue_recipe.commit_sel == RECIPE_COMMIT_ESP) &&
     (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d);
-wire pb_b1_from_issue = iss_b && issue_hardwired &&
+wire pb_b1_from_issue = issue_hardwired &&                                         // (pbhit: these if the instruction in D2 issues)
     ((!issue_recipe.multi_ustep && !issue_recipe.jcc) || (issue_recipe.jcc && !jcc_unsafe)) &&
     !tf_issue &&
     pb_load_ns && ((pbn_type && pbn_safe) || (pbn_type_m && pbn_safe_m));
 wire pb_b1_from_multi = recipe_state.hardwired && recipe_state.multi_ustep &&
-    uc_exec_ns && uc_next_rni_a && !iss_b && !i_rni_delay &&                      // (pbok: the flush is in the register's data; pbnx)
+    uc_exec_ns && uc_next_rni_a && !i_rni_delay && (pbhit_break_sim != 2'd2) &&    // (pbok: the flush is in the register's data; pbnx; pbhit: if none issues)
     pb_valid && skel_type && head_issue_safe;
 // A direct load completes in the data pipeline, so its first word is already
 // a dead slot. Its successor may not read the load's M3 ALU result (no WB
 // forwarding) or, after a flag-writing load, the flags (the Fast core's ADC /
 // SBB, pbn_cfrd, counts as a reader of the load: it takes the retire word).
 wire pbn_load_alu_conf = issue_recipe.writes_flags &&
-    (pbn_read_mask[issue_load_widx] || pbn_merge_mask[issue_load_widx] || (pbn_cfrd && !pbn_sbbs));
+    (pb_reads(pb_next_instr, issue_load_widx, pbncmp_break_sim) || pb_merges(pb_next_instr, issue_load_widx) || (pbn_cfrd && !pbn_sbbs));       // (pbncmp)
+// synthesis translate_off
+longint p2i_pnc_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if ({pb_reads(pb_next_instr, issue_load_widx, pbncmp_break_sim), pb_merges(pb_next_instr, issue_load_widx), pb_reads(pb_next_instr, pred_shift_widx, pbncmp_break_sim),
+         pb_reads(pb_next_instr, mem_widx, pbncmp_break_sim)} !==
+        {pbn_read_mask[issue_load_widx], pbn_merge_mask[issue_load_widx], pbn_read_mask[pred_shift_widx], pbn_read_mask[mem_widx]})
+        $fatal(1, "P2I PBNCMP MISMATCH: the next instruction (opcode %02x, registers %0d %0d) reads %b, writes a part of %b; the load's register %0d, the shift's %0d, the memory's %0d",
+               pb_next_instr.opcode, pb_next_instr.dst_reg_sel, pb_next_instr.src_reg_sel, pbn_read_mask, pbn_merge_mask, issue_load_widx, pred_shift_widx, mem_widx);
+    if (iss_ns && pb_load_ns) begin
+        if (issue_recipe.writes_flags && pbn_read_mask[issue_load_widx]) p2i_pnc_n[0] <= p2i_pnc_n[0] + 1;
+        if (issue_recipe.writes_flags && pbn_merge_mask[issue_load_widx]) p2i_pnc_n[1] <= p2i_pnc_n[1] + 1;
+        if ((issue_recipe.commit_sel == RECIPE_COMMIT_SHIFT) && pbn_read_mask[pred_shift_widx]) p2i_pnc_n[2] <= p2i_pnc_n[2] + 1;
+    end
+end
+final $display("[hardwired_control] pbncmp coverage: successors that read a flag writer's register %0d, write a part of it %0d, read a shift's %0d", p2i_pnc_n[0],
+               p2i_pnc_n[1], p2i_pnc_n[2]);
+// synthesis translate_on
 // A direct POP writes ESP in its first cycle; a stack successor takes the
 // forwarded value, but an ESP base or index waits for the register.
-wire pb_b1_from_load = ld_iss && !tf_issue &&
+wire pb_b1_from_load = ldi_ns && !tf_issue &&
     pb_load_ns && pbn_type && pbn_safe && !(pbn_load_alu_conf && !b1a_break_sim) &&
     !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
     !d2_ret;
@@ -663,7 +723,7 @@ wire pb_b1_from_load = ld_iss && !tf_issue &&
 // retire word, like a hardwired successor that waited out its EA interlock: the load's
 // register is written by the edge that ends the retire word, before the successor's first
 // word. Never at the load's first word: a microcode word's reads and writes are not known.
-wire pb_b1m_from_load = ld_iss && !tf_issue && pb_load_ns && pbn_type_m &&
+wire pb_b1m_from_load = ldi_ns && !tf_issue && pb_load_ns && pbn_type_m &&
     !b1m_ld_off_sim &&
     ((issue_recipe.commit_sel == RECIPE_COMMIT_MEM) || d2_x87m) && !issue_recipe.writes_flags &&      // (dl: an x87 form)
     !mem_hazard && !shift_hazard && !d2_ret &&
@@ -671,7 +731,7 @@ wire pb_b1m_from_load = ld_iss && !tf_issue && pb_load_ns && pbn_type_m &&
 // P2i Lab (dl, the Fast core): behind an x87 m32 form that goes as a direct load (data_access.sv "P2i Lab (dl"), a direct x87 instruction
 // may take the load's first word: the load names no register, and nothing issues behind it before it hits; its limit's fault
 // comes in the clock after, in which the successor's word does not run and gives no command (x87_unit.sv dl_flt).
-wire pb_b1_from_dl = ld_iss && d2_x87m && !tf_issue && pb_load_ns && pbn_type_m && pbn_x87d && !mem_hazard && !shift_hazard;
+wire pb_b1_from_dl = ldi_ns && d2_x87m && !tf_issue && pb_load_ns && pbn_type_m && pbn_x87d && !mem_hazard && !shift_hazard;
 // P2i Lab (B1a): a hardwired successor that reads the destination of a direct ALU load (ADD
 // r,[m] and the like: pbn_load_alu_conf) may not take the load's first word, whose slot would
 // read the register a clock before the M3 result is written; it waited for the clock after the
@@ -681,13 +741,13 @@ wire pb_b1_from_dl = ld_iss && d2_x87m && !tf_issue && pb_load_ns && pbn_type_m 
 // or its direct-load capture takes the destination. The same eligibility as B1 behind a load
 // (pbn_safe: no flag reader but a Jcc or the Fast core's ADC / SBB, no EA conflict; a D2 address on the ALU load's
 // destination is held by d2_vipt_ea_hazard), carried to the retire word by b1m_ld_r as for B1m.
-wire pb_b1a_from_load = ld_iss && !tf_issue && !b1a_off_sim &&
+wire pb_b1a_from_load = ldi_ns && !tf_issue && !b1a_off_sim &&
     pb_load_ns && pbn_type && pbn_safe && pbn_load_alu_conf &&
     !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4])) &&
     !d2_ret;
 // x87ds, broken version 2 (+p2i_x87ds_break=2, simulation only): a direct x87 instruction takes a
 // direct load's first word, where the load may still miss and fault.
-wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && ld_iss && !tf_issue &&
+wire x87ds_brk_ld = pbn_x87d && (x87ds_break_sim == 4'd2) && ldi_ns && !tf_issue &&
     pb_load_ns && !d2_ret &&
     !(d2_pop && (pb_next_ea.base_sel[4] || pb_next_ea.index_sel[4]));
 // P2i Lab (x87sl, the Fast core, the Fast setting only): the successor of a one-word x87 register overlay (B30) or of a
@@ -730,7 +790,7 @@ wire x87sl_elig = x87sl_on && !issue_dl && (x87sl_mem || (x87sl_reg && (!pbn_x87
     ((pbn_type && pbn_safe) ||
      (pbn_type_m && !mem_hazard && !shift_hazard &&
       (!pred_writes_flags || pb_b1m_noflag(pb_next_instr) || pbn_x87d)));
-wire pb_b1_from_x87 = iss_b && x87sl_elig;
+wire pb_b1_from_x87 = x87sl_elig;
 logic x87sl_ok_r;       // the x87 instruction in execution may give its last cycle to the skeleton
 logic x87sl_rr_r;       // ...and both are register forms (xrr)
 wire  x87sl_slot = x87sl_ok_r && ((x87_reg_go && (!x87sl_rr_r || x87_reg_dq)) || x87_mem_go ||
@@ -761,11 +821,18 @@ logic b1m_ld_r;         //   and a microcode successor (B1m) or an ALU load's re
 // (pbok) the next states of the first two in the clocks that load them
 wire ldslot_open = pb_load_slot_r && ((!load_wb_retire && (!i_rni_delay || (ldslot_break_sim == 2'd2))) || !ldslot_on);      // (ldslot)
 // The slot's own rule (pb_issue_ns) does not know whether the load hits: it says yes in every clock of the wait. The right ends with an issue.
-wire ldslot_taken = ldslot_on ? iss_ns : (pb_issue_ns && !branch_redirect_ns);
-wire pbok_keep = ((pb_b1_ok_r || b1m_ld_r) && ldslot_open && !ldslot_taken) || pb_b1_from_multi;
+wire ldslot_taken = !ldslot_on && pb_issue_ns && !branch_redirect_ns;             // (pbhit: and with an issue)
+wire pbok_kept = (pb_b1_ok_r || b1m_ld_r) && ldslot_open && !ldslot_taken;
+wire pbok_keep = pbok_kept || pb_b1_from_multi;                                   //   if nothing issues
 wire pbok_fl   = flush_ns && (pbok_break_sim != 2'd1);
+`Z486_KEEP_NODE wire pbh_ok1 = pb_b1_from_issue || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 || pb_b1_from_dl ||
+                               (pbok_kept && !pbok_fl && (!ldslot_on || (pbhit_break_sim == 2'd1)));
+`Z486_KEEP_NODE wire pbh_ok0 = pbok_keep && !pbok_fl;
+`Z486_KEEP_NODE wire pbh_ld0 = ldslot_on && ldslot_open && (pb_b1_ok_r || (b1m_ld_r && (ldslot_break_sim == 2'd1)));      // (ldslot)
+`Z486_KEEP_NODE wire pbh_bm1 = pb_b1m_from_load || pb_b1a_from_load;
+`Z486_KEEP_NODE wire pbh_xs1 = pb_b1_from_x87;
 always_ff @(posedge clk) begin
-    if (!reset_n || flush_st || any_fault) begin
+    if (!reset_n || flush_st || any_fault_issue) begin                       // P2i Lab (divlate, timing only): without a division's overflow: nothing issues in its clock and all five are 0
         pb_b1_ok_r <= 1'b0;
         pb_load_slot_r <= 1'b0;
         b1m_ld_r <= 1'b0;
@@ -774,10 +841,10 @@ always_ff @(posedge clk) begin
     end else if (!stall) begin
         // A successor that waits out its EA interlock on the load's first
         // word stays eligible for the load's retire word.
-        pb_b1_ok_r <= pb_b1_from_issue || pb_b1_from_load || x87ds_brk_ld || pb_b1_from_x87 || pb_b1_from_dl || (pbok_keep && !pbok_fl);
-        pb_load_slot_r <= ld_iss || (ldslot_on && ldslot_open && (pb_b1_ok_r || (b1m_ld_r && (ldslot_break_sim == 2'd1))) && !iss_ns);      // (ldslot)
-        b1m_ld_r <= pb_b1m_from_load || pb_b1a_from_load;
-        x87sl_ok_r <= pb_b1_from_x87;
+        pb_b1_ok_r <= iss_ns ? pbh_ok1 : pbh_ok0;                                         // (pbhit)
+        pb_load_slot_r <= iss_ns ? ldi_ns : pbh_ld0;
+        b1m_ld_r <= iss_ns && pbh_bm1;
+        x87sl_ok_r <= iss_ns && pbh_xs1;
         x87sl_rr_r <= x87sl_reg && pbn_x87r && !x87_reg_iss && !flush_ns;                 // (rgiss)
     end
 end
@@ -826,6 +893,15 @@ always_ff @(posedge clk) begin
     if (reset_n && !stall && flush_ns && pbok_keep) p2i_pbk_n[1] <= p2i_pbk_n[1] + 1;
     if (reset_n && !stall && any_fault && iss_ns) p2i_pbk_n[2] <= p2i_pbk_n[2] + 1;
 end
+longint p2i_pbh_n [0:3] = '{default: 0};                                          // P2i Lab (pbhit)
+always @(posedge clk) if (reset_n && !stall && !any_fault && !flush_st) begin
+    if (iss_ns && pbh_ok1) p2i_pbh_n[0] <= p2i_pbh_n[0] + 1;
+    if (!iss_ns && pbh_ok0) p2i_pbh_n[1] <= p2i_pbh_n[1] + 1;
+    if (iss_ns && pbh_ok0 && !pbh_ok1) p2i_pbh_n[2] <= p2i_pbh_n[2] + 1;
+    if (!iss_ns && pb_b1_from_multi && !pbok_fl) p2i_pbh_n[3] <= p2i_pbh_n[3] + 1;
+end
+final $display("[hardwired_control] pbhit coverage: rights given by an issue %0d, without one %0d (a recipe's last word %0d), ended by an issue %0d", p2i_pbh_n[0],
+               p2i_pbh_n[1], p2i_pbh_n[3], p2i_pbh_n[2]);
 final $display("[hardwired_control] pbok coverage: stalled issues %0d, flushes beside a slot to keep %0d, faults beside an issue %0d",
                p2i_pbk_n[0], p2i_pbk_n[1], p2i_pbk_n[2]);
 // "P2I PBNX": port A's and port B's words give different answers only when port B's is taken without an issue (a direct POP's first
@@ -972,6 +1048,15 @@ assign branch_ustep_exec = branch_ustep_rni && uc_exec;
 // branch_ustep_go_r), not by a flag.
 assign branch_redirect_ns = i_first && branch_ustep_go_r && uc_exec_ns && (!branch_ustep_jcc_r || jcc_exec_taken);     // (stallast)
 assign branch_redirect_be = i_first && branch_ustep_go_r && uc_exec_ns && (!branch_ustep_jcc_r || exec_condition_be);      // (flushtwo)
+logic pqown_brk3_sim = 1'b0;                                    // (pqown: prefetch.sv)
+// synthesis translate_off
+int p2i_pqown_b;
+initial begin
+    if (!$value$plusargs("p2i_pqown_break=%d", p2i_pqown_b)) p2i_pqown_b = 0;
+    pqown_brk3_sim = (p2i_pqown_b == 3);
+end
+// synthesis translate_on
+assign branch_redirect_pf = i_first && branch_ustep_go_r && (uc_exec_ns || pqown_brk3_sim) && (!branch_ustep_jcc_r || jcc_exec_taken);      // (pqown)
 assign branch_redirect = branch_redirect_ns && !stall;
 assign branch_first = i_first && branch_ustep_go_r;             // P2i Lab (brsel)
 

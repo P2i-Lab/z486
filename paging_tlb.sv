@@ -10,7 +10,7 @@ module paging_tlb
 (
     input               clk,
     input               reset_n,
-    input         [2:0] ramin,          // P2i Lab (ramin): the installed RAM (z486_pkg.sv)
+    input         [3:0] ramin,          // P2i Lab (ramin, a20cls): the installed RAM, the A20 gate (z486_pkg.sv)
 
     // Registered lookup interface (combinational output)
     input        [31:0] linear_addr,
@@ -45,6 +45,7 @@ module paging_tlb
     output reg          vipt_user,
     output reg          vipt_dirty,
     output              vipt_is_vga_mem,
+    output       [3:0]  vipt_raw,            // P2i Lab (xhit): the entry's {writable, user, dirty, device page}, before the match
 
     // Refill the direct sidecar after a registered demand falls back to an
     // authoritative four-way TLB hit.  This path is intentionally separate
@@ -268,6 +269,7 @@ always_comb begin
         vipt_dirty = 1'b0;
     end
 end
+assign vipt_raw = vipt_tlb_q[3:0];                                                     // P2i Lab (xhit)
 // P2i Lab (tlbsel, timing only, 2026-12-06): the two values vipt_physical_addr chooses between
 // (vipt_hit ? vipt_pfn_addr : vipt_linear_q), for the L1's late select of the match: its tag compares
 // run on both while the epoch and VPN compares run beside them.

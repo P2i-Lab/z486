@@ -31,6 +31,8 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
     reg patch_valid = 1'b0;
     reg [31:0] invalidate_addr = 32'h0;
     reg invalidate_valid = 1'b0;
+    reg vid_go = 1'b0;                    // P2i Lab (vidcode)
+    wire cpu_vid_ref;
 
     l1_icache #(.SET_BITS(3), .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX)) dut (
         .clk(clk),
@@ -56,6 +58,7 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
         .patch_valid(patch_valid), .store_waits(1'b0),
         .invalidate_addr(invalidate_addr),
         .invalidate_valid(invalidate_valid),
+        .vid_go(vid_go), .cpu_vid_ref(cpu_vid_ref),              // P2i Lab (vidcode)
         .cache_enable(1'b1)
     );
 
@@ -647,6 +650,38 @@ module tb_l1_icache #(parameter ENABLE_SHARED_MAILBOX = 0);
             if (mem_request_count != mem_request_before + 2)
                 $fatal(1, "shared instruction line was installed");
             $display("Shared mailbox I-cache PASS: uncached line bursts");
+        end
+        // P2i Lab (vidcode, 2026-12-24): a line of the video memory (A0000h-BFFFFh). Without vid_go it is answered "not read" and nothing is asked of the
+        // memory; with vid_go it comes by four requests of one double word, in order, and is not kept: written over (such writes are not snooped),
+        // it comes new. The RAM's lines on both sides of the window are fetched as before.
+        wide_mode = 1'b0;
+        mem_put_line(32'h710, 32'h7100_0000, 32'h7100_0001, 32'h7100_0002, 32'h7100_0003);
+        for (integer n = 0; n < 6; n = n + 1) begin
+            do @(negedge clk); while (!cpu_ready);
+            mem_request_before = mem_request_count;
+            cpu_addr = (n < 3) ? 32'h000A_0710 : 32'h000B_F710;
+            vid_go = (n % 3) != 0;
+            cpu_valid = 1'b1;
+            @(negedge clk);
+            cpu_valid = 1'b0;
+            if (!cpu_resp_valid)
+                do begin
+                    if (mem_valid && (mem_burstcount != 8'd1)) $fatal(1, "L1 ICACHE VIDEO LINE: asked for in a request of %0d", mem_burstcount);
+                    @(negedge clk);
+                end while (!cpu_resp_valid);
+            if (cpu_vid_ref !== ((n % 3) == 0)) $fatal(1, "L1 ICACHE VIDEO LINE %08x: vid_go %0b, refused %b", cpu_addr, (n % 3) != 0, cpu_vid_ref);
+            if (mem_request_count != mem_request_before + (((n % 3) == 0) ? 0 : 4))
+                $fatal(1, "L1 ICACHE VIDEO LINE %08x: %0d requests", cpu_addr, mem_request_count - mem_request_before);
+            if (((n % 3) != 0) && (cpu_line !== {mem_get32(32'h71C), mem_get32(32'h718), mem_get32(32'h714), mem_get32(32'h710)}))
+                $fatal(1, "L1 ICACHE VIDEO LINE %08x: got %032x", cpu_addr, cpu_line);
+            vid_go = 1'b0;
+            mem_put32(32'h714 + 4 * (n % 3), 32'h71F0_0000 + n);
+        end
+        for (integer n = 0; n < 2; n = n + 1) begin
+            mem_request_before = mem_request_count;
+            for (integer m = 0; m < 2; m = m + 1)
+                cache_read((n == 0) ? 32'h0009_F710 : 32'h000C_0710, {mem_get32(32'h71C), mem_get32(32'h718), mem_get32(32'h714), mem_get32(32'h710)});
+            if (mem_request_count != mem_request_before + 1) $fatal(1, "L1 ICACHE LINE BESIDE THE VIDEO MEMORY: %0d requests", mem_request_count - mem_request_before);
         end
         $display("L1 PIPT instruction cache unit test PASS");
         $finish;

@@ -175,6 +175,7 @@ wire [31:0] muldiv_result;
 // ALU source data for operand access
 wire [31:0] source_value_live;
 wire [31:0] alu_src_data;
+wire [31:0] seg_sval, seg_tval;     // P2i Lab (segsrc): the operands of the words that write a descriptor, by themselves
 wire [31:0] protun_write_value;
 wire [15:0] cs_source_value;
 wire        uc_exec;
@@ -275,6 +276,9 @@ wire         vipt_load_capx;                     // P2i Lab (wbcap)
 wire         vipt_load_capw2;       // P2i Lab (capw)
 wire [7:0]   vipt_load_cap_oh;      // P2i Lab (capreg)
 wire [31:0]  vipt_load_caps_data;
+wire [3:0]   vipt_load_capk;               // P2i Lab (capmis)
+wire [32:0]  vipt_load_capf;
+wire [31:0]  vipt_load_capo;
 wire [2:0]   vipt_load_alu_dst_capture_dst;
 wire [1:0]   vipt_load_alu_dst_capture_size;
 wire [4:0]   vipt_load_wb_alu_op_r;
@@ -287,6 +291,7 @@ wire [7:0]   vipt_load_wb_dst_onehot_r;
 wire [7:0]   vipt_load_wb_fwd_mask_r;
 wire         vipt_load_wb_fwd_v_r;         // P2i Lab (eatwo): the same as a valid bit and a number
 wire [2:0]   vipt_load_wb_fwd_ix_r;
+wire [2:0]   vipt_load_wb_fwd_vc_r;        // P2i Lab (ldeq)
 wire [2:0]   vipt_load_wb_dst_r;
 wire [7:0]   vipt_load_wb_woh_r;       // P2i Lab (splitw)
 wire         vipt_load_wb_is_alu_r;
@@ -301,6 +306,7 @@ wire         d2_overlap_hq, vipt_ex_hit_side;               // P2i Lab (ishit)
 wire         d2_vipt_candidate;
 iss_class_t  d2_cls;                      // P2i Lab (d2pre): D2's issue class (decoder.sv)
 wire [31:0]  d2_disp;                     // P2i Lab (eadisp): its address's displacement (decoder.sv)
+wire [31:0]  d2_brd;                      // P2i Lab (brdisp): a relative branch's, for its target's sum (decoder.sv)
 wire         d2_cand_sx0, d2_cand_sy0, d2_load_ok, d2_overlap_ok;
 wire         vipt_x87_go, vipt_x87_any, d2_cand_ex_ok;      // P2i Lab (dl, data_access.sv): an x87 m32 form as a direct load
 wire         dl_mode, dl_room;                             //   (x87_unit.sv) it may go so; the FPU's queue has a place
@@ -336,6 +342,7 @@ wire         vipt_load_exec_block;
 hardwired_load_token_t vipt_load_replay_r;
 wire         vipt_load_slow_busy;
 wire         vipt_load_front;        // P2i Lab (clwait)
+wire         ucrd_miss_o;            // P2i Lab (clwuc)
 wire         vipt_load_slow_wait_r;
 wire        dly_gpr_we;
 wire        eff_mask_pending;
@@ -490,9 +497,16 @@ wire [15:0] k1q_early_fl;        // P2i Lab: its flush view, bytes 0-1 (group RO
 // P2i Lab (timing study 8, grpsrc): the no-flush view's opcode byte by source and the ModR/M
 // address bits, for the decoder's group ROM ports A / A2
 wire [7:0]  k1q_pre_b0_q, k1q_pre_b0_r;
+wire [7:0]  k1q_rom_q, k1q_rom_r, k1q_rom_fl;     // P2i Lab (rombyt)
 wire        k1q_pre_b0_f;
 wire [3:0]  k1q_pre_lo_n, k1q_pre_lo_r;   // P2i Lab (romln)
-wire        k1q_pre_tgt, k1q_pre_fl, k1p_ln_one, k1p_ln_hand;
+wire        k1q_pre_tgt, k1q_pre_fl;
+wire        k1p_one_raw, k1q_none, k1q_few;       // P2i Lab (d1stay)
+wire [18:0] k1q_len;                              // P2i Lab (len2g)
+wire [12:0] k1p_lp;
+wire  [4:0] k2p_lit;                              // P2i Lab (k2sel)
+wire  [2:0] k2p_sz;
+wire        k2p_two;
 wire [5:0]  k1q_avail;               // bytes fetched beyond the D1 cursor
 wire [3:0]  k1p_adv;                 // D1 cursor advance this cycle (a prefix, or
                                     //   the instruction rest at handoff, 0-11)
@@ -586,6 +600,7 @@ wire                 uc_slot_ns;
 `Z486_KEEP_NODE wire branch_redirect_ns;      // branch_ustep_redirect, if nothing stalls
 wire branch_first;                            // P2i Lab (brsel): a branch's first word is in EX
 `Z486_KEEP_NODE wire branch_redirect_be;      // P2i Lab (flushtwo): the same, for the units behind D2 (data_unit.sv)
+`Z486_KEEP_NODE wire branch_redirect_pf;      // P2i Lab (pqown): the same, for the fetch unit
 wire                 early_call_ns;           // early_call_redirect, if the word runs
 wire                 pe_toggle_ns = (uc_dest == DEST_CR0) && (cr0_wr_bit0 != CR0[0]);      // pe_mode_toggle_now, the same
 `Z486_KEEP_NODE wire flush_wd = uc_exec_ns && ((uc_ctl_pref && !uc_pref_suppress_prev && !early_redirected) || early_call_ns ||
@@ -593,6 +608,11 @@ wire                 pe_toggle_ns = (uc_dest == DEST_CR0) && (cr0_wr_bit0 != CR0
 `Z486_KEEP_NODE wire flush_hs = dbg_mode_flush || ret_redirect;                            // whether the word runs or not
 assign q_flush_be = flush_hs || (!stall_k && (flush_wd || (branch_redirect_be && !early_redirected)));      // (flushtwo)
 assign q_flush = flush_hs || ret_early || (!stall_k && (flush_wd || (branch_redirect_ns && !early_redirected)));
+// synthesis translate_off
+always @(posedge clk)                                               // (pqown: prefetch.sv)
+    if (reset_n && (branch_redirect_pf !== branch_redirect_ns))
+        $fatal(1, "P2I PQOWN MISMATCH: the branch jumps %b, for the fetch unit %b (the word runs %b)", branch_redirect_ns, branch_redirect_pf, uc_exec_ns);
+// synthesis translate_on
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && uc_exec && (uc_dest == DEST_CR0) && (dest_value[0] !== cr0_wr_bit0))
@@ -713,11 +733,13 @@ wire [31:0] vipt_tlb_linear_q;           // P2i Lab (tlbsel): the sidecar prerea
 wire        vipt_tlb_writable;
 wire        vipt_tlb_user;
 wire        vipt_tlb_dirty;
+wire [3:0]  vipt_tlb_raw;                // P2i Lab (xhit): the sidecar entry's {writable, user, dirty, device page}, before the match
 wire        vipt_tlb_is_vga_mem;
 wire        icache_req_valid;
 wire [31:0] icache_req_phys_addr_raw;
 wire        icache_req_accepted;
 wire        icache_req_complete;
+wire        pf_vid, pf_vid_go;         // P2i Lab (vidcode): a line of the video memory was not read; the program needs it
 wire [127:0] icache_rdata;
 // P2i Lab: the accesses for the 486 board model (bus486) and its waits for the pacer
 wire        bm_rd_v, bm_rd2_v, bm_wr_v, bm_code_v, bm_unc_v, bm_unc_wr, bm_unc_io;
@@ -811,6 +833,17 @@ seq_condition_t seq_conditions;
 wire       i_issue;                 // D2 transfers one instruction into EX
 reg        i_first;                 // First ucode execution cycle after issue
 reg        i_code_limit_r;          // The issued instruction ends beyond the CS limit
+// P2i Lab (firstq, timing only, both cores, 2026-12-24): THE FIRST CLOCK, WHERE IT COUNTS WITH ANOTHER FLAG. i_first has 76 readers and stood far from two of
+// them (1.7 ns): the x87's command, which does not go when its instruction ends beyond the code segment's limit (behind it the x87's hold, its
+// successor's right to the slot, the issue, D2's registers and the ROM's clock), and the word of a direct POP, which runs beside its load. Each product
+// is a register of its own, loaded as i_first and with the other flag's rules. Check "P2I FIRSTQ". +p2i_firstq_break=N (simulation only, broken
+// versions for it): 1, the first is lost when the word waits; 2, the second one stays behind the first word.
+`Z486_KEEP reg i1_lim_r = 1'b0;     // i_first && i_code_limit_r
+`Z486_KEEP reg i1_pop_r = 1'b0;     // i_first && pop_direct_r
+logic [1:0] firstq_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_firstq_break=%d", firstq_break_sim)) firstq_break_sim = 2'd0;
+// synthesis translate_on
 // synthesis translate_off
 reg        p2i_climx_ref = 1'b0;    // P2i Lab (climx): loaded with the issue only, as it was
 // synthesis translate_on
@@ -863,6 +896,7 @@ wire        dtc_clr;
 wire [7:0]  dtc_clr_i;
 wire        dtc_sel;
 wire        dtc_sel_f;                   // P2i Lab (dtcmode): the fetch unit's
+wire [2:0]  dtc_sel_p;                   // P2i Lab (dtpar): its three parts
 // synthesis translate_off
 // P2i Lab (dtcmode): the decoder's two registers that it compares with are up to date in the flush of every branch that owns a request, its line kept or not
 // (the coverage line: the smallest number of clocks between a clock in which they were not and such a flush; 3 in p2i_dtcmode, which goes straight from each
@@ -1198,6 +1232,9 @@ initial if (!$value$plusargs("p2i_isscopy_break=%d", isscopy_break_sim)) isscopy
 // synthesis translate_on
 wire                 iss_stop_pf = (isscopy_break_sim == 2'd1) ? stall_k : iss_stop;
 `Z486_KEEP_NODE wire iss_pf  = !iss_stop_pf && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));  // the fetch unit
+// P2i Lab (gostop, timing only, both cores, 2026-12-24): and for the last select of D1's window (prefetch.sv, k1w_go) what stops the issue on its own, in that
+// select's last gate: it went to the copy above first, then across the chip (1.2 and 1.9 ns). Check "P2I GOSTOP" there.
+`Z486_KEEP_NODE wire iss_px  = branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core));
 `Z486_KEEP_NODE wire iss_dec = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // the decoder
 `Z486_KEEP_NODE wire iss_ret = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // returns, EIP
 `Z486_KEEP_NODE wire iss_au  = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // addresses, segments
@@ -1205,6 +1242,22 @@ wire                 iss_stop_pf = (isscopy_break_sim == 2'd1) ? stall_k : iss_s
 `Z486_KEEP_NODE wire iss_sh  = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // one-word shifts
 `Z486_KEEP_NODE wire iss_fp  = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // the x87 unit
 `Z486_KEEP_NODE wire iss_uc  = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));     // the sequencer and beside it
+// P2i Lab (issdc, timing only, both cores, 2026-12-24): and once for the data cache, whose address waits for it (the next access's preread stands in the
+// place of the instruction that issues): it had the fetch unit's (1.3 ns there, 1.5 back). Check "P2I ISSDC". +p2i_issdc_break (simulation only, a
+// broken version for it): the data cache's copy does not wait for a stall.
+logic issdc_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_issdc_break")) issdc_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire iss_dc  = !(iss_stop && !issdc_break_sim) && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));
+// synthesis translate_off
+longint p2i_idc_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (iss_dc !== i_issue) $fatal(1, "P2I ISSDC MISMATCH: the issue %b, the data cache's copy %b (stopped %b)", i_issue, iss_dc, iss_stop);
+    if (iss_dc) p2i_idc_n[branch_redirect_ns ? 1 : iss_n ? 0 : 2] <= p2i_idc_n[branch_redirect_ns ? 1 : iss_n ? 0 : 2] + 1;
+end
+final $display("[z486] issdc coverage: issues %0d, beside a taken branch %0d, by the L1's hit alone %0d", p2i_idc_n[0], p2i_idc_n[1], p2i_idc_n[2]);
+// synthesis translate_on
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && ({iss_pf, iss_dec, iss_ret, iss_au, iss_du, iss_sh, iss_fp, iss_uc} !== {8{i_issue}}))
@@ -1242,6 +1295,36 @@ generate
         assign skl_q[skl_k]  = skl_st || (!stall_k && (flush_wd || (branch_redirect_ns && !early_redirected)));
     end
 endgenerate
+// P2i Lab (easrst, timing only, both cores, 2026-12-24): THE RESET IN THE SAME GATE for the address's selects (address_unit.sv: 42 registers). Their reset made a
+// gate of its own behind their line, with a long way in front of it and another behind it: -4.80 ns at 110 MHz behind the page's hit, -4.11 behind the
+// first clock's flag. The line takes the reset in now. The same loads: check "P2I EASRST" (address_unit.sv). +p2i_easrst_break (simulation only, a
+// broken version for it): the line does not wait for a stall.
+logic easrst_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_easrst_break")) easrst_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire skl_er = !reset_n || skl_a || ((!stall_k || easrst_break_sim) && (branch_redirect_ns ? skl_x1 : skl_x0));
+// P2i Lab (litlast, timing only, the Fast core, 2026-12-24): THE LATE WINDOW IN THE SAME GATE. The literal's and the displacement's registers also load while D2
+// keeps its instruction (decoder.sv: skl_lt), and that stood in a gate of its own behind their lines: one more gate and one more way across the
+// decoder for 64 registers, behind the data cache's hit and the x87's hold (-4.82 and -4.39 ns). It is in the lines' own gate now. Check "P2I LITLAST".
+// +p2i_litlast_break=N (simulation only, broken versions for it): 1, the literal's late window is lost; 2, the displacement's.
+logic [1:0] litlast_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_litlast_break=%d", litlast_break_sim)) litlast_break_sim = 2'd0;
+// synthesis translate_on
+wire [1:0]                 skl_lt;                // decoder.sv: the literal's, the displacement's late window
+`Z486_KEEP_NODE wire [1:0] skl_el;
+assign skl_el[0] = skl_a || (skl_lt[0] && (litlast_break_sim != 2'd1)) || (!stall_k && (branch_redirect_ns ? skl_x1 : skl_x0));
+assign skl_el[1] = skl_a || (skl_lt[1] && (litlast_break_sim != 2'd2)) || (!stall_k && (branch_redirect_ns ? skl_x1 : skl_x0));
+// synthesis translate_off
+longint p2i_ltl_n [0:1] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (skl_el !== {skl_en[5] || skl_lt[1], skl_en[4] || skl_lt[0]})
+        $fatal(1, "P2I LITLAST MISMATCH: the displacement and the literal load %b, before %b (late %b)", skl_el, {skl_en[5] || skl_lt[1], skl_en[4] || skl_lt[0]}, skl_lt);
+    for (int k = 0; k < 2; k++) if (skl_lt[k] && !skl_en[4 + k]) p2i_ltl_n[k] <= p2i_ltl_n[k] + 1;
+end
+final $display("[z486] litlast coverage: late literals %0d, late displacements %0d", p2i_ltl_n[0], p2i_ltl_n[1]);
+// synthesis translate_on
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && ((skl_en !== {SKLN{pb_load || q_flush}}) || (skl_q !== {SKLN{q_flush}})))
@@ -1333,7 +1416,7 @@ assign     uc_slot_ns = core_live && !throttle_parked_r && (!recipe_slot_stale |
 wire       uc_slot_live = uc_slot_ns && !stall_k;
 // A direct POP's first ROM word executes for its ESP write while the data
 // pipeline completes the load (the word's read is suppressed).
-assign uc_exec_ns = uc_slot_ns && (!vipt_load_exec_block || (pop_direct_r && i_first && (stallast_break_sim != 2'd3)));
+assign uc_exec_ns = uc_slot_ns && (!vipt_load_exec_block || (i1_pop_r && (stallast_break_sim != 2'd3)));               // (firstq)
 assign uc_exec = uc_exec_ns && !stl_m && !stl_f && !(|x87_stall_p);                                            // (stallx)
 // P2i Lab (exccopy, timing only, both cores, 2026-12-24): THE WORD'S EXECUTION, ONCE FOR EACH FAR GROUP OF ITS READERS: one gate in the middle of the chip told
 // 200 to 340 of them that the word runs, over wires of 2 ns. The same gate now stands once for the data unit, for the segment and address units and what
@@ -1348,6 +1431,7 @@ initial if (!$value$plusargs("p2i_exccopy_break=%d", exccopy_break_sim)) exccopy
 `Z486_KEEP_NODE wire exc_au = uc_exec_ns && !(stl_m && (exccopy_break_sim != 2'd2)) && !stl_f && !(|x87_stall_p);
 `Z486_KEEP_NODE wire exc_da = uc_exec_ns && !stl_m && !stl_f && !(|x87_stall_p);
 `Z486_KEEP_NODE wire exc_ms = uc_exec_ns && !stl_m && !stl_f && !(|x87_stall_p);
+`Z486_KEEP_NODE wire exc_gw = uc_exec_ns && !stl_m && !stl_f && !(|x87_stall_p);                               // P2i Lab (gwlane): for the general registers' lanes
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && ({exc_du, exc_au, exc_da, exc_ms} !== {4{uc_exec}}))
@@ -1384,6 +1468,23 @@ wire       uc_exec_shift = exc_du;
 assign     seg_cmd_valid = i_issue || uc_exec;
 
 dec_entry_t i_bus;            // Instruction resident in unified D2
+// P2i Lab (issown, timing only, both cores, 2026-12-24): THE ISSUE OF A Jcc FOR THE REGISTER OF ITS DISPLACEMENT. The data unit's copy of the issue went there through
+// a gate of its own (is it a Jcc?), two long ways behind the data cache's hit (-4.10 ns). What D2 holds is known early: it stands in the three products
+// in front of the issue's last gate, and that gate goes to the 32 registers. The mark of an SBB of one register (data_unit.sv, sbbs_ex_r) loads at the issue
+// alone: the reset made a gate of its own in front of it (-4.16 ns); nothing reads the mark before a load retires, and so not before an issue. The
+// numbers of the operands' registers (14 registers, behind a gate with their reset) have a line of their own too: iss_du has 28 readers (-4.64 ns at 110
+// MHz). Check "P2I ISSOWN" (data_unit.sv). +p2i_issown_break=N (simulation only, broken versions for it): 1, the data cache is not asked for a Jcc; 2, the
+// mark stays set; 3, the data cache is not asked for the numbers.
+logic [1:0] issown_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_issown_break=%d", issown_break_sim)) issown_break_sim = 2'd0;
+// synthesis translate_on
+wire                 iss_jc = (i_bus.rel_branch_kind == REL_BRANCH_JCC) && !halted;
+`Z486_KEEP_NODE wire iss_jn = iss_go0 && !iss_hz && !iss_sw && iss_xn && iss_jc;
+`Z486_KEEP_NODE wire iss_jh = iss_go0 && !iss_hz && !iss_sw && iss_xh && iss_jc;
+`Z486_KEEP_NODE wire iss_jt = iss_go0 && !iss_hz && !iss_sw && iss_xt && iss_jc;
+`Z486_KEEP_NODE wire iss_jd = !iss_stop && (branch_redirect_ns ? iss_jt : (iss_jn || (iss_jh && (dcache_vipt_hit_core || (issown_break_sim == 2'd1)))));
+`Z486_KEEP_NODE wire iss_rx = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && (dcache_vipt_hit_core || (issown_break_sim == 2'd3)))));
 // A direct load's address and byte lane: the ModR/M lane comes from the fast
 // low-bit adders; a moffs lane from the relocated immediate.
 wire [31:0] issue_load_linear = issue_mem_linear;
@@ -1623,6 +1724,9 @@ wire [27:0] uc_src_tree;                // P2i Lab (srcoh)
 wire [2:0]  uc_alu_ix;              // P2i Lab (alucpy): copies of the ALU source's field for the data unit
 wire [5:0]  uc_alu_tree;
 wire [1:0]  uc_wr_sel;              // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
+wire [14:0] uc_wdst;                // P2i Lab (segwt, gpdst): what the word writes, predecoded (ucode_rom.sv, wdst_predecode)
+wire [3:0]  uc_cnt_seg;             // P2i Lab (segwt): the segment that COUNTR names
+wire [8:0]  uc_xw;                  // P2i Lab (xwpre): what the word is to the x87 and to the segment check (ucode_rom.sv, xw_predecode)
 wire [31:0] uc_ivs;                 // P2i Lab (ivsrc): what the word adds to make an address (z486_pkg.sv, ivs_predecode);
 wire [31:0] iv_a, iv_b;             //   its two operands (data_unit.sv),
 wire [15:0] iv_xa, iv_xb;           //   their bits 31:16 for the linear address,
@@ -1745,8 +1849,12 @@ end
 `Z486_KEEP reg [1:0] ram_size_r;             // (a setting of the board: a register of the core's own behind its long wires)
 always @(posedge clk) ram_size_r <= ram_size;
 wire  [2:0] ramin_dc = {!ramin_off_sim && (ramin_break_sim != 2'd1), ram_size_r};
-wire  [2:0] ramin_pg = {!ramin_off_sim && (ramin_break_sim != 2'd2), ram_size_r};
-wire  [2:0] ramin_da = {!ramin_off_sim && (ramin_break_sim != 2'd3), ram_size_r};
+logic       a20cls_off_sim = 1'b0;                // P2i Lab (a20cls): bit 3, the A20 gate is off (z486_pkg.sv is_device_page)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_a20cls_off")) a20cls_off_sim = 1'b1;
+// synthesis translate_on
+wire  [3:0] ramin_pg = {!a20_r && !a20cls_off_sim, !ramin_off_sim && (ramin_break_sim != 2'd2), ram_size_r};
+wire  [3:0] ramin_da = {!a20_r && !a20cls_off_sim, !ramin_off_sim && (ramin_break_sim != 2'd3), ram_size_r};
 // synthesis translate_off
 // "P2I DINSRC": the Fast core takes a missing dword from the memory's own output (dinmem, dinopr): it must be the system's answer
 longint p2i_dsrc_n = 0, p2i_dsrc_x = 0;
@@ -1839,7 +1947,7 @@ memory #(
     .dcache_vipt_probe_valid(dcache_vipt_probe_valid),
     .dcache_vipt_probe_d2(dcache_vipt_probe_d2),
     .dcache_vipt_pra_sum(iml_m[11:0]), .dcache_vipt_pra_oth(dcache_vipt_pra_oth), .dcache_vipt_pra_ea(dcache_vipt_pra_ea),   // P2i Lab (prad)
-    .dcache_vipt_pra_iss(i_issue), .dcache_vipt_pra_ld(dcache_vipt_pra_ld),
+    .dcache_vipt_pra_iss(iss_dc), .dcache_vipt_pra_ld(dcache_vipt_pra_ld),      // P2i Lab (issdc)
     .dcache_vipt_probe_offset(dcache_vipt_probe_offset),
     .dcache_vipt_probe_ready(dcache_vipt_probe_ready),
     .dcache_vipt_probe_accepted(dcache_vipt_probe_accepted),
@@ -1878,6 +1986,8 @@ memory #(
     .icache_req_accepted(icache_req_accepted),
     .icache_req_complete(icache_req_complete),
     .icache_rdata(icache_rdata),
+    .icache_vid_go(pf_vid_go),         // P2i Lab (vidcode, l1_icache.sv)
+    .icache_vid_ref(pf_vid),
 
     .snoop_addr(snoop_addr),
     .snoop_valid(snoop_valid),
@@ -1945,13 +2055,14 @@ prefetch #(.RESET_CS_BASE(RESET_CS_BASE)) prefetch_inst (            // P2i Lab 
     .k1q_early_fl(k1q_early_fl),
     .k1q_pre_b0_q(k1q_pre_b0_q),  // P2i Lab (grpsrc)
     .k1q_pre_b0_r(k1q_pre_b0_r),
+    .k1q_rom_q(k1q_rom_q), .k1q_rom_r(k1q_rom_r), .k1q_rom_fl(k1q_rom_fl),   // P2i Lab (rombyt)
     .k1q_pre_b0_f(k1q_pre_b0_f),
     .k1q_pre_lo_n(k1q_pre_lo_n),  // P2i Lab (romln)
     .k1q_pre_lo_r(k1q_pre_lo_r),
     .k1q_pre_tgt(k1q_pre_tgt),
     .k1q_pre_fl(k1q_pre_fl),
-    .k1p_ln_one(k1p_ln_one),
-    .k1p_ln_hand(k1p_ln_hand),
+    .k1p_one_raw(k1p_one_raw), .k1q_none(k1q_none), .k1q_few(k1q_few),       // P2i Lab (d1stay)
+    .k1q_len(k1q_len), .k1p_lp(k1p_lp),                                      // P2i Lab (len2g)
     .k1q_avail(k1q_avail),
     .k1p_adv(k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),
@@ -1962,16 +2073,18 @@ prefetch #(.RESET_CS_BASE(RESET_CS_BASE)) prefetch_inst (            // P2i Lab 
     .k1p_pre_ha(k1p_pre_ha),      // P2i Lab (advsum)
     .k1p_pre_hb(k1p_pre_hb),
     .i_issue(iss_pf),             // P2i Lab: the last select of the D1 window (isscopy)
+    .i_stop(iss_stop), .i_iss_x(iss_px),       // P2i Lab (gostop): the issue in two parts
     .k2q(k2q),
     .k2q_avail(k2q_avail),
     .k2p_off(dec_lit_off),
+    .k2p_lit(k2p_lit), .k2p_sz(k2p_sz), .k2p_two(k2p_two),                   // P2i Lab (k2sel)
     .q_full(pf_full),
     .pop_now(dec_pop_now),
     .pop_len(dec_pop_len),
     // Flush
     .q_flush(q_flush),
     .pf_flush_addr(pf_flush_addr),
-    .fl_st(flush_hs || ret_early), .fl_stall(stall_k), .fl_wd(flush_wd), .fl_br(branch_redirect_ns), .fl_brd(early_redirected),     // P2i Lab (flown): its terms
+    .fl_st(flush_hs || ret_early), .fl_stall(stall_k), .fl_wd(flush_wd), .fl_br(branch_redirect_pf), .fl_brd(early_redirected),     // P2i Lab (flown): its terms (pqown)
     .pf_flush_next_line(pf_flush_next_line),   // P2i Lab (fl16)
     // Toggle interface to paging unit
     .pf_req_toggle(pf_req_toggle),
@@ -1982,6 +2095,8 @@ prefetch #(.RESET_CS_BASE(RESET_CS_BASE)) prefetch_inst (            // P2i Lab 
     .pf_fault(pf_fault),
     .pf_fault_code(pf_fault_code),
     .pf_fault_addr(pf_fault_addr),
+    .pf_vid(pf_vid),                   // P2i Lab (vidcode)
+    .pf_vid_go(pf_vid_go),
     // A retained fetch fault becomes precise once older instructions retire.
     // P2i Lab (fetchord, 2026-12-22): behind the single step, the breakpoints and the interrupt of the boundary in front of it (it
     // came with them, in the clock behind the boundary, and took their place). With breakpoints armed the boundary is an idle point.
@@ -2021,7 +2136,7 @@ prefetch #(.RESET_CS_BASE(RESET_CS_BASE)) prefetch_inst (            // P2i Lab 
     .tl_kill_all(pf_tl_kill_all),
     .bjh_ridx(pf_bjh_ridx),
     .dtc_ra(dtc_ra), .dtc_rel(dtc_rel), .dtc_t(dtc_t), .dtc_hit(dtc_hit),       // P2i Lab (dtc)
-    .dtc_clr(dtc_clr), .dtc_clr_i(dtc_clr_i), .dtc_sel(dtc_sel_f), .dtc_end(dtc_end),      // (dtcmode)
+    .dtc_clr(dtc_clr), .dtc_clr_i(dtc_clr_i), .dtc_sel(dtc_sel_f), .dtc_sel_p(dtc_sel_p), .dtc_end(dtc_end),      // (dtcmode, dtpar)
     .dtx_x(dtx_x), .dtx_kw(dtx_kw), .dtx_two(dtx_two),                          // P2i Lab (dtx)
 `endif
     .spec_global_kill(pf_spec_global_kill)
@@ -2399,8 +2514,7 @@ initial if (!$value$plusargs("p2i_specsum_break=%d", specsum_break_sim)) specsum
 wire [31:0] sp_el  = EIP + {27'd0, i_bus.length};
 wire        sp_d32 = i_bus.data32;
 wire [31:0] sp_a   = {{16{sp_d32}} & sp_el[31:16], sp_el[15:0]};
-wire [31:0] sp_b   = {{16{sp_d32 || (specsum_break_sim == 2'd2)}} & (i_bus.branch_rel8 ? {16{i_bus.displacement[7]}} : i_bus.displacement[31:16]),
-                      i_bus.branch_rel8 ? {{8{i_bus.displacement[7]}}, i_bus.displacement[7:0]} : i_bus.displacement[15:0]};
+wire [31:0] sp_b   = {(specsum_break_sim == 2'd2) ? spec_disp[31:16] : d2_brd[31:16], d2_brd[15:0]};       // (brdisp: cut already)
 wire [31:0] sp_m  = CS_base + sp_a + sp_b;                                  // (unkeep, address_unit.sv)
 `Z486_KEEP_NODE wire [16:0] sp_c  = {1'b0, sp_el[15:0]} + {1'b0, sp_b[15:0]};         // (its bit 16: the carry that a 16-bit EIP drops)
 wire [31:0] sp_rl = CS_base + rsb[rsb_top_r];
@@ -2416,7 +2530,8 @@ assign spec_target_lin = {({16{sp_g32}} & sp_m[31:16]) | (sp_k ? sp_h1 : sp_h0) 
 wire [31:0] p2i_sps_ref = CS_base + (d2_ret_pred ? rsb[rsb_top_r] : spec_target_eip);
 longint p2i_sps_n = 0, p2i_sps_16 = 0, p2i_sps_w = 0, p2i_sps_r = 0;
 always @(posedge clk) begin
-    if (reset_n && !$isunknown({p2i_sps_ref, spec_target_lin}) && (spec_target_lin !== p2i_sps_ref))
+    if (reset_n && (d2_ret_pred || (d2_push && (i_bus.rel_branch_kind != REL_BRANCH_NONE))) &&              // (brdisp: a branch's or a RET's, nobody asks for others)
+        !$isunknown({p2i_sps_ref, spec_target_lin}) && (spec_target_lin !== p2i_sps_ref))
         $fatal(1, "P2I SPECSUM MISMATCH: target %08x, before %08x (base %08x, EIP + length %08x, displacement %08x, 32-bit %b, RET %b)",
                spec_target_lin, p2i_sps_ref, CS_base, sp_el, spec_disp, sp_d32, d2_ret_pred);
     if (reset_n && pf_spec_req) begin
@@ -2434,7 +2549,7 @@ final $display("[z486] specsum coverage: targets asked for %0d, of a RET %0d, of
 // P2i Lab (study 7, fe7-spec3): spec_target_sum = EIP + (length + disp) = (EIP + length) + disp
 assign spec_cmp_cs   = CS_base;
 assign spec_cmp_el   = EIP + {27'd0, i_bus.length};
-assign spec_cmp_disp = spec_disp;
+assign spec_cmp_disp = d2_brd;                                              // P2i Lab (brdisp)
 assign spec_cmp_rsb  = rsb[rsb_top_r];
 assign spec_cmp_d32  = i_bus.data32;
 assign spec_cmp_ret  = d2_ret_pred;
@@ -2523,12 +2638,20 @@ logic [1:0] reteq_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_reteq_break=%d", reteq_break_sim)) reteq_break_sim = 2'd0;
 // synthesis translate_on
+logic       retby_break_sim = 1'b0;             // (retby)
+// synthesis translate_off
+initial if ($test$plusargs("p2i_retby_break")) retby_break_sim = 1'b1;
+// synthesis translate_on
 wire        ret_done_r = ret_eqh_r && ret_eql_r;               // ...which was right: its word retires in this clock
 // synthesis translate_off
 logic       p2i_ret_done_ref = 1'b0;
+logic       p2i_ret_fit = 1'b1;                  // (retby) the return's word lies in one dword
 always @(posedge clk) begin
+    p2i_ret_fit <= !ret_early || ((vipt_load_ex_r.mem_size == 2'd2) ? (vipt_load_ex_r.lane == 2'd0) : (vipt_load_ex_r.lane != 2'd3));
+    if (reset_n && ret_wb && !p2i_ret_fit)
+        $fatal(1, "P2I RETEQ MISMATCH: a return's word that lies in two double words has come in one clock");
     p2i_ret_done_ref <= ret_early && (!ret_pred_wrong || (ret1_break_sim == 4'd1));
-    if (reset_n && (ret_done_r !== p2i_ret_done_ref))
+    if (reset_n && p2i_ret_fit && (ret_done_r !== p2i_ret_done_ref))
         $fatal(1, "P2I RETEQ MISMATCH: the return went to its target %b, before %b (halves %b %b)", ret_done_r, p2i_ret_done_ref, ret_eqh_r, ret_eql_r);
 end
 // synthesis translate_on
@@ -2536,8 +2659,13 @@ always_ff @(posedge clk) begin
     if (ret_issue) ret_pred_v_r <= rsb_valid[rsb_top_r] && !ret1_off_sim;
     if (!reset_n || ret_issue) ret_early_did_r <= 1'b0;
     else if (ret_early)        ret_early_did_r <= 1'b1;
-    ret_eqh_r <= ret_early && ((ret_ex_target[31:16] == ret_pred_r[31:16]) || (ret1_break_sim == 4'd1) || (reteq_break_sim == 2'd1));      // (reteq)
-    ret_eql_r <= ret_early && ((ret_ex_target[15:0] == ret_pred_r[15:0]) || (ret1_break_sim == 4'd1) || (reteq_break_sim == 2'd2));
+    // P2i Lab (retby, timing only, 2026-12-24): the word's two lowest bytes come placed from the L1 (hvfold), and its two highest ones need no placing:
+    // a dword that hits stands at a dword's address. The whole word was shifted down in front of the compare. For a word that lies in two dwords
+    // the answers may differ: it does not hit, and nobody asks. +p2i_retby_break (simulation only, a broken version for the check): a 16-bit
+    // return's upper half is compared like a 32-bit one's.
+    ret_eqh_r <= ret_early && ((((vipt_load_ex_r.mem_size == 2'd2) || retby_break_sim) ? (dcache_vipt_resolve_data[31:16] == ret_pred_r[31:16])
+                                                                                       : (ret_pred_r[31:16] == 16'd0)) || (ret1_break_sim == 4'd1) || (reteq_break_sim == 2'd1));      // (reteq)
+    ret_eql_r <= ret_early && ((dcache_vipt_res_bb[15:0] == ret_pred_r[15:0]) || (ret1_break_sim == 4'd1) || (reteq_break_sim == 2'd2));
     if (!reset_n || ret_wb || q_flush_be || any_fault || interrupt_entry) ret_open_r <= 1'b0;
     else if (vipt_issue_load && d2_vipt_ret) ret_open_r <= 1'b1;
 end
@@ -2631,7 +2759,11 @@ final $display("[z486] owner coverage: wrong return predictions %0d, beside a li
 // synthesis translate_on
 
 // P2i Lab (pfagain, prefetch.sv): a word that loads CR0 or CR3, or an INVLPG's, stands here (it may still wait: from registers only), and the clock behind it
-wire        pf_tabs_now = uc_active && (uc_wr_cr0 || (uc_dest == DEST_PDBR) || (i_first && (i.ucode_action == RECIPE_ACTION_INVLPG)));
+// (a20cls: or the A20 gate has moved, in the clock of the paging unit's pulse: the tables are read behind it)
+reg         pf_a20_r;
+always_ff @(posedge clk) pf_a20_r <= a20_r;
+wire        pf_tabs_now = (uc_active && (uc_wr_cr0 || (uc_dest == DEST_PDBR) || (i_first && (i.ucode_action == RECIPE_ACTION_INVLPG)))) ||
+                          ((pf_a20_r != a20_r) && !a20cls_off_sim);
 reg         pf_tabs_r;
 always_ff @(posedge clk) pf_tabs_r <= reset_n && pf_tabs_now;
 // synthesis translate_off
@@ -2690,13 +2822,14 @@ decoder decoder_inst (
     .k1q_early_fl(k1q_early_fl),
     .k1q_pre_b0_q(k1q_pre_b0_q),  // P2i Lab (grpsrc)
     .k1q_pre_b0_r(k1q_pre_b0_r),
+    .k1q_rom_q(k1q_rom_q), .k1q_rom_r(k1q_rom_r), .k1q_rom_fl(k1q_rom_fl),   // P2i Lab (rombyt)
     .k1q_pre_b0_f(k1q_pre_b0_f),
     .k1q_pre_lo_n(k1q_pre_lo_n),  // P2i Lab (romln)
     .k1q_pre_lo_r(k1q_pre_lo_r),
     .k1q_pre_tgt(k1q_pre_tgt),
     .k1q_pre_fl(k1q_pre_fl),
-    .k1p_ln_one(k1p_ln_one),
-    .k1p_ln_hand(k1p_ln_hand),
+    .k1p_one_raw(k1p_one_raw), .k1q_none(k1q_none), .k1q_few(k1q_few),       // P2i Lab (d1stay)
+    .k1q_len(k1q_len), .k1p_lp(k1p_lp),                                      // P2i Lab (len2g)
     .k1q_avail   (k1q_avail),
     .k1p_adv     (k1p_adv),
     .k1p_preread_adv(k1p_preread_adv),
@@ -2709,6 +2842,7 @@ decoder decoder_inst (
     .k2q    (k2q),
     .k2q_avail  (k2q_avail),
     .k2p_off    (dec_lit_off),
+    .k2p_lit(k2p_lit), .k2p_sz(k2p_sz), .k2p_two(k2p_two),                   // P2i Lab (k2sel)
     .moffs_lit  (d2_moffs_lit),                // P2i Lab (mofflit)
     .pop_now    (dec_pop_now),
     .pop_len    (dec_pop_len),
@@ -2720,11 +2854,13 @@ decoder decoder_inst (
     // Control signals
     .q_flush    (q_flush),
     .i_issue      (iss_dec),                    // P2i Lab (isscopy)
+    .i_stop(iss_stop), .i_br(branch_redirect_pf), .i_tk(iss_tk), .i_n(iss_n), .i_h(iss_h), .i_hit(dcache_vipt_hit_core),       // P2i Lab (handlast)
 
     // Decoded instruction output
     .i_bus      (i_bus),
     .d2_cls     (d2_cls),                      // P2i Lab (d2pre)
     .d2_disp    (d2_disp),                     // P2i Lab (eadisp)
+    .d2_brd     (d2_brd),                      // P2i Lab (brdisp)
     .decq_empty (decq_empty),
     .decq_has_jmp_call(decq_has_jmp_call),
     .pb_load(pb_load),
@@ -2747,9 +2883,10 @@ decoder decoder_inst (
     .dtc_ra(dtc_ra), .dtc_rd(pf_tl_rd), .dtc_rel(dtc_rel), .dtc_t(dtc_t), .dtc_hit(dtc_hit),
     .dtc_clr(dtc_clr), .dtc_clr_i(dtc_clr_i),
     .dtc_ok(dtc_ok_w), .pe_next(pe && !vm),
-    .dtc_sel(dtc_sel), .dtc_sel_f(dtc_sel_f), .dtc_end(dtc_end), .dtc_entry(dtc_entry), .dtc_take(dtc_take),
+    .dtc_sel(dtc_sel), .dtc_sel_f(dtc_sel_f), .dtc_sel_p(dtc_sel_p), .dtc_end(dtc_end), .dtc_entry(dtc_entry), .dtc_take(dtc_take),
     .dtx_x(dtx_x), .dtx_kw(dtx_kw), .dtx_two(dtx_two),                          // P2i Lab (dtx)
     .skl_en(skl_en), .skl_q(skl_q), .skelen_break(skelen_break_sim == 3'd4),    // P2i Lab (skelen)
+    .skl_lt(skl_lt), .skl_el(skl_el),                                           // P2i Lab (litlast)
 `endif
     .fetch_blocked(decoder_fetch_blocked)
 );
@@ -2848,6 +2985,7 @@ hardwired_control hardwired_control_inst (
     .branch_redirect_ns(branch_redirect_ns),
     .branch_first(branch_first),                   // P2i Lab (brsel)
     .branch_redirect_be(branch_redirect_be),
+    .branch_redirect_pf(branch_redirect_pf),       // P2i Lab (pqown)
     .i_rni(i_rni),
     .i_rni_delay(i_rni_delay),
     .uc_next_rni(uc_next[10:8] == 3'b000),
@@ -2962,6 +3100,30 @@ always_ff @(posedge clk) begin
     end
 end
 
+// P2i Lab (firstq): the two products of the first clock
+always_ff @(posedge clk)
+    if (reset_n)
+        i1_lim_r <= (i_issue && (issue_code_limit || i_len16)) || (i1_lim_r && stall && (firstq_break_sim != 2'd1));
+always_ff @(posedge clk)
+    if (!reset_n || q_flush || any_fault)
+        i1_pop_r <= 1'b0;
+    else
+        i1_pop_r <= i_issue ? (d2_vipt_load && d2_vipt_pop) : (i1_pop_r && (stall || (firstq_break_sim == 2'd2)));
+// synthesis translate_off
+longint p2i_fsq_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if ((i1_lim_r !== (i_first && i_code_limit_r)) || (i1_pop_r !== (i_first && pop_direct_r)))
+        $fatal(1, "P2I FIRSTQ MISMATCH: the first clock beyond the code limit %b, of a direct POP %b; before: first clock %b, limit %b, POP %b", i1_lim_r, i1_pop_r,
+               i_first, i_code_limit_r, pop_direct_r);
+    if (i1_lim_r) p2i_fsq_n[0] <= p2i_fsq_n[0] + 1;
+    if (i1_lim_r && stall) p2i_fsq_n[1] <= p2i_fsq_n[1] + 1;
+    if (i1_pop_r) p2i_fsq_n[2] <= p2i_fsq_n[2] + 1;
+    if (i1_pop_r && stall) p2i_fsq_n[3] <= p2i_fsq_n[3] + 1;
+end
+final $display("[z486] firstq coverage: first clocks beyond the code limit %0d (stalled %0d), of a direct POP %0d (stalled %0d)", p2i_fsq_n[0], p2i_fsq_n[1],
+               p2i_fsq_n[2], p2i_fsq_n[3]);
+// synthesis translate_on
+
 // P2i Lab (sh1c, the Fast core, 2026-12-05): the word in q is a one-word shift's (decoder.sv
 // instr_sh1w: C0 / C1 / D0 / D1 on a register, entered at its SHIFT2 word 0FA / 106, its SHIFT1
 // state loaded at the issue): set by the issue that loads the word, cleared when it executes and by
@@ -2969,8 +3131,10 @@ end
 // executes. The shifter then takes its operand from the register (shifter.sv sh1c_fast).
 `ifdef P2I_CORE_FAST
 logic sh1c_fw_r;
+// P2i Lab (divlate, timing only, 2026-12-24): any_fault_issue, without a division's overflow, the latest signal of any_fault: it comes deep in DIV's
+// routine, where nothing issues and these registers are 0 (check "P2I DIVLATE").
 always_ff @(posedge clk)
-    if (!reset_n || any_fault || interrupt_entry)
+    if (!reset_n || any_fault_issue || interrupt_entry)
         sh1c_fw_r <= 1'b0;
     else if (iss_sh)                                                         // (isscopy)
         sh1c_fw_r <= i_bus.sh1w;
@@ -2987,8 +3151,13 @@ wire sh1c_b = (i_bus.operand_size == 2'd0), sh1c_w = (i_bus.operand_size == 2'd1
 wire sh1c_h = i_bus.dst_reg_sel[2];
 wire sh1c_rol = i_bus.sh1w && (i_bus.shift_operation == ROL), sh1c_ror = i_bus.sh1w && (i_bus.shift_operation == ROR);
 wire sh1c_sar = i_bus.sh1w && (i_bus.shift_operation == SAR);
+// synthesis translate_off
+always @(posedge clk)
+    if (reset_n && div_overflow && (i_issue || iss_sh || sh1c_fw_r || sh1c_np_r || (|sh1c_rt_r) || (|sh1c_sg_r)))
+        $fatal(1, "P2I DIVLATE MISMATCH: a division's overflow at %08x beside an issue %b %b or a one-word shift %b %b", EIP, i_issue, iss_sh, sh1c_fw_r, sh1c_np_r);
+// synthesis translate_on
 always_ff @(posedge clk)
-    if (!reset_n || any_fault || interrupt_entry) begin
+    if (!reset_n || any_fault_issue || interrupt_entry) begin                // (divlate)
         sh1c_np_r <= 1'b0;
         sh1c_rt_r <= 11'd0;
         sh1c_sg_r <= 7'd0;
@@ -3010,6 +3179,57 @@ always_ff @(posedge clk)
     end
 `endif
 
+
+`ifdef P2I_CORE_FAST
+// P2i Lab (shfold, timing only, 2026-12-24; the whole story: shifter.sv): what a one-word shift takes from where, decoded at its issue with its
+// count's upper part: shp_en = {bit 16k-1 of the barrel's former input: m_h, m_l; SAR's sign: d2_h, d2_l, d1_h, d1_l, sb_h, sb_l, sb_7, s1_h, s1_l, s0_h,
+// s0_l, s0_7; the register's pieces: D_hiU, D_loU, D_hi0, D_lo0, C_hiU .. C_lo0, B_lo1, B_lo0, A_hiU, A_loU, A_hi0, A_lo1, A_lo0}. Like sh1c_fw_r above, but a
+// fault does not clear them: the word that it puts in the shift's place, the first one of an exception's or an interrupt's routine, shifts nothing,
+// and clears them. Check "P2I SHFOLD" (shifter.sv). +p2i_shfold_break=5 (simulation only, a broken version for it): no word clears them.
+function automatic logic [28:0] shp_dec(input logic [2:0] op, input logic [1:0] sz, input logic h, input logic [4:0] raw);
+    logic b, w, d, rol, ror, shl, rt, sar, z, g16, g8, z16, r4, p0b, p1b, p0w, p1w, p0l, p0u, p1l, p1u, p2l, p2u;
+    begin
+        b = (sz == 2'd0);  w = (sz == 2'd1);  d = sz[1];
+        rol = (op == 3'd0);  ror = (op == 3'd1);  shl = op[2] && !op[0];  rt = op[2] && op[0];  sar = (op == 3'd7);
+        z = (raw == 5'd0);  g16 = raw[4] && (raw[3:0] != 4'd0);  g8 = raw[4] || (raw[3] && (raw[2:0] != 3'd0));  z16 = (raw[3:0] == 4'd0);  r4 = raw[4];
+        p0b = rol || ror || (rt && !r4);
+        p1b = rol || ror || (shl && !g8);
+        p0w = rol || ror || (rt && !r4) || (shl && z);
+        p1w = (rol && !z16) || ror || (shl && !z && !g16);
+        p0l = (rol && (z || g16)) || ((ror || rt) && !r4) || (shl && z);
+        p0u = (rol && !z && !g16) || ((ror || rt) && r4);
+        p1l = (rol && !z && !g16) || (ror && r4) || (shl && !z && !g16);
+        p1u = (rol && (z || g16)) || ((ror || rt) && !r4) || (shl && z);
+        p2l = (rol && g16) || (ror && !r4) || (shl && g16);
+        p2u = (rol && !z && !g16) || (ror && r4) || (shl && !z && !g16);
+        shp_dec = {r4 && rt && !b && h, r4 && ((sar && b && h) || (rt && !b && !h)),                                           // m_h, m_l
+                   sar && d && h, sar && d && !h, sar && d && r4 && h, sar && d && r4 && !h,                                    // d2_h, d2_l, d1_h, d1_l
+                   sar && w && h, sar && ((b && h) || (w && !h)), sar && b && !h,                                               // sb_h, sb_l, sb_7
+                   sar && w && r4 && h, sar && ((b && h) || (w && r4 && !h)),                                                   // s1_h, s1_l (s1_7 = sb_7)
+                   sar && r4 && w && h, sar && r4 && ((b && h) || (w && !h)), sar && r4 && b && !h,                             // s0_h, s0_l, s0_7
+                   d && p2u && h, d && p2u && !h, d && p2l && h, d && p2l && !h,                                                // D_hiU, D_loU, D_hi0, D_lo0
+                   d && p1u && h, d && p1u && !h, h && ((w && p1w) || (d && p1l)), !h && ((w && p1w) || (d && p1l)),            // C_hiU, C_loU, C_hi0, C_lo0
+                   b && !h && p1b, (w && !h && p0w) || (d && !h && p0l) || (b && h && p1b),                                     // B_lo1, B_lo0
+                   d && p0u && h, d && p0u && !h, h && ((w && p0w) || (d && p0l)), b && h && p0b,                               // A_hiU, A_loU, A_hi0, A_lo1
+                   !h && ((b && p0b) || (w && p0w) || (d && p0l))};                                                             // A_lo0
+    end
+endfunction
+logic shp_keep_sim = 1'b0;
+// synthesis translate_off
+integer p2i_shpk;
+initial if ($value$plusargs("p2i_shfold_break=%d", p2i_shpk)) shp_keep_sim = (p2i_shpk == 5);
+// synthesis translate_on
+`Z486_KEEP logic        shp_np_r;
+`Z486_KEEP logic [28:0] shp_en_r;
+always_ff @(posedge clk)
+    if (!reset_n)
+        {shp_np_r, shp_en_r} <= 30'd0;
+    else if (iss_sh)
+        {shp_np_r, shp_en_r} <= {30{i_bus.sh1w}} & {1'b1, shp_dec(i_bus.shift_operation, i_bus.operand_size, i_bus.dst_reg_sel[2],
+                                                                  i_bus.opcode[4] ? 5'd1 : i_bus.immediate[4:0])};
+    else if (uc_exec && !shp_keep_sim)
+        {shp_np_r, shp_en_r} <= 30'd0;
+`endif
 
 // synthesis translate_off
 always_ff @(posedge clk) begin
@@ -3453,6 +3673,7 @@ assign d2_kept_sel = 1'b0;
 `endif
 gpr_ref_t ea_base_ref;
 gpr_ref_t ea_index_ref;
+wire [1:0] ea_vk;                   // P2i Lab (eavld): whether the address in D2 has {an index, a base}, once more
 wire [2:0]  ea_base_cmp, ea_index_cmp;       // P2i Lab (eafold): copies of their numbers
 wire [19:0] ea_sel_b;                        // P2i Lab (easel): what stands in the address's two terms (address_unit.sv)
 wire [17:0] ea_sel_x;
@@ -3764,7 +3985,7 @@ localparam bit FMV = 1'b1;
 localparam bit FMV = 1'b0;
 `endif
 wire        uc_fmv_rd  = FMV && uc_active && (uc_buscode == BUSOP_RD_FMV);
-wire        uc_fmv_wr  = FMV && uc_active && (uc_buscode == BUSOP_WR_FMV);
+wire        uc_fmv_wr  = FMV && uc_active && uc_xw[7];                                   // (xwpre: BUSOP_WR_FMV)
 wire        uc_fmv_ind = FMV && (uc_buscode == BUSOP_IND_FMV);
 wire        uc_fmv_sub1 = (uc[7:6] == 2'b01);
 wire        uc_scd_rd  = FMV && uc_active && (uc_buscode == BUSOP_RD_SCD);       // P2i Lab (scd): REP SCAS's (B58-B5A)
@@ -3795,6 +4016,12 @@ segmentation_unit #(.RESET_CS_BASE(RESET_CS_BASE)) seg_unit (        // P2i Lab 
     .exec_em_pre      (uc_em_pre),                 // P2i Lab (effpre)
     .exec_em_ss       (uc_seg_pre[4] && seg_mrm_ss_r),
     .exec_seg_wcs     (uc_seg_wc[1:0]),
+    .exec_seg_wck     (uc_seg_wc[5:2]),            // P2i Lab (segsrc)
+    .exec_seg_sel     (uc_wdst[10:0]),             // P2i Lab (segwt)
+    .exec_seg_sr      (i.seg_reg_sel),
+    .exec_seg_cnt     (uc_cnt_seg),
+    .exec_seg_sval    (seg_sval),                  // P2i Lab (segsrc)
+    .exec_seg_tval    (seg_tval),
     .exec_seg_data    (uc_seg_data),
     // P2i Lab (study 7, ssrt): the two sources of uc_seg_data, so that the SS room threshold
     // and the flat flags take each command's payload from its own source
@@ -3843,6 +4070,7 @@ segmentation_unit #(.RESET_CS_BASE(RESET_CS_BASE)) seg_unit (        // P2i Lab 
     .check_en         (mem_op_eligible),
     .is_mem_op        (gp_fault_mem_op),
     .is_write         (gp_fault_wr_op),
+    .is_write_wd      (uc_xw[8]),              // P2i Lab (gpflat)
     .eff_mask_pending (eff_mask_pending),
     .seg_base_exec    (seg_base_exec),
     .eff_mask_exec    (eff_mask_exec),
@@ -3861,8 +4089,10 @@ segmentation_unit #(.RESET_CS_BASE(RESET_CS_BASE)) seg_unit (        // P2i Lab 
     .au_instr(i_bus),
 `ifdef P2I_CORE_FAST
     .au_d2_start(skl_en[6]),                   // P2i Lab (skelen)
+    .au_d2_start_rst(skl_er),                  // P2i Lab (easrst)
 `else
     .au_d2_start(pb_ce),
+    .au_d2_start_rst(pb_ce || !reset_n),       // P2i Lab (easrst)
 `endif
     .au_d2_ea(skel_load_ea_dec),
     .au_d2_ea_raw(d1_ea_raw),                  // P2i Lab (earraw)
@@ -3894,6 +4124,7 @@ segmentation_unit #(.RESET_CS_BASE(RESET_CS_BASE)) seg_unit (        // P2i Lab 
     // Datapath: I-bus base/index reads and E-stage operands
     .au_ea_base(ea_base_ref),
     .au_ea_index(ea_index_ref),
+    .au_ea_vk(ea_vk),                          // P2i Lab (eavld)
     .au_ea_base_cmp(ea_base_cmp),              // P2i Lab (eafold)
     .au_ea_index_cmp(ea_index_cmp),
     .au_ea_sel_b(ea_sel_b),                    // P2i Lab (easel)
@@ -3970,6 +4201,7 @@ initial if ($test$plusargs("p2i_irfseg_break")) irfseg_break_sim = 1'b1;
 `Z486_KEEP reg [2:0] irf_xi_r;
 `Z486_KEEP reg       irf_own_r;                         // P2i Lab (segkind): COUNTR names a segment register
 wire [3:0] uc_irf_seg = irf_seg_r;
+assign uc_cnt_seg = irf_seg_r;                          // P2i Lab (segwt)
 // P2i Lab (xdidx, timing only, 2026-12-17): the descriptor register of the word's target (segmentation_unit.sv, xd_idx: ES to GS 0 to
 // 5, TR 6, any other 7) directly from the same four sources. The target was put together first, then compared with the segments'
 // numbers, then turned into this index. Check "P2I XDIDX MISMATCH" (segmentation_unit.sv). +p2i_xdidx_break=N (simulation only,
@@ -4069,6 +4301,27 @@ end
 final if (p2i_sb_n != 0) $display("[z486] sbrlim coverage: refused loads of a segment register %0d", p2i_sb_n);
 // synthesis translate_on
 wire        sbr_refused = i_first && i_code_limit_r && !sbrlim_off_sim && !sbrlim_break_sim;
+// P2i Lab (len16es, a correction, both cores, 2026-12-24): behind 15 prefix bytes and the opcode 88h or 89h the row of the decode tables, read a clock before the
+// 0F flag of len15, is 00A, whose first word writes the visible ES. That instruction is refused in the same clock (#GP(0)), and a refused first word writes no
+// selector now. In protected mode 8Eh does the same (its row holds 00E there, the same word). No other opcode and no other register is reached that way (gm_len,
+// real mode, 1,536 instructions; lvV21_a0 to a5, protected and virtual-8086 mode, 2,304). +p2i_len16es_off (simulation): as before.
+logic       len16es_off_sim = 1'b0, len16es_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_len16es_off")) len16es_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_len16es_break")) len16es_break_sim = 1'b1;
+// Check: a refused first word writes no selector (+p2i_len16es_break must stop on gm_len and lvV21_m).
+logic [79:0] p2i_l16_r;
+logic        p2i_l16_v = 1'b0;
+int unsigned p2i_l16_n = 0;
+always @(posedge clk) begin
+    if (reset_n && p2i_l16_v && !len16es_off_sim && ({ES, SS, DS, FS, GS} !== p2i_l16_r))
+        $fatal(1, "P2I LEN16ES MISMATCH: ES SS DS FS GS %020x behind the first word of a refused instruction, before %020x", {ES, SS, DS, FS, GS}, p2i_l16_r);
+    p2i_l16_v <= reset_n && uc_exec && i_first && i_code_limit_r;
+    p2i_l16_r <= {ES, SS, DS, FS, GS};
+    if (reset_n && uc_exec && i_first && i_code_limit_r) p2i_l16_n <= p2i_l16_n + 1;
+end
+final if (p2i_l16_n != 0) $display("[z486] len16es coverage: first words of refused instructions %0d", p2i_l16_n);
+// synthesis translate_on
 always_comb begin
     uc_seg_cmd = SEG_CMD_NONE;
     uc_seg_data = dest_value;
@@ -4260,10 +4513,13 @@ assign invlpg_active = uc_active && i_first &&
 // off, a page table entry written by the page walker
 assign pf_tl_kill_all = cache_off_req || cache_off_sim || paging_walk_wr;
 `endif
-wire invlpg_priv_fault = invlpg_active && pe && (cpl != 2'b00);
-// P2i Lab (pgcap, timing only, 2026-12-20): without the segment check, which stood in front of the TLB's write port: an INVLPG that faults
-// on its segment drops the page's entry too, which only makes the next access to the page read its tables again.
-wire invlpg_request = invlpg_active && !invlpg_priv_fault;
+// P2i Lab (clwuc, both cores, 2026-12-24): its #GP waits for the microcode read of the instruction in front (MOV AL/eAX,moffs with a line that is not in the L1),
+// whose delay slot is this very clock: else the older one's register would keep what it had.
+wire invlpg_priv = invlpg_active && pe && (cpl != 2'b00);
+wire invlpg_priv_fault = invlpg_priv && !ucrd_miss_o;
+// P2i Lab (pgcap, timing only, 2026-12-20): without the segment check, which stood in front of the TLB's write port. (Since invseg an INVLPG makes no segment
+// check at all. Through a null segment, whose base is FFFFFFFFh here, it drops the page of the address minus 1.)
+wire invlpg_request = invlpg_active && !invlpg_priv;
 wire invlpg_ack;
 // Waiting for an older page walk does not depend on seg_fault.
 assign stall_invlpg = invlpg_active && !invlpg_priv_fault && !invlpg_ack;
@@ -4383,7 +4639,7 @@ always @(posedge clk)
 // the older one faults. Nothing issues meanwhile (the younger one's token waits in a replay slot), and nothing executes but the first word of a direct POP, whose
 // new ESP the fault's 898 takes back. Anything else behind a load issues with
 // its hit only. Program tests/p2i/p2i_clwait. Check "P2I CLWAIT": at the fault no direct load is on its way but the instruction's own.
-// +p2i_clwait_off (simulation): as before (the check is silent). +p2i_clwait_break=N (simulation only, broken versions for it): 1, a load on the slow path is
+// +p2i_clwait_off (simulation): as before (the check is silent, P2I CLWUC is not). +p2i_clwait_break=N (simulation only, broken versions for it): 1, a load on the slow path is
 // not waited for; 2, one in EX or in the replay slot is not.
 logic       clwait_off_sim = 1'b0;
 logic [1:0] clwait_break_sim = 2'd0;
@@ -4402,7 +4658,10 @@ always_ff @(posedge clk) clw_r <= reset_n && clw_on && clw_hold && !any_fault &&
 // synthesis translate_off
 logic   p2i_clw_ld = 1'b0;                  // the instruction in its first clock is a direct load
 logic   p2i_clw_f = 1'b0;                   // the fault stood in the clock before, too (a stall)
-longint p2i_clw_n = 0, p2i_clw_w = 0, p2i_clw_a = 0;
+logic   p2i_clw_um = 1'b0;                  // in the clock before a microcode read was on its way
+longint p2i_clw_n = 0, p2i_clw_w = 0, p2i_clw_a = 0, p2i_clw_u = 0;
+logic   p2i_clwuc_off = 1'b0;               // (clwuc) +p2i_clwuc_off: as before, the check silent; +p2i_clwuc_break=1: as before, for the check
+initial if ($test$plusargs("p2i_clwuc_off")) p2i_clwuc_off = 1'b1;
 wire [2:0] p2i_clw_t = 3'(data_access_inst.vipt_load_ex_r.valid) + 3'(data_access_inst.vipt_load_replay_r.valid) +
                        3'(data_access_inst.vipt_load_replay2_r.valid) + 3'(vipt_load_slow_busy);      // the loads on their way
 always @(posedge clk) begin
@@ -4414,13 +4673,19 @@ always @(posedge clk) begin
     if (reset_n && code_limit_fault && !p2i_clw_f && !page_fault && !clwait_off_sim && (p2i_clw_t !== 3'(p2i_clw_ld)))
         $fatal(1, "P2I CLWAIT MISMATCH: the code limit's fault at %08x while %0d direct loads are on their way (the instruction is one: %b)", EIP,
                p2i_clw_t, p2i_clw_ld);
-    if (reset_n && clw_r && (i_issue || uc_exec))
+    p2i_clw_um <= data_access_inst.ucrd_miss_busy;
+    // (clwuc: behind a microcode read the refused one's first word waits in EX: it ends in the clock of its fault, like every refused one's without a wait)
+    if (reset_n && clw_r && (i_issue || (uc_exec && !(code_limit_fault && p2i_clw_um))))
         $fatal(1, "P2I CLWAIT MISMATCH: an issue %b or an executed word %b (%03x) while the code limit's fault waits", i_issue, uc_exec, uc_addr);
+    if (reset_n && (code_limit_fault || invlpg_priv_fault) && data_access_inst.ucrd_miss_busy && !p2i_clwuc_off)
+        $fatal(1, "P2I CLWUC MISMATCH: the fault of the instruction at %08x (limit %b, INVLPG %b) while a microcode read of the one in front is on its way", EIP,
+               code_limit_fault, invlpg_priv_fault);
+    if (reset_n && clw_on && i_first && data_access_inst.ucrd_miss_busy) p2i_clw_u <= p2i_clw_u + 1;
     if (reset_n && clw_on && i_first && vipt_load_front && xl_kept_r)      // (first clock only: a RET that itself lies beyond the limit sets xl_kept_r while it waits)
         $fatal(1, "P2I CLWAIT MISMATCH: a refused transfer behind a load on its way (%08x)", EIP);
 end
-final $display("[z486] clwait coverage: code limit faults %0d, of them behind a load on its way %0d, the older load's fault came first %0d", p2i_clw_n, p2i_clw_w,
-               p2i_clw_a);
+final $display("[z486] clwait coverage: clocks with a code limit fault %0d, of them behind a load on its way %0d, the older load's fault came first %0d, clocks behind a microcode read that has missed %0d",
+               p2i_clw_n, p2i_clw_w, p2i_clw_a, p2i_clw_u);
 // synthesis translate_on
 reg         xl_pf_r;                    // P2i Lab (xferlim, below): the last word restarted the prefetch beyond the code segment's limit
 reg         xl_cnt_r;                   // P2i Lab (loopcx, below): the fault gives back the count of a LOOP
@@ -4435,8 +4700,27 @@ initial if (!$value$plusargs("p2i_xlim_break=%d", xlim_break_sim)) xlim_break_si
 // P2i Lab (dlim): vipt_seg_fault, the segment fault of a direct load dropped past its limit
 // P2i Lab (owntwo, timing only, 2026-12-17): the limit check's two answers (segmentation_unit.sv) come last: what enables them and the
 // other faults are worked out beside it
-`Z486_KEEP_NODE wire gp_lim_en = mem_op_eligible && gp_fault_mem_op && !mem_seg_is_io && !rd_fast_valid_r;
-`Z486_KEEP_NODE wire gp_others = (gp_lim_en && seg_rw_fault) || invlpg_priv_fault || code_limit_fault || vipt_seg_fault || xl_pf_r;
+// P2i Lab (gpflat, timing only, both cores, 2026-12-24): THE FAULT'S FRONT. The word came in through its destination's decode, the x87's request, the kind of
+// access, this enable and the other faults: six gates and five ways in front of the signal that stops every unit, the slowest path of a compile
+// (-5.07 ns). The word's part is a register now (xwpre), what registers give stands in two nodes of its own (gp_el0, gp_wd0), the enable is one gate
+// behind the two late ones (the x87's request, the microcode read's stall), and the segment's write or read permission joins the limit check's halves
+// (segmentation_unit.sv) instead of the other faults, chosen by a register of the word (uc_xw[8]: it writes, or checks the right to), without a fast
+// read's own check, in whose clock this enable is 0: three gates. The same function. Checks "P2I GPFLAT" (below) and "P2I OWNTWO". +p2i_gpflat_break=N
+// (simulation only, broken versions for them): 1, the x87's own read is not checked; 2, a word is checked while an older read holds it; 3
+// (segmentation_unit.sv), a missing permission is no fault; 4 (x87_unit.sv), the middle word of an m80 load does not ask; 5 (as 3), a write is none.
+logic [2:0] gpflat_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_gpflat_break=%d", gpflat_break_sim)) gpflat_break_sim = 3'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire gp_el0;                                                          // (below, with mem_op_eligible)
+// P2i Lab (invseg, both cores, 2026-12-24): INVLPG makes no segment check: neither the limit nor the rights. Test: lvV4_i1. +p2i_invseg_off (simulation): as before.
+logic       invseg_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_invseg_off")) invseg_off_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire gp_wd0 = (invlpg_active && invseg_off_sim) || x87_direct_chk || dl_live_r || (uc_xw[6] && !x87_st4_void);
+`Z486_KEEP_NODE wire gp_lim_en = gp_el0 && !(stall_ucrd && (gpflat_break_sim != 3'd2)) && (gp_wd0 || (x87_direct_mem_req && (gpflat_break_sim != 3'd1)));
+`Z486_KEEP_NODE wire gp_others = invlpg_priv_fault || code_limit_fault || vipt_seg_fault || xl_pf_r;
 assign gp_fault_trigger = (gp_lim_en && (|seg_lim_p)) || gp_others;                   // (limx: one gate behind the four halves)
 // P2i Lab (rmidt, segmentation_unit.sv): a fault in this clock is that of a vector past the IDT's limit in real mode: a double fault
 wire        rm_idt_fault = gp_lim_en && (mem_seg_sel == SEG_IDT) && !pe;
@@ -4470,6 +4754,7 @@ always @(posedge clk)
 // synthesis translate_on
 // div_overflow fires only at the first DIV7/PREDIV word
 assign any_fault_issue = gp_fault_trigger || page_fault;
+`Z486_KEEP_NODE wire afi_gw = gp_fault_trigger || page_fault;                                             // P2i Lab (gwlane): the same, for the general registers' lanes
 assign any_fault = any_fault_issue || div_overflow;
 // P2i Lab: any_fault without the segment #GP (seg_gp_fault && !rd_fast_valid_r), for the direct
 // load's write-back token in data_access: in every cycle in which that token can be set a load
@@ -4542,6 +4827,24 @@ assign mem_op_eligible = core_live && !mem_servicing && (!recipe_slot_stale || r
                          !throttle_parked_r && !stall_pace && !vipt_load_exec_block;
 // P2i Lab (x1cross, timing only): without the two that stall by themselves (stall_ucrd, stall_pace), for a stall's own term
 wire   mem_op_elig_ns  = core_live && !mem_servicing && (!recipe_slot_stale || rnibus_break_sim) && !throttle_parked_r && !vipt_load_exec_block;
+assign gp_el0 = mem_op_elig_ns && !stall_pace && !mem_seg_is_io && !rd_fast_valid_r;        // P2i Lab (gpflat): the check's enable without the word and stall_ucrd
+// synthesis translate_off
+longint p2i_gpf_n [0:3] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (gp_lim_en !== (mem_op_eligible && ((invlpg_active && invseg_off_sim) || x87_direct_mem_req || x87_direct_chk || dl_live_r ||
+                                           (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D) && !x87_st4_void)) && !mem_seg_is_io && !rd_fast_valid_r))
+        $fatal(1, "P2I GPFLAT MISMATCH: the segment check's enable %b, before %b (word %03x bus %02x eligible %b, stalled by a read %b, x87 %b %b)", gp_lim_en,
+               !gp_lim_en, uc_addr, uc_buscode, mem_op_eligible, stall_ucrd, x87_direct_mem_req, x87_direct_chk);
+    if (uc_xw[8] !== (uc_is_write || (uc_is_check_write && !uc_check_read)))
+        $fatal(1, "P2I GPFLAT MISMATCH: the word %03x writes or checks the right to %b, before %b", uc_addr, uc_xw[8], !uc_xw[8]);
+    if (gp_lim_en && x87_direct_mem_req && !gp_wd0) p2i_gpf_n[0] <= p2i_gpf_n[0] + 1;
+    if (gp_el0 && stall_ucrd && (gp_wd0 || x87_direct_mem_req)) p2i_gpf_n[1] <= p2i_gpf_n[1] + 1;
+    if (gp_lim_en && seg_rw_fault && !(|seg_lim_f)) p2i_gpf_n[2] <= p2i_gpf_n[2] + 1;
+    if (gp_lim_en && (|seg_lim_f)) p2i_gpf_n[3] <= p2i_gpf_n[3] + 1;
+end
+final $display("[z486] gpflat coverage: x87 reads checked %0d, checks that waited for an older read %0d, faults by the permission alone %0d, by the limit %0d",
+               p2i_gpf_n[0], p2i_gpf_n[1], p2i_gpf_n[2], p2i_gpf_n[3]);
+// synthesis translate_on
 // synthesis translate_off
 int p2i_rnibus_n = 0;
 always @(posedge clk)
@@ -4593,7 +4896,25 @@ assign pg_cpl_data = ucrd_slow_submit ? ucrd_cpl_r : pg_cpl;   // P2i Lab (pfcpl
 
 // Registered fault redirect state.
 reg         gp_fault_r;
+wire        gp_fault_wait;              // P2i Lab (clwst): its redirect waits for the microcode ROM
 reg  [2:0]  flt_entry_r;             // P2i Lab (tssflt): bits 5 to 3 of its address (was ss_fault_r)
+
+// synthesis translate_off
+// P2i Lab: check "P2I XRDCPL" (xrdcpl, 2026-12-24): an x87 operand read in its instruction's issue clock takes the level of the program (CS, one clock later), not that of the
+// microcode word in EX, which may be a descriptor's read of the instruction in front. "P2I UCRD0" (data_access.sv) compares with the design's own expression only.
+reg p2i_xc_r = 1'b0;
+int p2i_xc_n = 0, p2i_xc_3 = 0;
+always @(posedge clk) begin
+    p2i_xc_r <= reset_n && x87_iss_taken;
+    if (reset_n && p2i_xc_r) begin
+        p2i_xc_n <= p2i_xc_n + 1;
+        if (cpl == 2'd3) p2i_xc_3 <= p2i_xc_3 + 1;
+        if (ucrd_cpl_r !== cpl)
+            $fatal(1, "P2I XRDCPL MISMATCH: an x87 operand read at its issue takes level %0d, the program runs at level %0d (EIP %08x)", ucrd_cpl_r, cpl, EIP);
+    end
+end
+final $display("[z486] xrdcpl coverage: x87 operands read at their issue %0d, at level 3 %0d", p2i_xc_n, p2i_xc_3);
+// synthesis translate_on
 
 wire        mem_req_to_paging = (mem_op_eligible &&
                                  (uc_data_busreq || x87_direct_mem_req) &&
@@ -5000,9 +5321,9 @@ always @(posedge clk) begin
                      (memory_inst.bus_unit_inst.ext_direct_dout_r !== p2i_fv_d) || !memory_inst.bus_unit_inst.vwq_dpush_r))
         $fatal(1, "P2I FMVID MISMATCH: the queue has %08x at %08x (bytes %b), the short loop wrote %08x at %08x", memory_inst.bus_unit_inst.ext_direct_dout_r,
                {memory_inst.bus_unit_inst.vwq_addr[p2i_fv_ix], 2'b00}, memory_inst.bus_unit_inst.vwq_be[p2i_fv_ix], p2i_fv_d, {p2i_fv_a, 2'b00});
-    if (reset_n && fmv_vid_push && (!is_device_page(fmv_page_r, ramin_dc) || (op_size != 2'd2) || !p2i_fv_lv || (p2i_fv_last !== p2i_fv_page)))
+    if (reset_n && fmv_vid_push && (!is_device_page(fmv_page_r, {ramin_da[3], ramin_dc}) || (op_size != 2'd2) || !p2i_fv_lv || (p2i_fv_last !== p2i_fv_page)))
         $fatal(1, "P2I FMVID MISMATCH: a double word for page %05x (device %b, size %0d), the paging unit's last posted write went to %05x (%b)", fmv_page_r,
-               is_device_page(fmv_page_r, ramin_dc), op_size, p2i_fv_last, p2i_fv_lv);
+               is_device_page(fmv_page_r, {ramin_da[3], ramin_dc}), op_size, p2i_fv_last, p2i_fv_lv);
     // "P2I FMVPG MISMATCH": the page of the routine's last write, by the port that it took (a walk's own writes of the tables apart), and whether it was a device
     if (uc_exec && ((uc_addr == UADDR_MOVS_WR1) || (uc_addr == UADDR_MOVS_WR))) begin
         p2i_lw_v <= st_take;
@@ -5014,9 +5335,9 @@ always @(posedge clk) begin
         p2i_lw_v <= 1'b1;
         p2i_lw_pg <= paging_inst.dcache_req_phys_addr[31:12];
     end
-    if (reset_n && uc_exec && uc_fmv_wr && (!p2i_lw_v || (p2i_lw_pg !== fmv_page_r) || (fmv_vid_r !== is_device_page(fmv_page_r, ramin_dc))))
+    if (reset_n && uc_exec && uc_fmv_wr && (!p2i_lw_v || (p2i_lw_pg !== fmv_page_r) || (fmv_vid_r !== is_device_page(fmv_page_r, {ramin_da[3], ramin_dc}))))
         $fatal(1, "P2I FMVPG MISMATCH: the short loop writes to page %05x (video memory %b, device %b), the routine's last write went to page %05x (%b)", fmv_page_r,
-               fmv_vid_r, is_device_page(fmv_page_r, ramin_dc), p2i_lw_pg, p2i_lw_v);
+               fmv_vid_r, is_device_page(fmv_page_r, {ramin_da[3], ramin_dc}), p2i_lw_pg, p2i_lw_v);
     if (reset_n && uc_exec && (uc_addr == UADDR_FMV)) p2i_lw_n[p2i_lw_unk] <= p2i_lw_n[p2i_lw_unk] + 1;
     if (reset_n && fmv_vid_push) p2i_fv_n <= p2i_fv_n + 1;
     if (reset_n && fmv_vid_wr && !fmv_vid_push) p2i_fv_wait <= p2i_fv_wait + 1;
@@ -5282,7 +5603,9 @@ data_access data_access_inst (
     .mem_servicing(mem_servicing),
     .paging_demand_idle(paging_demand_idle),
     .pg_cpl(pg_cpl),
+    .iss_cpl(cpl),               // P2i Lab (xrdcpl)
     .vipt_tlb_dirty(vipt_tlb_dirty),
+    .vipt_tlb_raw(vipt_tlb_raw),            // P2i Lab (xhit)
     .vipt_tlb_hit(vipt_tlb_hit),
     .vipt_tlb_is_vga_mem(vipt_tlb_is_vga_mem),
     .ramin(ramin_da),                            // P2i Lab (ramin)
@@ -5361,6 +5684,9 @@ data_access data_access_inst (
     .vipt_load_capw2(vipt_load_capw2),         // P2i Lab (capw)
     .vipt_load_cap_oh(vipt_load_cap_oh),       // P2i Lab (capreg)
     .vipt_load_caps_data(vipt_load_caps_data),
+    .vipt_load_capk(vipt_load_capk),                        // P2i Lab (capmis)
+    .vipt_load_capf(vipt_load_capf),
+    .vipt_load_capo(vipt_load_capo),
     .vipt_load_alu_dst_capture_dst(vipt_load_alu_dst_capture_dst),
     .vipt_load_alu_dst_capture_size(vipt_load_alu_dst_capture_size),
     .vipt_load_wb_alu_op_r(vipt_load_wb_alu_op_r),
@@ -5373,6 +5699,7 @@ data_access data_access_inst (
     .vipt_load_wb_fwd_mask_r(vipt_load_wb_fwd_mask_r),
     .vipt_load_wb_fwd_v_r(vipt_load_wb_fwd_v_r),                  // P2i Lab (eatwo)
     .vipt_load_wb_fwd_ix_r(vipt_load_wb_fwd_ix_r),
+    .vipt_load_wb_fwd_vc_r(vipt_load_wb_fwd_vc_r),                // P2i Lab (ldeq)
     .vipt_load_wb_dst_r(vipt_load_wb_dst_r),
     .vipt_load_wb_woh_r(vipt_load_wb_woh_r),     // P2i Lab (splitw)
     .vipt_load_wb_is_alu_r(vipt_load_wb_is_alu_r),
@@ -5473,6 +5800,7 @@ data_access data_access_inst (
     .vipt_load_replay_r(vipt_load_replay_r), .vipt_replay_dst_onehot(vipt_replay_dst_onehot),      // (payfree)
     .vipt_load_slow_busy(vipt_load_slow_busy),
     .vipt_load_front(vipt_load_front),      // P2i Lab (clwait)
+    .ucrd_miss_o(ucrd_miss_o),              // P2i Lab (clwuc)
     .vipt_load_slow_wait_r(vipt_load_slow_wait_r),
     .vipt_seg_fault(vipt_seg_fault),
     .vipt_seg_wait(vipt_seg_wait),                                                                   // P2i Lab (ldlim)
@@ -5536,7 +5864,7 @@ paging_unit paging_inst (
     .reset_n            (reset_n),
     .cr0                (CR0),
     .cr3                (CR3),
-    .cr3_write          (cr3_write),
+    .cr3_write          (cr3_write || ((spkill_a20_r != a20_r) && !a20cls_off_sim)),       // P2i Lab (a20cls): the TLB keeps the pages' class
     .invlpg_req         (invlpg_request),
     .invlpg_linear      (ind_linear),
     .invlpg_ack         (invlpg_ack),
@@ -5592,6 +5920,7 @@ paging_unit paging_inst (
     .vipt_tlb_writable  (vipt_tlb_writable),
     .vipt_tlb_user      (vipt_tlb_user),
     .vipt_tlb_dirty     (vipt_tlb_dirty),
+    .vipt_tlb_raw       (vipt_tlb_raw),        // P2i Lab (xhit)
     .vipt_tlb_is_vga_mem(vipt_tlb_is_vga_mem),
     .ramin              (ramin_pg),              // P2i Lab (ramin)
     .fast_opr_commit    (fast_opr_commit || x87_store_opr_commit),
@@ -5708,6 +6037,25 @@ logic pfgp_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_pfgp_off")) pfgp_off_sim = 1'b1;
 // synthesis translate_on
+// P2i Lab (clwst, 2026-12-24): THE REDIRECT STAYS UNTIL THE MICROCODE ROM TAKES IT. With paging off the word behind a store goes on for one clock before the L1
+// has taken the store; when the L1 is still filling a line, everything stalls from the next clock on. The fault of an instruction beyond the code segment's limit
+// came in that one clock, its redirect in the first stalled one: the sequencer took it, the ROM's address did not, and a word left there ran in the place of 85B.
+// Check "P2I FLTWORD". +p2i_clwst_off (simulation): as before.
+logic clwst_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_clwst_off")) clwst_off_sim = 1'b1;
+// synthesis translate_on
+assign gp_fault_wait = gp_fault_r && !microcode_rom_base_ce && !clwst_off_sim;
+// P2i Lab (esplim, a correction, both cores, 2026-12-25): A REFUSED TRANSFER'S STACK POINTER STAYS. A near CALL or RET whose target lies beyond the code segment's
+// limit is taken back: the frame gets the address and the stack pointer of the transfer (xferlim). The fault rises in the target's first word. When everything stalls
+// in that clock (a CALL's push that waits for the L1, which still fills a line), that word stays in EX, i_first stays 1, and the redirect waits (clwst): in the next
+// clock the stack pointer behind the transfer was written over the one that had just come back, and the #GP(0)'s frame told ESP 4 too low. While a refused word's
+// redirect waits, no instruction has its first clock. Check "P2I ESPLIM" (behind TMPeSP). +p2i_esplim_off (simulation): as before.
+logic esplim_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_esplim_off")) esplim_off_sim = 1'b1;
+// synthesis translate_on
+wire  i_first_live = i_first && !(gp_fault_r && !esplim_off_sim);
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         gp_fault_r <= 1'b0;
@@ -5718,9 +6066,10 @@ always_ff @(posedge clk) begin
         // own check), the page fault took the microcode's address in that clock and the #GP in the next one: the store was reported
         // as #GP(0) at its own address. A page fault of the instruction fetch is younger than the word in EX, and does not count here.
         // Check "P2I PFGP". +p2i_pfgp_off (simulation): as before.
-        gp_fault_r <= gp_fault_trigger && !(data_page_fault && !pfgp_off_sim);
+        gp_fault_r <= (gp_fault_trigger || gp_fault_wait) && !(data_page_fault && !pfgp_off_sim);          // (clwst)
         // P2i Lab (xlim, 2026-12-20): a fault of the instruction's own bytes or of its privilege is #GP whatever its operand's segment
         // (an instruction with a stack operand that ended beyond the code segment's limit raised #SS).
+        if (!gp_fault_wait)
         flt_entry_r <= flt_ss ? (flt_inner ? UADDR_INNER_STACK[5:3] : UADDR_STACK_FAULT[5:3])                       // (tssflt)
                               : (flt_tss   ? UADDR_TSS_FAULT[5:3]   : UADDR_GENERAL_FAULT1[5:3]);
     end
@@ -5742,6 +6091,30 @@ always @(posedge clk) begin
     end
 end
 final $display("[z486] pfgp coverage: a store's page fault in the clock of a #GP behind it %0d", p2i_pfgp_n);
+// P2I FLTWORD (P2i Lab, 2026-12-24): the first word that runs behind the redirect of a fault or of an interrupt is the word of its target. (The sequencer takes
+// the target in any clock; the ROM's address loads only when the ROM moves. A page fault may come in a clock in which its own access still holds the ROM: 8E9, which does nothing,
+// and 83F are then left out.)
+longint      p2i_fw_n = 0, p2i_fw_s = 0, p2i_fw_i = 0;
+logic        p2i_fw_on = 1'b0;
+logic [11:0] p2i_fw_t = '0;
+logic [31:0] p2i_fw_eip = '0;
+logic [6:0]  p2i_fw_w = '0;
+always @(posedge clk)
+    if (!reset_n) p2i_fw_on <= 1'b0;
+    else if (seq_fault_redirect.valid || seq_boundary_redirect.valid) begin
+        p2i_fw_on  <= 1'b1;
+        p2i_fw_t   <= seq_boundary_redirect.valid ? seq_boundary_redirect.target : seq_fault_redirect.target;
+        p2i_fw_eip <= EIP;
+        p2i_fw_w   <= {stall_mem, stall_wio, repeat_active, stall_rmw_probe, x87_store_hold, stall_fast_store, stall_pace};
+        p2i_fw_n   <= p2i_fw_n + 1;
+        if (!microcode_rom_base_ce) p2i_fw_s <= p2i_fw_s + 1;
+        if (!microcode_rom_base_ce && ifetch_page_fault) p2i_fw_i <= p2i_fw_i + 1;
+    end else if (p2i_fw_on && uc_exec) begin
+        p2i_fw_on <= 1'b0;
+        if ((uc_addr != p2i_fw_t) && !(((p2i_fw_t == UADDR_DOUBLE_FAULT) || (p2i_fw_t == UADDR_PAGE_FAULT)) && (uc_addr == p2i_fw_t + 12'd1)))
+            $fatal(1, "P2I FLTWORD MISMATCH: behind the redirect to %03x (EIP %08x, the ROM held by %b) the word %03x runs", p2i_fw_t, p2i_fw_eip, p2i_fw_w, uc_addr);
+    end
+final $display("[z486] fltword coverage: redirects %0d, in a clock in which the ROM stands %0d, of them a fetch's page fault %0d", p2i_fw_n, p2i_fw_s, p2i_fw_i);
 // synthesis translate_on
 
 // synthesis translate_off
@@ -6298,12 +6671,21 @@ logic [3:0] spc_break_sim = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_spc_break=%d", spc_break_sim)) spc_break_sim = 4'd0;
 // synthesis translate_on
+// P2i Lab (eipsel, timing only, both cores, 2026-12-24): A WORD THAT WRITES CR0 HAS EIP CHOSEN HERE, whether the write changes PE (two more gates and a far hop,
+// behind the word and the written value) or not: without that change it flushes nothing, as none of the seven words that write CR0 has a bus operation (PREF),
+// and nobody reads the address. uc_wr_cr0 is a register beside the word (ucode_rom.sv). Checks "P2I FLADD" and "P2I FLADR" (simulation).
+// +p2i_eipsel_break=1 (simulation only, a broken version for them): such a word restarts at IND.
+logic eipsel_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_eipsel_break=1")) eipsel_break_sim = 1'b1;
+// synthesis translate_on
+wire        eipsel_w       = uc_wr_cr0 && !eipsel_break_sim;
 wire [31:0] pf_other_ip    = (ret_redirect && (spc_break_sim != 4'd1)) ? vipt_load_wb_target_r :
 `ifdef P2I_CORE_FAST
                              ret_early           ? ret_pred_r :                         // P2i Lab (ret1)
 `endif
                              early_call_ns       ? br_call_target :                                // (fladr)
-                             (pe_toggle_ns || dbg_mode_flush) ? EIP :
+                             (eipsel_w || dbg_mode_flush) ? EIP :                                  // (eipsel: pe_toggle_ns)
                              uc_ctl_pref_opr     ? pf_opr_ip :
                                                    pf_flush_ip;
 wire [31:0] pf_other_addr  = CS_base + pf_other_ip;
@@ -6319,7 +6701,7 @@ wire [31:0] p2i_fladd_old  = ret_redirect        ? (CS_base + vipt_load_wb_targe
 logic p2i_fladd_go = 1'b0;                   // (from the second clock on: a bench writes CS's descriptor by hand in the first)
 always @(posedge clk) p2i_fladd_go <= reset_n;
 always @(posedge clk)
-    if (reset_n && p2i_fladd_go && (pf_other_addr !== p2i_fladd_old))
+    if (reset_n && p2i_fladd_go && (!uc_wr_cr0 || q_flush) && (pf_other_addr !== p2i_fladd_old))              // (eipsel: a write of CR0 without a flush has no address)
         $fatal(1, "P2I FLADD MISMATCH: restart address %08x, before %08x (RET %b, CALL %b, PE %b, DR7 %b, PREF_OPR %b)", pf_other_addr, p2i_fladd_old,
                ret_redirect, early_call_ns, pe_toggle_ns, dbg_mode_flush, uc_ctl_pref_opr);
 // synthesis translate_on
@@ -6395,6 +6777,11 @@ always @(posedge clk) if (reset_n && q_flush) begin
 end
 final $display("[z486] fladr coverage: flushes without a word that runs %0d, of CR0.PE %0d, of DR7 %0d", p2i_fladr_n[0], p2i_fladr_n[1],
                p2i_fladr_n[2]);
+longint p2i_eis_n [0:1] = '{default: 0};
+always @(posedge clk) if (reset_n && uc_wr_cr0 && uc_exec) p2i_eis_n[q_flush] <= p2i_eis_n[q_flush] + 1;
+always @(posedge clk)
+    if (reset_n && uc_wr_cr0 && uc_ctl_pref) $fatal(1, "P2I EIPSEL MISMATCH: word %03x writes CR0 and restarts the fetch", uc_addr);
+final $display("[z486] eipsel coverage: words that write CR0 without a flush %0d, with one %0d", p2i_eis_n[0], p2i_eis_n[1]);
 // synthesis translate_on
 `ifdef P2I_CORE_FAST
 // synthesis translate_off
@@ -6499,10 +6886,10 @@ assign uc_is_wio = uc_p_wio;  // WIO: wait for interrupt/IO (HLT, only with RPT)
 assign uc_is_rpt = uc_p_rpt;
 
 // GP Fault Detection — handled by segmentation_unit
-assign gp_fault_mem_op = invlpg_active || x87_direct_mem_req || x87_direct_chk ||    // (P2i Lab, xrd1)
+assign gp_fault_mem_op = (invlpg_active && invseg_off_sim) || x87_direct_mem_req || x87_direct_chk ||    // (P2i Lab, xrd1; invseg)
                          dl_live_r ||                                                // (P2i Lab, dl)
                          rd_fast_valid_r ||
-                         (uc_is_mem_busop && (uc_buscode != BUSOP_RD_D) && !x87_st4_void);      // (P2i Lab, st4)
+                         (uc_xw[6] && !x87_st4_void);      // (P2i Lab, st4; xwpre: a bus operation, not RD_D)
 // synthesis translate_off
 // P2i Lab (xrd1): x87_unit takes mem_read_complete as its read at the issue's: no paging read completes then
 always @(posedge clk)
@@ -6837,6 +7224,8 @@ microsequencer microsequencer_inst (
     .uc_alu_ix(uc_alu_ix),                  // P2i Lab (alucpy)
     .uc_alu_tree(uc_alu_tree),
     .uc_wr_sel(uc_wr_sel),
+    .uc_wdst(uc_wdst),                         // P2i Lab (segwt, gpdst)
+    .uc_xw(uc_xw),                             // P2i Lab (xwpre)
     .uc_ivs(uc_ivs),                           // P2i Lab (ivsrc)
     .uc_fpu_f8(uc_fpu_f8),
     .uc_force_word(uc_force_word),
@@ -7564,7 +7953,7 @@ always_ff @(posedge clk) begin
     xl_kept_r <= reset_n && (xl_keep || (xl_kept_r && interrupt_entry));
     xl_evq_r  <= reset_n && (interrupt_entry || ifetch_page_fault);
     xl_undo_r <= reset_n && xl_undo;
-    xl_cnt_r  <= reset_n && (xl_undo || xl_undo_r) && ucrd_restart_lp[0] && !loopcx_off_sim;
+    xl_cnt_r  <= reset_n && (((xl_undo || xl_undo_r) && ucrd_restart_lp[0] && !loopcx_off_sim) || (xl_cnt_r && gp_fault_wait));      // (clwst)
     xl_pf_r   <= reset_n && ((uc_exec && (xl_pf_word || (xl_out_word && retord_off_sim))) || (xl_ev && xl_kept_r)) && xl_beyond &&
                  !any_fault && !interrupt_entry;
     if (!reset_n || any_fault || interrupt_entry || i_first || prot_redirect_taken) xl_out_r <= 1'b0;
@@ -7870,19 +8259,27 @@ end
 // 891: 892 has given them back, and VM itself says it. The bits became SS's DPL there. Program tests/p2i/p2i_vmback. +p2i_vmback_off (simulation only): as before.
 reg  [1:0] cs_lo_r;
 reg        fe_s1_r, fe_s2_r;            // 891, for a fault on the way out of virtual mode, in the protection unit's two stages
-logic      vmcs_off_sim = 1'b0, vmback_off_sim = 1'b0;
+// P2i Lab (tsdpl, 2026-12-24): a new task whose LDT or SS is refused (#TS) has no stack segment yet: 7B1 has emptied SS's register, and its DPL (0) is not the
+// task's level. When the delivery of that fault is refused in its turn, 891 gives back the bits that CS had at 8B4, as on the way out of virtual mode. The bit P is 0
+// from 7B1 until the task has a stack: 7BA, or a load of SS in a handler of the same level; the bits of 8B4 are the task's level all that time. +p2i_tsdpl_off (simulation only): as before (P2I CSKEEP stops then).
+logic      vmcs_off_sim = 1'b0, vmback_off_sim = 1'b0, tsdpl_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_vmcs_off")) vmcs_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_vmback_off")) vmback_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_tsdpl_off")) tsdpl_off_sim = 1'b1;
 // synthesis translate_on
 always_ff @(posedge clk) begin
     if (uc_exec && (uc_addr == 12'h8B4)) cs_lo_r <= CS[1:0];
     if (!reset_n)          {fe_s2_r, fe_s1_r} <= 2'b00;
-    else if (prot_pipe_en) {fe_s2_r, fe_s1_r} <= {fe_s1_r, uc_exec && (uc_addr == 12'h891) && (flags_backup_active ? FLAGSB[17] : (vm && !vmback_off_sim))};
+    else if (prot_pipe_en) {fe_s2_r, fe_s1_r} <= {fe_s1_r, uc_exec && (uc_addr == 12'h891) && ((flags_backup_active ? FLAGSB[17] : (vm && !vmback_off_sim)) || (!desc_cache[SEG_SS].P && !tsdpl_off_sim))};
 end
 wire [1:0] cs_back = (fe_s2_r && !vmcs_off_sim) ? cs_lo_r : prot_transition.copy_dpl;
 reg  [2:0] cs_rb_r;                     // P2i Lab (csrpl): cs_rm_r and CS[1:0] in front of a commit
 logic      cssis_off_sim = 1'b0, cssis_break_sim = 1'b0;               // +p2i_cssis_break (simulation only, a broken version): the copy outlives the return
+logic cr0res_off_sim = 1'b0;            // (cr0res) +p2i_cr0res_off (simulation): CR0's reserved bits keep what was written, as before
+// synthesis translate_off
+initial if ($test$plusargs("p2i_cr0res_off")) cr0res_off_sim = 1'b1;
+// synthesis translate_on
 logic      cskeep_break_sim = 1'b0;                                     // +p2i_cskeep_break (a broken version for P2I CSKEEP): the fault's own copy counts as a commit
 // synthesis translate_off
 initial if ($test$plusargs("p2i_cssis_off")) cssis_off_sim = 1'b1;
@@ -7942,12 +8339,39 @@ end
 final $display("[z486] csrpl coverage: protected mode entered %0d, with a CS that is no multiple of 4 %0d, left again without a far jump %0d", p2i_cl_n, p2i_cl_rm, p2i_cl_back);
 // synthesis translate_on
 // GPR and internal registers
+// P2i Lab (extdst, timing only, 2026-12-24): THE REGISTERS OUTSIDE THE DATA UNIT that take a word's value. All of them waited for one more choice, between that
+// value and COUNTR's register read ahead (IND, source IRF2), at the end of the longest ways of the source tree; but the tree gives IND for that
+// source by itself. CR0 is written from SIGMA, MDTMP or 0 alone (seg_sval, segsrc), and LDTR from the selector in work or OPR_R: whether it is
+// null is taken from those two registers. Check "P2I EXTDST"; the sources of the whole microcode: ucode_rom.sv, wsrc_known.
+// +p2i_extdst_break=N (simulation only, broken versions for it): 1, LDTR's null always from OPR_R; 2, always from the selector.
+logic [1:0] extdst_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_extdst_break=%d", extdst_break_sim)) extdst_break_sim = 2'd0;
+// synthesis translate_on
+wire        ldtr_null = ((uc_src_pre[7] || (extdst_break_sim == 2'd1)) && (extdst_break_sim != 2'd2)) ? (OPR_R[15:2] == 14'b0) : (SLCTR[15:2] == 14'b0);
+// synthesis translate_off
+longint p2i_xd_n [0:2];
+initial for (int k = 0; k < 3; k++) p2i_xd_n[k] = 0;
+always @(posedge clk) if (reset_n && uc_exec) begin
+    if ((uc_source == SRC_IRF2) && (dest_value !== IND))
+        $fatal(1, "P2I EXTDST MISMATCH: word %03x (destination %02x) takes %08x, COUNTR's register read ahead is %08x", uc_addr, uc_dest, dest_value, IND);
+    if ((uc_dest == DEST_CR0) && (seg_sval !== dest_value))
+        $fatal(1, "P2I EXTDST MISMATCH: word %03x writes CR0 with %08x, before %08x", uc_addr, seg_sval, dest_value);
+    if ((uc_dest == DEST_LDTR) && (ldtr_null !== (dest_value[15:2] == 14'b0)))
+        $fatal(1, "P2I EXTDST MISMATCH: word %03x writes LDTR with %04x, null %b", uc_addr, dest_value[15:0], ldtr_null);
+    if (uc_dest == DEST_CR0) p2i_xd_n[0] <= p2i_xd_n[0] + 1;
+    if (uc_dest == DEST_LDTR) p2i_xd_n[1] <= p2i_xd_n[1] + 1;
+    if (uc_source == SRC_IRF2) p2i_xd_n[2] <= p2i_xd_n[2] + 1;
+end
+final $display("[z486] extdst coverage: writes of CR0 %0d, of LDTR %0d, words that take COUNTR's register read ahead %0d", p2i_xd_n[0], p2i_xd_n[1], p2i_xd_n[2]);
+// synthesis translate_on
 always_ff @(posedge clk) begin
     automatic logic [31:0] external_dest_value;
-    external_dest_value = dest_value;
+    external_dest_value = dest_value;                                                            // (extdst)
     if (!reset_n) begin
         CS <= 16'hF000;
         cs_rm_r <= 1'b0;                                                                                  // P2i Lab (csrpl)
+        cs_rb_r <= 3'd0;
         DS <= 16'h0000;
         ES <= 16'h0000;
         SS <= 16'h0000;
@@ -7967,9 +8391,6 @@ always_ff @(posedge clk) begin
 
     end else begin
         if (uc_exec) begin
-        if (uc_source == SRC_IRF2)
-            external_dest_value = IND;  // use combinational IRF2
-
         // Only the named-GPR destinations the microcode uses are decoded.
         case (uc_dest)
             DEST_TMP_TR: begin
@@ -7987,13 +8408,15 @@ always_ff @(posedge clk) begin
                 // P2i Lab (cr0, 2026-12-23): ET (bit 4) is hardwired to 1 on an 80486 ("the ET bit is hardwired to 1", Intel, Architecture
                 // Compatibility, Control Register Flags): a program that writes 0 reads 1 back. +p2i_cr0_off (simulation): as written.
                 // MOV CR0 with NW = 1 and CD = 0 is refused by the microcode, as PG = 1 with PE = 0 is (scripts/ucode_optimize.py, 362).
-                CR0 <= {external_dest_value[31:5], external_dest_value[4] || !cr0_off_sim, external_dest_value[3:0]};
+                // P2i Lab (cr0res, both cores, 2026-12-24): bits 28 to 19, 17 and 15 to 6 do not exist: they read 0, whatever was written.
+                CR0 <= {seg_sval[31:29], cr0res_off_sim ? seg_sval[28:19] : 10'd0, seg_sval[18], cr0res_off_sim && seg_sval[17], seg_sval[16], cr0res_off_sim ? seg_sval[15:6] : 10'd0,
+                        seg_sval[5], seg_sval[4] || !cr0_off_sim, seg_sval[3:0]};                 // (extdst)
                 // Entering protected mode makes CPL 0 until a later control
                 // transfer establishes a different visible CS RPL. P2i Lab (csrpl): CS itself stays as it is (see cs_rm_r)
                 if (csrpl_off_sim) begin
                     if (external_dest_value[0] && !CR0[0]) CS[1:0] <= 2'b00;
                 end else
-                    cs_rm_r <= external_dest_value[0] && (cs_rm_r || !CR0[0]) && (csrpl_break_sim != 2'd1);
+                    cs_rm_r <= seg_sval[0] && (cs_rm_r || !CR0[0]) && (csrpl_break_sim != 2'd1);              // (extdst)
             end
             DEST_CR2: begin
                 CR2 <= external_dest_value;
@@ -8033,7 +8456,7 @@ always_ff @(posedge clk) begin
             end
             DEST_LDTR: begin
                 LDTR <= external_dest_value[15:0];
-                ldt_null_r <= (external_dest_value[15:2] == 14'b0);
+                ldt_null_r <= ldtr_null;                                                         // (extdst)
             end
             DEST_TR: TR <= external_dest_value[15:0];
             DEST_SLCTR: begin
@@ -8054,6 +8477,7 @@ always_ff @(posedge clk) begin
 
             DEST_SEGREG: begin
                 // Write to actual segment register using pre-decoded seg_reg_sel
+                if (!(i_first && i_code_limit_r) || len16es_off_sim || len16es_break_sim)                 // P2i Lab (len16es): see sbr_refused
                 case (i.seg_reg_sel)
                     3'd0: ES <= external_dest_value[15:0];
                     3'd1: ; // CS - not writable
@@ -8117,7 +8541,7 @@ always_ff @(posedge clk) begin
         // P2i Lab: an issue on a control transfer's final word starts at the target.
         // (tmpeip: TMPeIP itself is loaded below, behind the faults)
     end
-    if (i_first || esp_late)                                                                // P2i Lab (espst): a direct load has its first clock before the load in front of it is known to miss
+    if (i_first_live || esp_late)                                                           // P2i Lab (espst): a direct load has its first clock before the load in front of it is known to miss
         TMPeSP <= esp_start;  // instruction-start ESP for a restartable fault frame
 
     // Chained-store fault attribution: capture the restart IP at every demand WRITE issue
@@ -8163,7 +8587,7 @@ wire   [2:0] p2i_es_old = {data_unit_inst.gl_on[20], data_unit_inst.gl_on[12], d
 wire   [2:0] p2i_es_own = {data_unit_inst.gl_y[20] || data_unit_inst.gl_al[20], data_unit_inst.gl_y[12] || data_unit_inst.gl_al[12],
                            data_unit_inst.gl_y[4] || data_unit_inst.gl_al[4]};
 wire         p2i_es_ld = (data_unit_inst.gpo_sel == 2'd0) && (p2i_es_old != 3'd0) && !ret_wb;
-wire         p2i_es_k = reset_n && (i_first || p2i_es_ld) && !page_fault && !xl_undo_r && !(uc_exec && (uc_dest == DEST_TMPeSP));
+wire         p2i_es_k = reset_n && (i_first_live || p2i_es_ld) && !page_fault && !xl_undo_r && !(uc_exec && (uc_dest == DEST_TMPeSP));
 always @(posedge clk) begin
     p2i_es_v <= p2i_es_k && (p2i_es_own == 3'd0) && !ret_wb && !data_unit_inst.espst_off_sim;
     p2i_es_w <= p2i_es_k && wr_restart_take;
@@ -8181,6 +8605,24 @@ always @(posedge clk) begin
     end
 end
 final $display("[z486] espst coverage: first words %0d, an older instruction writes ESP in that clock %0d, and the word faults %0d; a load writes ESP behind the first word of the instruction in EX %0d", p2i_es_n, p2i_es_l, p2i_es_f, p2i_es_m);
+// synthesis translate_on
+// synthesis translate_off
+// P2I ESPLIM (P2i Lab, esplim): behind a refused transfer the stack pointer that came back stays until the microcode has taken the fault's redirect.
+logic        p2i_el_v = 1'b0;
+logic [31:0] p2i_el_sp = 32'h0;
+longint      p2i_el_n = 0, p2i_el_w = 0;
+always @(posedge clk) begin
+    if (!reset_n || page_fault || data_page_fault || ifetch_page_fault) p2i_el_v <= 1'b0;
+    else if (xl_undo_r) begin
+        p2i_el_v  <= gp_fault_r;
+        p2i_el_sp <= ucrd_restart_esp;
+        p2i_el_n  <= p2i_el_n + 1;
+        if (gp_fault_wait && i_first) p2i_el_w <= p2i_el_w + 1;
+    end else if (!gp_fault_r) p2i_el_v <= 1'b0;
+    if (reset_n && p2i_el_v && (TMPeSP !== p2i_el_sp))
+        $fatal(1, "P2I ESPLIM MISMATCH: a refused transfer began with ESP %08x, its fault's frame gets %08x", p2i_el_sp, TMPeSP);
+end
+final $display("[z486] esplim coverage: refused transfers taken back %0d, their fault's redirect waited with the target's first word in EX %0d", p2i_el_n, p2i_el_w);
 // synthesis translate_on
 // P2i Lab (tmpiss, timing only, 2026-12-23): TMPeIP's next value, THE ISSUE LAST. The issue enabled its 32 bits by the net that starts every
 // instruction, far away; it has a gate of its own here (tm_iss: i_issue's text once more). What else writes the register is chosen without it
@@ -8367,6 +8809,8 @@ data_unit data_unit_inst (
     .alu_source_live(uc_alu_src),
     .fpu_f8(uc_fpu_f8),
     .alu_src_pre(uc_alu_src_pre),         // P2i Lab (alusrc)
+    .gpd_pre(uc_wdst[14:11]),                      // P2i Lab (gpdst)
+    .recipe_rni_mem(recipe_state.hardwired && uc_active && (i_rni_own || direct_wb_retire) && !rmw_fallback_delay_r),
     .src_pre(uc_src_pre),                 // P2i Lab (srcsel)
     .irf_ix(irf_ix),                      // P2i Lab (irfix)
     .src_ix(uc_src_ix),                   // P2i Lab (srccpy)
@@ -8402,9 +8846,12 @@ data_unit data_unit_inst (
     .sh1c_np(sh1c_np_r),                // P2i Lab (shplain): and what it asks of the packing
     .sh1c_rt(sh1c_rt_r),
     .sh1c_sg(sh1c_sg_r),
+    .shp_np(shp_np_r),                  // P2i Lab (shfold)
+    .shp_en(shp_en_r),
 `endif
     // Event control: instruction lifecycle, faults and interrupt delivery
     .instr_start(iss_du),               // P2i Lab (isscopy)
+    .instr_start_jcc(iss_jd), .instr_start_rx(iss_rx),      // P2i Lab (issown)
     .instr_start_ns(iss_sup),           // P2i Lab (sigsel; sgsup)
     .uc_active(uc_active),
     .halted(halted),
@@ -8437,6 +8884,8 @@ data_unit data_unit_inst (
     .recipe_rni(recipe_rni),
     .recipe_state(recipe_state),
     .recipe_commit_cancel(any_fault_issue),
+    .gwl_go(exc_gw),                        // P2i Lab (gwlane): exec and recipe_commit_cancel once more
+    .gwl_fx(afi_gw),
     .first_lim(i_first && i_code_limit_r && !firstlim_off_sim),      // P2i Lab (firstlim)
     .older_commit_cancel(data_page_fault),       // P2i Lab (oldc)
     .recipe_shift_write(recipe_shift_write),
@@ -8455,6 +8904,7 @@ data_unit data_unit_inst (
     .load_wb_fwd_mask(vipt_load_wb_fwd_mask_r),
     .load_wb_fwd_v(vipt_load_wb_fwd_v_r),                         // P2i Lab (eatwo)
     .load_wb_fwd_ix(vipt_load_wb_fwd_ix_r),
+    .load_wb_fwd_vc(vipt_load_wb_fwd_vc_r),                       // P2i Lab (ldeq)
     .load_wb_alu_op(vipt_load_wb_alu_op_r),
     .load_wb_noreg(vipt_load_wb_noreg_r),
     .load_wb_rev(vipt_load_wb_rev_r),
@@ -8471,6 +8921,9 @@ data_unit data_unit_inst (
     .load_cap_msize(vipt_load_ex_r.mem_size),
     .load_cap_sx(vipt_load_ex_r.result_kind == LOAD_RESULT_SIGN_EXTEND),
     .load_cap_slow(vipt_load_caps_data),
+    .load_cap_fk(vipt_load_capk),                           // P2i Lab (capmis)
+    .load_cap_fil(vipt_load_capf),
+    .load_cap_oth(vipt_load_capo),
     .load_alu_dst_capture_imm(vipt_load_alu_dst_capture_imm),
     .load_alu_dst_capture_immval(vipt_load_alu_dst_capture_immval),
     // Shorters (US5142635): bypasses around the register file
@@ -8483,6 +8936,7 @@ data_unit data_unit_inst (
     // Segmentation: I-bus base/index reads and address registers
     .ea_base(ea_base_ref),
     .ea_index(ea_index_ref),
+    .ea_vk(ea_vk),                             // P2i Lab (eavld)
     .ea_base_cmp(ea_base_cmp),                   // P2i Lab (eafold)
     .ea_index_cmp(ea_index_cmp),
     .ea_sel_b(ea_sel_b),                         // P2i Lab (easel)
@@ -8498,6 +8952,8 @@ data_unit data_unit_inst (
     .dly_live(dly_gpr_live),
     .dly_w(dly_gpr_w_pre_r),
     .forwarded_esp(forwarded_esp),
+    .esp_k({esp_is_sig, esp_is_new}),                       // P2i Lab (sgesp)
+    .esp_new(esp_new),
     .pend_write_mask(pend_write_mask),
     .ldf_commit(ldf_tail),
     .fmv_tmpb(uc_fmv_rd),                                    // P2i Lab (fmv)
@@ -8523,6 +8979,10 @@ data_unit data_unit_inst (
     // (P2i Lab, fint: an m16 integer form with its command word)
     .x87_load_commit((uc_exec && i_first && (x87_direct_active || x87_dload_r) &&
                       (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)) || (uc_exec && x87_m16_commit)),
+    .x87_reg_ns(i_first && !(i_code_limit_r && !xlim_break_sim[0]) && x87_direct_reg_taken &&                       // P2i Lab (ptrlast): the same without uc_exec
+                (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)),
+    .x87_mem_ns(((uc_dest == DEST_USTEP_X87_STORE) && x87_direct_taken && !x87_st4_void) ||
+                (i_first && (x87_direct_active || x87_dload_r) && (i.ucode_action == RECIPE_ACTION_X87_OVERLAY)) || x87_m16_commit),
     .ind(IND),
     .ea(ea_reg),
     // Segmentation and protection: selectors, descriptor and protection sources
@@ -8582,6 +9042,8 @@ data_unit data_unit_inst (
     .alu_src_hold(alu_src_r),
     .source_value_live(source_value_live),
     .alu_source_value_live(alu_src_data),
+    .seg_sval(seg_sval),                     // P2i Lab (segsrc)
+    .seg_tval(seg_tval),
     .dest_value(dest_value)
 );
 
@@ -8672,7 +9134,7 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .req_read_complete(x87_read_complete),
     .req_rdata(x87_rdata),
     .direct_launch(iss_fp),             // P2i Lab (isscopy)
-    .first_lim(i_first && i_code_limit_r && !xlim_break_sim[0]),              // P2i Lab (xlim)
+    .first_lim(i1_lim_r && !xlim_break_sim[0]),                               // P2i Lab (xlim, firstq)
     .direct_candidate(x87_direct_candidate && !d2_dl),                       // (dl)
     .dl_go(vipt_x87_go), .dl_any(vipt_x87_any), .dl_data(vipt_load_wb_data),      // P2i Lab (dl): an m32 form as a direct load
     .dl_flt(vipt_seg_fault), .dl_mode(dl_mode), .dl_room(dl_room),
@@ -8680,12 +9142,12 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .direct_fop(i.fop),
     .direct_reg((i_bus.modrm[7:6] == 2'b11) && !x87_fnstsw_ax),
     .direct_status(x87_fnstsw_ax || x87_fnst_m16),
-    .status_word(uc_active && (uc_dest == DEST_USTEP_X87_STATUS)),
+    .status_word(uc_active && uc_xw[4]),                      // (xwpre)
     .direct_ldcw(x87_fldcw || x87_m16int),
     .direct_m16(x87_m16int),                        // P2i Lab (fint)
     .m16_commit(x87_m16_commit),
-    .ldcw_word(uc_active && (uc_dest == DEST_USTEP_X87_LDCW)),
-    .ldcw_go(uc_active && (uc_dest == DEST_USTEP_X87_LDCW) && !stall_mem),
+    .ldcw_word(uc_active && uc_xw[5]),                      // (xwpre)
+    .ldcw_go(uc_active && uc_xw[5] && !stall_mem),                      // (xwpre)
     // (P2i Lab: with DB /7, FSTP m80; fist64, 2026-12-11: with DF /7, FISTP m64, which takes the
     // m64 store overlay: x87_unit's st_int counts it as an integer store)
     .direct_store((i_bus.modrm[7:6] != 2'b11) &&
@@ -8697,8 +9159,8 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
                     (((i_bus.opcode == 8'hDD) &&
                       ((i_bus.modrm[5:3] == 3'd2) || (i_bus.modrm[5:3] == 3'd3))) ||
                      (((i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDF)) && (i_bus.modrm[5:3] == 3'd7)))),
-    .store2_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE2)),
-    .store2_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE2) && !stall_mem),
+    .store2_word(uc_active && uc_xw[3]),                      // (xwpre)
+    .store2_go(uc_active && uc_xw[3] && !stall_mem),                      // (xwpre)
     .direct_data32(i_bus.data32),
     // (the forms read in several double words: m64 (fint: DF /5 FILD m64 too), and DB /5 FLD m80)
     .direct_m64((i_bus.modrm[7:6] != 2'b11) &&
@@ -8706,10 +9168,10 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
                  (((i_bus.opcode == 8'hDB) || (i_bus.opcode == 8'hDF)) && (i_bus.modrm[5:3] == 3'd5)))),
     .direct_m80((i_bus.modrm[7:6] != 2'b11) && (i_bus.opcode == 8'hDB) &&
                 (i_bus.modrm[5:3] == 3'd5)),
-    .load2_word(uc_active && (uc_dest == DEST_USTEP_X87_LOAD2)),
-    .load3_word(uc_active && (uc_dest == DEST_USTEP_X87_LOAD3)),
-    .store_word(uc_active && (uc_dest == DEST_USTEP_X87_STORE)),
-    .store_go(uc_active && (uc_dest == DEST_USTEP_X87_STORE) && !stall_mem),
+    .load2_word(uc_active && uc_xw[0]),                      // (xwpre)
+    .load3_word(uc_active && uc_xw[1]),                      // (xwpre)
+    .store_word(uc_active && uc_xw[2]),                      // (xwpre)
+    .store_go(uc_active && uc_xw[2] && !stall_mem),                      // (xwpre)
     .store_opr_commit(x87_store_opr_commit),
     .store_opr_data(x87_store_opr_data),
     .store_hold(x87_store_hold),

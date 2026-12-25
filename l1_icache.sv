@@ -43,6 +43,9 @@ module l1_icache #(
     input  [31:0] invalidate_addr,
     input         invalidate_valid,
 
+    input         vid_go,              // P2i Lab (vidcode): the program needs the bytes of the line asked for: read it from the video memory too
+    output        cpu_vid_ref,         //   with cpu_resp_valid: a line of the video memory, not read (cpu_line says nothing)
+
     input         cache_enable
 );
 
@@ -73,8 +76,8 @@ wire [WORD_OFFSET_BITS-1:0] patch_word = patch_addr[LINE_OFFSET_BITS-1:BYTE_OFFS
 // the full line like a fill and delivers it without installing it.
 // P2i Lab (icfar, 2026-12-23): the tags hold 27 address bits (128 MB). A fetch above them took the code of the RAM 128 MB (or a multiple)
 // below, and left its own line there, for ever (INVD empties nothing here): such a fetch neither hits nor stays. Between the RAM's end and
-// 128 MB a kept line does no harm: nothing is written there, and all ones is what the memory answers. (A line of the video window, A0000h-BFFFFh, is kept, too: on
-// the MiSTer an instruction line there reads all ones, so code cannot run from it.) +p2i_icfar_off (simulation): as before.
+// 128 MB a kept line does no harm: nothing is written there, and all ones is what the memory answers. (A line of the video window, A0000h-BFFFFh, is never
+// kept: vidcode, below.) +p2i_icfar_off (simulation): as before.
 logic icfar_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_icfar_off")) icfar_off_sim = 1'b1;
@@ -82,6 +85,26 @@ initial if ($test$plusargs("p2i_icfar_off")) icfar_off_sim = 1'b1;
 wire cpu_uncacheable = !cache_enable || ((|cpu_addr[31:27]) && !icfar_off_sim) ||
                       (ENABLE_SHARED_MAILBOX && (cpu_addr[31:13] == 19'h67));
 reg  fill_uncached_r;                  // the current fill must not install
+// P2i Lab (vidcode, a correction, both cores, 2026-12-24): CODE IN THE VIDEO MEMORY. A line of A0000h-BFFFFh was asked for like any other, four double
+// words in one request, and kept here. Where the VGA answers, the machine gives all ones to such a request (main_memory.sv: one VGA read would leave the
+// line waiting, and a line on a wrong path would load the plane latches): code copied there did not run. Where the VGA's mode leaves the window to the
+// RAM (A0000h-B7FFFh in a colour text mode) it ran, but the line stayed here, and the writes to the window go round both caches: code written there again ran
+// its old bytes. On a PC such a line is read each time, a double word at a time (KEN# is off). nand2mario's text has the same fault.
+// Now a line of the window is never kept. And it is not read at once: the prefetch is told so (cpu_vid_ref) and waits until the decoder has nothing left, as
+// the fault of a fetch waits; then it asks again with vid_go, and the line comes by four single reads, behind every older write to the window (bus_unit.sv).
+// So a line ahead of the program, or on a wrong path, reads no video memory. Everything here comes from registers; a line elsewhere keeps its clocks.
+// Check "P2I VIDCODE" (simulation). +p2i_vidcode_off (simulation): as before. +p2i_vidcode_break=N (simulation only, broken versions for the check and the
+// tests): 1, the line is kept; 2, all four reads are of its first double word; 3, it is read at once; 4 (the Fast core), the target lines keep it.
+logic       vidcode_off_sim = 1'b0;
+logic [2:0] vidcode_break_sim = 3'd0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_vidcode_off")) vidcode_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_vidcode_break=%d", vidcode_break_sim)) vidcode_break_sim = 3'd0;
+// synthesis translate_on
+reg  fill_vref_r;                      // the line asked for lies in the window and is not read
+reg  fill_vone_r;                      //   or is read, a double word at a time
+reg  resp_vref_r;
+assign cpu_vid_ref = resp_vref_r;
 
 `Z486_BLOCK_RAM reg [TAG_RAM_BITS-1:0] tag_way0 [0:NUM_SETS-1];
 `Z486_BLOCK_RAM reg [TAG_RAM_BITS-1:0] tag_way1 [0:NUM_SETS-1];
@@ -210,8 +233,49 @@ logic icwy_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_icwy_break")) icwy_break_sim = 1'b1;
 // synthesis translate_on
-`Z486_KEEP_NODE wire [127:0] lw_rest = lookup_hit_vec[1]                      ? rd_line1_r :
-                                       (lookup_hit_vec[2] && !icwy_break_sim) ? rd_line2_r : rd_line3_r;
+// P2i Lab (ichcpy, timing only, 2026-12-24): the way that hits is the last thing known of the line, and the decode ROMs' next address and the
+// queue wait for it: the hits of ways 0, 1 and 2 had 130 readers each, all over the line. Each compare stands in six kept parts (three bits
+// of the tag each, the valid bit in the last), and the gate that joins them stands four times a way, once beside each word of the line. The
+// hit itself, the way's number and the fill keep lookup_hit_vec. Checks "P2I ICHCPY" (simulation): the copies are lookup_hit_vec in every
+// clock with a lookup; ICWY, the line, as before. +p2i_ichcpy_break=N (simulation only, broken versions for it): 1, the valid bit is not
+// asked for way 0; 2, the tag's lowest three bits are not compared for way 1.
+logic [1:0] ichcpy_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_ichcpy_break=%d", ichcpy_break_sim)) ichcpy_break_sim = 2'd0;
+// synthesis translate_on
+function automatic [5:0] tag_parts(input valid, input [TAG_BITS-1:0] a, input [TAG_BITS-1:0] b);
+    reg [17:0] x;                                              // the bits that differ, and "no line here"
+begin
+    x = {!valid, {(17-TAG_BITS){1'b0}}, a ^ b};
+    tag_parts = {!(|x[17:15]), !(|x[14:12]), !(|x[11:9]), !(|x[8:6]), !(|x[5:3]), !(|x[2:0])};
+end
+endfunction
+`Z486_KEEP_NODE wire [5:0] ich_p0 = tag_parts(rd_valid0_r || (ichcpy_break_sim == 2'd1), rd_tag0_r, req_tag_r);
+`Z486_KEEP_NODE wire [5:0] ich_p1 = tag_parts(rd_valid1_r, rd_tag1_r, req_tag_r) | {5'd0, ichcpy_break_sim == 2'd2};
+`Z486_KEEP_NODE wire [5:0] ich_p2 = tag_parts(rd_valid2_r, rd_tag2_r, req_tag_r);
+`Z486_KEEP_NODE wire [3:0] ich_h0 = {&ich_p0, &ich_p0, &ich_p0, &ich_p0};             // one for each word of the line
+`Z486_KEEP_NODE wire [3:0] ich_h1 = {&ich_p1, &ich_p1, &ich_p1, &ich_p1};
+`Z486_KEEP_NODE wire [3:0] ich_h2 = {&ich_p2, &ich_p2, &ich_p2, &ich_p2};
+`Z486_KEEP_NODE wire [127:0] lw_rest;                                                 // the line of ways 1 to 3
+wire [127:0] lw_all;                                                                  // the line of the way that hits
+genvar ich_w;
+generate
+    for (ich_w = 0; ich_w < 4; ich_w = ich_w + 1) begin : ich_g
+        assign lw_rest[32*ich_w +: 32] = ich_h1[ich_w]                      ? rd_line1_r[32*ich_w +: 32] :
+                                         (ich_h2[ich_w] && !icwy_break_sim) ? rd_line2_r[32*ich_w +: 32] : rd_line3_r[32*ich_w +: 32];
+        assign lw_all[32*ich_w +: 32] = ich_h0[ich_w] ? rd_line0_r[32*ich_w +: 32] : lw_rest[32*ich_w +: 32];
+    end
+endgenerate
+// synthesis translate_off
+int p2i_ichc_n [0:3] = '{default: 0};
+always @(posedge clk) if (!reset && req_valid_r) begin
+    if ({ich_h2, ich_h1, ich_h0} !== {{4{lookup_hit_vec[2]}}, {4{lookup_hit_vec[1]}}, {4{lookup_hit_vec[0]}}})
+        $fatal(1, "P2I ICHCPY MISMATCH: the hits for the line's words %b %b %b, the hits %b (tag %h, valid %b%b%b%b)", ich_h2, ich_h1, ich_h0, lookup_hit_vec,
+               req_tag_r, rd_valid3_r, rd_valid2_r, rd_valid1_r, rd_valid0_r);
+    for (int k = 0; k < 4; k++) if (lookup_hit_vec[k]) p2i_ichc_n[k] <= p2i_ichc_n[k] + 1;
+end
+final $display("[l1_icache] ichcpy coverage: lookups that hit way 0 %0d, way 1 %0d, way 2 %0d, way 3 %0d", p2i_ichc_n[0], p2i_ichc_n[1], p2i_ichc_n[2], p2i_ichc_n[3]);
+// synthesis translate_on
 // A CPU store can arrive after the synchronous RAM lookup captured a valid
 // line, so reject that live collision. External DMA invalidation is held and
 // reaches the registered snoop before the pending DMA write can commit; keeping
@@ -278,7 +342,8 @@ longint p2i_ice_n = 0, p2i_ice_late = 0;
 final $display("[l1_icache] icearly coverage: lines asked for in the lookup %0d, later %0d", p2i_ice_n, p2i_ice_late);
 // synthesis translate_on
 wire icearly = ICEARLY && !icearly_off_sim;
-wire icearly_go = icearly && !mem_valid_r && (!mem_hold || (icearly_break_sim == 4'd1));
+wire req_vid = (req_addr_r[31:17] == 15'h5) && !vidcode_off_sim;               // P2i Lab (vidcode): the request's line lies in the video window
+wire icearly_go = icearly && !mem_valid_r && (!mem_hold || (icearly_break_sim == 4'd1)) && !req_vid;
 // P2i Lab (icap, 2026-12-06): the request registers (address, uncacheable, tag, set, snoop race) load
 // in every S_IDLE clock, not only with an accepted request. Their enable is then the state alone, out
 // of the code-fetch translation's cone: the TLB hit, the user check, fast_pf_candidate, accept_cpu,
@@ -346,6 +411,21 @@ always_ff @(posedge clk) begin
     if ((state == S_LOOKUP) && (icfl_break_sim != 2'd2)) fill_own <= 16'h0;
     else                                                 fill_own <= fill_own | fl_p;
 end
+// P2i Lab (iclast, timing only, both cores, 2026-12-24): ONLY THE LAST DWORD OF A FILLED LINE COMES STRAIGHT FROM MEMORY. The line goes into the RAMs, and to the
+// fetch unit, in the clock of its last dword; the three in front of it are in fill_line by then, and still passed the gate that takes memory's bytes for
+// any of the four: 512 ends of a wire of 11 ns from the memory's pins. fl_c is that line, with memory's bytes in the last dword alone (a whole line: a native
+// DDR backend). Check "P2I ICLAST" (simulation): it is fill_line_next in the clock in which the line is written or given. +p2i_iclast_break=N (simulation only,
+// broken versions for it): 1, a store's bytes to the first three dwords in that clock are lost; 2, the last dword is taken from fill_line as the others are.
+logic [1:0] iclast_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_iclast_break=%d", iclast_break_sim)) iclast_break_sim = 2'd0;
+// synthesis translate_on
+logic [127:0] fl_c;
+always_comb
+    for (int b = 0; b < 16; b++)
+        fl_c[8*b +: 8] = ((b >= 12) && (iclast_break_sim != 2'd2)) ? fill_line_next[8*b +: 8] :
+                         (fl_p[b] && (iclast_break_sim != 2'd1))   ? patch_data[8*(b % 4) +: 8] :
+                         (mem_line_resp_valid && !fill_own[b])     ? mem_line_dout[8*b +: 8] : fill_line[8*b +: 8];
 
 // synthesis translate_off
 // P2i Lab: the former way's line (icwy), the copies of the request that the fill had (icrq), the filled line and
@@ -441,7 +521,7 @@ always @(posedge clk)
         $fatal(1, "P2I ICLINE MISMATCH: line %h, with the hit %h (state %0d valid %b hit %b resp %b)",
                cpu_line, lookup_read_hit_now ? p2i_way_line : p2i_line_r, state, req_valid_r, lookup_read_hit_now, resp_valid_r);
 // synthesis translate_on
-assign cpu_line = (req_valid_r || (icline_break_sim == 4'd1)) ? (lookup_hit_vec[0] ? rd_line0_r : lw_rest) :      // (icwy)
+assign cpu_line = (req_valid_r || (icline_break_sim == 4'd1)) ? lw_all :      // (icwy, ichcpy)
                   (icfl_break_sim == 2'd3) ? fill_line : line_r;
 assign cpu_resp_valid = lookup_read_hit_now || resp_valid_r;
 
@@ -450,6 +530,16 @@ wire tag_fill_write = (state == S_FILL) &&
                       (mem_line_resp_valid ||
                        (mem_resp_valid &&
                         fill_count == {WORD_OFFSET_BITS{1'b1}}));
+// synthesis translate_off
+longint p2i_icl_n [0:1] = '{default: 0};                                              // (iclast)
+always @(posedge clk) if (!reset && tag_fill_write) begin
+    if (fl_c !== fill_line_next)
+        $fatal(1, "P2I ICLAST MISMATCH: the line that is written %h, before %h (dword %0d, whole %b, a store's bytes %b, stores' before %b)", fl_c, fill_line_next,
+               fill_count, mem_line_resp_valid, fl_p, fill_own);
+    p2i_icl_n[|fl_p[11:0]] <= p2i_icl_n[|fl_p[11:0]] + 1;
+end
+final $display("[l1_icache] iclast coverage: lines written %0d, with a store's bytes to one of the first three dwords in that clock %0d", p2i_icl_n[0], p2i_icl_n[1]);
+// synthesis translate_on
 wire [TAG_RAM_BITS-1:0] tag_fill_entry =
     {{(TAG_RAM_BITS-TAG_BITS-1){1'b0}}, 1'b1, fill_tag};
 wire snoop_capture = invalidate_valid || patch_valid;
@@ -680,10 +770,10 @@ always_ff @(posedge clk) begin
     // flip-flops instead of inferring simple dual-port block RAMs.
     if (data_fill_write) begin
         case (fill_way)
-            2'd0: data_way0[fill_set] <= fill_line_next;
-            2'd1: data_way1[fill_set] <= fill_line_next;
-            2'd2: data_way2[fill_set] <= fill_line_next;
-            default: data_way3[fill_set] <= fill_line_next;
+            2'd0: data_way0[fill_set] <= fl_c;                 // (iclast)
+            2'd1: data_way1[fill_set] <= fl_c;                 // (iclast)
+            2'd2: data_way2[fill_set] <= fl_c;                 // (iclast)
+            default: data_way3[fill_set] <= fl_c;                 // (iclast)
         endcase
     end
 
@@ -708,6 +798,32 @@ always_ff @(posedge clk) begin
     if (tag_reset_write || tag_put[3] || tag_snoop_match3) tag_way3[tag_wa3] <= tag_wr_entry(tag_put[3], fill_tag);
 end
 
+// synthesis translate_off
+// P2I VIDCODE: no line of the video window is kept, asked for in one request, or read while the prefetch does not say that the program needs it; its four
+// reads go to its four double words in their order.
+reg   [2:0] p2i_vc_k = 3'd0;
+longint     p2i_vc_ref = 0, p2i_vc_n = 0;
+always @(posedge clk) if (reset) p2i_vc_k <= 3'd0; else if (!vidcode_off_sim) begin
+    if (state == S_LOOKUP) p2i_vc_k <= 3'd0;
+    if (resp_vref_r) p2i_vc_ref <= p2i_vc_ref + 1;
+    if ((state == S_LOOKUP) && (req_addr_r[31:17] == 15'h5) && !req_uncacheable_r && (|lookup_hit_vec))
+        $fatal(1, "P2I VIDCODE MISMATCH: the instruction cache holds the line %08x of the video memory", {req_addr_r[31:4], 4'd0});
+    if (tag_fill_write && fill_install_allowed && (req_addr_r[31:17] == 15'h5))
+        $fatal(1, "P2I VIDCODE MISMATCH: the line %08x of the video memory is kept", {req_addr_r[31:4], 4'd0});
+    if ((state == S_LOOKUP) && (req_addr_r[31:17] == 15'h5) && !vid_go && (vidcode_break_sim == 3'd3))
+        $fatal(1, "P2I VIDCODE MISMATCH: the line %08x of the video memory is read, but the program does not need it yet", {req_addr_r[31:4], 4'd0});
+    if (mem_valid_r && mem_ready && (mem_addr_r[31:17] == 15'h5)) begin
+        if ((mem_burstcount_r != 8'd1) || (mem_addr_r !== {req_addr_r[31:4], p2i_vc_k[1:0], 2'b00}) || p2i_vc_k[2])
+            $fatal(1, "P2I VIDCODE MISMATCH: read %0d of the line %08x of the video memory asks for %0d double words at %08x", p2i_vc_k, {req_addr_r[31:4], 4'd0},
+                   mem_burstcount_r, mem_addr_r);
+        p2i_vc_k <= p2i_vc_k + 3'd1;
+        if (p2i_vc_k == 3'd3) p2i_vc_n <= p2i_vc_n + 1;
+    end
+end
+final if ((p2i_vc_ref + p2i_vc_n) != 0)
+    $display("[l1_icache] vidcode coverage: lines of the video memory asked for ahead of the program and not read %0d, read for it %0d", p2i_vc_ref, p2i_vc_n);
+// synthesis translate_on
+
 always_ff @(posedge clk) begin
     if (reset) begin
         state <= S_RESET_INIT;
@@ -715,6 +831,7 @@ always_ff @(posedge clk) begin
         req_valid_r <= 1'b0;
         ready_r <= 1'b0;
         resp_valid_r <= 1'b0;
+        resp_vref_r <= 1'b0;                                // (vidcode)
         line_r <= 128'h0;
         mem_valid_r <= 1'b0;
         mem_addr_r <= 32'h0;
@@ -726,6 +843,7 @@ always_ff @(posedge clk) begin
     end else begin
         ready_r <= (state == S_IDLE);
         resp_valid_r <= 1'b0;
+        resp_vref_r <= 1'b0;                                // (vidcode)
         snoop_valid_r <= invalidate_valid || patch_valid;
         if (invalidate_valid) begin
             snoop_tag_r <= invalidate_addr[TAG_MSB:TAG_LSB];
@@ -787,31 +905,39 @@ always_ff @(posedge clk) begin
                     // synthesis translate_off
                     if (icearly_go) p2i_ice_n <= p2i_ice_n + 1; else p2i_ice_late <= p2i_ice_late + 1;
                     // synthesis translate_on
-                    fill_uncached_r <= req_uncacheable_r;
+                    fill_uncached_r <= req_uncacheable_r || (req_vid && (vidcode_break_sim != 3'd1));      // (vidcode)
+                    fill_vone_r <= req_vid && (vid_go || (vidcode_break_sim == 3'd3));
+                    fill_vref_r <= req_vid && !(vid_go || (vidcode_break_sim == 3'd3));
                     state <= S_FILL;
                 end
             end
 
             S_FILL: begin
-                if (!fill_requested && !mem_valid_r && !(icearly ? mem_hold : mem_busy)) begin
+                if (!fill_requested && !mem_valid_r && !(icearly ? mem_hold : mem_busy) && !fill_vref_r) begin
                     mem_valid_r <= 1'b1;
-                    mem_addr_r <= {req_addr_r[31:4], 4'b0000};
-                    mem_burstcount_r <= 8'd4;
+                    mem_addr_r <= {req_addr_r[31:4], (fill_vone_r && (vidcode_break_sim != 3'd2)) ? fill_count : 2'b00, 2'b00};      // (vidcode)
+                    mem_burstcount_r <= fill_vone_r ? 8'd1 : 8'd4;
                     fill_requested <= 1'b1;
+                end
+                if (fill_vref_r) begin                      // P2i Lab (vidcode): a line of the video memory, not read
+                    resp_valid_r <= 1'b1;
+                    resp_vref_r <= 1'b1;
+                    state <= S_IDLE;
+                    ready_r <= 1'b1;
                 end
 
                 if (invalidate_valid && snp_inv_hit && !dmafill_off_sim)        // (snpar: live_snoop_fill_conflict)
                     fill_uncached_r <= 1'b1;                // P2i Lab (dmafill)
 
                 if (mem_line_resp_valid) begin
-                    line_r <= fill_line_next;
+                    line_r <= fl_c;                               // (iclast)
                     resp_valid_r <= 1'b1;
                     plru_set[fill_set] <= plru_update(rd_plru_r, fill_way);
                     state <= S_IDLE;
                     ready_r <= 1'b1;
                 end else if (mem_resp_valid) begin
                     if (fill_count == {WORD_OFFSET_BITS{1'b1}}) begin
-                        line_r <= fill_line_next;
+                        line_r <= fl_c;                               // (iclast)
                         resp_valid_r <= 1'b1;
                         // Only the tag-RAM fill write sets valid for fill_way.
                         // Do not restore any other way from the fill-start
@@ -819,7 +945,8 @@ always_ff @(posedge clk) begin
                         plru_set[fill_set] <= plru_update(rd_plru_r, fill_way);
                         state <= S_IDLE;
                         ready_r <= 1'b1;
-                    end
+                    end else if (fill_vone_r)
+                        fill_requested <= 1'b0;             // (vidcode): the next double word
                     fill_count <= fill_count + 1'b1;
                 end
             end
