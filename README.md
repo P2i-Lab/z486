@@ -1,4 +1,4 @@
-> **This is P2i Lab's fork.** The processor of our two cores, a faithful 486DX2-66 and a Fast core at 100 MHz, is on the branch [`p2i`](https://github.com/P2i-Lab/z486/tree/p2i), with the list of our changes. It starts from release `20261025`. This branch, `main`, is nand2mario's own processor: only this note was added.
+> **This is P2i Lab's fork.** The processor of our two cores, a faithful 486DX2-66 and a Fast core at 110 MHz, is on the branch [`p2i`](https://github.com/P2i-Lab/z486/tree/p2i), with the list of our changes. It starts from release `20261025`. This branch, `main`, is nand2mario's own processor: only this note was added.
 
 # z486: A 486-Class Pipelined FPGA CPU with Integrated Floating-Point
 
