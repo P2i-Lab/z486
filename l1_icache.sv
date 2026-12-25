@@ -243,11 +243,12 @@ logic [1:0] ichcpy_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_ichcpy_break=%d", ichcpy_break_sim)) ichcpy_break_sim = 2'd0;
 // synthesis translate_on
+localparam integer TAG_X = (TAG_BITS > 17) ? TAG_BITS : 17;     // (the unit tests build caches of 8 sets: 20 bits)
 function automatic [5:0] tag_parts(input valid, input [TAG_BITS-1:0] a, input [TAG_BITS-1:0] b);
-    reg [17:0] x;                                              // the bits that differ, and "no line here"
+    reg [TAG_X:0] x;                                           // the bits that differ, and "no line here"
 begin
-    x = {!valid, {(17-TAG_BITS){1'b0}}, a ^ b};
-    tag_parts = {!(|x[17:15]), !(|x[14:12]), !(|x[11:9]), !(|x[8:6]), !(|x[5:3]), !(|x[2:0])};
+    x = {!valid, {(TAG_X-TAG_BITS){1'b0}}, a ^ b};
+    tag_parts = {!(|x[TAG_X:15]), !(|x[14:12]), !(|x[11:9]), !(|x[8:6]), !(|x[5:3]), !(|x[2:0])};
 end
 endfunction
 `Z486_KEEP_NODE wire [5:0] ich_p0 = tag_parts(rd_valid0_r || (ichcpy_break_sim == 2'd1), rd_tag0_r, req_tag_r);

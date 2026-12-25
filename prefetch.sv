@@ -1051,6 +1051,8 @@ wire [1:0] byte_offset_next = fl_p ? k1pj_boff : boff_nf;
 logic [3:0] p2i_fe_rptr, p2i_fe_wptr;
 logic [1:0] p2i_fe_boff;
 longint     p2i_fe_n [0:3] = '{default: 0};
+logic       p2i_fe_al = 1'b0;        // the fetches have reached the start of a line: a bench may start the processor inside one (a reset starts it at FFFFFFF0h)
+always @(posedge clk) p2i_fe_al <= reset_n && (p2i_fe_al || (pf_fetch_addr[3:0] === 4'd0));
 always_comb begin
     p2i_fe_rptr = pf_rptr;
     p2i_fe_wptr = pf_wptr;
@@ -1080,7 +1082,7 @@ always @(posedge clk) if (reset_n) begin
     if (q_flush && (fl_line !== (spec_flush_hit ? tl_next_line : pf_flush_addr[31:4])))
         $fatal(1, "P2I FLEND MISMATCH: the line asked for next %07x0, the flush goes to %08x (line here %b, the one behind it %07x0)", fl_line, pf_flush_addr, fl_hit, tl_next_line);
 `endif
-    if (pf_fetch_addr[3:0] !== 4'd0)
+    if (p2i_fe_al && (pf_fetch_addr[3:0] !== 4'd0))
         $fatal(1, "P2I FLEND MISMATCH: the next fetch starts inside a line: %08x", pf_fetch_addr);
     if (q_flush)                p2i_fe_n[0] <= p2i_fe_n[0] + 1;
     if (good_ack && pop_now)    p2i_fe_n[1] <= p2i_fe_n[1] + 1;

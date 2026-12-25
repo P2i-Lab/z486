@@ -1,6 +1,6 @@
 # What P2i Lab changed in the z486 processor
 
-This page covers the branch `p2i`: 231 commits, from November 22 to December 18, 2026, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
+This page covers the branch `p2i`: 245 commits, not counting those of these texts, from November 22 to December 25, 2026, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
 
 Two cores are compiled from these sources:
 
@@ -45,9 +45,9 @@ They keep to these paths when a program leaves an x87 exception unmasked, as the
 - **Instruction times:** every instruction, every turn of a `REP` string instruction and every interrupt lasts at least its clock count in the Intel486 manual (tables 10.1 and 10.2, and the interrupt table), for a 486DX-33 or a 486DX2-66: [`pace486.sv`](pace486.sv), [`89ec8ee`](https://github.com/P2i-Lab/z486/commit/89ec8ee5c46fef77e02daab2ed0b0d61ebb9c24d). This only slows instructions down. After one that the core runs slower than a 486, the next ones may catch up, by 128 clocks at most: [`495d699`](https://github.com/P2i-Lab/z486/commit/495d699d313131ce6bedf93fe3b5571c5bb3fdfb).
 - **The small print of the manual:** one clock more when an address uses a register that was just written ([`b836d93`](https://github.com/P2i-Lab/z486/commit/b836d93e49978bcb75ee553af008510ee0b4a09e)), three clocks for an operand that is not aligned ([`2b4acfd`](https://github.com/P2i-Lab/z486/commit/2b4acfd015e286bc4d4d1ea82bc63bba9abe1e63)), the longer returns to an outer privilege level ([`b624cba`](https://github.com/P2i-Lab/z486/commit/b624cbada09a8682e97a1647bf163a7696d800a9)).
 - **x87 times:** a calculation lasts as long as on a 486, while the processor goes on beside it as a 486 does: [`5bebde9`](https://github.com/P2i-Lab/z486/commit/5bebde957b851ede31974870fcfd4f4fd60100c1), [`062ad89`](https://github.com/P2i-Lab/z486/commit/062ad89c79b72d81a5cb5c99054f6114dfbbd510), [`df6bfa3`](https://github.com/P2i-Lab/z486/commit/df6bfa37b6e843b0d6089b1675110d98285dc3f7), [`6f506a0`](https://github.com/P2i-Lab/z486/commit/6f506a0b5e82a8899668272ce9b19dd01911a464).
-- **The motherboard:** the 486's own 8 KB cache, its four write buffers, the line fills and the video memory of a typical PC of 1993-94: [`bus486.sv`](bus486.sv), [`1820f70`](https://github.com/P2i-Lab/z486/commit/1820f70bfeef0f8a66b6c3e031554e1fe7c463a5). Without it, TOPBENCH gave 317 at the 486DX2-66 setting and 178 at the 486DX-33 setting. Real ones score 170 to 218, and 130. On our MiSTer the core now scores 181 and 130.
+- **The motherboard:** the 486's own 8 KB cache, its four write buffers, the line fills and the video memory of a typical PC of 1993-94: [`bus486.sv`](bus486.sv), [`1820f70`](https://github.com/P2i-Lab/z486/commit/1820f70bfeef0f8a66b6c3e031554e1fe7c463a5). Without it, TOPBENCH gave 317 at the 486DX2-66 setting and 178 at the 486DX-33 setting. Real ones score 170 to 218, and 130. On our MiSTer the core scored 181 and 130 (z486dx2e, December 10).
 
-In simulation, at the 486DX2-66 setting, none of the 175 instruction forms that we measured is faster than on a real 486.
+In simulation, at the 486DX2-66 setting, none of the 175 instruction forms that we measured with z486dx2k (December 18) was faster than on a real 486. The instructions changed since then are held back by the same table.
 
 ## 3. Routines shorter than the 80386's
 
@@ -58,7 +58,7 @@ z486 `20261025` ran many instructions with the 80386's own microcode. Where that
 | near `CALL`, 16-bit code | 6.1 | 4.1 | 3.8 | [`5719f9e`](https://github.com/P2i-Lab/z486/commit/5719f9eb4cb413297feff6588484c2d22d10bf80), [`ccfd901`](https://github.com/P2i-Lab/z486/commit/ccfd901542ae4805f6542b375295ffd22be59578), [`092a22c`](https://github.com/P2i-Lab/z486/commit/092a22c3bc2b055f24bcc790d3b2a3c041163a76) |
 | near `RET`, 16-bit code | 8.7 | 4 | 6.4 | [`5719f9e`](https://github.com/P2i-Lab/z486/commit/5719f9eb4cb413297feff6588484c2d22d10bf80), [`fb07703`](https://github.com/P2i-Lab/z486/commit/fb0770366716cb70f5ca7205fb6edcf11c3c22d7) |
 | `POP` r, 16-bit code | 2 | 1 | 1.3 | [`5719f9e`](https://github.com/P2i-Lab/z486/commit/5719f9eb4cb413297feff6588484c2d22d10bf80), [`fb07703`](https://github.com/P2i-Lab/z486/commit/fb0770366716cb70f5ca7205fb6edcf11c3c22d7) |
-| `PUSHA` | 24 | 13 | 14.0 | [`8cd188b`](https://github.com/P2i-Lab/z486/commit/8cd188b0f5f6abd5c1116b80d520fd14fbe6823b) |
+| `PUSHA` | 24 | 12 | 14.0 | [`8cd188b`](https://github.com/P2i-Lab/z486/commit/8cd188b0f5f6abd5c1116b80d520fd14fbe6823b) |
 | `POPA` | 24 | 17 | 11.5 | [`8cd188b`](https://github.com/P2i-Lab/z486/commit/8cd188b0f5f6abd5c1116b80d520fd14fbe6823b), [`46cd950`](https://github.com/P2i-Lab/z486/commit/46cd9508c29e6607947fb733dc99a6af91091ea3) |
 | `CLI`, `STI` | 8 | 5 | 6.4 | [`cb28324`](https://github.com/P2i-Lab/z486/commit/cb2832487d21db9f4d89d319a02d482021cd7bb2) |
 | `PUSHF`, real mode | 7 | 4 | 5.1 | [`e10d44f`](https://github.com/P2i-Lab/z486/commit/e10d44f54ff893262ac604ade210a017424138b7), [`407bd8f`](https://github.com/P2i-Lab/z486/commit/407bd8f9d24edee0262d3827db7cf1d06a7487ec) |
@@ -67,14 +67,17 @@ z486 `20261025` ran many instructions with the 80386's own microcode. Where that
 | `LDS`, `LES`, real mode | 7 | 6 | 7.7 | [`8717f41`](https://github.com/P2i-Lab/z486/commit/8717f41612f008719ca7d6b66a91f0b1707f0896) |
 | `CALL` [m] | 10 | 7 to 8 | 6.4 | [`e10d44f`](https://github.com/P2i-Lab/z486/commit/e10d44f54ff893262ac604ade210a017424138b7), [`987cb31`](https://github.com/P2i-Lab/z486/commit/987cb3102cddb22d0369b53a8b88c5392ddadd8e) |
 | `REP SCAS`, each element | 8 | 6 | 6.4 | [`93d9175`](https://github.com/P2i-Lab/z486/commit/93d917503469c3042071731a936351b78a66c902) |
-| `MOV` DS,r, protected mode | 19 | 13 | 11.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`fda9b80`](https://github.com/P2i-Lab/z486/commit/fda9b8058855ea1924fcd014b58c059159937fb8) |
-| `LES`, protected mode | 23 | 17 | 15.3 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`fda9b80`](https://github.com/P2i-Lab/z486/commit/fda9b8058855ea1924fcd014b58c059159937fb8) |
-| far `CALL`, same level | 34 | 28 to 31 | 25.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0) |
-| far `RET`, same level | 32 | 26 | 21.7 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0) |
-| `IRET`, same level | 38 | 32 | 25.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0) |
-| `INT` n, same level | 58 | 54 | 56.1 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`3778082`](https://github.com/P2i-Lab/z486/commit/37780820d5b34d4ee813911f4a846b5e8b2947b6) |
-| `INT` n, ring 3 to ring 0 | 92 | 88 | 90.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`3778082`](https://github.com/P2i-Lab/z486/commit/37780820d5b34d4ee813911f4a846b5e8b2947b6) |
+| `MOV` DS,r, protected mode | 19 | 10 | 11.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`fda9b80`](https://github.com/P2i-Lab/z486/commit/fda9b8058855ea1924fcd014b58c059159937fb8), [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b) |
+| `LES`, protected mode | 23 | 14 | 15.3 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`fda9b80`](https://github.com/P2i-Lab/z486/commit/fda9b8058855ea1924fcd014b58c059159937fb8), [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b) |
+| far `CALL`, same level | 34 | 22 to 24 | 25.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0), [`edb4913`](https://github.com/P2i-Lab/z486/commit/edb49130ea5fd4d3becd8014563c1fcfd604114f) |
+| far `RET`, same level | 32 | 19 | 21.7 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0), [`edb4913`](https://github.com/P2i-Lab/z486/commit/edb49130ea5fd4d3becd8014563c1fcfd604114f) |
+| `IRET`, same level | 38 | 27 | 25.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`5d10e5e`](https://github.com/P2i-Lab/z486/commit/5d10e5e53ddf4b469a88f7bdd4751efc3ba35fa0), [`edb4913`](https://github.com/P2i-Lab/z486/commit/edb49130ea5fd4d3becd8014563c1fcfd604114f) |
+| `INT` n, same level | 58 | 49 to 50 | 56.1 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`3778082`](https://github.com/P2i-Lab/z486/commit/37780820d5b34d4ee813911f4a846b5e8b2947b6), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| `INT` n, ring 3 to ring 0 | 92 | 85 | 90.5 | [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`3778082`](https://github.com/P2i-Lab/z486/commit/37780820d5b34d4ee813911f4a846b5e8b2947b6), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
 
+- **Returns to an outer level** no longer empty the data segments one by one when nothing has to be emptied: far `RET` takes 34 clocks instead of 64, `IRET` 42 instead of 72 to 78 (a 486DX2-66, in the same clocks: 45 and 46): [`093eeb4`](https://github.com/P2i-Lab/z486/commit/093eeb46e674d4f95170416cfb0e43727b4ea8b4).
+- **`IRET` to virtual-8086 mode** takes 39 clocks instead of 59 (a 486DX2-66: 46): [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3).
+- **Interrupts, faults and `INT`** to an inner level take 4 to 39 clocks less. An `INT` 21h that a DOS window hands over to Windows takes 102 instead of 141: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
 - Loading a segment descriptor no longer writes its Accessed bit when it is already set, as on a 486: [`afaf201`](https://github.com/P2i-Lab/z486/commit/afaf2014cfac5df873b390df9ca6c00fd2c3d02f), [`0383e67`](https://github.com/P2i-Lab/z486/commit/0383e67991912ccbdb71baefa07039cd592dcb81).
 - In virtual-8086 mode, an `INT` n that the monitor must handle takes 22 to 24 clocks less ([`35055f2`](https://github.com/P2i-Lab/z486/commit/35055f2817adfad2a56c1947845f66d8233c4897)), and the return to that mode 6 less ([`19ca1a0`](https://github.com/P2i-Lab/z486/commit/19ca1a0b52a6793311a2620830396004c0f4566a)).
 - `MOVS` and `CMPS` no longer lose a clock at each read when the source and the destination are in two pages: [`af3df76`](https://github.com/P2i-Lab/z486/commit/af3df76ed169be172babdfa0e6c780a3e08634aa).
@@ -86,6 +89,7 @@ z486 `20261025` ran many instructions with the 80386's own microcode. Where that
 - **A load right behind a store** no longer waits: eight copies of a byte take 20 clocks instead of 27, as on a 486: [`906b28f`](https://github.com/P2i-Lab/z486/commit/906b28f037145204ff37d2b449606c4354374d21), [`b2fa588`](https://github.com/P2i-Lab/z486/commit/b2fa5886c75db01aee64562e374727c51af4377e), [`d218944`](https://github.com/P2i-Lab/z486/commit/d2189443656ee7c40918a4880e8f2796c4ae249b).
 - **Operands that lie across two double words** stay on the fast paths: loads ([`43e38f0`](https://github.com/P2i-Lab/z486/commit/43e38f001cb9d0f481ce7fdbf13f49cf90e2e064)), stores ([`a27ebfa`](https://github.com/P2i-Lab/z486/commit/a27ebfa6fd2083ac7eb0510962af52b4da319832)), read-modify-write instructions ([`4c634e9`](https://github.com/P2i-Lab/z486/commit/4c634e9ac291051ef930bac7f09015d3c97faae7)) and the others ([`6c112a2`](https://github.com/P2i-Lab/z486/commit/6c112a2d284e155cf74323eeaf679a131bebfa4b)). `MOV` r32,[m] one byte off takes 6 clocks instead of 10.5, and `INC` [m] 21 clocks less.
 - **Loops:** the target line of a loop's branch is kept even when the first request for it had to wait: 3 clocks for the branch instead of 5: [`16b1e1b`](https://github.com/P2i-Lab/z486/commit/16b1e1bc3f6c44a5f760eb5a0989ba9466f9510b).
+- **The caches keep nothing from outside the installed memory** any more, so a program that looks for memory no longer finds some where there is none: [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459).
 
 ## 5. The Fast core
 
@@ -98,6 +102,9 @@ None of this is in the 486 core.
 - **A line that is missing from a cache** is asked for in the clock that finds it missing, its first word is used as soon as it comes, and page walks are shorter: [`d677a10`](https://github.com/P2i-Lab/z486/commit/d677a10da77f9dcdd857047bc980654e89c70810).
 - **`REP MOVS`** moves a double word every two clocks: 64 double words in 148 clocks instead of 268 (a 486: 204), and 1 KB copied by bytes in 555 instead of 4,121: [`5fd412d`](https://github.com/P2i-Lab/z486/commit/5fd412da4b68de3d06658569a1db8d6f0bc8eae9).
 - **`REP SCAS`** searches by double words: 1 KB of bytes in 591 clocks instead of 6,171: [`2d0e125`](https://github.com/P2i-Lab/z486/commit/2d0e125203b741c6993fa6036064ac737eb1af05).
+- **A line that is being filled** gives the wanted double word first, and a store waits inside the data cache meanwhile. The data cache replaces its lines as a 486 does: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
+- **Loads, `PUSH` and `POP`** follow one another without a gap in more cases: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
+- **`REP MOVSD` to the video memory** uses the short loop too: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
 
 ### Branches
 
@@ -105,6 +112,7 @@ None of this is in the 486 core.
 - 256 lines of code are kept for the branches that come back to them ([`9909244`](https://github.com/P2i-Lab/z486/commit/9909244ebd7b799efd91bbdf880fde3f24625a32), then [`bdf57bb`](https://github.com/P2i-Lab/z486/commit/bdf57bb0c5428cfd8e5c2567868531de4e7a2edf)), and so are 256 first instructions, already decoded ([`7cc2db7`](https://github.com/P2i-Lab/z486/commit/7cc2db7b04a3a30ba99955af529b163576b60b88)). A taken branch to such a target costs 2 clocks. It used to cost 3 to 6, and about 3 more when the first instruction lay across two lines.
 - `LOOP` and `JCXZ` run as a conditional jump does (they took 8.6 clocks on average while Windows 3.1 started), and a near `RET` starts fetching at the address it is expected to return to: [`a1b4f23`](https://github.com/P2i-Lab/z486/commit/a1b4f239cc054b78d7eb0a1ea892659fc8a1779c).
 - Long conditional jumps are decoded in one clock ([`d677a10`](https://github.com/P2i-Lab/z486/commit/d677a10da77f9dcdd857047bc980654e89c70810)), and the next line of code is asked for earlier ([`8c1e4e1`](https://github.com/P2i-Lab/z486/commit/8c1e4e1891ebaefdb1c5bb0d2b487651d8822b40)).
+- A conditional jump right behind a shift or a rotate no longer goes through the microcode, and the decoded first instruction of a target may lie across two lines: [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed).
 
 ### Whole numbers
 
@@ -123,6 +131,8 @@ None of this is in the 486 core.
 
 ### Decimal numbers
 
+Beside the faster clock, the biggest gain since December 18: an x87 instruction with a 32-bit operand in memory goes through the integer loads' pipeline. The instructions behind it go on while its operand is read. With the two changes about jumps above and a faster `FXCH`, Quake takes 5.0 % fewer clocks: [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed).
+
 | Instruction | Before | Now | What is counted |
 | --- | ---: | ---: | --- |
 | add, subtract, multiply, as 3D games do (24-bit precision) | 4 to 6 | 2 | x87 busy |
@@ -139,12 +149,15 @@ None of this is in the 486 core.
 - The short paths for 3D code: [`daa5de7`](https://github.com/P2i-Lab/z486/commit/daa5de7914e9b1ccf42ac8cbb7f9e4a73bff4efa). Short stores: [`ea873b6`](https://github.com/P2i-Lab/z486/commit/ea873b6a803f4e2345521d26bb9c1a40aa49874b), [`237d77d`](https://github.com/P2i-Lab/z486/commit/237d77dcefca6480b1c6fb3eb8a7ec99147fe54e). 64-bit operands: [`0abbd8a`](https://github.com/P2i-Lab/z486/commit/0abbd8ab7c27544fe103a49ffeec1bbb7a7ff768), [`10fc30e`](https://github.com/P2i-Lab/z486/commit/10fc30e36cee89530aab2e49b2a182ccc8e68035). Loads: [`21b873e`](https://github.com/P2i-Lab/z486/commit/21b873ef90fe6cf15c871f020c78bf4472d2c45b).
 - A second place in the x87's queue, so that short operations follow one another without a gap: [`fcade3b`](https://github.com/P2i-Lab/z486/commit/fcade3bf4da97b7de1edf5524fa580e924dac2d4).
 - `FXCH` only renames registers, and runs beside the calculation before it: [`70e3591`](https://github.com/P2i-Lab/z486/commit/70e3591371e612307b6108fe38bbae60d57c3f3e), [`d677a10`](https://github.com/P2i-Lab/z486/commit/d677a10da77f9dcdd857047bc980654e89c70810).
+- An x87 instruction that works on registers goes to the x87 in the clock of its issue: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
 - The multiplier, the divider, the rounding and the write-back each lost clocks: [`b2e03fc`](https://github.com/P2i-Lab/z486/commit/b2e03fcd4544d6849b69cd0ab92e9ee7ea9eac80), [`f0a0a71`](https://github.com/P2i-Lab/z486/commit/f0a0a7155793762238b42207327346d230f31a86), [`0d73623`](https://github.com/P2i-Lab/z486/commit/0d736231aab43bfc2c6a50939eeb0f815e8b25a8), [`f58ea10`](https://github.com/P2i-Lab/z486/commit/f58ea106b9ddd09549af9486568586de94900b7a), [`48c288a`](https://github.com/P2i-Lab/z486/commit/48c288a317cc9e5007fb311c7f49905c1b25dbfe), [`3582b37`](https://github.com/P2i-Lab/z486/commit/3582b37ae8e371b9526c68a7dd3a7ff76475ef1c), [`9f80ed8`](https://github.com/P2i-Lab/z486/commit/9f80ed8ff27d0fd2e15e65b801f4e17032dec761), [`63ac2e8`](https://github.com/P2i-Lab/z486/commit/63ac2e8ce60e79718a8423c1385aee3d92f8af40), [`d7111db`](https://github.com/P2i-Lab/z486/commit/d7111dba14d7e1ee75df45320d4dc06e0e2fd4d6), [`c9150f4`](https://github.com/P2i-Lab/z486/commit/c9150f4e85ab3832f7dd7cb532eb197258adcac4), [`6ea255a`](https://github.com/P2i-Lab/z486/commit/6ea255a4af09c67dcc8af57691d60cb0ff13adc7), [`f07ab00`](https://github.com/P2i-Lab/z486/commit/f07ab0067f9ebe27c5b641978407e5bde005d1c5), [`b21ec22`](https://github.com/P2i-Lab/z486/commit/b21ec227ad85353281720bad6978a1ecb46f0ae2), [`a51bc66`](https://github.com/P2i-Lab/z486/commit/a51bc661a878c529e7b02e12b5f043bbac393d5a), [`9a70892`](https://github.com/P2i-Lab/z486/commit/9a708925e9735d302666dda3eba3fac24186d71c), [`a92a8f1`](https://github.com/P2i-Lab/z486/commit/a92a8f1278fdd887bc317c97e4433a4cadacff9e), [`c3cb9a6`](https://github.com/P2i-Lab/z486/commit/c3cb9a6a2a116d00c9774c8d0010ad7cfa08ca43), [`19ea9dc`](https://github.com/P2i-Lab/z486/commit/19ea9dc1d016b36b5999c898b4d62d1abf9f20c9), [`ba369b0`](https://github.com/P2i-Lab/z486/commit/ba369b0096f3137193b08d23c28d8f377e4b3b85), [`c5fac3b`](https://github.com/P2i-Lab/z486/commit/c5fac3bc3bc4c0d94866ad0776e68e2e4bc5158a).
 - Under the control word that WinPlay3 sets, an instruction no longer waits behind one that cannot raise an error: [`e5a56ca`](https://github.com/P2i-Lab/z486/commit/e5a56caf26ba37edc169ab652f65c2c983d2ec45), [`6fa65b2`](https://github.com/P2i-Lab/z486/commit/6fa65b2be21adf5e1c7633ece50b5eaf4cdcb771), [`58121a3`](https://github.com/P2i-Lab/z486/commit/58121a35b4557c3f948d3324c3ef5a8af211c5e4).
 
 ## 6. Faults found and corrected
 
 Some were in z486 `20261025`, others came with our own changes.
+
+**Up to December 18:**
 
 | What went wrong | Commits |
 | --- | --- |
@@ -163,28 +176,69 @@ Some were in z486 `20261025`, others came with our own changes.
 | Single-stepping over an x87 load stopped the processor | [`47e232b`](https://github.com/P2i-Lab/z486/commit/47e232bebed318c0fcbd8110cd29515e50ad73f3) |
 | Windows 95 no longer started on our own versions of November 24 to 30 | [`6ebdb8b`](https://github.com/P2i-Lab/z486/commit/6ebdb8b690ddaabd13d25343dba6abef3380403d) |
 
+**Since December 18, next to a real Intel processor.** The same programs run on our processor and on a real one (an Intel Core i5, through Linux's KVM), and the results are compared: cases written by hand, then random programs. Where the 386, the 486 and later processors are known to differ, Intel's manuals and the recordings of a real 386 decide. Together with a close reading of the sources, this showed more than 110 faults, counting those that we had made ourselves. Nearly all are rare: they need a program in error, a system that moves its pages about, or an unusual order of instructions. The messages of the commits name every one of them. In groups:
+
+| What went wrong | Commits |
+| --- | --- |
+| A value read from memory was lost when the very next instruction broke one of its segment's limits (the known fault of z486dx2k and z486fast23) | [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| A store to a page that was not present was lost when the page of the next instruction was not present either | [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| Programs that enter and leave protected mode without a far jump, as some DOS programs do, could crash soon after | [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| The processor stopped for good: at a fault right behind `FSIN` and the like (Fast core), at the end of the code segment in real mode, with bit 12 of DR7, or behind an `FNSAVE`, `FRSTOR`, `FNSTENV` or `FLDENV` whose image went past the end of a 64 KB segment | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| A page fault in the middle of `REP MOVS`, or right behind an instruction that loads the stack pointer, gave back wrong registers | [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| A fault during the delivery of another fault was not told as Intel's manual says | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| Far jumps, calls, returns and `IRET` whose target is refused: the wrong fault, or registers already changed | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`093eeb4`](https://github.com/P2i-Lab/z486/commit/093eeb46e674d4f95170416cfb0e43727b4ea8b4), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| Task switches: errors in the TSS itself, the LDT, CR3, the flags and the privilege level of the new task | [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| Virtual-8086 mode: the frames of faults on the way in and out, a task switch into that mode | [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| In one rare case a program could run code from a page of the system | [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3) |
+| `LOOP` to a refused address lost its count | [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) |
+| An instruction of more than 15 bytes ran, or stopped the processor, instead of raising #GP (nand2mario found it first; the test program [`ed93673`](https://github.com/P2i-Lab/z486/commit/ed93673c8103e95cf2df717dfa91be90cd65680e) is theirs) | [`fdf2470`](https://github.com/P2i-Lab/z486/commit/fdf24706259995279656130cb06219bfe6da17c3) |
+| Breakpoints, single steps and NMIs: their order, DR6, traps lost or told twice | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| A program that looks for memory found some where none is installed | [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459) |
+| A jump 128 MB or more above a routine ran that routine | [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) |
+| The A20 line: pages, the video memory, and code pages refused by an address that the line had not yet corrected | [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| After `MOV CR3` or `INVLPG`, a page looked up just before could still count | [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| Loads and stores at the end of a segment, across two pages or to a read-only page: the wrong fault or none at all, half of a store already written, the flags already changed, an address cut to 16 bits | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| An instruction beyond the end of the code segment had already changed a register, the flags, a segment's base or the x87's pointers | [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| `LTR`, `LLDT` and interrupts from an outer level, when the descriptor tables lie in write-protected pages | [`093eeb4`](https://github.com/P2i-Lab/z486/commit/093eeb46e674d4f95170416cfb0e43727b4ea8b4) |
+| Interrupts: one that waited behind `POPF` came late or never, one at the first instruction of a fault's handler pushed the error code again, a refused interrupt gate had already cleared IF | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) |
+| The I/O permission map: a double word did not look at its four bits, and the map's address did not wrap at 64 KB | [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) |
+| A change of a page table's entry by `ADD`, `OR` and the like was lost when the processor was reading that entry for the next code | [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) |
+| Video memory and devices: a first read that gave all ones with paging off, an operand read three times by one instruction, code in the video memory that ran from the caches | [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459), [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| x87: `FLDCW`, `FLDENV` and `FRSTOR` did not wait at a pending error, `FYL2X` and `FYL2XP1` of zero and of the smallest numbers, `FLD` of a denormal number, the image that `FSAVE` writes | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+| Flags: the overflow flag of shifts, the reserved bits of CR0 | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
+
 ## 7. A faster clock
 
-The Fast core went from 85 to 90, 95 and then 100 MHz without one more clock for any instruction, by shortening the circuits that limited it. About 180 were reworked: some sixty in commits of their own (most are marked "timing" in the list below), then in series: [`63f2efa`](https://github.com/P2i-Lab/z486/commit/63f2efa03cbedb784be984362a370120870e9dec) and [`38aa39a`](https://github.com/P2i-Lab/z486/commit/38aa39aad98eeeaedb8feb47bb14bc00125a679f) (four), [`db4e6e1`](https://github.com/P2i-Lab/z486/commit/db4e6e124be774f20485884d980251a39aad00b1) (thirty-one), [`89df85a`](https://github.com/P2i-Lab/z486/commit/89df85a3f372d61cc57a2e289f913d552f7a8bb3) (eleven), [`3fd8d6d`](https://github.com/P2i-Lab/z486/commit/3fd8d6d4747a56d785eb50ecf7bb2383477182e4) (sixty-seven) and [`c44f8e8`](https://github.com/P2i-Lab/z486/commit/c44f8e87706646a8f91529d0b3d557c7a57a507e) (ten).
+The Fast core went from 85 to 90, 95, 100 and then 110 MHz by shortening the circuits that limited it, without one more clock for any instruction (but for two rare cases, in [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed) and [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf)). About 180 were reworked up to 100 MHz: some sixty in commits of their own (most are marked "timing" in the list below), then in series: [`63f2efa`](https://github.com/P2i-Lab/z486/commit/63f2efa03cbedb784be984362a370120870e9dec) and [`38aa39a`](https://github.com/P2i-Lab/z486/commit/38aa39aad98eeeaedb8feb47bb14bc00125a679f) (four), [`db4e6e1`](https://github.com/P2i-Lab/z486/commit/db4e6e124be774f20485884d980251a39aad00b1) (thirty-one), [`89df85a`](https://github.com/P2i-Lab/z486/commit/89df85a3f372d61cc57a2e289f913d552f7a8bb3) (eleven), [`3fd8d6d`](https://github.com/P2i-Lab/z486/commit/3fd8d6d4747a56d785eb50ecf7bb2383477182e4) (sixty-seven) and [`c44f8e8`](https://github.com/P2i-Lab/z486/commit/c44f8e87706646a8f91529d0b3d557c7a57a507e) (ten).
+
+More followed, first to keep 100 MHz beside the new accelerations, then to reach 110 MHz: [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf) (fifty), [`d0600fd`](https://github.com/P2i-Lab/z486/commit/d0600fd0c2fcf475c5125d5429184f1bd296a400) (twenty-eight), [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459) (twelve), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) and [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0). Nearly every one is compared, in simulation and at every clock, with the circuit that it replaces.
 
 One read per register and per descriptor instead of several freed 1,681 of the chip's 41,910 logic modules: [`74f5a2d`](https://github.com/P2i-Lab/z486/commit/74f5a2da9bfa70bdab16184284cca8dde6d939b2).
+
+The faster clock also needed room. The same work in fewer logic blocks, [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) and [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), took the Fast core from 97 % of the chip (z486fast23) to 85 % (z486fast28).
 
 ## 8. Tests and tools
 
 In [`tests/p2i`](tests/p2i) (its [README](tests/p2i/README.md) explains each one):
 
-- **161 test programs** that check their own results, from `LEA` with every addressing form to copies of every size with faults, interrupts and the trap flag. With those of z486, 274 run on the Fast core and 260 on the 486 core.
+- **442 test programs**, from `LEA` with every addressing form to copies of every size with faults, interrupts and the trap flag. With those of z486 and some that are not in the repository, we run 830 on each core.
+- **A real Intel processor as the judge:** [`tests/p2i/realcpu`](tests/p2i/realcpu) runs a test program on the processor of a Linux PC, from the same starting state, and compares what it writes with ours: [`384b393`](https://github.com/P2i-Lab/z486/commit/384b393084a5ce2d24408a763209157cdf0ecef2). 233 of our programs must give back results found that way (or, where that processor differs from a 486, those that the manuals of Intel ask for). Those of the last corrections, [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0), are not in the repository yet.
 - **Pairs of instructions:** `gen_p2i_pairs.py` writes programs in which most pairs of 212 instruction forms follow one another. We run 53 of them, with fast and slow memories. One of them found the `ARPL` fault above.
-- **`x87rand.py`:** random x87 programs, whose results are compared with those of a real x86 processor. The last 600 gave the same answers.
+- **`x87rand.py`:** random x87 programs, whose results are compared with those of a real x86 processor. The last 600 gave the same answers on both cores.
 - **More random programs**, each compared with a slower or simpler way of running it: caches and self-modifying code (`memrand.py`), page walks (`pgrand.py`), page faults (`pfrand.py`), branches (`jcrand.py`), and others, with interrupts or DMA writes on top.
 - **Page faults:** 48 forms of x87 instructions, with a handler that restarts the instruction or skips it.
+- **The bench** can also reset the processor in the middle of a program, let a program move the A20 line, raise the x87's interrupt as the PC does and change the speed setting: [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94).
 - **Six corrections to the runner of the SingleStepTests** (public recordings of a real 386, one instruction at a time): [`a3b0bad`](https://github.com/P2i-Lab/z486/commit/a3b0bad08d8e0481ca9e2667a5d1807cf450069e).
 - **Statistics of where each clock goes**, for a whole Windows or Quake session: [`7fffc12`](https://github.com/P2i-Lab/z486/commit/7fffc1298c7d1545280e922d43d60d87efdd265d), [`9b76a4c`](https://github.com/P2i-Lab/z486/commit/9b76a4c3ecf5ebcd375c90592a487c373d20f5a9), [`9e6c42f`](https://github.com/P2i-Lab/z486/commit/9e6c42f59189524736ae90d045595a1a375ebbe1).
 
 ## 9. Known limits
 
-- **A value read from memory can be lost** when the very next instruction breaks one of its segment's limits. Both published versions have this fault (z486dx2k and z486fast23). We have only seen it in our own test programs. It is corrected in the next version of the Fast core, not published yet.
-- **Some system instructions still take more clocks than on a 486:** loads of segment registers, far calls and returns, `POPA`. Windows uses them a lot.
+As far as we know, only programs in error or unusual systems meet the first three.
+
+- **The x87's error interrupt (IRQ 13):** when the PC restarts with Ctrl-Alt-Del or after a triple fault while an x87 error is waiting, the request stays, and a program that later makes an unmasked x87 error freezes instead of being told. A reset from the MiSTer's menu clears it. And the BIOS's own handler of this interrupt gives the register AL back changed.
+- **An interrupt vector beyond the end of the IDT**, when the page there is not present, gives a page fault instead of #GP.
+- **The alignment check (exception 17)** of a 486 is missing: a program can set its two switches (AM in CR0 and AC in the flags), but a misaligned access at level 3 never raises the exception.
+- **A few instructions still take more clocks than on a 486DX2-66,** among them `LSL` (30 instead of 13), `LFS` and `LGS` in protected mode (21 instead of 15.3), `POPA` (17 instead of 11.5), `CALL` [m] (7 to 8 instead of 6.4) and `IRET` to the same level (27 instead of 25.5).
 - **The 486 core** does not count the time that a 486 spends on a page walk (a miss in its address-translation cache).
 - **No Pentium instructions:** this is a 486. A program that insists on a Pentium will not find one.
 
@@ -495,3 +549,32 @@ In [`tests/p2i`](tests/p2i) (its [README](tests/p2i/README.md) explains each one
 - [`98aaa76`](https://github.com/P2i-Lab/z486/commit/98aaa76a72f2fbdfd149ad00a54d65c5ad04558d) Both cores: the "repeat" word left behind ARPL no longer holds the microcode
 - [`980a5d8`](https://github.com/P2i-Lab/z486/commit/980a5d8a16e56b3974d063962e2e370d3fd4c277) Both cores: two wires declared for the 486 core too
 - [`c44f8e8`](https://github.com/P2i-Lab/z486/commit/c44f8e87706646a8f91529d0b3d557c7a57a507e) Both cores: ten more shortened circuits, same clocks (timing only)
+
+**December 20**
+
+- [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed) Fast core: x87 loads beside the integer unit, FXCH, shifts before jumps
+- [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf) Both cores: a load's result kept behind a fault; fifty circuits for 100 MHz
+
+**December 22**
+
+- [`ed93673`](https://github.com/P2i-Lab/z486/commit/ed93673c8103e95cf2df717dfa91be90cd65680e) tests: add >15-byte instruction #GP(0) regression test (#21) (by nand2mario)
+- [`fdf2470`](https://github.com/P2i-Lab/z486/commit/fdf24706259995279656130cb06219bfe6da17c3) Both cores: an instruction of more than 15 bytes raises #GP(0)
+- [`d0600fd`](https://github.com/P2i-Lab/z486/commit/d0600fd0c2fcf475c5125d5429184f1bd296a400) Both cores: shorter circuits for 100 MHz, and programs that check them
+
+**December 23**
+
+- [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b) Segment loads in line, and 39 old defects found against a real processor
+- [`edb4913`](https://github.com/P2i-Lab/z486/commit/edb49130ea5fd4d3becd8014563c1fcfd604114f) Far JMP, CALL, RETF and IRET to the same level in line
+- [`093eeb4`](https://github.com/P2i-Lab/z486/commit/093eeb46e674d4f95170416cfb0e43727b4ea8b4) Returns to an outer level in line, and four old defects of the same paths
+- [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3) IRETD to virtual-8086 mode in 39 clocks, and old defects around that mode
+- [`384b393`](https://github.com/P2i-Lab/z486/commit/384b393084a5ce2d24408a763209157cdf0ecef2) Tests: programs compared with a real Intel processor, and the tools for it
+- [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459) Nothing outside the installed memory is cached; twelve paths shortened
+- [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) What a critic and four more readers found, and 2,200 logic blocks less
+
+**December 24**
+
+- [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) Old defects around faults, page tables and modes; eight changes for Quake
+
+**December 25**
+
+- [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) Fast core at 110 MHz: slow paths shortened, rare defects corrected

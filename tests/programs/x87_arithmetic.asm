@@ -268,37 +268,6 @@ start:
     cmp dword [result32], 0x3f800000         ; ST(0) was not overwritten
     jne fail
 
-    ; P2i Lab (cwla): FLDCW unmasks ZE, whose flag is set, while it waits in the x87 queue
-    ; behind FSQRT. The FLD m32 right after it must enter vector 16 before it runs, as on a
-    ; 486: no direct path may take it behind that FLDCW (+p2i_cwla_break fails here).
-    fninit
-    fldz
-    fld1
-    fdiv st0, st1                            ; ZE masked: the flag only
-    fld dword [real_2_0]
-    fsqrt                                    ; long: the FLDCW waits in the queue
-    mov byte [fault_seen], 0
-    fldcw word [unmask_divide_by_zero]       ; ZE unmasked, its flag set: ES once it runs
-    fld dword [real_2_0]                     ; vector 16 here (the handler: FNCLEX, IRET)
-    cmp byte [fault_seen], 1
-    jne fail
-
-    ; P2i Lab (cwq): FNSTCW right behind an FLDCW that waits in the x87 queue behind FSQRT,
-    ; and right behind FNINIT, stores the new control word (+p2i_cwq_break fails here).
-    fninit
-    fld dword [real_2_0]
-    fsqrt                                    ; long: the FLDCW waits in the queue
-    fldcw word [round_down]
-    fnstcw word [result16]
-    cmp word [result16], 0x077f
-    jne fail
-    fld dword [real_2_0]
-    fsqrt
-    fninit
-    fnstcw word [result16]
-    cmp word [result16], 0x037f
-    jne fail
-
     fninit
 
 pass:

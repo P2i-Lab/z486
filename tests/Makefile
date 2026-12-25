@@ -81,7 +81,7 @@ CPP_SRCS := sim_main.cpp
 
 # Verilator flags (common, no --top-module — set per target)
 VFLAGS_BASE := --timing
-VFLAGS_BASE += -Wall -Wno-fatal -Wno-UNOPTFLAT -Wno-SYNCASYNCNET
+VFLAGS_BASE += -Wall -Wno-fatal -Wno-UNOPTFLAT -Wno-SYNCASYNCNET -Wno-BLKANDNBLK
 VFLAGS_BASE += -cc --exe
 VFLAGS_BASE += -O3
 VFLAGS_BASE += --build
@@ -149,20 +149,20 @@ build: obj_dir/Vtb_z486 obj_dir/Vtb_protected_mode
 obj_dir/Vtb_z486: $(RTL_SRCS) $(RTL_DEPS) $(TB_SRCS) $(CPP_SRCS)
 	@echo "Building z486 testbench with Verilator..."
 	cp -f ../*.hex .
-	$(VERILATOR) $(VFLAGS) --top-module tb_z486 $(TB_SRCS) $(RTL_SRCS) $(CPP_SRCS)
+	$(VERILATOR) $(VFLAGS) --top-module tb_z486 $(RTL_SRCS) $(TB_SRCS) $(CPP_SRCS)
 	@echo "Build complete: obj_dir/Vtb_z486"
 
 obj_dir/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) $(TB_PROT_DEPS) $(CPP_PROT_SRCS)
 	@echo "Building protected mode testbench with Verilator..."
 	cp -f ../*.hex .
-	$(VERILATOR) $(VFLAGS) --top-module tb_protected_mode $(TB_PROT_SRCS) $(RTL_SRCS) $(CPP_PROT_SRCS)
+	$(VERILATOR) $(VFLAGS) --top-module tb_protected_mode $(RTL_SRCS) $(TB_PROT_SRCS) $(CPP_PROT_SRCS)
 	@echo "Build complete: obj_dir/Vtb_protected_mode"
 
 obj_dir_x87/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) $(TB_PROT_DEPS) $(CPP_PROT_SRCS)
 	@echo "Building x87-enabled protected mode testbench with Verilator..."
 	cp -f ../*.hex .
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir_x87 -GENABLE_X87=1 --top-module tb_protected_mode \
-		$(TB_PROT_SRCS) $(RTL_SRCS) $(CPP_PROT_SRCS)
+		$(RTL_SRCS) $(TB_PROT_SRCS) $(CPP_PROT_SRCS)
 	@echo "Build complete: obj_dir_x87/Vtb_protected_mode"
 
 obj_dir_quake/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) $(TB_PROT_DEPS) $(CPP_QUAKE_SNAPSHOT_SRCS)
@@ -170,7 +170,7 @@ obj_dir_quake/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) $(TB_P
 	cp -f ../*.hex .
 	$(VERILATOR) $(VFLAGS_NOTRACE) --Mdir obj_dir_quake \
 		-GENABLE_X87=1 -GMEM_SIZE=67108864 --top-module tb_protected_mode \
-		$(TB_PROT_SRCS) $(RTL_SRCS) $(CPP_QUAKE_SNAPSHOT_SRCS)
+		$(RTL_SRCS) $(TB_PROT_SRCS) $(CPP_QUAKE_SNAPSHOT_SRCS)
 	@echo "Build complete: obj_dir_quake/Vtb_protected_mode"
 
 obj_dir_quake_trace/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) $(TB_PROT_DEPS) $(CPP_QUAKE_SNAPSHOT_SRCS)
@@ -178,7 +178,7 @@ obj_dir_quake_trace/Vtb_protected_mode: $(RTL_SRCS) $(RTL_DEPS) $(TB_PROT_SRCS) 
 	cp -f ../*.hex .
 	$(VERILATOR) $(VFLAGS_FST) --Mdir obj_dir_quake_trace \
 		-GENABLE_X87=1 -GMEM_SIZE=67108864 --top-module tb_protected_mode \
-		$(TB_PROT_SRCS) $(RTL_SRCS) $(CPP_QUAKE_SNAPSHOT_SRCS)
+		$(RTL_SRCS) $(TB_PROT_SRCS) $(CPP_QUAKE_SNAPSHOT_SRCS)
 	@echo "Build complete: obj_dir_quake_trace/Vtb_protected_mode"
 
 # Replay ordinary workloads with the MiSTer-only mailbox cache policy enabled.
@@ -191,13 +191,13 @@ obj_dir_x87_int/Vtb_z486: $(RTL_SRCS) $(RTL_DEPS) $(TB_SRCS) $(CPP_SRCS)
 	@echo "Building x87-enabled integer testbench with Verilator..."
 	cp -f ../*.hex .
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir_x87_int -GENABLE_X87=1 --top-module tb_z486 \
-		$(TB_SRCS) $(RTL_SRCS) $(CPP_SRCS)
+		$(RTL_SRCS) $(TB_SRCS) $(CPP_SRCS)
 	@echo "Build complete: obj_dir_x87_int/Vtb_z486"
 
 obj_dir/Vtb_test386: $(RTL_SRCS) $(RTL_DEPS) $(TB386_SRCS) $(CPP386_SRCS)
 	@echo "Building test386 testbench with Verilator..."
 	cp -f ../*.hex .
-	$(VERILATOR) $(VFLAGS_FST) --top-module tb_test386 $(TB386_SRCS) $(RTL_SRCS) $(CPP386_SRCS)
+	$(VERILATOR) $(VFLAGS_FST) --top-module tb_test386 $(RTL_SRCS) $(TB386_SRCS) $(CPP386_SRCS)
 	@echo "Build complete: obj_dir/Vtb_test386"
 
 obj_dir/Vtb_l1_cache: $(Z486_DIR)/l1_cache.sv $(TB_L1_SRCS) $(CPP_L1_SRCS)
