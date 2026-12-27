@@ -879,7 +879,11 @@ initial begin
     for (int k = 0; k < 8192; k++) begin st_n[k] = 0; st_c[k] = 0; st_u[k] = 0; end
 end
 always_ff @(posedge clk) begin
-    if (reset_n && on) begin
+    if (!reset_n) begin
+        // a reset empties the stages: what they had not counted yet is lost in them, not in the reference
+        hw_units <= st_units;
+        st_quiet <= 0;
+    end else if (on) begin
         // the stages against the reference model (always checked, statistics or not)
         st_units <= st_units + longint'(st_add);
         hw_units <= hw_units + longint'(hw_add);

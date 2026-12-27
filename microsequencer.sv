@@ -133,6 +133,7 @@ module microsequencer
     output logic [1:0]  uc_wr_sel,           // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output logic [14:0] uc_wdst,             // P2i Lab (segwt, gpdst): what the word writes, predecoded
     output logic [8:0]  uc_xw,               // P2i Lab (xwpre): what the word is to the x87 and to the segment check
+    output logic        uc_eip_w,            // P2i Lab (eipword): the word writes EIP by its operand's size
     output logic [31:0] uc_ivs,              // P2i Lab (ivsrc): what the word adds to make an address
     output logic        uc_fpu_f8,
     output logic        uc_force_word,
@@ -362,7 +363,10 @@ logic [1:0] divlast_break_sim = 2'd0;
 initial if (!$value$plusargs("p2i_divlast_break=%d", divlast_break_sim)) divlast_break_sim = 2'd0;
 // synthesis translate_on
 `Z486_KEEP_NODE wire        dv_ok  = uc_exec_ns && !rr_dbl && !rr_gate && !rr_fallback && (divlast_break_sim != 2'd1);
-`Z486_KEEP_NODE wire        dv_sel = rr_div && dv_ok && !rom_stall;                                              // the ROM's address: the overflow's target (bndlast)
+`Z486_KEEP_NODE wire        dv_k   = rr_div && dv_ok;                                                            // the ROM's address: the overflow's target, unless its stall holds the word (pblast)
+// synthesis translate_off
+wire                        dv_sel = dv_k && !rom_stall;                                                         // (the former gate, for the check below)
+// synthesis translate_on
 `Z486_KEEP_NODE wire        dv_ux  = rr_div && !rr_dbl && !rr_gate && !rr_fallback && uc_exec_ns;                 // the sequencer's register, if the word runs
 `Z486_KEEP_NODE wire        rt_hi  = rr_dbl || rr_gate || set_rpl_redirect;
 `Z486_KEEP_NODE wire [11:0] rt_hit = rr_dbl ? UADDR_DOUBLE_FAULT : rr_gate ? UADDR_CALL_GATE_386 : UADDR_MORE_PRIVILEGE;
@@ -393,16 +397,49 @@ wire                        tb_pb  = pb_slot || (divlast_break_sim == 2'd2);
 `Z486_KEEP_NODE wire [11:0] tb_iss = !reset_n ? 12'h000 : tb_flt ? fault_redirect.target : pb_entry_r + 12'd1;
 `Z486_KEEP_NODE wire [11:0] tb_oth = !reset_n ? 12'h000 : tb_flt ? fault_redirect.target : div_redirect_target;                      // (divlast)
 wire                        tb_hld = rom_stall && (bndlast_break_sim != 3'd1);
-`Z486_KEEP_NODE wire        rt_top = !reset_n || (tb_v && !tb_hld) || tb_flt || pb_slot;
-`Z486_KEEP_NODE wire [11:0] rt_tpt = (tb_v && !tb_hld) ? tb_bnd : tb_pb ? tb_iss : tb_oth;
+// P2i Lab (pblast, timing only, both cores, 2026-12-25): PORT B'S WORD AND THE ROM'S STALL ONE GATE IN FRONT OF ITS ADDRESS. Whether the next instruction's first word takes the ROM's place
+// (pb_slot: it waits for the loads in front, for the registers of its address, for the x87) went through both choices of the target above the word, then across to the ROM's address, 24 gates
+// and 230 address registers: -5.02 ns at 110 MHz. Four targets stand ready now: beside port B's word (rt_ab), above the word without it (rt_ao), where the word itself goes (rt_tgt), the next
+// word or the same (rt_rl; a late fallback's target too). The address is one choice of the four, and its two selects (rs_1, rs_0) take what comes last themselves: port B's word, the stall that
+// the ROM does not wait for (rom_stall), a data breakpoint's answer (rj_stop); a divide's overflow stands in one gate in front of them (dv_k), as before. The same address in every clock: checks
+// "P2I PBLAST" (the former gates) and "P2I SEQTGT". +p2i_pblast_break=N (simulation only, broken versions for them): 1, a boundary does not go before port B's word; 2, a fault without it is not seen.
+logic [1:0] pblast_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pblast_break=%d", pblast_break_sim)) pblast_break_sim = 2'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [11:0] rt_ab  = (tb_v && !tb_hld && (pblast_break_sim != 2'd1)) ? tb_bnd : tb_iss;
+`Z486_KEEP_NODE wire [11:0] rt_ao  = (tb_v && !tb_hld) ? tb_bnd : (divlast_break_sim == 2'd2) ? tb_iss : tb_oth;
 // the ROM's address
 wire                        rs_hld = rom_stall && (bndlast_break_sim != 3'd4);
-`Z486_KEEP_NODE wire        rt_rj  = (uc_exec_ns && !rs_hld && (rt_oth || (rj_a && !rj_stop))) || rr_fallback;                                  // (dbglast)
+`Z486_KEEP_NODE wire        rk_a   = reset_n && !tb_flt && !tb_v && uc_exec_ns && rt_oth;                        // (pblast) nothing above the word: it goes elsewhere,
+`Z486_KEEP_NODE wire        rk_b   = reset_n && !tb_flt && !tb_v && uc_exec_ns && rj_a;                          //   or does if no breakpoint takes its jump away (dbglast)
 `Z486_KEEP_NODE wire        rt_ag  = (uc_exec_ns || rt_slot || load_wb_retire) && rt_step;                       // (bndlast) one word on
 `Z486_KEEP_NODE wire        rt_as  = load_wb_retire && rt_step;                                                  //   although the ROM's stall holds the word
-`Z486_KEEP_NODE wire [11:0] rt_rl  = (rs_hld ? rt_as : rt_ag) ? rt_inc : uaddr;
-`Z486_KEEP_NODE wire [11:0] rom_addr   = (rt_top || dv_sel) ? rt_tpt : rt_rj ? rt_tgt : rt_rl;                   // (divlast)
-`Z486_KEEP_NODE wire [11:0] rom_addr_h = (rt_top || dv_sel) ? rt_tpt : rt_rj ? rt_tgt : rt_rl;                   // (romhalf) for the word's bits 39:18
+`Z486_KEEP_NODE wire        rt_go  = rs_hld ? rt_as : rt_ag;
+`Z486_KEEP_NODE wire [11:0] rt_rl  = rr_fallback ? recipe_redirect_target : rt_go ? rt_inc : uaddr;
+`Z486_KEEP_NODE wire        rs_1   = pb_slot || !reset_n || (tb_flt && (pblast_break_sim != 2'd2)) || (tb_v && !tb_hld) || (dv_k && !rom_stall);       // (pblast) something above the word
+`Z486_KEEP_NODE wire        rs_0   = pb_slot || (!rs_hld && !(dv_k && !rom_stall) && (rk_a || (rk_b && !rj_stop)));                                    //   port B's word, or the word's jump
+`Z486_KEEP_NODE wire [11:0] rom_addr   = rs_1 ? (rs_0 ? rt_ab : rt_ao) : (rs_0 ? rt_tgt : rt_rl);                // (divlast, pblast)
+`Z486_KEEP_NODE wire [11:0] rom_addr_h = rs_1 ? (rs_0 ? rt_ab : rt_ao) : (rs_0 ? rt_tgt : rt_rl);                // (romhalf) for the word's bits 39:18
+// synthesis translate_off
+wire        p2i_pbl_rj  = (uc_exec_ns && !rs_hld && (rt_oth || (rj_a && !rj_stop))) || rr_fallback;              // (pblast) the former gates
+wire [11:0] p2i_pbl_tpt = (tb_v && !tb_hld) ? tb_bnd : tb_pb ? tb_iss : tb_oth;
+wire [11:0] p2i_pbl_old = (!reset_n || (tb_v && !tb_hld) || tb_flt || pb_slot || dv_sel) ? p2i_pbl_tpt : p2i_pbl_rj ? rt_tgt : (rs_hld ? rt_as : rt_ag) ? rt_inc : uaddr;
+longint     p2i_pbl_n [0:5] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if ((rom_addr !== p2i_pbl_old) || (rom_addr_h !== p2i_pbl_old))
+        $fatal(1, "P2I PBLAST MISMATCH: the ROM's address %03x %03x, before %03x (port B's word %b, boundary %b, fault %b, overflow %b, jump %b, stall %b)", rom_addr, rom_addr_h, p2i_pbl_old,
+               pb_slot, tb_v && !tb_hld, tb_flt, dv_sel, p2i_pbl_rj, rom_stall);
+    if (pb_slot && tb_v && !tb_hld)  p2i_pbl_n[0] <= p2i_pbl_n[0] + 1;
+    if (pb_slot && tb_flt)           p2i_pbl_n[1] <= p2i_pbl_n[1] + 1;
+    if (!pb_slot && tb_flt)          p2i_pbl_n[2] <= p2i_pbl_n[2] + 1;
+    if (!pb_slot && dv_sel)          p2i_pbl_n[3] <= p2i_pbl_n[3] + 1;
+    if (!rs_1 && rom_stall && (rk_a || rk_b)) p2i_pbl_n[4] <= p2i_pbl_n[4] + 1;
+    if (!rs_1 && rr_fallback)        p2i_pbl_n[5] <= p2i_pbl_n[5] + 1;
+end
+final $display("[microsequencer] pblast coverage: a boundary beside port B's word %0d, a fault beside it %0d, without it %0d, a divide's overflow %0d, a jump that the ROM's stall holds %0d, a late fallback %0d",
+               p2i_pbl_n[0], p2i_pbl_n[1], p2i_pbl_n[2], p2i_pbl_n[3], p2i_pbl_n[4], p2i_pbl_n[5]);
+// synthesis translate_on
 // the sequencer's register: if the word runs (or a fault's slot is stepped over), and if it waits
 `Z486_KEEP_NODE wire        rt_uj  = (uc_exec_ns && (rt_oth || (rj_a && !rj_stop))) || rr_fallback;
 `Z486_KEEP_NODE wire [11:0] rt_us  = rt_step ? rt_inc : uaddr;
@@ -526,6 +563,7 @@ ucode_rom microcode_rom_inst (
     .q_wr_sel(uc_wr_sel),
     .q_wdst(uc_wdst),                        // P2i Lab (segwt, gpdst)
     .q_xw(uc_xw),                            // P2i Lab (xwpre)
+    .q_eip_w(uc_eip_w),                      // P2i Lab (eipword)
     .q_ivs(uc_ivs),                          // P2i Lab (ivsrc)
     .q_fpu_f8(uc_fpu_f8)
 );

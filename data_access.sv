@@ -129,6 +129,8 @@ module data_access
     input  logic                    vm,
     input  logic                    seg_gp_fault,
     input  logic                    seg_limit_fault_any, // P2i Lab: the presented word's limit check
+    input  logic [1:0]              seg_lim_f,           // P2i Lab (limlast): its answer from each register of the offset,
+    input  logic                    seg_lim_on,          //   and whether it counts: the word asks for memory
     input  logic                    seg_room8,           // P2i Lab (m64x): 8 bytes from its offset fit
     input  logic                    seg_stack_fault,     //   and its segment is SS
     input  logic                    ss_flat32,
@@ -191,6 +193,7 @@ module data_access
     input  dec_entry_t              i_bus,
     input  iss_class_t              d2_cls,           // P2i Lab (d2pre): its issue class, registered
     input  logic                    dl_mode,          // P2i Lab (dl): an x87 m32 form may go as a direct load,
+    input  logic                    dl_rq,            //   P2i Lab (dlreq): but not while a request to the x87's port stands (paging_unit.sv);
     input  logic                    dl_room,          //   the FPU's queue has a place for its command
     output logic                    d2_cand_ex_ok,    //   a direct load may issue beside the token in EX
     output logic                    vipt_x87_go,      //   such a load ends in this clock: its command goes to the queue
@@ -224,6 +227,9 @@ module data_access
     input  logic                    p2i_div_ovf,
     // synthesis translate_on
     input  logic                    gp_fault_trigger,
+    input  logic [3:0]              seg_lim_p,           // P2i Lab (limlast): the same in its parts: the limit check's four halves,
+    input  logic                    gp_lim_en,           //   whether they count,
+    input  logic                    gp_others,           //   the other causes
     input  logic                    gp_early,            // P2i Lab (xflt): its part that no segment check is in (registers only)
     input  dec_entry_t              i_ex,
     input  logic                    i_first,
@@ -2043,8 +2049,6 @@ always_ff @(posedge clk) begin
         // synthesis translate_on
         vipt_xm_r <= 1'b0;
         vipt_ex_spre_r <= 1'b0;                // P2i Lab (spre)
-        vipt_load_wb_fwd_mask_r <= 8'd0;
-        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
         vipt_load_overlap_r <= 1'b0;
         vipt_seg_fault_r <= 1'b0;
         vipt_sf_r <= 1'b0;                     // P2i Lab (ldlim)
@@ -2093,9 +2097,7 @@ always_ff @(posedge clk) begin
             vipt_load_replay2_r.linear_addr <= {16'd0, issue_load_linear[15:0]};     // (isslin: vipt_rp2_lin has bits 31:16)
         end
         vipt_rp_up_r <= 1'b0;
-        vipt_load_wb_valid_r <= 1'b0;
-        vipt_load_wb_fwd_mask_r <= 8'd0;
-        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
+        vipt_load_wb_valid_r <= 1'b0;          // (limlast: its forwarding marks: below this block)
         // P2i Lab: the fault of a token dropped in its EX cycle, raised in the next one (and then
         // cleared with the flush below)
         // (ldlim: or behind the store in front; both are cleared below with any fault)
@@ -2220,8 +2222,6 @@ always_ff @(posedge clk) begin
                 vipt_xm_r <= 1'b1;
             end else if (vipt_load_ex_hit && !wb_fault) begin  // P2i Lab: = !any_fault here
                 vipt_load_wb_valid_r <= 1'b1;
-                vipt_load_wb_fwd_mask_r <= wbo_fm;         // P2i Lab (wbone: the token's other fields, before this block)
-                {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{wbo_fv}};
             end else if (!wb_fault) begin  // P2i Lab: any_fault clears both below
                 vipt_ex_xb_r <= 1'b0;              // P2i Lab (xload): a second dword's miss
                 if (dcache_vipt_fill_start && !ucrd_valid_r) begin
@@ -2277,8 +2277,6 @@ always_ff @(posedge clk) begin
         if (vipt_load_slow_wait_r && !mem_servicing) vipt_load_slow_wait_r <= 1'b0;
         if (wbo_slow) begin
             vipt_load_wb_valid_r <= 1'b1;
-            vipt_load_wb_fwd_mask_r <= wbo_fm;
-            {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{wbo_fv}};
         end
 
         if (q_flush || any_fault || interrupt_entry) begin
@@ -2305,11 +2303,46 @@ always_ff @(posedge clk) begin
         // (seg_gp_fault = 0, so any_fault = wb_fault), and it is 0 by default in every other cycle.
         if (q_flush || wb_fault || interrupt_entry) begin
             vipt_load_wb_valid_r <= 1'b0;
-            vipt_load_wb_fwd_mask_r <= 8'd0;
-            {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{1'b0}};          // P2i Lab (eatwo)
         end
     end
 end
+
+// P2i Lab (limlast, timing only, both cores, 2026-12-25; z486.sv): A LOAD'S FORWARDING MARKS, THE LIMIT CHECK LAST. The marks (the register that the write-back's data replace, vipt_load_wb_fwd_*) were
+// set and cleared beside vipt_load_wb_valid_r, behind its whole decision. They have their own gates: the slow path's end (wbo_slow), or the token in EX hits and ends (not a crossing load's second
+// dword; a first one never counts as a hit here) and is not past its limit: by the check kept from its first clock (fwl_ex), or by the one of this clock (fwl_lm).
+logic [3:0] limlast_break_sim = 4'd0;       // (z486.sv)
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_limlast_break=%d", limlast_break_sim)) limlast_break_sim = 4'd0;
+// synthesis translate_on
+wire                 fwl_own = !vipt_load_ex_r.is_ret && !vipt_load_ex_r.restore_esp;                    // the token has a check (vipt_ex_limit_fault)
+`Z486_KEEP_NODE wire fwl_ck  = fwl_own && vipt_ex_live_r && seg_lim_on && (limlast_break_sim != 4'd1);
+`Z486_KEEP_NODE wire fwl_lm  = fwl_ck && (|seg_lim_f);
+`Z486_KEEP_NODE wire fwl_ex  = vipt_load_ex_hit && !vipt_ex_xb_r && !(fwl_own && !vipt_ex_live_r && vipt_ex_lflt_r);
+always_ff @(posedge clk)
+    if (!reset_n || q_flush || (wb_fault && (limlast_break_sim != 4'd2)) || interrupt_entry) begin
+        vipt_load_wb_fwd_mask_r <= 8'd0;
+        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= 4'd0;
+    end else begin
+        vipt_load_wb_fwd_mask_r <= {8{wbo_slow || (fwl_ex && !fwl_lm)}} & wbo_fm;
+        {vipt_load_wb_fwd_v_r, wb_fwd_vc_k} <= {4{(wbo_slow || (fwl_ex && !fwl_lm)) && wbo_fv}};
+    end
+// synthesis translate_off
+logic [8:0] p2i_fwl_r = 9'd0;                                                    // the marks as they stood beside vipt_load_wb_valid_r
+longint     p2i_fwl_n [0:2] = '{default: 0};
+always @(posedge clk) begin
+    p2i_fwl_r <= {wbo_fv, wbo_fm};
+    if (reset_n) begin
+        if ({vipt_load_wb_fwd_v_r, wb_fwd_vc_k, vipt_load_wb_fwd_mask_r} !== ({12{vipt_load_wb_valid_r}} & {{4{p2i_fwl_r[8]}}, p2i_fwl_r[7:0]}))
+            $fatal(1, "P2I LIMLAST MISMATCH: a load's write-back %b, its marks %b %b %02x, before %b %02x", vipt_load_wb_valid_r, vipt_load_wb_fwd_v_r, wb_fwd_vc_k, vipt_load_wb_fwd_mask_r,
+                   vipt_load_wb_valid_r && p2i_fwl_r[8], {8{vipt_load_wb_valid_r}} & p2i_fwl_r[7:0]);
+        if (fwl_ex && fwl_ck && !fwl_lm)                                          p2i_fwl_n[0] <= p2i_fwl_n[0] + 1;
+        if (fwl_ex && fwl_lm)                                                     p2i_fwl_n[1] <= p2i_fwl_n[1] + 1;
+        if (vipt_load_ex_hit && fwl_own && !vipt_ex_live_r && vipt_ex_lflt_r)     p2i_fwl_n[2] <= p2i_fwl_n[2] + 1;
+    end
+end
+final $display("[data_access] limlast coverage: loads that hit in the clock of their limit check %0d, past the limit %0d; past it by a check kept from an earlier clock %0d", p2i_fwl_n[0],
+               p2i_fwl_n[1], p2i_fwl_n[2]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2I SPREF: the mark as the former statements set it, compared whenever a token is in EX
@@ -3139,7 +3172,11 @@ assign ucrd_take = ucrd_route_pre && !gp_fault_trigger && (x87_direct_mem_req ||
 // P2i Lab (ucrd0, timing only, 2026-12-17): x87_iss_take0 is that without the address's two low bits, the end of the EA
 // adder; the token's address, size and level are loaded with it (below): no token is in flight then (ucrd_busy), and the
 // registers say nothing until ucrd_valid_r, which takes the exact acceptance.
-wire   x87_iss_take0 = x87_iss_req && !hardwired_off && dcache_vipt_probe_ready && paging_demand_idle &&
+logic xrdiss_break_sim = 1'b0;               // P2i Lab (xrdiss, x87_unit.sv): the issue joins here
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xrdiss_break")) xrdiss_break_sim = 1'b1;
+// synthesis translate_on
+wire   x87_iss_take0 = (i_issue || xrdiss_break_sim) && x87_iss_req && !hardwired_off && dcache_vipt_probe_ready && paging_demand_idle &&
                       !ucrd_busy && !vipt_load_slow_req_r && !vipt_load_slow_busy &&               // (d2pre: no ucrd_route_pre0)
                       !vipt_load_ex_r.valid && !vipt_load_replay_r.valid && !vipt_load_replay2_r.valid &&
                       !rmw_fast_active_r && !rd_fast_valid_r && !ex_reprobe && !vipt_replay_try &&
@@ -3448,9 +3485,12 @@ always @(posedge clk) if (reset_n && (st_take1_nf !== (((st_route_pre && st_post
     $fatal(1, "P2I STHIT MISMATCH: a direct store is taken %b, before %b (route %b allowed %b, REP MOVS %b, stalled %b)", st_take1_nf, !st_take1_nf, st_route_pre,
            st_postable, st_t1_f, st_t1_s);
 // synthesis translate_on
-wire        st_take1 = st_take1_nf && !gp_fault_trigger;
+// P2i Lab (limlast, timing only, both cores, 2026-12-25; z486.sv): whether the word's own store may go (st_tk) takes the limit check's halves itself, beside the other causes (st_tk_o): the caches'
+// write and the kill of the prefetched line wait for it. The same function: check "P2I LIMLAST" (below). +p2i_limlast_break=8 (simulation only, a broken version for it): it does not ask the check.
+`Z486_KEEP_NODE wire st_tk_o = !st_x2_r && !gp_others;
+`Z486_KEEP_NODE wire st_tk   = st_tk_o && !(gp_lim_en && (|seg_lim_p) && (limlast_break_sim != 4'd8));
 wire        st_x2_take = st_x2_r && dcache_wr_ready && paging_demand_idle;
-assign st_take = st_x2_r ? st_x2_take : st_take1;
+assign st_take = st_x2_take || (st_take1_nf && st_tk);
 assign st_take_nf = st_x2_r ? st_x2_take : st_take1_nf;
 // synthesis translate_off
 // P2I FSNF: the two differ only in the clock of the store's own fault, and never when an instruction issues
@@ -3468,7 +3508,14 @@ final $display("[data_access] fsnf coverage: direct stores refused by their segm
 // they are out of the stall's copy, st_x1_s, where another stall holds the word all the same; the crossing (behind the size of the
 // word's access), the pages and the segment fault come last. Two of three compiles at 100 MHz failed on this term. st_x1 loads the
 // second part's registers, as before. Check "P2I X1LAST": the two differ only beside another stall.
-wire        st_x1 = st_take1 && st_cross && !st_x2_r;
+wire        st_x1 = st_take1_nf && st_tk && st_cross;                                                                // (limlast)
+// synthesis translate_off
+wire        st_take1 = st_take1_nf && !gp_fault_trigger;                                                            // (limlast) the former gates
+always @(posedge clk)
+    if (reset_n && ({st_take, st_x1} !== {st_x2_r ? st_x2_take : st_take1, st_take1 && st_cross && !st_x2_r}))
+        $fatal(1, "P2I LIMLAST MISMATCH: a direct store goes %b, before %b, its first part of two %b, before %b (second part %b, limit check %b %b, others %b)", st_take,
+               st_x2_r ? st_x2_take : st_take1, st_x1, st_take1 && st_cross && !st_x2_r, st_x2_r, gp_lim_en, seg_lim_p, gp_others);
+// synthesis translate_on
 // P2i Lab (xhit, timing only, both cores, 2026-12-24): THE PAGE'S HIT LAST IN THE STALL OF A CROSSING STORE. Whether the sidecar TLB holds the page went through
 // the page's rights, the store's other terms and the stall's OR, three gates, in front of whatever waits when the processor stalls: -4.33 ns (the
 // general registers, the prefetch queue, the exception's registers). The rights come as the memory's bits now, without the hit (vipt_tlb_raw); what
@@ -3479,13 +3526,25 @@ logic [1:0] xhit_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_xhit_break=%d", xhit_break_sim)) xhit_break_sim = 2'd0;
 // synthesis translate_on
+// P2i Lab (x1late, timing only, both cores, 2026-12-25): THE CACHE'S AND THE WORD'S OWN TERMS LAST BUT ONE THERE. Whether the cache takes a write (dcache_wr_ready, behind a snoop's), and whether the
+// word may ask for one (uc_data_busreq, mem_op_elig_ns: a failed protection test, a stale slot), went through the long AND of the store's other terms, one or two gates in front of st_x1_a and
+// st_x1_b, and from there to all that waits when the processor stalls: 460 and 420 paths of two compiles (-4.71 ns at 110 MHz). They enter these two gates now; the store's other terms (st_x1_e)
+// and the page's rights (st_x1_pa) stand beside them. The same function: check "P2I XHIT" (below; the former AND, st_x1_r0, is its reference), in every clock. +p2i_x1late_break (simulation
+// only, a broken version for it): the cache is not asked.
+logic x1late_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x1late_break")) x1late_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire st_x1_e  = !hardwired_off && uc_is_mem_busop && st_wr_word && !mem_is_io && sidecar_valid_r && ind_linear_valid && st_xok && paging_demand_idle && !ucrd_busy &&
+                                !vipt_load_slow_req_r && !rmw_store_valid && !st_x2_r;
+`Z486_KEEP_NODE wire st_x1_pa = vipt_page_enabled && !vipt_tlb_raw[0] && (vipt_tlb_raw[1] || (xhit_break_sim == 2'd1)) &&
+                                ((st_user && !stpost_break_sim) ? (vipt_tlb_raw[3] && vipt_tlb_raw[2]) : (vipt_tlb_raw[3] || !CR0[16]));
+`Z486_KEEP_NODE wire st_x1_a  = st_x1_e && st_x1_pa && mem_op_elig_ns && uc_data_busreq && (dcache_wr_ready || x1late_break_sim);
+`Z486_KEEP_NODE wire st_x1_b  = st_x1_e && !vipt_page_enabled && !((st_dev_iss || st_dev_exe) && (xhit_break_sim != 2'd3)) && mem_op_elig_ns && uc_data_busreq && (dcache_wr_ready || x1late_break_sim);
+// synthesis translate_off
 wire        st_x1_r0 = !hardwired_off && mem_op_elig_ns && uc_data_busreq && uc_is_mem_busop && st_wr_word && !mem_is_io &&
                        sidecar_valid_r && ind_linear_valid && st_xok && paging_demand_idle && !ucrd_busy &&
                        !vipt_load_slow_req_r && !rmw_store_valid && dcache_wr_ready && !st_x2_r;
-`Z486_KEEP_NODE wire st_x1_a = st_x1_r0 && vipt_page_enabled && !vipt_tlb_raw[0] && (vipt_tlb_raw[1] || (xhit_break_sim == 2'd1)) &&
-                               ((st_user && !stpost_break_sim) ? (vipt_tlb_raw[3] && vipt_tlb_raw[2]) : (vipt_tlb_raw[3] || !CR0[16]));
-`Z486_KEEP_NODE wire st_x1_b = st_x1_r0 && !vipt_page_enabled && !((st_dev_iss || st_dev_exe) && (xhit_break_sim != 2'd3));
-// synthesis translate_off
 wire        st_x1_rest = st_x1_r0 && st_postable;
 // synthesis translate_on
 logic [1:0] x1last_break_sim = 2'd0;
@@ -4189,9 +4248,27 @@ wire d2_seg_readable = !pe || vm || (i_bus.mem_seg < 4'd6 && seg_readable[i_bus.
 // P2i Lab (d2pre, timing only, 2026-12-17): the opcode's part comes from registers loaded with the instruction (d2_cls,
 // z486_pkg.sv issue_class); the same check compares.
 wire d2_cand_ok = !hardwired_off && !single_step;
-`Z486_KEEP_NODE wire d2_cand_x0 = d2_cand_ok && (d2_cls.x0_mem || (d2_cls.x0_moffs && pe && ds_flat) ||
-                                                 (d2_cls.x87m && dl_mode) ||                                  // P2i Lab (dl)
-                                                 (d2_cls.x0_stk32 && pe && ss_flat32));
+// P2i Lab (dlreq, timing only, the Fast core, 2026-12-25): THE X87'S PORT STRAIGHT TO THE CHOICE. An x87 m32 form does not go as a direct load while a request to the x87's port stands
+// (dcache_rq_x87, paging_unit.sv). That went into the x87 unit's answer (dl_mode), then into this choice: three gates and two ways of 1.5 ns in front of the issue and of all that it loads, the front
+// of 1000 paths of a compile (-4.77 ns at 110 MHz). It enters the choice's last gate now; the other forms (d2_cand_xa) and the x87's own answer (d2_cand_xl) stand beside it. The same function: check
+// "P2I DLREQ", and the base's own below ("P2I STKSS"). +p2i_dlreq_break (simulation only, a broken version for them): the request is not asked.
+logic dlreq_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dlreq_break")) dlreq_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire d2_cand_xa = d2_cand_ok && (d2_cls.x0_mem || (d2_cls.x0_moffs && pe && ds_flat) || (d2_cls.x0_stk32 && pe && ss_flat32));
+`Z486_KEEP_NODE wire d2_cand_xl = d2_cand_ok && d2_cls.x87m && dl_mode;                                  // P2i Lab (dl)
+`Z486_KEEP_NODE wire d2_cand_x0 = d2_cand_xa || (d2_cand_xl && (!dl_rq || dlreq_break_sim));
+// synthesis translate_off
+longint p2i_dlr_n [0:1] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (d2_cand_x0 !== (d2_cand_ok && (d2_cls.x0_mem || (d2_cls.x0_moffs && pe && ds_flat) || (d2_cls.x87m && dl_mode && !dl_rq) || (d2_cls.x0_stk32 && pe && ss_flat32))))
+        $fatal(1, "P2I DLREQ MISMATCH: a direct load in D2 %b, before %b (an x87 form %b, the x87's answer %b, a request to its port %b)", d2_cand_x0, !d2_cand_x0, d2_cls.x87m, dl_mode, dl_rq);
+    if (d2_cand_xl && dl_rq)  p2i_dlr_n[0] <= p2i_dlr_n[0] + 1;
+    if (d2_cand_xl && !dl_rq) p2i_dlr_n[1] <= p2i_dlr_n[1] + 1;
+end
+final $display("[data_access] dlreq coverage: clocks in which an x87 form in D2 waits for a request to the x87's port %0d, in which it may go %0d", p2i_dlr_n[0], p2i_dlr_n[1]);
+// synthesis translate_on
 `Z486_KEEP_NODE wire d2_cand_y0 = d2_cand_ok && d2_cls.y0_stk && ss_direct16_pre;
 assign d2_cand_sx0 = d2_seg_readable && d2_cand_x0;
 assign d2_cand_sy0 = d2_seg_readable && d2_cand_y0;
@@ -4213,7 +4290,7 @@ wire p2i_stkc_cand_old = d2_seg_readable && !hardwired_off &&
                          (((d2_vipt_plain_mov || d2_vipt_movx || d2_vipt_alu) &&
                            i_bus.has_modrm && (i_bus.modrm[7:6] != 2'b11) &&
                            !i_bus.has_moffs && !i_bus.stack_op) ||
-                          d2_vipt_moffs || p2i_stkc_pop_old || p2i_stkc_ret_old || (d2_cls.x87m && dl_mode)) &&      // (dl)
+                          d2_vipt_moffs || p2i_stkc_pop_old || p2i_stkc_ret_old || (d2_cls.x87m && dl_mode && !dl_rq)) &&      // (dl, dlreq)
                          !single_step;
 always @(posedge clk)
     if (reset_n && (^{p2i_stkc_cand_old, p2i_stkc_pop_old, p2i_stkc_ret_old} !== 1'bx) &&

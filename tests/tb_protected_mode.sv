@@ -278,6 +278,7 @@ module tb_protected_mode #(
     logic [1:0] cpu_current_load_alignment;
     logic cpu_profile_active;
     event load_snapshot_x87_state;
+    event clear_x87_regs;                                  // P2i Lab (+reset_at with +rstx_clear)
 
     // Snapshot-only CPU profiler. Attribute issue-to-issue time to the older
     // instruction and separately count mutually exclusive pipeline states.
@@ -696,6 +697,7 @@ module tb_protected_mode #(
             dut.x87.gen_x87.control.stack_mem.mem[6] = x87_fpr_arg[6];
             dut.x87.gen_x87.control.stack_mem.mem[7] = x87_fpr_arg[7];
         end
+        always @(clear_x87_regs) for (int i = 0; i < 8; i++) dut.x87.gen_x87.control.stack_mem.mem[i] = 80'd0;
     end
     endgenerate
 `endif
@@ -1569,6 +1571,7 @@ module tb_protected_mode #(
             for (int i = 0; i < mem_lim; i++) mem[i] = 8'h00;
             $readmemh(memfile, mem);
             for (int i = 0; i < 4096; i++) mem_top[i] = 8'h00;
+            if ($test$plusargs("rstx_clear")) -> clear_x87_regs;    // the x87's registers, which a reset leaves as they are
             intr = 1'b0; nmi = 1'b0; intr_request = 1'b0; nmi_request = 1'b0; intr_delay = 0; signal_delay_cycles = 50; signal_delay_instr = 0;
             intr_instr_remaining = 0; nmi_instr_remaining = 0; intr_hardwired_load_arm = 1'b0; nmi_pulse_cycles = 1; nmi_hold_count = 0;
             inta_first = 1'b0; inta_resp_pending = 1'b0; intr_vector = 8'h20;

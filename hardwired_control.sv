@@ -832,7 +832,7 @@ wire pbok_fl   = flush_ns && (pbok_break_sim != 2'd1);
 `Z486_KEEP_NODE wire pbh_bm1 = pb_b1m_from_load || pb_b1a_from_load;
 `Z486_KEEP_NODE wire pbh_xs1 = pb_b1_from_x87;
 always_ff @(posedge clk) begin
-    if (!reset_n || flush_st || any_fault_issue) begin                       // P2i Lab (divlate, timing only): without a division's overflow: nothing issues in its clock and all five are 0
+    if (!reset_n || flush_st || any_fault_issue) begin                       // P2i Lab (divlate, timing only): without a division's overflow: nothing issues in its clock, the first four are 0 and the fifth is read with the fourth
         pb_b1_ok_r <= 1'b0;
         pb_load_slot_r <= 1'b0;
         b1m_ld_r <= 1'b0;
@@ -885,7 +885,7 @@ always_ff @(posedge clk) begin
         p2i_pbk_r <= {p2i_pbk_i || p2i_pbk_m || p2i_pbk_l || p2i_pbk_bl || p2i_pbk_x || p2i_pbk_dl || ((p2i_pbk_r[4] || p2i_pbk_r[2]) && p2i_pbk_open && !(ldslot_on ? i_issue : pb_issue)),
                       load_pipe_issue || (ldslot_on && p2i_pbk_open && (p2i_pbk_r[4] || (p2i_pbk_r[2] && (ldslot_break_sim == 2'd1))) && !i_issue),
                       p2i_pbk_lm || p2i_pbk_la, p2i_pbk_x, x87sl_reg && pbn_x87r && !x87_reg_iss};      // (rgiss)
-    if (reset_n && (p2i_pbk_r !== {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}))
+    if (reset_n && ((p2i_pbk_r[4:1] !== {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r}) || (x87sl_ok_r && (p2i_pbk_r[0] !== x87sl_rr_r))))      // (x87sl_rr_r is read with x87sl_ok_r)
         $fatal(1, "P2I PBOK MISMATCH: slot registers %b, before %b", {pb_b1_ok_r, pb_load_slot_r, b1m_ld_r, x87sl_ok_r, x87sl_rr_r}, p2i_pbk_r);
     if (reset_n && !stall && !any_fault && !flush_st && (iss_ns !== i_issue))
         $fatal(1, "P2I PBOK MISMATCH: the issue as if nothing stalled %b, the issue %b", iss_ns, i_issue);

@@ -61,6 +61,7 @@ module ucode_rom
     output      [1:0]  q_wr_sel,          // P2i Lab (xraw): the data of a write are {OPR_R, the word's own source}
     output      [14:0] q_wdst,            // P2i Lab (segwt, gpdst): what the word writes, see wdst_predecode
     output      [8:0]  q_xw,              // P2i Lab (xwpre): what the word is to the x87 and to the segment check, see xw_predecode
+    output             q_eip_w,           // P2i Lab (eipword): the word writes EIP by its operand's size (DEST_eIP)
     output      [31:0] q_ivs,             // P2i Lab (ivsrc): what the word adds to make an address (z486_pkg.sv, ivs_predecode), in registers of its own
     output             q_fpu_f8
 );
@@ -99,6 +100,7 @@ reg [8:0] q_ind_ctrl_r;
 (* preserve, dont_merge *) reg [5:0] q_alu_tree_r = 6'd0;
 (* preserve, dont_merge *) reg [14:0] q_wdst_r = 15'h2400;           // P2i Lab (segwt, gpdst): that of the all-zero word
 (* preserve, dont_merge *) reg [8:0] q_xw_r = 9'h000;                // P2i Lab (xwpre; nothing of it in the all-zero word)
+(* preserve, dont_merge *) reg q_eip_w_r = 1'b0;                     // P2i Lab (eipword; the all-zero word does not)
 (* preserve, dont_merge *) reg [31:0] q_ivs_r = 32'h0000_0800;        // P2i Lab (ivsrc; the all-zero word keeps IND)
 reg q_fpu_f8_r;
 
@@ -731,6 +733,27 @@ logic f8sel_break_sim = 1'b0;            // +p2i_f8sel_break (simulation only, a
 initial if ($test$plusargs("p2i_f8sel_break")) f8sel_break_sim = 1'b1;
 // synthesis translate_on
 wire fpu_f8_next = (q_sel_b ^ f8sel_break_sim) ? fpu_f8_b : fpu_f8_a;
+// P2i Lab (eipword, timing only, both cores, 2026-12-25): WHETHER THE WORD WRITES EIP BY ITS OPERAND'S SIZE (DEST_eIP) comes from the ROM, as f8sel's. An instruction that issues beside such a word starts at the
+// word's value, not at EIP: the compare of the word's 7 bits, made on the way from the ROM's register to that choice (2.1 ns, two gates), stood in front of the choice's 78 readers and of the code limit's
+// check behind them (-4.96 ns at 110 MHz). Check "P2I EIPWORD" (below) and "P2I ISTART" (z486.sv). +p2i_eipword_break (simulation only, a broken version for them): the ports exchanged.
+logic eipword_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_eipword_break")) eipword_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire eip_w_a = (q_mem_a[30:24] == DEST_eIP);
+`Z486_KEEP_NODE wire eip_w_b = (q_mem_b[30:24] == DEST_eIP);
+always_ff @(posedge clk)
+    if (q_ce) q_eip_w_r <= (q_sel_b ^ eipword_break_sim) ? eip_w_b : eip_w_a;
+assign q_eip_w = q_eip_w_r;
+// synthesis translate_off
+longint p2i_epw_n = 0;
+always @(posedge clk) begin
+    if ((^q[36:0] !== 1'bx) && (q_eip_w !== (q[30:24] == DEST_eIP)))
+        $fatal(1, "P2I EIPWORD MISMATCH: beside the word, it writes EIP by its size %b, its decode %b (word %h)", q_eip_w, q[30:24] == DEST_eIP, q[36:0]);
+    if (q_ce && q_eip_w) p2i_epw_n <= p2i_epw_n + 1;
+end
+final $display("[ucode_rom] eipword coverage: words that write EIP by their size %0d", p2i_epw_n);
+// synthesis translate_on
 
 // P2i Lab (predsel, timing only, 2026-12-17): the same for every register beside the word. The port's select comes with the issue
 // of the next instruction, the latest signal of the decode stage, and the predecodes stood behind it: each port's word is decoded
@@ -783,8 +806,11 @@ always @(posedge clk)
         $fatal(1, "P2I PREDSEL MISMATCH: %h, the decode of the selected word (port %0d) %h", pred_n, q_sel_b, word_predecode(q_mem[36:0]));
 // synthesis translate_on
 
-`Z486_KEEP_NODE wire [2:0] src_ix_d   = (q_sel_b ^ predsel_break_sim) ? ((romsel_break_sim ? pred_a[82] : pred_b[82]) ? irf_ix : q_mem_b[20:18])
-                                                                   : (pred_a[82] ? irf_ix : q_mem_a[20:18]);            // P2i Lab (srccpy, romsel)
+// P2i Lab (srcix, timing only, both cores, 2026-12-25): THE PORT ALONE IN THE LAST GATE. Written as one choice, it became two gates: the port (pb_slot: 237 readers, the latest) chose pred_n[82] halfway, and that
+// the number: -4.84 ns at 110 MHz. Each port's number is a node of its own now. The same function: check "P2I ROMSEL" (below) with its broken version +p2i_romsel_break.
+`Z486_KEEP_NODE wire [2:0] src_ix_a   = pred_a[82] ? irf_ix : q_mem_a[20:18];
+`Z486_KEEP_NODE wire [2:0] src_ix_b   = (romsel_break_sim ? pred_a[82] : pred_b[82]) ? irf_ix : q_mem_b[20:18];
+`Z486_KEEP_NODE wire [2:0] src_ix_d   = (q_sel_b ^ predsel_break_sim) ? src_ix_b : src_ix_a;                            // P2i Lab (srccpy, romsel)
 `Z486_KEEP_NODE wire [2:0] alu_ix_n   = (q_sel_b ^ predsel_break_sim) ? q_mem_b[33:31] : q_mem_a[33:31];                    // P2i Lab (alucpy)
 `Z486_KEEP_NODE wire [5:0] alu_tree_n = (q_sel_b ^ predsel_break_sim) ? q_mem_b[36:31] : q_mem_a[36:31];
 always_ff @(posedge clk) begin

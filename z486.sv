@@ -819,7 +819,7 @@ wire        uc_p_pure_dly;
 wire        uc_p_rpt;
 wire        uc_p_wio;
 wire [11:0] prot_jump_addr;         // Protection-unit microcode redirect
-wire        gp_fault_trigger;       // Segmentation/protection #GP request
+`Z486_KEEP_NODE wire gp_fault_trigger;  // Segmentation/protection #GP request (kept: P2i Lab, limlast)
 wire        div_overflow;           // Data Unit divide exception request
 wire        div_overflow_ns;        // P2i Lab (seqtgt): the same if the word runs
 
@@ -866,7 +866,7 @@ wire tf_active_r;
 wire tf_trap_suppress_r;
 
 // Fault requests cross the address, data, D2, and sequencer boundaries.
-wire       any_fault_issue;
+`Z486_KEEP_NODE wire any_fault_issue;                                              // (limlast)
 wire       any_fault;
 reg        any_fault_r;
 
@@ -1209,7 +1209,8 @@ wire       iss_sc = d2_cand_sx0 || (d2_cand_sy0 && (ss16_room_q || issel_break_s
 `Z486_KEEP_NODE wire iss_h  = iss_go0 && !iss_hz && !iss_sw && iss_xh;
 `Z486_KEEP_NODE wire iss_tk = iss_go0 && !iss_hz && !iss_sw && iss_xt;
 wire       iss_nt = iss_n || (iss_h && dcache_vipt_hit_core);                                                 // no branch jumps in this clock
-`Z486_KEEP_NODE wire iss_stop = stl_m || stl_f || (|x87_stall_p) || any_fault_issue;                         // (isscopy, stallx)
+`Z486_KEEP_NODE wire iss_flt;                                                                                // (limlast, below) any_fault_issue
+`Z486_KEEP_NODE wire iss_stop = stl_m || stl_f || (|x87_stall_p) || iss_flt;                                 // (isscopy, stallx)
 assign     i_issue = !iss_stop && (branch_redirect_ns ? iss_tk : (iss_n || (iss_h && dcache_vipt_hit_core)));
 
 // synthesis translate_off
@@ -1727,6 +1728,7 @@ wire [1:0]  uc_wr_sel;              // P2i Lab (xraw): the data of a write are {
 wire [14:0] uc_wdst;                // P2i Lab (segwt, gpdst): what the word writes, predecoded (ucode_rom.sv, wdst_predecode)
 wire [3:0]  uc_cnt_seg;             // P2i Lab (segwt): the segment that COUNTR names
 wire [8:0]  uc_xw;                  // P2i Lab (xwpre): what the word is to the x87 and to the segment check (ucode_rom.sv, xw_predecode)
+wire        uc_eip_w;               // P2i Lab (eipword): the word writes EIP by its operand's size (ucode_rom.sv)
 wire [31:0] uc_ivs;                 // P2i Lab (ivsrc): what the word adds to make an address (z486_pkg.sv, ivs_predecode);
 wire [31:0] iv_a, iv_b;             //   its two operands (data_unit.sv),
 wire [15:0] iv_xa, iv_xb;           //   their bits 31:16 for the linear address,
@@ -3131,8 +3133,8 @@ final $display("[z486] firstq coverage: first clocks beyond the code limit %0d (
 // executes. The shifter then takes its operand from the register (shifter.sv sh1c_fast).
 `ifdef P2I_CORE_FAST
 logic sh1c_fw_r;
-// P2i Lab (divlate, timing only, 2026-12-24): any_fault_issue, without a division's overflow, the latest signal of any_fault: it comes deep in DIV's
-// routine, where nothing issues and these registers are 0 (check "P2I DIVLATE").
+// P2i Lab (divlate, timing only, 2026-12-24): any_fault_issue, without a division's overflow, the latest signal of any_fault: it comes in the words
+// 193, 1CA, 1D8, 1D9 and 1DE, where nothing issues and these registers are 0 (checks "P2I DIVLATE", "P2I DIVOVF").
 always_ff @(posedge clk)
     if (!reset_n || any_fault_issue || interrupt_entry)
         sh1c_fw_r <= 1'b0;
@@ -4745,16 +4747,44 @@ always @(posedge clk)
 // synthesis translate_on
 
 // Deferred GPR commits cancel on any_fault_issue only: a divide overflow fires
-// deep inside DIV's microcode, never while a load or hardwired recipe commits.
+// inside the routine, before its RNI, never while a load or hardwired recipe commits.
 // synthesis translate_off
 always @(posedge clk)
     if (reset_n && div_overflow &&
         (vipt_load_wb_valid_r || recipe_mem_write.valid || recipe_rni))
         $fatal(1, "divide overflow coincides with a deferred GPR commit");
+// P2I DIVOVF (divlate): in the clock of a division's overflow nothing issues, the routine runs and its last word but one has not gone by. +p2i_divovf_break (a broken version
+// of the check, to see that it reaches IDIV's last test): word 1DE counts as the delay slot.
+logic   divovf_break_sim = 1'b0;
+initial if ($test$plusargs("p2i_divovf_break")) divovf_break_sim = 1'b1;
+longint p2i_dvo_n [0:1];
+initial for (int k = 0; k < 2; k++) p2i_dvo_n[k] = 0;
+always @(posedge clk) if (reset_n && div_overflow) begin
+    if (i_issue || !uc_active || i_rni_delay || (divovf_break_sim && (uc_addr == 12'h1DE)))
+        $fatal(1, "P2I DIVOVF MISMATCH: a division's overflow in word %03x beside an issue %b (runs %b, delay slot %b)", uc_addr, i_issue, uc_active, i_rni_delay);
+    if (uc_addr == 12'h1DE) p2i_dvo_n[1] <= p2i_dvo_n[1] + 1; else p2i_dvo_n[0] <= p2i_dvo_n[0] + 1;
+end
+final $display("[z486] divovf coverage: overflows in IDIV's last test %0d, in the words before %0d", p2i_dvo_n[1], p2i_dvo_n[0]);
 // synthesis translate_on
-// div_overflow fires only at the first DIV7/PREDIV word
-assign any_fault_issue = gp_fault_trigger || page_fault;
-`Z486_KEEP_NODE wire afi_gw = gp_fault_trigger || page_fault;                                             // P2i Lab (gwlane): the same, for the general registers' lanes
+// div_overflow fires in the words 193 (AAM), 1CA (DIV), 1D8, 1D9 and 1DE (IDIV; 1DE is the word before its last), nowhere else
+// P2i Lab (limlast, timing only, both cores, 2026-12-25): THE LIMIT CHECK LATER IN WHAT WAITS FOR IT. The segment's limit check (the microcode word, the segment, the offset's 32 bits) went through the
+// general fault signals into everything that a fault stops: six families of a compile between -4.6 and -5.03 ns. Its four halves (seg_lim_p) enter each reader's own gate now, a kept node of six inputs
+// with the other terms ready beside them (in front of a plain wire Quartus put one OR of the halves, and nothing was gained): the two fault signals, the issue's stop (iss_flt), the general registers'
+// lanes (afi_gw), the x87's cancel (x87_cnx), the microcode's memory request (if they let it, mrq_ck; whatever they say, mrq_nc; the direct store's route, late too, goes straight into these two);
+// elsewhere a direct store's take (data_access.sv, st_tk), a load's forwarding marks (fwl_*), the x87's waiting command (x87_unit.sv). An interrupt acknowledge does not wait for it: its word asks for
+// no memory operand, so the check is off (gp_lim_en = 0). Check "P2I LIMLAST" (in the three files): the former signals, in every clock. +p2i_limlast_break=N (simulation only, broken versions for it):
+// 1, the marks do not ask the check; 2, a fault does not clear them; 3, the issue does not see the other faults, 9, nor any_fault_issue; 4, no acknowledge goes out; 5, a request past the limit does;
+// 6, the x87's waiting command goes without a fault; 7, the x87's cancel, 8, a direct store does not see the check.
+logic [3:0] limlast_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_limlast_break=%d", limlast_break_sim)) limlast_break_sim = 4'd0;
+// synthesis translate_on
+`Z486_KEEP_NODE wire flt_oth   = gp_others || page_fault;
+`Z486_KEEP_NODE wire x87_cnx_o = gp_others || page_fault || interrupt_entry || flush_hs;
+assign any_fault_issue = (gp_lim_en && (|seg_lim_p)) || (flt_oth && (limlast_break_sim != 4'd9));
+assign iss_flt         = (gp_lim_en && (|seg_lim_p)) || (flt_oth && (limlast_break_sim != 4'd3));
+`Z486_KEEP_NODE wire afi_gw    = (gp_lim_en && (|seg_lim_p)) || flt_oth;                                  // P2i Lab (gwlane): the same, for the general registers' lanes
+`Z486_KEEP_NODE wire x87_cnx   = (gp_lim_en && (|seg_lim_p) && (limlast_break_sim != 4'd7)) || x87_cnx_o;
 assign any_fault = any_fault_issue || div_overflow;
 // P2i Lab: any_fault without the segment #GP (seg_gp_fault && !rd_fast_valid_r), for the direct
 // load's write-back token in data_access: in every cycle in which that token can be set a load
@@ -4916,12 +4946,33 @@ end
 final $display("[z486] xrdcpl coverage: x87 operands read at their issue %0d, at level 3 %0d", p2i_xc_n, p2i_xc_3);
 // synthesis translate_on
 
-wire        mem_req_to_paging = (mem_op_eligible &&
-                                 (uc_data_busreq || x87_direct_mem_req) &&
-                                 !gp_fault_trigger && !ucrd_route_pre && !st_route) ||
-                                vipt_slow_submit || ucrd_slow_submit;
+`Z486_KEEP_NODE wire mrq_e  = mem_op_eligible && (uc_data_busreq || x87_direct_mem_req) && !ucrd_route_pre;               // P2i Lab (limlast)
+`Z486_KEEP_NODE wire mrq_ck = mrq_e && !gp_others && !st_route && gp_lim_en;
+`Z486_KEEP_NODE wire mrq_nc = (mrq_e && !gp_others && !st_route && !gp_lim_en) || vipt_slow_submit || ucrd_slow_submit;
+`Z486_KEEP_NODE wire mem_req_to_paging = mrq_nc || (mrq_ck && (!(|seg_lim_p) || (limlast_break_sim == 4'd5)));
+wire        mrq_pre = (mrq_e && !st_route) || vipt_slow_submit || ucrd_slow_submit;                       // the same before any fault (mem_req_precheck)
 
-wire        iack_req_to_paging = mem_op_eligible && iack_busop && !gp_fault_trigger;
+wire        iack_req_to_paging = mem_op_eligible && iack_busop && !gp_others && (limlast_break_sim != 4'd4);        // (limlast: !gp_fault_trigger)
+// synthesis translate_off
+longint p2i_lml_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if ({any_fault_issue, iss_flt, afi_gw} !== {3{gp_fault_trigger || page_fault}})
+        $fatal(1, "P2I LIMLAST MISMATCH: a fault %b, for every unit %b, for the issue %b, for the registers' lanes %b (word %03x, limit check %b %b, others %b)", gp_fault_trigger || page_fault,
+               any_fault_issue, iss_flt, afi_gw, uc_addr, gp_lim_en, seg_lim_p, flt_oth);
+    if (x87_cnx !== (gp_fault_trigger || page_fault || interrupt_entry || flush_hs))
+        $fatal(1, "P2I LIMLAST MISMATCH: the x87's cancel %b, before %b (word %03x, limit check %b %b, others %b)", x87_cnx, !x87_cnx, uc_addr, gp_lim_en, seg_lim_p, x87_cnx_o);
+    if (iack_req_to_paging !== (mem_op_eligible && iack_busop && !gp_fault_trigger))
+        $fatal(1, "P2I LIMLAST MISMATCH: an interrupt acknowledge asked for %b, before %b (word %03x, limit check %b %b)", iack_req_to_paging, !iack_req_to_paging, uc_addr, gp_lim_en, seg_lim_p);
+    if (mem_req_to_paging !== ((mem_op_eligible && (uc_data_busreq || x87_direct_mem_req) && !gp_fault_trigger && !ucrd_route_pre && !st_route) || vipt_slow_submit || ucrd_slow_submit))
+        $fatal(1, "P2I LIMLAST MISMATCH: a memory request %b, before %b (word %03x, limit check %b %b)", mem_req_to_paging, !mem_req_to_paging, uc_addr, gp_lim_en, seg_lim_p);
+    if (mrq_pre !== ((mem_op_eligible && (uc_data_busreq || x87_direct_mem_req) && !ucrd_route_pre && !st_route) || vipt_slow_submit || ucrd_slow_submit))
+        $fatal(1, "P2I LIMLAST MISMATCH: a memory request before the faults %b, before %b (word %03x)", mrq_pre, !mrq_pre, uc_addr);
+    if (gp_lim_en && (|seg_lim_p)) p2i_lml_n[0] <= p2i_lml_n[0] + 1;
+    if (flt_oth)                   p2i_lml_n[1] <= p2i_lml_n[1] + 1;
+    if (iack_req_to_paging)        p2i_lml_n[2] <= p2i_lml_n[2] + 1;
+end
+final $display("[z486] limlast coverage: faults of the word's own check %0d, others %0d; clocks with an interrupt acknowledge asked for %0d", p2i_lml_n[0], p2i_lml_n[1], p2i_lml_n[2]);
+// synthesis translate_on
 // P2i Lab (reqadr): a waiting microcode read (ucrd_slow_req_r) beside a write of REP MOVS's short loop, or behind a request in
 // service, asks nothing in this clock, and the write does not come here: the register alone, in place of ucrd_slow_submit
 wire        mem_write_now = (x87_direct_mem_req || vipt_slow_submit || ucrd_slow_req_r) ? 1'b0 :
@@ -5658,6 +5709,7 @@ data_access data_access_inst (
     .vm(vm),
     .seg_gp_fault(seg_gp_fault),
     .seg_limit_fault_any(seg_limit_fault_any),
+    .seg_lim_f(seg_lim_f), .seg_lim_on(gp_fault_mem_op && !mem_seg_is_io),       // P2i Lab (limlast)
     .seg_room8(seg_room8),                     // P2i Lab (m64x)
     .seg_stack_fault(ss_segment_fault),
     .ss_flat32(ss_flat32),
@@ -5714,7 +5766,7 @@ data_access data_access_inst (
     .hardwired_off(hardwired_off),
     .i_bus(i_bus),
     .d2_cls(d2_cls),                       // P2i Lab (d2pre)
-    .dl_mode(dl_mode), .dl_room(dl_room), .d2_cand_ex_ok(d2_cand_ex_ok),      // P2i Lab (dl)
+    .dl_mode(dl_mode), .dl_rq(dcache_rq_x87), .dl_room(dl_room), .d2_cand_ex_ok(d2_cand_ex_ok),      // P2i Lab (dl, dlreq)
     .vipt_x87_go(vipt_x87_go), .vipt_x87_any(vipt_x87_any),
     .d2_cand_sx0(d2_cand_sx0), .d2_cand_sy0(d2_cand_sy0), .d2_load_ok(d2_load_ok), .d2_overlap_ok(d2_overlap_ok),
     .i_issue(iss_uc),                          // P2i Lab (isscopy)
@@ -5742,6 +5794,7 @@ data_access data_access_inst (
     .p2i_div_ovf(div_overflow),             // P2i Lab (tokwb): for its check
     // synthesis translate_on
     .gp_fault_trigger(gp_fault_trigger),
+    .seg_lim_p(seg_lim_p), .gp_lim_en(gp_lim_en), .gp_others(gp_others),       // P2i Lab (limlast)
     .i_ex(i),
     .i_first(i_first),
     .i_rni_delay(i_rni_delay),
@@ -5873,10 +5926,7 @@ paging_unit paging_inst (
     .mem_req            (mem_req_to_paging),
     .mem_inta_req       (iack_req_to_paging),
     .mem_inta_addr      (IND),
-    .mem_req_precheck   ((mem_op_eligible &&
-                          (uc_data_busreq || x87_direct_mem_req) && !ucrd_route_pre &&
-                          !st_route) ||
-                         vipt_slow_submit || ucrd_slow_submit),
+    .mem_req_precheck   (mrq_pre),          // P2i Lab (limlast)
     .mem_req_upcoming   (mem_req_upcoming), // suppresses prefetch start to minimize contention
     .mem_accepted       (mem_accepted),     // ready: request accepted this cycle
     .mem_servicing      (mem_servicing),
@@ -6672,7 +6722,7 @@ logic [3:0] spc_break_sim = 4'd0;
 initial if (!$value$plusargs("p2i_spc_break=%d", spc_break_sim)) spc_break_sim = 4'd0;
 // synthesis translate_on
 // P2i Lab (eipsel, timing only, both cores, 2026-12-24): A WORD THAT WRITES CR0 HAS EIP CHOSEN HERE, whether the write changes PE (two more gates and a far hop,
-// behind the word and the written value) or not: without that change it flushes nothing, as none of the seven words that write CR0 has a bus operation (PREF),
+// behind the word and the written value) or not: without that change it flushes nothing, as none of the eight words that write CR0 has a bus operation (PREF),
 // and nobody reads the address. uc_wr_cr0 is a register beside the word (ucode_rom.sv). Checks "P2I FLADD" and "P2I FLADR" (simulation).
 // +p2i_eipsel_break=1 (simulation only, a broken version for them): such a word restarts at IND.
 logic eipsel_break_sim = 1'b0;
@@ -7226,6 +7276,7 @@ microsequencer microsequencer_inst (
     .uc_wr_sel(uc_wr_sel),
     .uc_wdst(uc_wdst),                         // P2i Lab (segwt, gpdst)
     .uc_xw(uc_xw),                             // P2i Lab (xwpre)
+    .uc_eip_w(uc_eip_w),                       // P2i Lab (eipword)
     .uc_ivs(uc_ivs),                           // P2i Lab (ivsrc)
     .uc_fpu_f8(uc_fpu_f8),
     .uc_force_word(uc_force_word),
@@ -7466,7 +7517,7 @@ always @(posedge clk)
 // and of the return address. Check "P2I ISTART" (simulation). +p2i_istart_break (simulation only, a broken version for it): the start
 // is always the EIP register's.
 logic       istart_break_sim = 1'b0;
-wire        issue_eip_word = uc_exec_ns && recipe_rni && (uc_dest == DEST_eIP) && !istart_break_sim;
+wire        issue_eip_word = uc_exec_ns && recipe_rni && uc_eip_w && !istart_break_sim;           // (eipword: uc_dest == DEST_eIP)
 // synthesis translate_off
 initial if ($test$plusargs("p2i_istart_break")) istart_break_sim = 1'b1;
 longint p2i_ist_n = 0;
@@ -8788,6 +8839,37 @@ always_ff @(posedge clk)
     else if (x87_direct_active && !stall_x87_direct)
         x87_dload_r <= 1'b1;
 
+// P2i Lab (slotown, timing only, both cores, 2026-12-25): THE DELAY SLOT'S MARK BESIDE THE ADDRESS'S TERMS. Whether the delay slot's word runs and is not stale (dly_gpr_live) came
+// from the sequencer and from the recipes through two gates and two ways of 1.5 to 2 ns in front of the address's sum: the slowest path of a compile (-5.11 ns at 110 MHz). The sum counts
+// at an issue only, and beside an issue the word in EX is a live delay slot exactly if the clock that loaded it ran an instruction's last word, port A gave the word (pb_slot: port B
+// gives the next instruction's first one in a dead slot's place), and the slot has work: a register of its own, loaded with the word, beside the adder. The registers' values
+// (ea_base_value) keep the old mark: a three-term address adds them up in a clock without an issue. Check "P2I SLOTOWN": the two are one at every issue beside a word that writes a
+// register. +p2i_slotown_break=N (simulation only, broken versions for it): 1, port B's word counts too; 2, a slot without work.
+logic [1:0] slotown_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_slotown_break=%d", slotown_break_sim)) slotown_break_sim = 2'd0;
+// synthesis translate_on
+(* preserve, dont_merge *) reg dly_own_r = 1'b0;
+always_ff @(posedge clk)
+    if (!reset_n)
+        dly_own_r <= 1'b0;
+    else if (microcode_rom_ce)
+        dly_own_r <= uc_exec_ns && i_rni_iss && uc_active && !i_rni_delay && (!instr_eip_written || (uc_addr == UADDR_RPTI_RNI)) &&
+                     !(recipe_state.hardwired && !recipe_state.slot_has_work && (slotown_break_sim != 2'd2)) && !(pb_slot && (slotown_break_sim != 2'd1));
+// synthesis translate_off
+longint p2i_slo_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n && (dly_gpr_w_pre_r != 4'd0)) begin
+    if (i_issue && (dly_own_r !== dly_gpr_live))
+        $fatal(1, "P2I SLOTOWN MISMATCH: an instruction issues beside the word %03x: a delay slot that writes register %0d, for the address's sum %b, for the registers' values %b", uc_addr,
+               dly_gpr_sel_pre_r, dly_own_r, dly_gpr_live);
+    if (i_issue && dly_own_r)                      p2i_slo_n[0] <= p2i_slo_n[0] + 1;
+    if (i_issue && !dly_own_r)                     p2i_slo_n[1] <= p2i_slo_n[1] + 1;
+    if (!i_issue && (dly_own_r !== dly_gpr_live))  p2i_slo_n[2] <= p2i_slo_n[2] + 1;
+end
+final $display("[z486] slotown coverage: issues beside a delay slot's write %0d, beside another word's %0d; clocks without an issue in which the marks differ %0d", p2i_slo_n[0],
+               p2i_slo_n[1], p2i_slo_n[2]);
+// synthesis translate_on
+
 data_unit data_unit_inst (
     // Clock and reset
     .clk(clk),
@@ -8871,6 +8953,7 @@ data_unit data_unit_inst (
     .op_size(op_size_du),
     .op_size_sh(op_size_sh),            // P2i Lab: op_size_du's copies (shifter, ALU-source read)
     .op_size_rd(op_size_rd),
+    .opsz_ce(opsz_ce), .opsz_iss(opsz_iss), .opsz_exec(opsz_exec),          // P2i Lab (capsz)
     .srcreg_size(srcreg_size_src),
     .op_size_src(op_size_src),
     .srcreg_size_src(srcreg_size_src),
@@ -8950,6 +9033,7 @@ data_unit data_unit_inst (
     .ea_split(d2_split_use),
     .ea_a16(ea_a16),                             // P2i Lab (linsel)
     .dly_live(dly_gpr_live),
+    .dly_own(dly_own_r),                         // P2i Lab (slotown)
     .dly_w(dly_gpr_w_pre_r),
     .forwarded_esp(forwarded_esp),
     .esp_k({esp_is_sig, esp_is_new}),                       // P2i Lab (sgesp)
@@ -9234,8 +9318,9 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
     .op_sel({ucrd_x87_fw, ucrd_x87_r && ucrd_x87_v}),
     .split_rdata(OPR_R),
     .cancel(gp_fault_trigger || page_fault || interrupt_entry || q_flush_be),      // P2i Lab (ret1)
-    .cancel_x(gp_fault_trigger || page_fault || interrupt_entry || flush_hs),      // P2i Lab (xcanc)
+    .cancel_x(x87_cnx),                     // P2i Lab (xcanc; limlast): a fault, an interrupt or a flush, but not the one by the word in EX
     .abort(gp_fault_trigger || page_fault || interrupt_entry),
+    .abort_lim(seg_lim_p), .abort_lim_on(gp_lim_en), .abort_oth(flt_oth || interrupt_entry),       // P2i Lab (limlast): the same in its parts
     .int_pending(interrupt_pending),
     .x87_ne(CR0[5]),                        // P2i Lab (mfx): CR0.NE for the x87's #MF cancel
 `ifdef P2I_CORE_486

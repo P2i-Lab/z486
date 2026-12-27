@@ -782,9 +782,30 @@ logic       rblast_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_rblast_break=1")) rblast_break_sim = 1'b1;
 // synthesis translate_on
 wire        rb_take      = (ind_op == INDOP_LAR) || ((ind_op == INDOP_LLIM) && !rblast_break_sim) || (ind_op == INDOP_LBAS);
-`Z486_KEEP_NODE wire [31:0] rb_val = (ind_op == INDOP_LLIM) ? llim_exec : (ind_op == INDOP_LAR) ? lar_exec : lbas_exec;
 wire [31:0] ind_keep     = (ind_add_sel || rb_take) ? 32'd0 : ind_other;
-wire [31:0] exec_ind_d   = (ind_sum_take & ind_add_sum) | ({32{rb_take}} & rb_val) | ind_keep;
+// P2i Lab (lbaslast, timing only, both cores, 2026-12-25): A BASE READ BACK IN THE LAST GATE. The segment's base (LBAS), chosen by the word's segment among all of them, is the latest of the
+// three readbacks; it went across to the choice among them and back to IND: -5.02 ns at 110 MHz. It enters IND's last gate itself; a limit, the rights and the other operations meet in one
+// node in front of that gate (one source at a time: AND-OR). The same value in every clock: check "P2I LBASLAST" (the former gates). +p2i_lbaslast_break (simulation only, a
+// broken version for it): no base comes back.
+logic lbaslast_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_lbaslast_break")) lbaslast_break_sim = 1'b1;
+// synthesis translate_on
+`Z486_KEEP_NODE wire [31:0] rb_rest = ({32{(ind_op == INDOP_LLIM) && !rblast_break_sim}} & llim_exec) | ({32{ind_op == INDOP_LAR}} & lar_exec) | ind_keep;
+wire [31:0] exec_ind_d   = (ind_sum_take & ind_add_sum) | ({32{(ind_op == INDOP_LBAS) && !lbaslast_break_sim}} & lbas_exec) | rb_rest;
+// synthesis translate_off
+wire [31:0] p2i_lbl_val  = (ind_op == INDOP_LLIM) ? llim_exec : (ind_op == INDOP_LAR) ? lar_exec : lbas_exec;
+wire [31:0] p2i_lbl_old  = (ind_sum_take & ind_add_sum) | ({32{rb_take}} & p2i_lbl_val) | ind_keep;
+longint     p2i_lbl_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (exec_ind_d !== p2i_lbl_old)
+        $fatal(1, "P2I LBASLAST MISMATCH: IND takes %08x, before %08x (op %0d, the word runs %b)", exec_ind_d, p2i_lbl_old, ind_op, exec);
+    if (exec && (ind_op == INDOP_LBAS)) p2i_lbl_n[0] <= p2i_lbl_n[0] + 1;
+    if (exec && (ind_op == INDOP_LLIM)) p2i_lbl_n[1] <= p2i_lbl_n[1] + 1;
+    if (exec && (ind_op == INDOP_LAR))  p2i_lbl_n[2] <= p2i_lbl_n[2] + 1;
+end
+final $display("[address_unit] lbaslast coverage: bases read back %0d, limits %0d, rights %0d", p2i_lbl_n[0], p2i_lbl_n[1], p2i_lbl_n[2]);
+// synthesis translate_on
 
 // The execution IND value is a shadow while a simultaneous D2 issue owns the
 // architectural output. Let it update independently so D2 admission and its
@@ -1073,7 +1094,27 @@ final $display("[address_unit] eaterm coverage: ModR/M issues %0d, with an index
 function automatic logic is_pm4(input logic [31:0] v);
     is_pm4 = (v[1:0] == 2'b00) && v[2] && ((v[31:3] == 29'd0) || (&v[31:3]));
 endfunction
-wire pm4_b    = is_pm4(ind_add_b);                      // P2i Lab (ivsrc: the word's second operand, the same value in the words that load the step)
+// P2i Lab (pm4two, timing only, both cores, 2026-12-25): WHETHER A STEP IS 4 OR -4 IN TWO GATES. The 32 bits of the word's second operand, the latest of the data unit's sums, went through five gates to
+// this one register (-4.76 ns at 110 MHz): five groups of five bits like bit 31, a sixth with bits 5 to 1, their conjunction, and bit 0 beside the register's own choice. The same function: checks
+// "P2I PM4TWO" and "P2I IND_DELTA_DWORD" (z486.sv). +p2i_pm4two_break=N (simulation only, broken versions for them): 1, the first group is not asked; 2, bit 2 is not asked.
+logic [1:0] pm4two_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pm4two_break=%d", pm4two_break_sim)) pm4two_break_sim = 2'd0;
+// synthesis translate_on
+wire [4:0] pm4_s = {5{ind_add_b[31]}};
+`Z486_KEEP_NODE wire [4:0] pm4_e = {ind_add_b[30:26] == pm4_s, ind_add_b[25:21] == pm4_s, ind_add_b[20:16] == pm4_s, ind_add_b[15:11] == pm4_s,
+                                    (ind_add_b[10:6] == pm4_s) || (pm4two_break_sim == 2'd1)};
+`Z486_KEEP_NODE wire pm4_l = (ind_add_b[5:3] == pm4_s[2:0]) && (ind_add_b[2] || (pm4two_break_sim == 2'd2)) && !ind_add_b[1];
+`Z486_KEEP_NODE wire pm4_t = (&pm4_e) && pm4_l;
+wire pm4_b    = pm4_t && !ind_add_b[0];                 // P2i Lab (ivsrc: the word's second operand, the same value in the words that load the step)
+// synthesis translate_off
+longint p2i_pm4_n [0:1] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (pm4_b !== is_pm4(ind_add_b)) $fatal(1, "P2I PM4TWO MISMATCH: the second operand %08x is 4 or -4: %b", ind_add_b, pm4_b);
+    if (exec && ((ind_op == INDOP_PLUS_ALU) || (ind_op == INDOP_PLUS)) && (alu_source != ALUSRC_ZERO)) p2i_pm4_n[!pm4_b] <= p2i_pm4_n[!pm4_b] + 1;
+end
+final $display("[address_unit] pm4two coverage: steps of 4 or -4 loaded by a word %0d, others %0d", p2i_pm4_n[0], p2i_pm4_n[1]);
+// synthesis translate_on
 
 // (indown: the copies are set and cleared as ind_owner_issue_r is, below: by the issue of an instruction with an address, by a word that writes IND)
 logic [1:0] indown_break_sim = 2'd0;

@@ -114,6 +114,9 @@ module x87_unit #(
     input  logic        cancel_x,           // P2i Lab (xcanc): the same without the flush by the word in EX itself (z486.sv)
     input  logic        abort,              // P2i Lab: fault or interrupt taken, the instruction in
                                             // execution is abandoned (used by the fpu64 x87).
+    input  logic [3:0]  abort_lim,          // P2i Lab (limlast): the same in its parts: the limit check's four halves,
+    input  logic        abort_lim_on,       //   whether they count,
+    input  logic        abort_oth,          //   the other faults and an interrupt
     input  logic        int_pending,        // P2i Lab: an interrupt (INTR with IF, NMI) is pending.
     input  logic        x87_ne,             // P2i Lab (mfx): CR0.NE (an x87 error raises #MF).
 
@@ -845,7 +848,11 @@ initial if ($test$plusargs("p2i_m64y_off")) m64y_off_sim = 1'b1;
 `ifdef P2I_CORE_FAST
 assign direct_iss_wide = direct_m64 && m64x_iss && !direct_m80 && !m64y_off_sim;
 assign direct_wide_fast = (t_rate == 17'd0) && !m64y_off_sim;
-assign direct_iss_req = (t_rate == 17'd0) && !xrd1_off_sim && direct_launch && ENABLE_X87 && direct_candidate &&
+// P2i Lab (xrdiss, timing only, the Fast core, 2026-12-25): THE ISSUE NOT BY WAY OF THIS UNIT. That request held the instruction's issue (direct_launch): the issue came here from the middle of the chip and went back to
+// the data access unit with it, two ways of 1.5 ns in front of the data cache's probe (-4.95 ns at 110 MHz). It says now what the instruction in D2 would ask for, and data_access.sv asks its own copy of the
+// issue (x87_iss_take0). The registers below load at an issue only, as before. Check "P2I XRDISS": no operand is taken without an issue. +p2i_xrdiss_break (simulation only, a broken version
+// for it): the data access unit does not ask the issue.
+assign direct_iss_req = (t_rate == 17'd0) && !xrd1_off_sim && ENABLE_X87 && direct_candidate &&
                         !direct_reg && !direct_store && !direct_status && !direct_ldcw && (!direct_m64 || direct_iss_wide) &&
                         direct_allowed && (queue_safe_iss || (umx_en && error_n));
 `else
@@ -863,6 +870,8 @@ int          p2i_xrd1_iss_n = 0, p2i_xrd1_got_n = 0, p2i_xrd1_late_n = 0;
 always_ff @(posedge clk) begin
     if (reset_n && direct_launch && direct_iss_req && direct_iss_take)
         p2i_xrd1_iss_n <= p2i_xrd1_iss_n + 1;
+    if (reset_n && direct_iss_take && !(direct_launch && direct_iss_req))
+        $fatal(1, "P2I XRDISS MISMATCH: an x87 operand taken at its issue: the issue %b, asked for %b", direct_launch, direct_iss_req);
     if (reset_n && direct_iss_r && direct_active && mem_read_complete && !cancel)
         p2i_xrd1_got_n <= p2i_xrd1_got_n + 1;
     if (reset_n && direct_iss_take && !direct_iss_req)
@@ -967,6 +976,11 @@ final $display("[x87_unit] stallx coverage: clocks in which a load waits %0d, a 
                p2i_stx_n[2]);
 // synthesis translate_on
 
+// P2i Lab (limlast, below; Quartus 17 wants it in front of the generate block)
+logic [3:0] cdr_break_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_limlast_break=%d", cdr_break_sim)) cdr_break_sim = 4'd0;
+// synthesis translate_on
 generate
 if (ENABLE_X87) begin : gen_x87
     wire        cmd_valid;
@@ -980,7 +994,21 @@ if (ENABLE_X87) begin : gen_x87
     // 486 durations, hold the CPU for ever (the handler could not start). A register form has
     // no transfer: its instruction is over once the command is posted, and the command stays.
 `ifdef X87_FPU64
-    wire        cmd_drop = abort && cmd_valid && (cmd_fop[7:6] != 2'b11);
+    // P2i Lab (limlast, timing only, both cores, 2026-12-25; z486.sv): the segment's limit check enters this gate itself, a kept node, not by way of the fault's own: the FPU's command, what stands
+    // behind it, and the x87 unit's own state wait for it (-4.67 ns at 110 MHz). The same function: check below. +p2i_limlast_break=6 (simulation only, a broken version for it): it goes without a fault.
+    `Z486_KEEP_NODE wire cdr_ck = cmd_valid && (cmd_fop[7:6] != 2'b11) && abort_lim_on;
+    `Z486_KEEP_NODE wire cdr_nc = cmd_valid && (cmd_fop[7:6] != 2'b11) && (abort_oth || (cdr_break_sim == 4'd6));
+    `Z486_KEEP_NODE wire cmd_drop = cdr_nc || (cdr_ck && (|abort_lim));
+    // synthesis translate_off
+    longint p2i_cdr_n [0:1] = '{default: 0};
+    always @(posedge clk) if (reset_n) begin
+        if (cmd_drop !== (abort && cmd_valid && (cmd_fop[7:6] != 2'b11)))
+            $fatal(1, "P2I LIMLAST MISMATCH: the x87's waiting command %03x is dropped %b, before %b (limit check %b %b, others %b)", cmd_fop, cmd_drop, !cmd_drop, abort_lim_on, abort_lim, abort_oth);
+        if (cdr_nc)                 p2i_cdr_n[0] <= p2i_cdr_n[0] + 1;
+        if (cdr_ck && (|abort_lim)) p2i_cdr_n[1] <= p2i_cdr_n[1] + 1;
+    end
+    final $display("[x87_unit] limlast coverage: waiting commands dropped by another fault or an interrupt %0d, by the limit check %0d", p2i_cdr_n[0], p2i_cdr_n[1]);
+    // synthesis translate_on
 `else
     wire        cmd_drop = 1'b0;
 `endif
@@ -1218,7 +1246,8 @@ wire         cw4_void_n = direct_ldcw && !cw_launch && (cw4_break_sim != 2'd1); 
 logic        dl_ok;                // x87_control
 wire         dl_infl = dcmd_pending_r || direct_active || dl_any;
 `ifdef P2I_CORE_FAST
-assign       dl_mode = xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_rq &&           // (dlm)
+// P2i Lab (dlreq, timing only, the Fast core, 2026-12-25): a request on its way to the x87's port (req_rq, dlm) forbids it too: that joins in data_access.sv (d2_cand_x0), beside the instruction in D2.
+assign       dl_mode = xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending &&
                        !(dcmd_pending_r && !reg_dq0) && dl_ok;
 // synthesis translate_off
 logic        p2i_dl_early_r = 1'b0;
@@ -1228,7 +1257,7 @@ always @(posedge clk) begin
         $fatal(1, "P2I DL MISMATCH: the command of an m32 form gone as a direct load meets another operation (load %b %b store %b %b word %b %b register %b %b bridge %b %b cancel %b)",
                direct_valid_x, direct_active, spec_pending_r, direct_st_r, cw_valid, direct_cw_r, dcmd_pending_r, reg_umx_r, posted_pending, req_valid, cancel);
     // P2I DLM (dlm): "a request stands" without the x87's switch, which direct_allowed has already: the same answer
-    if (reset_n && (dl_mode !== (xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_valid &&
+    if (reset_n && ((dl_mode && !req_rq) !== (xq2r_on_r && ENABLE_X87 && !dl_off_sim && direct_allowed && !posted_pending && !req_valid &&     // (dlreq)
                                  !(dcmd_pending_r && !reg_dq0) && dl_ok)))
         $fatal(1, "P2I DLM MISMATCH: an m32 form may go as a direct load: %b (request %b, of the x87 %b, allowed %b)", dl_mode, req_rq, req_valid, direct_allowed);
     if (reset_n && dl_flt && dcmd_pending_r && (own_cmd || reg_dq))
