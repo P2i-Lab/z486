@@ -1,6 +1,6 @@
 # What P2i Lab changed in the z486 processor
 
-This page covers the branch `p2i`: 245 commits, not counting those of these texts, from November 22 to December 25, 2026, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
+This page covers the branch `p2i`: 246 commits, not counting those of these texts, from November 22 to December 27, 2026, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
 
 Two cores are compiled from these sources:
 
@@ -211,7 +211,7 @@ Some were in z486 `20261025`, others came with our own changes.
 
 The Fast core went from 85 to 90, 95, 100 and then 110 MHz by shortening the circuits that limited it, without one more clock for any instruction (but for two rare cases, in [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed) and [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf)). About 180 were reworked up to 100 MHz: some sixty in commits of their own (most are marked "timing" in the list below), then in series: [`63f2efa`](https://github.com/P2i-Lab/z486/commit/63f2efa03cbedb784be984362a370120870e9dec) and [`38aa39a`](https://github.com/P2i-Lab/z486/commit/38aa39aad98eeeaedb8feb47bb14bc00125a679f) (four), [`db4e6e1`](https://github.com/P2i-Lab/z486/commit/db4e6e124be774f20485884d980251a39aad00b1) (thirty-one), [`89df85a`](https://github.com/P2i-Lab/z486/commit/89df85a3f372d61cc57a2e289f913d552f7a8bb3) (eleven), [`3fd8d6d`](https://github.com/P2i-Lab/z486/commit/3fd8d6d4747a56d785eb50ecf7bb2383477182e4) (sixty-seven) and [`c44f8e8`](https://github.com/P2i-Lab/z486/commit/c44f8e87706646a8f91529d0b3d557c7a57a507e) (ten).
 
-More followed, first to keep 100 MHz beside the new accelerations, then to reach 110 MHz: [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf) (fifty), [`d0600fd`](https://github.com/P2i-Lab/z486/commit/d0600fd0c2fcf475c5125d5429184f1bd296a400) (twenty-eight), [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459) (twelve), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94) and [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0). Nearly every one is compared, in simulation and at every clock, with the circuit that it replaces.
+More followed, first to keep 100 MHz beside the new accelerations, then to reach 110 MHz: [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf) (fifty), [`d0600fd`](https://github.com/P2i-Lab/z486/commit/d0600fd0c2fcf475c5125d5429184f1bd296a400) (twenty-eight), [`0a2926d`](https://github.com/P2i-Lab/z486/commit/0a2926d05691c0394d3418d90e7dda3cd1507459) (twelve), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) and [`4b6c843`](https://github.com/P2i-Lab/z486/commit/4b6c843230c4fcaca848fbed0dec7ab283f26833) (twelve). Nearly every one is compared, in simulation and at every clock, with the circuit that it replaces.
 
 One read per register and per descriptor instead of several freed 1,681 of the chip's 41,910 logic modules: [`74f5a2d`](https://github.com/P2i-Lab/z486/commit/74f5a2da9bfa70bdab16184284cca8dde6d939b2).
 
@@ -578,3 +578,7 @@ As far as we know, only programs in error or unusual systems meet the first thre
 **December 25**
 
 - [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) Fast core at 110 MHz: slow paths shortened, rare defects corrected
+
+**December 27**
+
+- [`4b6c843`](https://github.com/P2i-Lab/z486/commit/4b6c843230c4fcaca848fbed0dec7ab283f26833) Twelve more shortened paths (timing only), three checks repaired

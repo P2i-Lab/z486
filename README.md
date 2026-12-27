@@ -1,6 +1,6 @@
 # The processor of P2i Lab's two 486 cores
 
-This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486), an 80486-class processor for FPGAs. The branch `p2i` holds our changes: 245 commits, not counting those of these texts, on top of release `20261025`. Two processors are compiled from it, for the [two cores of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/tree/p2i):
+This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486), an 80486-class processor for FPGAs. The branch `p2i` holds our changes: 246 commits, not counting those of these texts, on top of release `20261025`. Two processors are compiled from it, for the [two cores of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/tree/p2i):
 
 - **the 486 core** (`P2I_CORE_486`) keeps the pace of a real 486DX2-66 or 486DX-33;
 - **the Fast core** (`P2I_CORE_FAST`) goes as fast as it can: Quake at 24.7 frames per second on our MiSTer, at 110 MHz.
@@ -12,7 +12,7 @@ Since that release, nand2mario has rewritten the processor (releases `20261207`,
 | [CHANGES.md](CHANGES.md) | what we changed, with the clocks before and after, the faults corrected, the known limits and every commit |
 | [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md) | what we measured on a MiSTer, next to real PCs |
 | [tests/p2i](tests/p2i) | our test programs, and the tools that run them on a real Intel processor |
-| Tags `z486fast28-20261225` and `z486dx2p-20261225` | the exact sources of the two versions that we publish (one and the same commit) |
+| Tags `z486fast29-20261226` and `z486dx2q-20261226` | the exact sources of the two versions that we publish (one and the same commit) |
 
 The fault that we announced with the versions of December 18 is corrected: a value read from memory could be lost when the very next instruction broke one of its segment's limits. A few faults remain. As far as we know, only programs in error or unusual systems meet them: [the list](CHANGES.md#9-known-limits).
 
