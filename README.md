@@ -1,20 +1,20 @@
-# The processor of P2i Lab's two 486 cores
+# The processors of P2i Lab's two PC cores: z486dx2 and z586
 
-This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486), an 80486-class processor for FPGAs. The branch `p2i` holds our changes: 246 commits, not counting those of these texts, on top of release `20261025`. Two processors are compiled from it, for the [two cores of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/tree/p2i):
+This is P2i Lab's fork of [nand2mario's z486](https://github.com/nand2mario/z486), an 80486-class processor for FPGAs. Our changes, 248 commits not counting those of these texts, start from release `20261025`. They make the processors of the [two cores of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/tree/p2i):
 
-- **the 486 core** (`P2I_CORE_486`) keeps the pace of a real 486DX2-66 or 486DX-33;
-- **the Fast core** (`P2I_CORE_FAST`) goes as fast as it can: Quake at 24.7 frames per second on our MiSTer, at 110 MHz.
+- **z586** goes as fast as it can: Quake at 24.6 frames per second and 3DBench 1.0c at 148.2 on our MiSTer, at 105 MHz. For programs it is a Pentium without MMX: `CPUID`, `RDTSC`, `CMPXCHG8B`, `RDMSR` and `WRMSR`. Inside, it is an accelerated 486 that runs one instruction at a time. The branch `p2i` holds it;
+- **z486dx2** keeps the pace of a real 486DX2-66 or 486DX-33. Its sources are at the tag `z486dx2-20270101`, one commit earlier: what we changed for the z586 is not kept working for it.
 
-Since that release, nand2mario has rewritten the processor (releases `20261207`, `20261211` and `20261222`). The new processor is not in here, and none of our work is in there. If you find a fault in our version, please tell us (P2i Lab, on the MiSTer FPGA Discord), not nand2mario.
+Since that release, nand2mario has rewritten the processor (releases `20261207`, `20261211`, `20261222` and `20261228`). The new processor is not in here, and none of our work is in there. If you find a fault in our version, please tell us (P2i Lab, on the MiSTer FPGA Discord), not nand2mario.
 
 | | |
 | --- | --- |
 | [CHANGES.md](CHANGES.md) | what we changed, with the clocks before and after, the faults corrected, the known limits and every commit |
 | [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md) | what we measured on a MiSTer, next to real PCs |
 | [tests/p2i](tests/p2i) | our test programs, and the tools that run them on a real Intel processor |
-| Tags `z486fast29-20261226` and `z486dx2q-20261226` | the exact sources of the two versions that we publish (one and the same commit) |
+| Tags `z586-20270102` and `z486dx2-20270101` | the exact sources of the two versions that we publish |
 
-The fault that we announced with the versions of December 18 is corrected: a value read from memory could be lost when the very next instruction broke one of its segment's limits. A few faults remain. As far as we know, only programs in error or unusual systems meet them: [the list](CHANGES.md#9-known-limits).
+In the versions of December 26, z486fast29 and z486dx2q, the second of two `SHLD` or `SHRD` by a constant in a row could work with an old value of ESI, EDI or EBP. That fault was ours, and it is corrected. A few faults remain. As far as we know, only programs in error or unusual systems meet them: [the list](CHANGES.md#9-known-limits).
 
 Licence: see [LICENSE-SCOPE.md](LICENSE-SCOPE.md), unchanged.
 
@@ -108,7 +108,7 @@ evaluation.
 
 ## Build and test
 
-The regression tests use Verilator and Python:
+The regression tests use Verilator and Python (P2i Lab: here they build the z586):
 
 ```bash
 cd tests

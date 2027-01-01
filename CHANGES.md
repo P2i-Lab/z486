@@ -1,11 +1,11 @@
 # What P2i Lab changed in the z486 processor
 
-This page covers the branch `p2i`: 246 commits, not counting those of these texts, from November 22 to December 27, 2026, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
+This page covers the branch `p2i`: 248 commits, not counting those of these texts, from November 22, 2026, to January 1, 2027, on top of nand2mario's z486 as it was in release `20261025` (commit `62ae68e`, the branch `1.x`). The changes to the rest of the PC are in the [CHANGES.md of our z486_MiSTer](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/CHANGES.md), and what we measured on a MiSTer is in its [RESULTS.md](https://github.com/P2i-Lab/z486_MiSTer/blob/p2i/RESULTS.md).
 
-Two cores are compiled from these sources:
+Two cores come from these sources:
 
-- **the 486 core** (`P2I_CORE_486`) behaves like a real 486DX2-66 or 486DX-33, slowness included;
-- **the Fast core** (`P2I_CORE_FAST`) goes as fast as it can.
+- **the 486 core** (`P2I_CORE_486`), now z486dx2, behaves like a real 486DX2-66 or 486DX-33, slowness included. It is compiled from the tag [`z486dx2-20270101`](https://github.com/P2i-Lab/z486/tree/z486dx2-20270101), one commit before the end;
+- **the Fast core** (`P2I_CORE_FAST`), which was z486fast and is now **z586**, goes as fast as it can, and is Pentium-compatible since January 2027. It is compiled from the branch `p2i` (tag [`z586-20270102`](https://github.com/P2i-Lab/z486/tree/z586-20270102)), which no longer builds the 486 core.
 
 How to read this page:
 
@@ -153,6 +153,41 @@ Beside the faster clock, the biggest gain since December 18: an x87 instruction 
 - The multiplier, the divider, the rounding and the write-back each lost clocks: [`b2e03fc`](https://github.com/P2i-Lab/z486/commit/b2e03fcd4544d6849b69cd0ab92e9ee7ea9eac80), [`f0a0a71`](https://github.com/P2i-Lab/z486/commit/f0a0a7155793762238b42207327346d230f31a86), [`0d73623`](https://github.com/P2i-Lab/z486/commit/0d736231aab43bfc2c6a50939eeb0f815e8b25a8), [`f58ea10`](https://github.com/P2i-Lab/z486/commit/f58ea106b9ddd09549af9486568586de94900b7a), [`48c288a`](https://github.com/P2i-Lab/z486/commit/48c288a317cc9e5007fb311c7f49905c1b25dbfe), [`3582b37`](https://github.com/P2i-Lab/z486/commit/3582b37ae8e371b9526c68a7dd3a7ff76475ef1c), [`9f80ed8`](https://github.com/P2i-Lab/z486/commit/9f80ed8ff27d0fd2e15e65b801f4e17032dec761), [`63ac2e8`](https://github.com/P2i-Lab/z486/commit/63ac2e8ce60e79718a8423c1385aee3d92f8af40), [`d7111db`](https://github.com/P2i-Lab/z486/commit/d7111dba14d7e1ee75df45320d4dc06e0e2fd4d6), [`c9150f4`](https://github.com/P2i-Lab/z486/commit/c9150f4e85ab3832f7dd7cb532eb197258adcac4), [`6ea255a`](https://github.com/P2i-Lab/z486/commit/6ea255a4af09c67dcc8af57691d60cb0ff13adc7), [`f07ab00`](https://github.com/P2i-Lab/z486/commit/f07ab0067f9ebe27c5b641978407e5bde005d1c5), [`b21ec22`](https://github.com/P2i-Lab/z486/commit/b21ec227ad85353281720bad6978a1ecb46f0ae2), [`a51bc66`](https://github.com/P2i-Lab/z486/commit/a51bc661a878c529e7b02e12b5f043bbac393d5a), [`9a70892`](https://github.com/P2i-Lab/z486/commit/9a708925e9735d302666dda3eba3fac24186d71c), [`a92a8f1`](https://github.com/P2i-Lab/z486/commit/a92a8f1278fdd887bc317c97e4433a4cadacff9e), [`c3cb9a6`](https://github.com/P2i-Lab/z486/commit/c3cb9a6a2a116d00c9774c8d0010ad7cfa08ca43), [`19ea9dc`](https://github.com/P2i-Lab/z486/commit/19ea9dc1d016b36b5999c898b4d62d1abf9f20c9), [`ba369b0`](https://github.com/P2i-Lab/z486/commit/ba369b0096f3137193b08d23c28d8f377e4b3b85), [`c5fac3b`](https://github.com/P2i-Lab/z486/commit/c5fac3bc3bc4c0d94866ad0776e68e2e4bc5158a).
 - Under the control word that WinPlay3 sets, an instruction no longer waits behind one that cannot raise an error: [`e5a56ca`](https://github.com/P2i-Lab/z486/commit/e5a56caf26ba37edc169ab652f65c2c983d2ec45), [`6fa65b2`](https://github.com/P2i-Lab/z486/commit/6fa65b2be21adf5e1c7633ece50b5eaf4cdcb771), [`58121a3`](https://github.com/P2i-Lab/z486/commit/58121a35b4557c3f948d3324c3ef5a8af211c5e4).
 
+### The z586 (January 2027)
+
+All of this is in one commit: [`15ce17d`](https://github.com/P2i-Lab/z486/commit/15ce17d4f1c0da80d7a1c30940eefb5dca775641).
+
+**For programs, it is a Pentium.** `CPUID` answers "GenuineIntel", family 5, model 2, and announces only what is there: the maths unit, `RDTSC`, `RDMSR` and `WRMSR`, and `CMPXCHG8B`. CR4 exists, with its bit TSD. Inside, it is still an accelerated 486 that issues one instruction at a time: there is no second pipe, and no MMX.
+
+**Fewer clocks for common code.** Measured with [`p2i_clocks.asm`](tests/p2i/p2i_clocks.asm), with code and data in the caches:
+
+| In clocks | z486fast29 | z586 |
+| --- | ---: | ---: |
+| The end of a loop: `DEC` and `JNZ` | 3 | 2 |
+| `LEA` and `LOOP` | 3 | 2 |
+| `ADD` [m],r or `INC` [m], then an instruction that leaves the memory alone | 5 | 2 |
+| `ADD` [m],r or `INC` [m], each of several in a row | 3 | 3 |
+| `LODSD`, `LODSB` | 6 | 3 |
+| `PUSH` [m] | 5 | 3 |
+| `IMUL` r,[m] | 5 | 4 |
+| `SHL` r,1 | 2 | 1 |
+| `RCL` r,1, `CLC`, `STC`, `CMC` | 3 | 1 |
+| `DIV` r32, with the `MOV` and the `XOR` in front of it | 41 | 26 |
+| `IDIV` r32, with the `MOV` and the `CDQ` in front of it | 47 | 31 |
+| `REP STOSD`, for each double word | 4 | 2 |
+| `FLD` and `FSTP` of 80 bits, the two together | 40 | 17 |
+| A loop that adds up an array: `ADD` r,[m], `ADD` r,4, `DEC`, `JNZ` | 5 | 4 |
+| A loop that writes into its own code, as DOOM's drawing loops do | 15 | 9 |
+
+- **Jumps:** a taken jump to one of the 256 targets that are kept costs one clock instead of two.
+- **Calculations in memory:** the addition is made in the clock after the read, beside the next instruction.
+- **Code that changes itself:** a store to a line of the instruction cache is written into that line, which no longer has to come back from memory.
+- **The video memory:** writes go out one a clock, and a copy to it asks for its source's next line ahead.
+- **The prefixes 66h and 0Fh:** a small table remembers where they stand. When enough code waits in the queue, they cost no clock.
+- **The 32-bit stacks** of Windows 95 use the short ways of the 16-bit ones.
+
+One case got slower: several `MOVZX` r32,r8 in a row, 2.3 clocks each instead of 2.1.
+
 ## 6. Faults found and corrected
 
 Some were in z486 `20261025`, others came with our own changes.
@@ -207,6 +242,13 @@ Some were in z486 `20261025`, others came with our own changes.
 | x87: `FLDCW`, `FLDENV` and `FRSTOR` did not wait at a pending error, `FYL2X` and `FYL2XP1` of zero and of the smallest numbers, `FLD` of a denormal number, the image that `FSAVE` writes | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`639971c`](https://github.com/P2i-Lab/z486/commit/639971ca88adc17d9189926b0c5a1c251d91edb3), [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
 | Flags: the overflow flag of shifts, the reserved bits of CR0 | [`30f9663`](https://github.com/P2i-Lab/z486/commit/30f96636257f24bb84892f0c7e1caff8d352b48b), [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0) |
 
+**January 1, 2027:**
+
+| What went wrong | Commits |
+| --- | --- |
+| The second of two `SHLD` or `SHRD` by a constant in a row, on ESI, EDI or EBP, could work with the register's old value when its code came straight from memory. This fault was ours, and is in z486fast29 and z486dx2q | [`61947bf`](https://github.com/P2i-Lab/z486/commit/61947bfce984d32478073ddd167ddb507d4486e1) |
+| A word of some small memories of the chip could be used in the clock after it was written, a path that the compiler does not time. We know of no failure | [`61947bf`](https://github.com/P2i-Lab/z486/commit/61947bfce984d32478073ddd167ddb507d4486e1) |
+
 ## 7. A faster clock
 
 The Fast core went from 85 to 90, 95, 100 and then 110 MHz by shortening the circuits that limited it, without one more clock for any instruction (but for two rare cases, in [`2b08318`](https://github.com/P2i-Lab/z486/commit/2b083189a22e517f821a9946967026ff4496cfed) and [`881a7ad`](https://github.com/P2i-Lab/z486/commit/881a7ade3123fc9f6d0716e2b1a3c54a17491fcf)). About 180 were reworked up to 100 MHz: some sixty in commits of their own (most are marked "timing" in the list below), then in series: [`63f2efa`](https://github.com/P2i-Lab/z486/commit/63f2efa03cbedb784be984362a370120870e9dec) and [`38aa39a`](https://github.com/P2i-Lab/z486/commit/38aa39aad98eeeaedb8feb47bb14bc00125a679f) (four), [`db4e6e1`](https://github.com/P2i-Lab/z486/commit/db4e6e124be774f20485884d980251a39aad00b1) (thirty-one), [`89df85a`](https://github.com/P2i-Lab/z486/commit/89df85a3f372d61cc57a2e289f913d552f7a8bb3) (eleven), [`3fd8d6d`](https://github.com/P2i-Lab/z486/commit/3fd8d6d4747a56d785eb50ecf7bb2383477182e4) (sixty-seven) and [`c44f8e8`](https://github.com/P2i-Lab/z486/commit/c44f8e87706646a8f91529d0b3d557c7a57a507e) (ten).
@@ -215,7 +257,9 @@ More followed, first to keep 100 MHz beside the new accelerations, then to reach
 
 One read per register and per descriptor instead of several freed 1,681 of the chip's 41,910 logic modules: [`74f5a2d`](https://github.com/P2i-Lab/z486/commit/74f5a2da9bfa70bdab16184284cca8dde6d939b2).
 
-The faster clock also needed room. The same work in fewer logic blocks, [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) and [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), took the Fast core from 97 % of the chip (z486fast23) to 85 % (z486fast28).
+The faster clock also needed room. The same work in fewer logic blocks, [`305a98a`](https://github.com/P2i-Lab/z486/commit/305a98ae5257fed70026e9d6677a5903a3d46930) and [`387b218`](https://github.com/P2i-Lab/z486/commit/387b218a603efee3c0604fbc4fdeab922b8a7e94), took the Fast core from 97 % of the chip (z486fast23) to 85 % (z486fast28). The z586 takes 86 %, with the MiSTer's whole HDMI scaler back beside it.
+
+**The z586 runs at 105 MHz, not at 110.** We tried both with one trial core that can run at either: on our MiSTer, it made mistakes at 110 MHz within 14 seconds, and none at 105.
 
 ## 8. Tests and tools
 
@@ -223,6 +267,9 @@ In [`tests/p2i`](tests/p2i) (its [README](tests/p2i/README.md) explains each one
 
 - **442 test programs**, from `LEA` with every addressing form to copies of every size with faults, interrupts and the trap flag. With those of z486 and some that are not in the repository, we run 830 on each core.
 - **A real Intel processor as the judge:** [`tests/p2i/realcpu`](tests/p2i/realcpu) runs a test program on the processor of a Linux PC, from the same starting state, and compares what it writes with ours: [`384b393`](https://github.com/P2i-Lab/z486/commit/384b393084a5ce2d24408a763209157cdf0ecef2). 233 of our programs must give back results found that way (or, where that processor differs from a 486, those that the manuals of Intel ask for). Those of the last corrections, [`42217a1`](https://github.com/P2i-Lab/z486/commit/42217a1ecc2c830ac6ce9a270943195f349558b0), are not in the repository yet.
+- **For the cores of January 2027,** we ran a list of 691 programs on each, 97 programs on the z586's new short ways, and 63 that hold 20,619 pairs of instructions, with interrupts on top. The last two groups have a real Intel processor as the judge.
+- **On the MiSTer itself:** a [test floppy](https://p2i-lab.com/486/#test) runs small random programs again and again, and compares them with what a real Intel processor gave. The z586 ran for half an hour without a mistake, and the z486dx2 for 3 minutes.
+- **`make` in `tests/`** builds the z586's processor. [`p2i_clocks.asm`](tests/p2i/p2i_clocks.asm) measures the clocks of common instructions.
 - **Pairs of instructions:** `gen_p2i_pairs.py` writes programs in which most pairs of 212 instruction forms follow one another. We run 53 of them, with fast and slow memories. One of them found the `ARPL` fault above.
 - **`x87rand.py`:** random x87 programs, whose results are compared with those of a real x86 processor. The last 600 gave the same answers on both cores.
 - **More random programs**, each compared with a slower or simpler way of running it: caches and self-modifying code (`memrand.py`), page walks (`pgrand.py`), page faults (`pfrand.py`), branches (`jcrand.py`), and others, with interrupts or DMA writes on top.
@@ -238,9 +285,9 @@ As far as we know, only programs in error or unusual systems meet the first thre
 - **The x87's error interrupt (IRQ 13):** when the PC restarts with Ctrl-Alt-Del or after a triple fault while an x87 error is waiting, the request stays, and a program that later makes an unmasked x87 error freezes instead of being told. A reset from the MiSTer's menu clears it. And the BIOS's own handler of this interrupt gives the register AL back changed.
 - **An interrupt vector beyond the end of the IDT**, when the page there is not present, gives a page fault instead of #GP.
 - **The alignment check (exception 17)** of a 486 is missing: a program can set its two switches (AM in CR0 and AC in the flags), but a misaligned access at level 3 never raises the exception.
-- **A few instructions still take more clocks than on a 486DX2-66,** among them `LSL` (30 instead of 13), `LFS` and `LGS` in protected mode (21 instead of 15.3), `POPA` (17 instead of 11.5), `CALL` [m] (7 to 8 instead of 6.4) and `IRET` to the same level (27 instead of 25.5).
+- **On the 486 core, a few instructions still take more clocks than on a 486DX2-66,** among them `LSL` (30 instead of 13), `LFS` and `LGS` in protected mode (21 instead of 15.3), `POPA` (17 instead of 11.5), `CALL` [m] (7 to 8 instead of 6.4) and `IRET` to the same level (27 instead of 25.5).
 - **The 486 core** does not count the time that a 486 spends on a page walk (a miss in its address-translation cache).
-- **No Pentium instructions:** this is a 486. A program that insists on a Pentium will not find one.
+- **Pentium instructions:** the 486 core has none. The z586 has those of section 5, and no others: no MMX, no pages of 4 MB, none of the Pentium's additions to virtual-8086 mode and to debugging. `CPUID` says so.
 
 ## 10. Every commit
 
@@ -582,3 +629,8 @@ As far as we know, only programs in error or unusual systems meet the first thre
 **December 27**
 
 - [`4b6c843`](https://github.com/P2i-Lab/z486/commit/4b6c843230c4fcaca848fbed0dec7ab283f26833) Twelve more shortened paths (timing only), three checks repaired
+
+**January 1, 2027**
+
+- [`61947bf`](https://github.com/P2i-Lab/z486/commit/61947bfce984d32478073ddd167ddb507d4486e1) SHLD/SHRD by an immediate twice in a row; small memories right after a write
+- [`15ce17d`](https://github.com/P2i-Lab/z486/commit/15ce17d4f1c0da80d7a1c30940eefb5dca775641) The Fast core becomes the z586: the Pentium's instructions, fewer clocks
