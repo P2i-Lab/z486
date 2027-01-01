@@ -617,7 +617,19 @@ wire dcache_posted_write_done = (dcache_req_valid_r || req_mem_dcache_candidate)
                                 posted_write_isw && dcache_req_accepted && dcache_req_complete;
 wire cross2_tlb_dirty_ok = !req_is_write || tlb_dirty;
 wire cross2_can_translate = !pg_enable || (tlb_hit && slow_tlb_access_ok && cross2_tlb_dirty_ok);
-wire pf_tlb_match = !pg_enable || (tlb_lookup_addr_r[31:12] == pf_linear_addr[31:12]);
+// P2i Lab (tlbrw, a correction, both cores, 2026-12-28): not in the clock behind a walk. The TLB's small memories are written at the walk's end, and the word
+// is not good yet in the clock behind that edge (paging_tlb.sv; no timing analysis looks at it). A flush during the prefetch's own walk queues the new line, which
+// is asked for in that very clock, often in the same page: it took its physical address, and the kept page pf_xlat_pfn, from a word that was just being
+// written. Now it loads the lookup address again and looks one clock later. (The walk's states, from registers: any walk, whether it wrote or not.)
+// +p2i_tlbrw_break=1 (simulation only, a broken version for the check "P2I TLBRW"): it does not wait.
+logic [1:0] tlbrw_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_tlbrw_break=%d", tlbrw_break_sim)) tlbrw_break_sim = 2'd0;
+// synthesis translate_on
+reg  walk_was_r;
+always_ff @(posedge clk)
+    walk_was_r <= (state == PG_WALKING) || (state == PG_CROSS_WALK2) || (state == PG_PF_WALKING);
+wire pf_tlb_match = !pg_enable || ((tlb_lookup_addr_r[31:12] == pf_linear_addr[31:12]) && !(walk_was_r && (tlbrw_break_sim != 2'd1)));
 // Last prefetch translation. A demand capture reloads the shared registered
 // lookup address; this one-entry copy keeps code fetch translating in one
 // cycle meanwhile. Like the sidecar, it may outlive the four-way entry until
@@ -651,6 +663,26 @@ always_ff @(posedge clk or negedge reset_n) begin
     end
 end
 
+// synthesis translate_off
+// "P2I TLBRW" (tlbrw): who looks at the TLB in the clock behind the write of the very word that stands at its read port. Counted: the fetches that waited.
+longint p2i_trw_n = 0, p2i_trw_w = 0, p2i_trw_f = 0, p2i_trw_c = 0;
+always @(posedge clk) if (reset_n && pg_enable) begin
+    if (tlb_inst.p2i_rw_we_r != 4'd0) p2i_trw_n <= p2i_trw_n + 1;
+    if (tlb_inst.p2i_rw_soon != 4'd0) begin
+        p2i_trw_w <= p2i_trw_w + 1;
+        if (idle_pf_req && (tlb_lookup_addr_r[31:12] == pf_linear_addr[31:12])) p2i_trw_f <= p2i_trw_f + 1;
+        if ((state == PG_CROSS_PREP2) && req_check_only) p2i_trw_c <= p2i_trw_c + 1;
+        if (idle_pf_req && pf_tlb_match)
+            $fatal(1, "P2I TLBRW MISMATCH: a code fetch of %08x looks at the TLB in the clock behind the write of its word", pf_linear_addr);
+        if ((state == PG_MEM_TLB) || ((state == PG_CROSS_TLB2) && !req_is_io))
+            $fatal(1, "P2I TLBRW MISMATCH: a data request of %08x looks at the TLB in the clock behind the write of its word (state %0d)", req_linear, state);
+        if (vipt_refill_pending_r)
+            $fatal(1, "P2I TLBRW MISMATCH: the second table takes the TLB's word of %08x in the clock behind its write", tlb_lookup_addr_r);
+    end
+end
+final $display("[paging_unit] tlbrw coverage: TLB writes %0d, the same word at the read port in the clock behind %0d, a code fetch of that page waited %0d, a check's second half waited %0d",
+               p2i_trw_n, p2i_trw_w, p2i_trw_f, p2i_trw_c);
+// synthesis translate_on
 assign mem_accepted = mem_accepted_r || idle_mem_ready;
 logic      pgcap_break_sim = 1'b0;               // (pgcap)
 // synthesis translate_off
@@ -967,9 +999,7 @@ assign icache_req_phys_addr = icache_req_valid_r ? icache_req_phys_addr_r : fast
 // Keep the registered TLB lookup address on a dedicated write-enable path.
 wire idle_mem_precheck_capture = idle_mem_precheck && !mem_is_io;
 wire idle_pf_lookup_capture = pg_enable && idle_pf_req && !pf_tlb_match;
-wire walk_cross_lookup_load = (state == PG_WALKING) &&
-                              walk_done && !walk_fault &&
-                              req_look && req_crossing;                                 // (xpw)
+// P2i Lab (tlbrw): a check's second half behind a walk goes through PG_CROSS_PREP2, which loads its address: the walk's end no longer does.
 wire cross2_lookup_load = (state == PG_CROSS_PREP2);
 
 logic        tlb_lookup_addr_load;
@@ -984,7 +1014,7 @@ always_comb begin
     end else if (idle_pf_lookup_capture) begin
         tlb_lookup_addr_load = 1'b1;
         tlb_lookup_addr_next = pf_linear_addr;
-    end else if (walk_cross_lookup_load || cross2_lookup_load) begin
+    end else if (cross2_lookup_load) begin
         tlb_lookup_addr_load = 1'b1;
         tlb_lookup_addr_next = req_linear2;
     end else if (state == PG_XPW_BACK) begin                                           // (xpw)
@@ -1668,7 +1698,7 @@ always_ff @(posedge clk or negedge reset_n) begin
                         // PG_CROSS_TLB2, it looked at the first half's page again: a check of a
                         // doubleword ending in an absent page passed (ENTER; the direct x87 m64 / m80
                         // stores, whose write then faulted after the command: gen_pf_matrix.py *_l).
-                        // After a walk, walk_cross_lookup_load does the same.
+                        // After a walk too (tlbrw).
                         // P2i Lab (cwx2, 2026-12-12): only a check whose second half is in the next
                         // page (req_cross_page), paging on. Otherwise the TLB lookup already holds
                         // the second half's page, or paging is off and no page is looked at:
@@ -1728,7 +1758,8 @@ always_ff @(posedge clk or negedge reset_n) begin
                         raise_walk_fault(req_linear, walk_fault_code);
                     end else if (req_look) begin                       // (xpw)
                         if (req_crossing) begin
-                            state <= PG_CROSS_TLB2;
+                            // P2i Lab (tlbrw): one clock between the TLB's write and the second half's look: inside one page that is the same word
+                            state <= (tlbrw_break_sim == 2'd2) ? PG_CROSS_TLB2 : PG_CROSS_PREP2;
                         end else begin
                             complete_mem_request();
                         end

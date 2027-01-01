@@ -127,10 +127,27 @@ always_ff @(posedge clk) begin
         lookup_copy3[update_set] <= {update_tag, update_pfn};
     end
 end
-assign {lookup_tag_q[0], lookup_pfn_q[0]} = lookup_copy0[lookup_set];
-assign {lookup_tag_q[1], lookup_pfn_q[1]} = lookup_copy1[lookup_set];
-assign {lookup_tag_q[2], lookup_pfn_q[2]} = lookup_copy2[lookup_set];
-assign {lookup_tag_q[3], lookup_pfn_q[3]} = lookup_copy3[lookup_set];
+// P2i Lab (tlbrw, a correction, both cores, 2026-12-28): the memories' rule, as for the store queue's (l1_cache.sv): A WORD IS NOT USED IN THE CLOCK BEHIND ITS
+// WRITE. Quartus does not analyse the way from an MLAB's write to its output (no_rw_check): the word is undefined during the write pulse and comes late, in a
+// clock of which nothing is left for the logic behind it. paging_unit.sv keeps the rule (walk_was_r, PG_CROSS_PREP2). In simulation such a read gives the frame's
+// complement (the tag as written: a hit), and "P2I TLBRW" (paging_unit.sv) stops at a use of it. +p2i_tlbrw_off (simulation only): the word as written.
+logic [3:0] tlbrw_soon_sim = 4'd0;                    // simulation only: this way's word was written at the last clock edge
+// synthesis translate_off
+logic       tlbrw_off_sim = 1'b0;
+initial if ($test$plusargs("p2i_tlbrw_off")) tlbrw_off_sim = 1'b1;
+logic [3:0] p2i_rw_we_r = 4'd0;
+logic [2:0] p2i_rw_set_r = 3'd0;
+always_ff @(posedge clk) begin
+    p2i_rw_we_r  <= tlb_write ? (4'd1 << victim_way) : 4'd0;
+    p2i_rw_set_r <= update_set;
+end
+wire  [3:0] p2i_rw_soon = p2i_rw_we_r & {4{p2i_rw_set_r == lookup_set}};
+always_comb tlbrw_soon_sim = tlbrw_off_sim ? 4'd0 : p2i_rw_soon;
+// synthesis translate_on
+assign {lookup_tag_q[0], lookup_pfn_q[0]} = lookup_copy0[lookup_set] ^ {17'd0, {20{tlbrw_soon_sim[0]}}};
+assign {lookup_tag_q[1], lookup_pfn_q[1]} = lookup_copy1[lookup_set] ^ {17'd0, {20{tlbrw_soon_sim[1]}}};
+assign {lookup_tag_q[2], lookup_pfn_q[2]} = lookup_copy2[lookup_set] ^ {17'd0, {20{tlbrw_soon_sim[2]}}};
+assign {lookup_tag_q[3], lookup_pfn_q[3]} = lookup_copy3[lookup_set] ^ {17'd0, {20{tlbrw_soon_sim[3]}}};
 
 // Hit detection - combinational, parallel comparison within selected set. At most one way matches: a walk's entry takes
 // the place of the one that holds its page (victim_way). (tlbway: kept nodes, the last select of everything below)

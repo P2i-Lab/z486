@@ -365,7 +365,9 @@ function automatic logic [3:0] pb_read_kind(input dec_entry_t e);               
     logic [7:0] o;
     begin
         o = e.opcode;
-        if (o[7:4] == 4'h4 || o[7:4] == 4'h5)
+        // P2i Lab (shxr, a repair, 2026-12-31): SHLD and SHRD by an immediate (0F A4, 0F AC) have no byte registers, though their opcode is even (nor has any other of the row 0F Ax): ESP .. EDI were
+        // taken for EAX .. EBX, and SHLD ESI,.. directly behind a shift or an ALU load of ESI could take the old ESI (shift_alu_r, captured a clock ahead since regop). decoder.sv and the tables likewise.
+        if (o[7:4] == 4'h4 || o[7:4] == 4'h5 || (e.has_0f && (o[7:4] == 4'hA)))
             op_byte = 1'b0;
         else if (o[7:4] == 4'hB && !e.has_0f)
             op_byte = !o[3];

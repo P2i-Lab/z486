@@ -2420,14 +2420,61 @@ wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) :
                    (bjcc_break_sim ? k1q[14] : k1q[15]);
 // P2i Lab (bjhram, space only, 2026-12-23): the counters stand in a memory block of the device (MLAB, read without a clock, as the TLB's
 // copies in paging_tlb.sv) instead of 128 registers with their 64:1 selects. Bit 1 is kept inverted: the block starts at zero, which is
-// then "weakly taken", as before. In the clock behind a counter's write its read is not timed against that write (no_rw_check): it may give
-// either value there. It is a hint, it changes the prefetch's timing only.
+// then "weakly taken", as before. In the clock behind a counter's write its read is not timed against that write (no_rw_check): bjhrw, below.
 `Z486_DISTRIBUTED_RAM logic [1:0] bjh_ctr [0:63];
 // synthesis translate_off
 initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd0;      // weakly taken at power-up
 // synthesis translate_on
 always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= {!bjh_wctr[1], bjh_wctr[0]};
-wire [1:0] d1_bjh_raw = bjh_ctr[bjh_ridx];
+// P2i Lab (bjhrw, a correction, 2026-12-28): not in the clock behind its write. "Either value" was not the whole truth: the hint goes into six registers at the
+// same clock edge (the fetch that leaves, the D2 instruction's marks ..), and a value that comes late may reach some of them only. The counter written at the last
+// clock edge comes from its copy in registers. The simulation's cycles are the same (it gave the new value at once). Check "P2I BJHRW": the hint against a plain
+// table; in simulation the memory's own output is inverted in that clock. +p2i_bjhrw_off, +p2i_bjhrw_break=1..2 (simulation only).
+logic       bjhrw_off_sim = 1'b0;
+logic [1:0] bjhrw_break_sim = 2'd0;
+logic       bjh_soon_sim = 1'b0;                      // simulation only: this counter was written at the last clock edge
+// synthesis translate_off
+initial if ($test$plusargs("p2i_bjhrw_off")) bjhrw_off_sim = 1'b1;
+initial if (!$value$plusargs("p2i_bjhrw_break=%d", bjhrw_break_sim)) bjhrw_break_sim = 2'd0;
+// synthesis translate_on
+reg         bjh_new_r;
+reg   [5:0] bjh_nidx_r;
+reg   [1:0] bjh_nval_r;
+always_ff @(posedge clk) begin
+    bjh_new_r  <= bjh_we;
+    bjh_nidx_r <= bjh_widx;
+    bjh_nval_r <= {!bjh_wctr[1], bjh_wctr[0]};
+end
+wire        bjh_fresh = bjh_new_r && ((bjh_nidx_r == bjh_ridx) || (bjhrw_break_sim == 2'd2)) && !bjhrw_off_sim && (bjhrw_break_sim != 2'd1);
+wire  [1:0] d1_bjh_raw = bjh_fresh ? bjh_nval_r : (bjh_ctr[bjh_ridx] ^ {2{bjh_soon_sim}});
+// synthesis translate_off
+logic       p2i_bw_we_r = 1'b0;
+logic [5:0] p2i_bw_ix_r = 6'd0;
+logic [1:0] p2i_bw_t [0:63];
+logic [1:0] p2i_bw_o_r = 2'd0;                        // what stood there before the write
+longint     p2i_bw_n [0:2] = '{default: 0};
+initial for (int k = 0; k < 64; k++) p2i_bw_t[k] = 2'd0;
+always_ff @(posedge clk) begin
+    p2i_bw_we_r <= bjh_we;
+    p2i_bw_ix_r <= bjh_widx;
+    if (bjh_we) begin
+        p2i_bw_t[bjh_widx] <= {!bjh_wctr[1], bjh_wctr[0]};
+        p2i_bw_o_r <= p2i_bw_t[bjh_widx];
+    end
+end
+always_comb bjh_soon_sim = !bjhrw_off_sim && p2i_bw_we_r && (p2i_bw_ix_r == bjh_ridx);
+always @(posedge clk) if (reset_n && (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC) && d1_handoff) begin
+    p2i_bw_n[0] <= p2i_bw_n[0] + 1;
+    if (p2i_bw_we_r && (p2i_bw_ix_r == bjh_ridx)) begin
+        p2i_bw_n[1] <= p2i_bw_n[1] + 1;
+        if (p2i_bw_o_r[1] != p2i_bw_t[bjh_ridx][1]) p2i_bw_n[2] <= p2i_bw_n[2] + 1;
+    end
+    if (d1_bjh_raw !== p2i_bw_t[bjh_ridx])
+        $fatal(1, "P2I BJHRW MISMATCH: the hint's counter %02x reads %b, it is %b (written at the last edge %b)", bjh_ridx, d1_bjh_raw, p2i_bw_t[bjh_ridx], p2i_bw_we_r);
+end
+final $display("[decoder] bjhrw coverage: conditional jumps leaving D1 %0d, in the clock behind their counter's write %0d, with another direction than before it %0d", p2i_bw_n[0], p2i_bw_n[1],
+               p2i_bw_n[2]);
+// synthesis translate_on
 wire [1:0] d1_bjh_ctr = {!d1_bjh_raw[1], d1_bjh_raw[0]};
 wire d1_is_jcc = (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC);
 wire d1_bjh_nt = !bjh_off_sim && (d1_bjh_ctr[1] == bjh_flip_sim);
@@ -3027,7 +3074,7 @@ end
 // {high, reg[1:0]}.
 function automatic logic recipe_op_byte(input logic       has_0f_in,
                                         input logic [7:0] opcode_in);
-    if (opcode_in[7:4] == 4'h4 || opcode_in[7:4] == 4'h5)
+    if (opcode_in[7:4] == 4'h4 || opcode_in[7:4] == 4'h5 || (has_0f_in && (opcode_in[7:4] == 4'hA)))   // P2i Lab (shxr, 2026-12-31): SHLD and SHRD by an immediate (0F A4, 0F AC) too
         recipe_op_byte = 1'b0;
     else if (opcode_in[7:4] == 4'hB && !has_0f_in)
         recipe_op_byte = !opcode_in[3];

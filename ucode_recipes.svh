@@ -186,7 +186,7 @@ function automatic logic [7:0] recipe_gpr_read_mask(input dec_entry_t e);
     logic op_byte;
     logic [2:0] dst_idx, src_idx;
     mask = e.stack_op ? 8'h10 : 8'h00;
-    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5)
+    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5 || (e.has_0f && (e.opcode[7:4] == 4'hA)))      // P2i Lab (shxr): SHLD, SHRD by an immediate too
         op_byte = 1'b0;
     else if (e.opcode[7:4] == 4'hB && !e.has_0f)
         op_byte = !e.opcode[3];
@@ -216,7 +216,7 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
     recipe_meta_t r;
     logic [2:0] grp;
     r = '0;
-    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5)
+    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5 || (e.has_0f && (e.opcode[7:4] == 4'hA)))      // P2i Lab (shxr): SHLD, SHRD by an immediate too
         r.op_byte = 1'b0;
     else if (e.opcode[7:4] == 4'hB && !e.has_0f)
         r.op_byte = !e.opcode[3];

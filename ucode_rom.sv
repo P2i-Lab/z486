@@ -409,9 +409,24 @@ function automatic [8:0] ind_ctrl_predecode(input [36:0] w);
     end
 endfunction
 
+// P2i Lab (pbhold, timing only, both cores, 2026-12-28): THE SECOND PORT READS IN EVERY CLOCK, ITS WORD IS KEPT IN REGISTERS. Its enable came from the issue of the
+// instruction in D2, the latest signal of the decode stage, and went to twenty memory blocks in three columns of the chip (13.7 ns in one compile of 110 MHz).
+// addr_b_ce now ends at one register: behind a load the memory's output is the word, afterwards the forty registers are. No cycle changes. Check "P2I PBHOLD"
+// (simulation, below). +p2i_pbhold_break=1..2 (simulation only, broken versions for it).
+wire [39:0] q_b_raw;                // the memory's second output, a new word in every clock
+reg         addr_b_ld_r = 1'b0;     // the word that stands there now was asked for by a load
+reg  [39:0] q_b_hold = 40'd0;
+logic [1:0] pbhold_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pbhold_break=%d", pbhold_break_sim)) pbhold_break_sim = 2'd0;
+// synthesis translate_on
+always_ff @(posedge clk) begin
+    addr_b_ld_r <= addr_b_ce;
+    if (addr_b_ld_r) q_b_hold <= q_b_raw;
+end
+wire [39:0] q_mem_b = ((addr_b_ld_r && (pbhold_break_sim != 2'd2)) || (pbhold_break_sim == 2'd1)) ? q_b_raw : q_b_hold;
 `ifdef Z486_USE_ALTERA_UCODE_ROM
 wire [39:0] q_mem_a;
-wire [39:0] q_mem_b;
 
 // Two read ports from one copy. Quartus maps it in the M10K's 4K x 2 mode:
 // twenty blocks side by side, no output mux, for any depth up to 4,096.
@@ -422,7 +437,7 @@ wire [39:0] q_mem_b;
 // Check "P2I ROMHALF" (simulation): both groups are asked for the same word in every clock in which they load.
 wire [39:0] q_lo_a, q_lo_b, q_hi_a, q_hi_b;
 assign q_mem_a = {q_hi_a[39:18], q_lo_a[17:0]};
-assign q_mem_b = {q_hi_b[39:18], q_lo_b[17:0]};
+assign q_b_raw = {q_hi_b[39:18], q_lo_b[17:0]};
 altsyncram #(
     .operation_mode("BIDIR_DUAL_PORT"),
     .width_a(40),
@@ -452,7 +467,7 @@ altsyncram #(
     .clock0(clk),
     .clock1(clk),
     .clocken0(addr_ce),
-    .clocken1(addr_b_ce),
+    .clocken1(1'b1),                                    // P2i Lab (pbhold)
     .data_a(40'd0),
     .data_b(40'd0),
     .wren_a(1'b0),
@@ -500,7 +515,7 @@ altsyncram #(
     .clock0(clk),
     .clock1(clk),
     .clocken0(addr_ce),
-    .clocken1(addr_b_ce),
+    .clocken1(1'b1),                                    // P2i Lab (pbhold)
     .data_a(40'd0),
     .data_b(40'd0),
     .wren_a(1'b0),
@@ -526,7 +541,8 @@ altsyncram #(
 `Z486_BLOCK_RAM reg [39:0] microcode_rom [0:UCODE_ROM_DEPTH-1];
 `endif
 reg [39:0] q_mem_a;
-reg [39:0] q_mem_b;
+reg [39:0] q_mem_b_rd;                                  // P2i Lab (pbhold)
+assign q_b_raw = q_mem_b_rd;
 
 initial begin
     $readmemh(INIT_HEX, microcode_rom);
@@ -547,12 +563,24 @@ always_ff @(posedge clk) begin
         q_mem_a[17:0]  <= microcode_rom[addr][17:0];
         q_mem_a[39:18] <= microcode_rom[addr_h][39:18];
     end
-    if (addr_b_ce) begin
-        q_mem_b[17:0]  <= microcode_rom[addr_b][17:0];
-        q_mem_b[39:18] <= microcode_rom[addr_bh][39:18];
-    end
+    q_mem_b_rd[17:0]  <= microcode_rom[addr_b][17:0];     // P2i Lab (pbhold): in every clock
+    q_mem_b_rd[39:18] <= microcode_rom[addr_bh][39:18];
 end
 // synthesis translate_off
+reg  [39:0] p2i_pb_old;                                 // P2i Lab (pbhold): the output of a memory that loads only with the enable
+reg         p2i_pb_any = 1'b0;
+longint     p2i_pb_n [0:2] = '{default: 0};
+always_ff @(posedge clk) if (addr_b_ce) begin
+    p2i_pb_old <= {microcode_rom[addr_bh][39:18], microcode_rom[addr_b][17:0]};
+    p2i_pb_any <= 1'b1;
+end
+always @(posedge clk) if (p2i_pb_any) begin
+    if (q_ce && q_sel_b) p2i_pb_n[addr_b_ld_r ? 0 : 1] <= p2i_pb_n[addr_b_ld_r ? 0 : 1] + 1;
+    if (!addr_b_ld_r && (q_b_raw !== p2i_pb_old)) p2i_pb_n[2] <= p2i_pb_n[2] + 1;
+    if ((^p2i_pb_old !== 1'bx) && (q_mem_b !== p2i_pb_old))
+        $fatal(1, "P2I PBHOLD MISMATCH: the word of the instruction in D2 is %h, it was %h (loaded at the last edge %b)", q_mem_b, p2i_pb_old, addr_b_ld_r);
+end
+final $display("[ucode_rom] pbhold coverage: first words from the memory %0d, from the kept word %0d, clocks in which the memory shows another word %0d", p2i_pb_n[0], p2i_pb_n[1], p2i_pb_n[2]);
 always @(posedge clk)
     if ((addr_ce && (^addr !== 1'bx) && (addr !== addr_h)) || (addr_b_ce && (^addr_b !== 1'bx) && (addr_b !== addr_bh)))
         $fatal(1, "P2I ROMHALF MISMATCH: the two groups of blocks at %03x and %03x (port A, loads %b), %03x and %03x (port B, loads %b)", addr, addr_h,
