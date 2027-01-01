@@ -1,5 +1,9 @@
 # P2i Lab tests
 
+The sources of this branch are the z586's ("the Fast core" in the texts below), and `make` in `tests/` builds
+that core: `+define+P2I_CORE_FAST=1`, the fpu64 x87 and the arithmetic unit of the chip. Those of the 486DX2
+are at the tag `z486dx2-20270101`, with their own tests: what is said below of both cores holds there.
+
 - `gen_pf_matrix.py`, `pf_matrix.sh`: x87 memory operands and page faults. 48 instruction
   forms (stores, loads, FNSTENV / FNSAVE / FRSTOR images, operands across two pages, FNSTENV
   images whose last word alone lies in the absent page, operands whose last byte alone lies
@@ -11,7 +15,7 @@
   real 486 (FSIN, FCOS, FSINCOS, FPTAN), rounded to double.
 
 Both run from `tests/` on the x87 build of the protected-mode bench
-(`make obj_dir_x87/Vtb_protected_mode`, with `X87_IMPL=fpu64` for the fpu64 x87).
+(`make obj_dir_x87/Vtb_protected_mode`).
 
 - `p2i_code_limit.asm`, `.json`: the code-segment limit on the sequential flow, in real mode
   (an instruction that crosses offset FFFFh, and one that follows an instruction ending
@@ -129,6 +133,10 @@ Both run from `tests/` on the x87 build of the protected-mode bench
 - `p2i_walkt.asm`, `.json` (clocks): the time of a page walk, 320 pages on 32 frames. Port 80h, per
   measure: its number, then the clocks of the second pass. Loads with and without a walk, stores
   with and without, loads whose entries' Accessed bit is clear, loads across two pages.
+- `p2i_clocks.asm`, `.json`, `clocks_tab.py` (clocks): 51 common instructions and short loops, each timed in
+  the third run of its case, with its code and its data in the caches. On the x87 build,
+  `./test_protected_mode.py p2i_clocks -v > LOG`; then `python3 clocks_tab.py LOG...` prints the clocks of
+  one of them, a column for each LOG. The table of `CHANGES.md` was made so.
 - `p2i_fxabs.asm`, `.json` (Fast core, xabs): FXCH right behind an arithmetic instruction. 260
   cases, each run twice from the same FPU state, back to back and with an FWAIT between the two: the
   FNSAVE images must be the same. Each `+p2i_xabs_break=N` (fpu_core.v) fails it.

@@ -60,6 +60,11 @@ module bus_unit
     input  logic fmv_vid_wr,                 // its write word stands in EX (registers)
     input  logic fmv_vid_push,               // and runs: the queue takes the double word
     input  logic [31:2] fmv_vid_addr,        // its physical address, A20 masked
+    // P2i Lab (vst): an ordinary store of the direct store port to the video memory
+    input  logic st_vid_push,                // the queue takes it
+    input  logic st_vid_own,                 // the paging unit is idle: the port's address and bytes
+    input  logic [31:2] st_vid_addr,         // its physical address, A20 masked
+    input  logic [3:0]  st_vid_be,
     output logic vwq_full,                   // the queue has no room (a register)
 
     // FPU: coprocessor data-port cycles
@@ -123,6 +128,9 @@ module bus_unit
     input  logic [31:0] din,
     input  logic resp_valid,
     input  logic line_resp_valid,
+    // P2i Lab (vpost): the request is a posted write to the video memory (a register); the system has taken it in this very clock
+    output logic posted,
+    input  logic post_ready,
 
     // P2i Lab: an access around the L1 taken by the bus (bus486), registered
     output logic bm_unc_v,
@@ -191,7 +199,7 @@ wire vwq_busy = vwq_any || (ext_valid_r && ext_posted_r);
 // a VGA memory write of the paging unit goes to the queue (when full, it waits there)
 wire vga_wr_post = VGAPOST && !vgapost_off_sim && dcache_req_v && dcache_req_write;       // (tlbway)
 wire vwq_push = vga_wr_post && vwq_room;
-wire vwq_put  = vwq_push || fmv_vid_push;                                       // P2i Lab (fmvid): or the short loop's double word
+wire vwq_put  = vwq_push || fmv_vid_push || (VGAPOST && st_vid_push);             // P2i Lab (fmvid, vst): or the short loop's double word, or a store beside an idle paging unit
 assign vwq_full = VGAPOST && vwq_cnt[2];
 
 // I/O and INTA transactions must not overtake older posted stores.  This is
@@ -218,6 +226,26 @@ initial if ($test$plusargs("p2i_vwpass_off")) vwpass_off_sim = 1'b1;
 wire vwq_yield = vwpass_off_sim ? (dcache_read_pending || icache_read_pending)
                                 : (dcache_mem_valid && !dcache_mem_write && !icache_read_pending);
 wire ext_posted_req = vwq_any && !direct_rd_pending && !vwq_yield;
+// P2i Lab (vpost, the Fast core only, 2026-12-29): POSTED VIDEO WRITES GO TO THE CARD ONE A CLOCK. Each took three: these registers show it, the board takes it
+// and says so a clock later (ready, a register), and the queue's next one stood here the clock after. The card's memory itself takes one a clock. Now the board
+// learns that the request is a posted one (posted) and says in the same clock that it has it (post_ready), and the queue's next write takes the registers
+// at the end of that clock. What the board cannot do at once (the second byte of a word, the frame buffer in the DDR3) it answers a clock later, with
+// ready beside it: the next write follows then without an empty clock too. The order of everything else is as before (ext_posted_req: a line
+// that the data cache asks for goes first). A system without that answer leaves post_ready at 0: as before.
+// Checks: "P2I BUSBYP" (a request stays until it is taken), "P2I VPOST" (what entered the queue reaches the board, each once, in its order). +p2i_vpost_off (simulation only): as
+// before. +p2i_vpost_break=N (simulation only, broken versions for them): 1, the next one comes before the board has the first; 2, the queue keeps the one that left; 3, the
+// data stay those of the first.
+logic       vpost_off_sim = 1'b0;
+logic [1:0] vpost_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_vpost_off")) vpost_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_vpost_break=%d", vpost_break_sim)) vpost_break_sim = 2'd0;
+end
+// synthesis translate_on
+assign posted = VGAPOST && ext_posted_r && !vpost_off_sim;                      // (ext_posted_r only with ext_valid_r)
+wire ext_post_end  = posted && post_ready;
+wire ext_post_next = posted && (post_ready || (vpost_break_sim == 2'd1)) && ext_posted_req;
 // synthesis translate_off
 longint p2i_vp_n = 0, p2i_vp_y = 0;
 always @(posedge clk) if (reset_n && vwq_any && !ext_valid_r && !direct_rd_pending) begin
@@ -310,6 +338,15 @@ always @(posedge clk)
 // former register, and dout in every clock).
 logic [31:0] ext_dcache_dout_r;
 wire  [31:0] vwq_dhead = (vwq_dpush_r && (vwq_dwr_r == vwq_rd) && (stdat_break_sim != 4'd2)) ? ext_direct_dout_r : vwq_data[vwq_rd];
+// P2i Lab (vwaddr, timing only, 2026-12-29): THE ADDRESS OF A POSTED VIDEO WRITE ENTERS THE QUEUE A CLOCK BEHIND IT, as its data do (stdat). An ordinary store's comes out of
+// the pages' memory in its own clock (vst) and went through three selects into the queue's memory (-4.15 ns at 110 MHz). An entry that leaves in the next clock takes it
+// from the register. Check "P2I VWADDR": the former queue, for every entry that leaves. +p2i_vwaddr_break (simulation only, a broken version for it): without that.
+logic        vwaddr_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_vwaddr_break")) vwaddr_break_sim = 1'b1;
+// synthesis translate_on
+logic [29:0] vwq_ad_r;
+wire  [29:0] vwq_ahead = (vwq_dpush_r && (vwq_dwr_r == vwq_rd) && !vwaddr_break_sim) ? vwq_ad_r : vwq_addr[vwq_rd];
 logic        ext_write_r;
 logic        ext_io_r;
 logic        ext_inta_r;
@@ -324,7 +361,7 @@ wire ext_cpu_direct_accept = ext_direct_accept && !ext_posted_r;
 
 // P2i Lab: an access around the L1 (video memory, I/O) taken by the bus, for bus486
 always_ff @(posedge clk) begin
-    bm_unc_v  <= reset_n && ((ext_direct_accept && !ext_inta_r) ||
+    bm_unc_v  <= reset_n && ((ext_direct_accept && !ext_inta_r) || (ext_post_end && !ready) ||             // (vpost)
                              (!BUSBYP && ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE) && ext_burstcount_r[0]));      // (vidcode): code read from the video memory waits like a data read
     bm_unc_wr <= ext_write_r;
     bm_unc_io <= ext_io_r;
@@ -527,14 +564,14 @@ always_ff @(posedge clk) begin
         ext_raw_r <= stn_bus;                                                       // P2i Lab (stdat, stnear)
         ext_off_r <= dcache_wd_off;
         ext_size_r <= (dcache_wd_live && (stdat_break_sim != 4'd3)) ? dcache_wd_size : 2'd2;
-        if (!(ext_valid_r && ext_posted_r) || (busp_break_sim == 4'd2)) ext_dcache_dout_r <= dcache_mem_din;       // (vwdreg)
+        if (!(ext_valid_r && ext_posted_r) || (busp_break_sim == 4'd2)) ext_dcache_dout_r <= dcache_mem_din;       // (vwdreg; vpost: the next posted write's below)
         // synthesis translate_off
         p2i_vd_old <= dcache_mem_din;
         // synthesis translate_on
         direct_wait_r <= ext_direct_req && (ext_valid_r || !ext_direct_go);   // P2i Lab (busbyp)
 
-        if (ext_valid_r) begin
-            if (ready) begin
+        if (ext_valid_r && !ext_post_next) begin                // (vpost)
+            if (ready || ext_post_end) begin
                 ext_valid_r <= 1'b0;
                 ext_src_r <= EXT_SRC_NONE;
                 ext_posted_r <= 1'b0;           // P2i Lab (vgapost)
@@ -544,9 +581,9 @@ always_ff @(posedge clk) begin
             ext_valid_r <= 1'b1;
             ext_src_r <= EXT_SRC_DIRECT;
             ext_posted_r <= 1'b1;
-            ext_addr_r <= vwq_addr[vwq_rd];
+            ext_addr_r <= vwq_ahead;                                                          // (vwaddr)
             ext_be_r <= vwq_be[vwq_rd];
-            ext_dcache_dout_r <= vwq_dhead;                                                  // (stdat, vwdreg)
+            if (!(ext_post_next && (vpost_break_sim == 2'd3))) ext_dcache_dout_r <= vwq_dhead;            // (stdat, vwdreg)
             // synthesis translate_off
             ext_posted_dout_r <= vwq_dhead;
             // synthesis translate_on
@@ -626,7 +663,8 @@ end
 // P2i Lab (vgapost): the queue of posted VGA memory writes (four entries, in order). An entry
 // leaves when it goes to the bus (ext_posted_req taken above); vwq_busy covers it until the
 // bus takes it.
-wire vwq_pop = !ext_valid_r && ext_posted_req;
+wire vwq_pop = (!ext_valid_r && ext_posted_req) || (ext_post_next && (vpost_break_sim != 2'd2));               // (vpost)
+always_ff @(posedge clk) vwq_ad_r <= fmv_vid_wr ? fmv_vid_addr : st_vid_own ? st_vid_addr : dcache_req_phys_addr[31:2];            // (fmvid, vst, vwaddr)
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         vwq_rd <= 2'd0;
@@ -637,11 +675,12 @@ always_ff @(posedge clk) begin
     end else begin
         vwq_dpush_r <= vwq_put;                 // P2i Lab (stdat): the data, a clock behind the entry
         vwq_dwr_r <= vwq_wr;
-        if (vwq_dpush_r)
+        if (vwq_dpush_r) begin
             vwq_data[vwq_dwr_r] <= ext_direct_dout_r;
+            vwq_addr[vwq_dwr_r] <= vwq_ad_r;                                                                                      // (vwaddr)
+        end
         if (vwq_put) begin
-            vwq_addr[vwq_wr] <= fmv_vid_wr ? fmv_vid_addr : dcache_req_phys_addr[31:2];                // (fmvid)
-            vwq_be[vwq_wr] <= dcache_req_be | {4{fmv_vid_wr}};
+            vwq_be[vwq_wr] <= (st_vid_own ? st_vid_be : dcache_req_be) | {4{fmv_vid_wr}};
             vwq_wr <= vwq_wr + 2'd1;
         end
         if (vwq_pop)
@@ -665,12 +704,26 @@ always @(posedge clk) begin
     if (reset_n && vwq_pop) p2i_sd_post_r <= p2i_sd_q[vwq_rd];
     if (reset_n && vwq_pop && vwq_dpush_r && (vwq_dwr_r == vwq_rd)) p2i_sd_byp_n <= p2i_sd_byp_n + 1;
     if (reset_n && vwq_put) p2i_sd_q[vwq_wr] <= p2i_sd_old;
+    // "P2I VST MISMATCH": a store of the direct port finds room and enters alone; what the paging unit gives while it counts as idle (without paging, in the word's
+    // own clock) has the port's address and bytes
+    if (reset_n && ((st_vid_push && (!vwq_room || !st_vid_own || vwq_push || fmv_vid_push || fmv_vid_wr || !dcache_wd_live)) ||
+                    (vwq_push && st_vid_own && ((st_vid_addr !== dcache_req_phys_addr[31:2]) || (st_vid_be !== dcache_req_be)))))
+        $fatal(1, "P2I VST MISMATCH: the queue (%0d there) takes the port's store %b at %08x bytes %b (idle %b, live data %b), the paging unit's %b at %08x bytes %b, the short loop's %b%b",
+               vwq_cnt, st_vid_push, {st_vid_addr, 2'b00}, st_vid_be, st_vid_own, dcache_wd_live, vwq_push, dcache_req_phys_addr, dcache_req_be, fmv_vid_push, fmv_vid_wr);
     // "P2I FMVID MISMATCH": the short loop's double word finds room, and nothing of the paging unit's enters while its write word stands in EX
     if (reset_n && ((fmv_vid_push && (!vwq_room || !fmv_vid_wr)) || (vwq_push && fmv_vid_wr)))
         $fatal(1, "P2I FMVID MISMATCH: a double word for %08x enters the queue (%0d there, push %b, write word %b) beside the paging unit's %b", {fmv_vid_addr, 2'b00}, vwq_cnt,
                fmv_vid_push, fmv_vid_wr, vwq_push);
 end
 final $display("[bus_unit] stdat coverage: posted writes that leave the queue as their data enter it %0d", p2i_sd_byp_n);
+// P2I VWADDR
+logic [29:0] p2i_va_q [0:3];
+always @(posedge clk) if (reset_n) begin
+    if (vwq_put) p2i_va_q[vwq_wr] <= fmv_vid_wr ? fmv_vid_addr : st_vid_own ? st_vid_addr : dcache_req_phys_addr[31:2];
+    if (vwq_pop && (vwq_ahead !== p2i_va_q[vwq_rd]))
+        $fatal(1, "P2I VWADDR MISMATCH: a posted write leaves for %08x, before %08x (entry %0d, its address enters now %b)", {vwq_ahead, 2'b00}, {p2i_va_q[vwq_rd], 2'b00},
+               vwq_rd, vwq_dpush_r && (vwq_dwr_r == vwq_rd));
+end
 // P2i Lab (busbyp): "P2I BUSBYP MISMATCH". A request on the bus stays there unchanged until it is
 // accepted; a bus acceptance reaches the cache that asked, and no cache without a request; an
 // instruction line is never shown beside a data cache request.
@@ -679,7 +732,7 @@ logic [77:0] p2i_bb_req;
 longint      p2i_bb_d = 0, p2i_bb_i = 0, p2i_bb_now = 0, p2i_bb_dwait = 0;
 wire  [77:0] p2i_bb_cur = {addr, be, burstcount, line_read, write, io, inta, write ? dout : 32'd0};
 always @(posedge clk) begin
-    p2i_bb_hold <= reset_n && valid && !ready;
+    p2i_bb_hold <= reset_n && valid && !ready && !ext_post_end;                                   // (vpost)
     p2i_bb_req <= p2i_bb_cur;
     if (reset_n) begin
         if (p2i_bb_hold && (!valid || (p2i_bb_cur !== p2i_bb_req)))
@@ -701,6 +754,30 @@ final $display("[bus_unit] busbyp coverage: data cache requests shown at once %0
 // synthesis translate_on
 
 // synthesis translate_off
+// P2I VPOST: the board gets what entered the queue: each write once, in its order, with its address, its bytes and its data
+logic [65:0] p2i_vq [0:7];                    // (a ring: a simulator's saved state cannot hold a queue)
+logic [2:0]  p2i_vq_h = 3'd0;
+logic [3:0]  p2i_vq_c = 4'd0;
+longint      p2i_vq_n = 0, p2i_vq_now = 0, p2i_vq_next = 0;
+always @(posedge clk) begin
+    if (!reset_n) p2i_vq_c = 4'd0;
+    else begin
+        if (ext_valid_r && ext_posted_r && (ready || ext_post_end)) begin
+            if ((p2i_vq_c == 4'd0) || (p2i_vq[p2i_vq_h] !== {ext_addr_r, ext_be_r, ext_dcache_dout_r}))
+                $fatal(1, "P2I VPOST MISMATCH: the board takes %08x at %08x (bytes %b), the queue had %08x at %08x (bytes %b), %0d waiting", ext_dcache_dout_r,
+                       {ext_addr_r, 2'b00}, ext_be_r, p2i_vq[p2i_vq_h][31:0], {p2i_vq[p2i_vq_h][65:36], 2'b00}, p2i_vq[p2i_vq_h][35:32], p2i_vq_c);
+            p2i_vq_h = p2i_vq_h + 3'd1; p2i_vq_c = p2i_vq_c - 4'd1;
+            p2i_vq_n <= p2i_vq_n + 1;
+            if (ext_post_end) p2i_vq_now <= p2i_vq_now + 1;
+            if (ext_post_next) p2i_vq_next <= p2i_vq_next + 1;
+        end
+        if (vwq_dpush_r) begin p2i_vq[p2i_vq_h + p2i_vq_c[2:0]] = {vwq_ad_r, vwq_be[vwq_dwr_r], ext_direct_dout_r}; p2i_vq_c = p2i_vq_c + 4'd1; end
+        if (ext_posted_r && !ext_valid_r) $fatal(1, "P2I VPOST MISMATCH: a posted write without a request");
+        if (p2i_vq_c > 4'd6) $fatal(1, "P2I VPOST MISMATCH: %0d writes wait, the queue has four places", p2i_vq_c);
+    end
+end
+final if (VGAPOST) $display("[bus_unit] vpost coverage: posted video writes %0d, taken with post_ready %0d, the next one directly behind them %0d", p2i_vq_n, p2i_vq_now, p2i_vq_next);
+
 // The paging unit's own direct request is on the bus only behind an empty queue, and it keeps
 // the paging unit from presenting another request (no entry can join the queue meanwhile).
 always @(posedge clk)

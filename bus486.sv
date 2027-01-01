@@ -45,7 +45,7 @@
 // signed. Written in the SystemVerilog that Quartus 17 takes (no casts, no typedef'd nets).
 //
 // The two boards, from TOPBENCH's database of real PCs (whole-system simulation of TOPBENCH 0.40b
-// on the user's disk, 2026-11-30):
+// on a DOS disk, 2026-11-30):
 //  - 486DX-33: the 1995 board of the database's "486dx-33 Clone" (UM8498F, 256 KB L2, EDO):
 //    bursts 2-1-1-1, writes 3 clocks. Simulated 142/41/46/152/43 us (MemTest, MemEA, Opcodes,
 //    VidMem, 3DGames), score 128; the real one 143/31/44/143/43, 130 (MemEA: z486's own speed).

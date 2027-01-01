@@ -13,6 +13,10 @@ function automatic logic [11:0] pla_control_opcode_lookup(
         // like ALU r/m,r (W bit, no immediate, writes flags).
         9'b1_1011000?: pla_control_opcode_lookup = 12'b101100010110;
         9'b1_1100000?: pla_control_opcode_lookup = 12'b101100010110;
+`ifdef P2I_CORE_FAST
+        // P2i Lab (p5): CMPXCHG8B (0F C7 /1), a ModR/M byte, laid out like BT m,r
+        9'b1_11000111: pla_control_opcode_lookup = 12'b101100010100;
+`endif
         9'b0_10100010: pla_control_opcode_lookup = 12'b100110000111;
         9'b1_10100011: pla_control_opcode_lookup = 12'b101100010100;
         9'b1_10101?11: pla_control_opcode_lookup = 12'b101100010100;

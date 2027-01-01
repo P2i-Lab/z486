@@ -1065,10 +1065,10 @@ always @(posedge clk) begin : unit
     reg [1:0]  xs, xt, xv;
     reg [66:0] xm, xn;
     reg [67:0] xw;
-    reg        ye, re, ee, r_new;
+    reg        ye, yl, re, ee, r_new;          // (xsnorm) yl: ye in the states that shift left
     reg [1:0]  ys, rs, es;
     xe = 1'b0; xa = 1'b0; xk1 = 1'b0; xkq = 1'b0; x_back = 1'b0; x_max = 1'b0;
-    ye = 1'b0; ee = 1'b0;
+    ye = 1'b0; ee = 1'b0; yl = 1'b0;
     r_cy  <= (state == S_RND1) && rnd_cy;
     r_in2 <= 1'b0;
     r_dm1 <= ((se_set && op_div) || (state == S_DIVSET)) && !add_r[68];
@@ -1237,6 +1237,13 @@ always @(posedge clk) begin : unit
                 if (op_add) r_sign <= e_ge ? r_sign : sb_eff;
                 if (op_mul || op_div) r_sign <= sign_xor;
                 r_qv <= op_prem;
+                // P2i Lab (xsnorm, timing only, both cores, 2026-12-29): Y's enable here. That a result is the first operand itself (cl_opd: the exponent of an
+                // FRNDINT or an FPREM, a subtraction and a compare) stood in front of it, though no addition and no multiplication ends so; and X's choice looked
+                // at Y's enable in every state, though it matters only where the left shifter works (yl). Check "P2I XSNORM": the former enable and choice.
+                if (!cl_inf && !cl_zero) begin
+                    if (op_add) ye = sh_set || !e_ge;                    // R23: S_ALIGN's shift here
+                    if (op_mul && mul_go) ye = mul_swap && !mswap_break_sim;
+                end
                 if (cl_inf || cl_zero || cl_opd) begin
                     // (P2i Lab, prempd: FPREM of a pseudo-denormal, exponent field 0 with the integer bit set, gives it with exponent 1:
                     // no 486 instruction generates one)
@@ -1251,14 +1258,12 @@ always @(posedge clk) begin : unit
                     OP_ADD, OP_SUB: begin
                         // ordered by exponent
                         xe = !e_ge; xa = 1'b1;
-                        ye = sh_set || !e_ge;                        // R23: S_ALIGN's shift here
                         state  <= (e_eq || sh_set) ? S_ADD : S_ALIGN;
                     end
                     OP_MUL: if (mul_go) begin
                         // both significands normal: the multiplier starts at once (as from
                         // S_NORMA, which would change nothing); R27: the operands swapped
                         // when X has more low zero chunks
-                        ye = mul_swap && !mswap_break_sim;
                         // R28: S_SETUP's first lines registered the products of the first
                         // chunk and loaded the next one; a multiplier of one chunk goes on
                         // to S_MUL_END; R22: S_M27
@@ -1348,7 +1353,7 @@ always @(posedge clk) begin : unit
             if (X[66]) begin
                 if (op_sqrt) state <= S_SQRTSET;
                 else if (!Y[66]) begin
-                    ye = 1'b1;
+                    ye = 1'b1; yl = 1'b1;
                     state  <= S_NORMB;
                 end else state <= op_mul ? S_MUL : op_prem ? S_PREMSET : S_DIVSET;
             end
@@ -1365,7 +1370,7 @@ always @(posedge clk) begin : unit
             chunk_r <= cx_c;
             if (op_mul) count <= { 5'd0, c_k0 };
             if (X[66]) begin
-                ye = (sp_brk != 6'd7);
+                ye = (sp_brk != 6'd7); yl = ye;
                 state <= op_mul ? S_MUL : op_prem ? S_PREMSET : S_DIVSET;
             end
         end
@@ -1631,7 +1636,11 @@ always @(posedge clk) begin : unit
     end
 
     // P2i Lab (xsum): X. +p2i_x87sp_break=13 (a broken version): S_ADD's carry loses the bit it shifts out.
-    xs = { (st_lsh && !ye) || (state == S_DEN) || (se_set && op_toi), (state != S_IDLE) && !(st_lsh && !ye) };
+    // synthesis translate_off
+    if (rst_n && ((st_lsh && (ye !== yl)) || (se_set && ye && !op_tred && (cl_opd || !(op_add || (op_mul && mul_go))))))
+        $fatal(1, "P2I XSNORM MISMATCH: Y written %b, where the left shifter works %b (state %0d, operation %0d, the first operand is the result %b)", ye, yl, state, r_op, cl_opd);
+    // synthesis translate_on
+    xs = { (st_lsh && !yl) || (state == S_DEN) || (se_set && op_toi), (state != S_IDLE) && !(st_lsh && !yl) };       // (xsnorm)
     xt = { (state == S_DIV_END) || (state == S_SQRT_END) || (state == S_PREM_END) || (state == S_PREM1RND) || x_back,
            (state == S_RND1) || (state == S_PREM_END) || (state == S_PREM1RND) || x_back };
     xv = { (state == S_MUL_END) || (state == S_M27),

@@ -82,6 +82,7 @@ module cache_unit
     output logic [16:0] dcache_vipt_res_ba,
     output logic [16:0] dcache_vipt_res_bb,
     input  logic dcache_vipt_resolve_fill,      // a miss may fill at once
+    input  logic dcache_nl_on,                  // P2i Lab (nlm): a copy to the video memory: the source's next line is asked for ahead
     output logic dcache_vipt_fill_start,        // the miss's fill started
     output logic dcache_vipt_miss_retry,        // P2i Lab (fillrp): the miss may be tried again
     output logic dcache_fill_wr_open,           // P2i Lab (sthold): a store that comes now is held behind a fill
@@ -448,6 +449,7 @@ l1_cache #(
     .vipt_resolve_hit_core(dcache_vipt_hit_core_cache),
     // Device windows are not cacheable: their misses take the CPU port.
     .vipt_resolve_fill(dcache_vipt_resolve_fill && !dcache_vipt_is_device_mmio),
+    .nl_on(dcache_nl_on),
     .vipt_fill_start(dcache_vipt_fill_start),
     .vipt_miss_retry(dcache_vipt_miss_retry),
     .vipt_fill_resp_valid(dcache_vipt_fill_resp_valid),

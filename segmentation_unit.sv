@@ -21,6 +21,8 @@ module seg_limit_check (
     input  logic [1:0]  size,            // the access's bytes less one
     input  logic        brk,
     input  logic        rwf,             // P2i Lab (gpflat): the segment may not be written or read: in the second half only, for the fault's last gate (z486.sv)
+    input  logic        xd,              // P2i Lab (xdown): an expand-down segment: whether its rooms count (rm8, rm16)
+    input  logic        xd_on,           //   (0: it has none, as before)
     output logic        fault,
     output logic        rm8,             // P2i Lab (roomlim): eight bytes from the offset are inside the limit, and inside 64 KB with a 16-bit address
     output logic        rm16,            //   sixteen, and one more
@@ -80,8 +82,15 @@ module seg_limit_check (
     // choice between the two registers. Checks "P2I ROOM8", "P2I ROOM16" as before.
     wire far16 = |diff[31:4];
     wire top16 = (&off[15:4]) && !full;
-    assign rm16 = !ob && far16 && !top16;
-    assign rm8  = !ob && (far16 || diff[3] || (&diff[2:0])) && !(top16 && off[3]);
+    // P2i Lab (xdown, the Fast core, 2026-12-29): AN EXPAND-DOWN SEGMENT HAS ROOM TOO. Windows 95 gives every 32-bit program one: SS = DS = ES = 013Fh begins at 0
+    // and holds what lies above its limit (some 50 KB, against null pointers) up to 4 GB. It had no room here, so REP MOVS and REP STOS never took their short
+    // loops in such a program (4 clocks a double word instead of 2 and 1), nor an x87 operand of 8 bytes its one read. With the B bit and a 32-bit
+    // address, an offset above the limit (ob) and below the last megabyte has 16 bytes behind it.
+    `Z486_KEEP_NODE wire xd_r = xd_on && ed_big && full && !(&off[31:20]);
+    wire rm8_a = far16 || diff[3] || (&diff[2:0]);
+    wire top8  = top16 && off[3];
+    assign rm16 = xd ? (ob && xd_r) : (!ob && far16 && !top16);
+    assign rm8  = xd ? (ob && xd_r) : (!ob && rm8_a && !top8);
 endmodule
 
 module segmentation_unit
@@ -149,6 +158,7 @@ module segmentation_unit
     // P2i Lab: the flat flags of desc_cache[SS] / desc_cache[DS], registered with them (z486.sv,
     // data_access.sv: the direct POP / RET of a flat 32-bit SS and MOV AL/eAX,moffs of a flat DS)
     output logic       ss_flat32,
+    output             ss_xds,          // P2i Lab (xdown): SS is an expand-down segment with the B bit and a limit below 1 MB, and no word writes it now
     output logic       ds_flat,
     output logic [31:0] idt_base,
     output logic [19:0] idt_limit,
@@ -189,6 +199,7 @@ module segmentation_unit
     output             offset_top,         //   the offset's highest bit
     output             room8,              // P2i Lab (m64x): 8 bytes from the offset fit (see below)
     output             room16,             // P2i Lab (fmv): 16 bytes from the offset fit, and one more
+    output             lim_al,             // P2i Lab (fst): the limit is the last byte of a double word
 
     // Decoder D2: issuing instruction, EA recipe, displacement and D2 segment base (ISLA/IESSEG, K2Q)
     input  logic au_instr_issue,
@@ -199,6 +210,7 @@ module segmentation_unit
     input  ea_dec_t au_d2_ea_raw,         // P2i Lab (earraw, address_unit.sv)
     input  logic au_d2_ea_on,
     input  logic au_d2_ea_cx,
+    input  logic au_d2_ea_si,                                                           // P2i Lab (lods3)
     input  ea_dec_t au_d2_ea_kept,        // P2i Lab (eaidx): the kept target's instruction (dtc), which D2 takes at a flush
     input  logic au_d2_kept,
     input  logic au_d2_ea3_d1,             // P2i Lab (easel)
@@ -689,14 +701,24 @@ initial if ($value$plusargs("p2i_gpflat_break=%d", p2i_gpfb)) gpflat35_sim = {p2
 `Z486_KEEP_NODE wire rwf_r = pe && !vm && !seg_readable && !is_dtable;
 wire        rwf_wd = ((is_write_wd && !gpflat35_sim[1]) ? rwf_w : rwf_r) || x87_wrap;   // rw_fault of the word in execution
 wire [1:0]  lim_rm8, lim_rm16;                                                   // (roomlim: of the issue's register, of the word's)
+// P2i Lab (xdown): +p2i_xdown_off (simulation): an expand-down segment has no fast paths, as before
+logic xdown_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_xdown_off")) xdown_off_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire xdown_on = !xdown_off_sim;
+`else
+wire xdown_on = 1'b0;
+`endif
 `Z486_KEEP_NODE wire [4:0] lc_iss = lc_en & {5{lc_own}};
 `Z486_KEEP_NODE wire [4:0] lc_exe = lc_en & {5{!lc_own}};
 seg_limit_check lim_iss (.off(off_iss), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_iss[2:0]), .en_ob(lc_iss[3]), .en_ed(lc_iss[4]),
                          .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .rwf(1'b0), .fault(lim_f[1]), .part(lim_p[3:2]),
-                         .rm8(lim_rm8[1]), .rm16(lim_rm16[1]));                  // (roomlim)
+                         .xd(seg_expdown_r), .xd_on(xdown_on), .rm8(lim_rm8[1]), .rm16(lim_rm16[1]));                  // (roomlim, xdown)
 seg_limit_check lim_exe (.off(off_exe), .full(lc_full), .lim(seg_limit_r), .en_sz(lc_exe[2:0]), .en_ob(lc_exe[3]), .en_ed(lc_exe[4]),
                          .ed_big(seg_big_r), .size(access_size), .brk(owntwo_break_sim == 2'd2), .rwf(rwf_wd && !gpflat35_sim[0]), .fault(lim_f[0]), .part(lim_p[1:0]),
-                         .rm8(lim_rm8[0]), .rm16(lim_rm16[0]));
+                         .xd(seg_expdown_r), .xd_on(xdown_on), .rm8(lim_rm8[0]), .rm16(lim_rm16[0]));
 assign rw_fault = write_fault || read_fault || x87_wrap;                         // (xwrap)
 assign offset_top = offset[31];
 // synthesis translate_off
@@ -724,21 +746,26 @@ reg room8_break_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_room8_break")) room8_break_sim = 1'b1;
 // synthesis translate_on
-assign room8 = room8_break_sim || (!seg_expdown_r && (rl_own ? lim_rm8[1] : lim_rm8[0]));             // (roomlim)
+assign room8 = room8_break_sim || (rl_own ? lim_rm8[1] : lim_rm8[0]);             // (roomlim; xdown: the unit asks for the direction)
 // P2i Lab (fmv, the Fast core, 2026-12-16): the same for 16 bytes (offset + 16 <= limit, expand-up, no 16-bit wrap
 // up to offset + 15): REP MOVS's short loop (z486.sv), which then needs no limit check of its next double words.
 // It ends in registers too (fmv_src_ok_r, fmv_dst_ok_r, fmv_go_r).
-assign room16 = !seg_expdown_r && (rl_own ? lim_rm16[1] : lim_rm16[0]);                                // (roomlim)
+assign room16 = rl_own ? lim_rm16[1] : lim_rm16[0];                                // (roomlim; xdown)
+assign lim_al = (&seg_limit_r[1:0]) || (seg_expdown_r && xdown_on);                                               // P2i Lab (fst; xdown: its room ends at 4 GB)
 // synthesis translate_off
+wire p2i_xd_room = xdown_on && seg_big_r && (addr_size || is_dtable) && (eff_offset > seg_limit_r) && (eff_offset < 32'hFFF0_0000);               // (xdown)
+longint p2i_xdr_n = 0;
+always @(posedge clk) if (reset_n && check_en && is_mem_op && seg_expdown_r && room16) p2i_xdr_n <= p2i_xdr_n + 1;
+final $display("[segmentation_unit] xdown coverage: accesses with room in an expand-down segment %0d", p2i_xdr_n);
 always @(posedge clk)
     if ((^{seg_limit_r, eff_offset, seg_expdown_r, addr_size, is_dtable} !== 1'bx) &&
-        (room16 !== (!seg_expdown_r && ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd16)) &&
+        (room16 !== (seg_expdown_r ? p2i_xd_room : ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd16)) &&
                      (addr_size || is_dtable || (eff_offset[15:0] < 16'hFFF0)))))
         $fatal(1, "P2I ROOM16 MISMATCH: room16 %b (limit %08x offset %08x)", room16, seg_limit_r, eff_offset);
 // synthesis translate_on
 // synthesis translate_off
 wire p2i_room8_ref = room8_break_sim ||
-                     (!seg_expdown_r && ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd7)) &&
+                     (seg_expdown_r ? p2i_xd_room : ({1'b0, seg_limit_r} >= ({1'b0, eff_offset} + 33'd7)) &&
                       (addr_size || is_dtable || (eff_offset[15:0] <= 16'hFFF7)));
 always @(posedge clk)
     if ((^{seg_limit_r, eff_offset, seg_expdown_r, addr_size, is_dtable} !== 1'bx) &&
@@ -1027,9 +1054,10 @@ initial if (!$value$plusargs("p2i_segsrc_break=%d", segsrc_break_sim)) segsrc_br
 wire         wk_sbrm, wk_sar, wk_slim, wk_sdeh, wk_sdes, wk_sdel;
 assign       {wk_sbrm, wk_sar, wk_slim, wk_sdeh, wk_sdes, wk_sdel} = {exec_seg_wck, exec_seg_wcs};
 wire [7:0]   wb_bh   = wc_desc ? desc_hi[31:24] : wk_sdeh ? exec_seg_sval[31:24] : {8{!wk_sbrm}};
-wire [23:0]  wb_bl   = (wk_sbrm && !wc_desc) ? {4'h0, exec_seg_dval[15:0], 4'h0}
-                     : wc_desc ? {desc_hi[7:0], desc_lo[31:16]}
-                     : wk_sdes ? exec_seg_tval[23:0] : 24'hFF_FFFF;
+// P2i Lab (tim25, timing only, 2026-12-31): SBRM's selector, the word's whole operand and the last signal of this clock, passes the last gate alone. Check "P2I SEGSRC", as before.
+`Z486_KEEP_NODE wire        wb_ksb  = wk_sbrm && !wc_desc;
+`Z486_KEEP_NODE wire [23:0] wb_blo  = wb_ksb ? 24'd0 : wc_desc ? {desc_hi[7:0], desc_lo[31:16]} : wk_sdes ? exec_seg_tval[23:0] : 24'hFF_FFFF;
+wire [23:0]  wb_bl   = wb_blo | ({24{wb_ksb}} & {4'h0, exec_seg_dval[15:0], 4'h0});
 wire [3:0]   wb_lh   = wc_desc ? desc_hi[19:16] : wk_sdel ? 4'hF : exec_seg_sval[19:16];
 wire [15:0]  wb_ll   = wc_desc ? desc_lo[15:0]
                      : (wk_sdel && (segsrc_break_sim != 2'd2)) ? (exec_seg_tval[15:0] | {16{wb_null}}) : exec_seg_sval[15:0];
@@ -1173,13 +1201,28 @@ end
 // applied to each writer's value and the late select comes last; with no write, to the entry
 // itself (the register's own value in hardware; it also takes up a testbench write to
 // desc_cache[2] one edge later).
-function automatic [16:0] ss_room_thr(input g, input [19:0] lim);
+// P2i Lab (roomx, the Fast core, 2026-12-29): 7 BYTES ARE ENOUGH AT THE UPPER END. The 16 were a round number: a direct POP or RET reads four
+// bytes at most, at the registered pointer or at most four bytes above it (one pop on its way), so its last byte is at the pointer + 7 at
+// most. A program whose stack begins at the top of its segment (a .COM file's, 3DBench's) had its outermost POPs and RETs by the microcode. The
+// condition is |ESP[15:4] && L >= 16 && ESP[15:0] <= L - 7 now; the lower end stays. The other cores keep 16. +p2i_roomx_off (simulation):
+// 16 here too; +p2i_roomx_break (simulation only, a broken version): 3 bytes, a pop behind another may end beyond the limit. Check "P2I SSROOM".
+logic roomx_off_sim = 1'b0, roomx_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_roomx_off")) roomx_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_roomx_break")) roomx_break_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire [4:0] ss_room_k = roomx_off_sim ? 5'd16 : roomx_break_sim ? 5'd3 : 5'd7;
+`else
+wire [4:0] ss_room_k = 5'd16;
+`endif
+function automatic [16:0] ss_room_thr(input g, input [19:0] lim, input [4:0] k);
     if (g)
-        ss_room_thr = {1'b1, ((|lim[19:4]) ? 16'hFFEF : {lim[3:0], 12'hFEF})};
+        ss_room_thr = {1'b1, ((|lim[19:4]) ? 4'hF : lim[3:0]), 12'hFFF - {7'd0, k}};
     else if (|lim[19:16])
-        ss_room_thr = {1'b1, 16'hFFEF};
+        ss_room_thr = {1'b1, 16'hFFFF - {11'd0, k}};
     else
-        ss_room_thr = {(|lim[15:4]), lim[15:4] - 12'd1, lim[3:0]};
+        ss_room_thr = {(|lim[15:4]), lim[15:0] - {11'd0, k}};
 endfunction
 
 seg_desc_t   ss_room_rst;               // the SS entry's reset value (as in the block above)
@@ -1194,7 +1237,7 @@ assign ss_room_desc = decode_descriptor(desc_lo, desc_hi);
 // threshold of what the entry takes on that edge, from three places with a subtraction in each. Behind a SAR, SLIM or SDEH of SS it said "no
 // room" for a clock (ssrlate, below): one bit says so now. All that reads it is a register of z486.sv (ss16_room_q, roomq). Check "P2I
 // ROOMTHR" (simulation: the former register).
-wire  [16:0] ss_room_now = ss_room_thr(desc_cache[2].G, desc_cache[2].limit);
+wire  [16:0] ss_room_now = ss_room_thr(desc_cache[2].G, desc_cache[2].limit, ss_room_k);
 logic        ssr_late_r;
 assign       ss_room_tv = ss_room_now[16] && (!ssr_late_r || (sgsp_break_sim == 3'd2));
 assign       ss_room_t  = ss_room_now[15:0];
@@ -1231,10 +1274,10 @@ wire         ssr_w_sdel = wc_sdel && (desc_write_seg == SEG_SS);
 wire         ssr_w_desc = wc_desc && ssr_tgt_ss;
 // synthesis translate_off
 wire  [16:0] ssr_v_sdel = (slctr[15:2] == 14'b0)                                  // (roomthr: from here the former register's values, for the checks)
-                        ? ss_room_thr(1'b0, 20'hFFFFF)
+                        ? ss_room_thr(1'b0, 20'hFFFFF, ss_room_k)
                         : ss_room_thr(desc_cache[2].G,
-                                      {desc_cache[2].limit[19:16], exec_seg_aval[15:0]});
-wire  [16:0] ssr_v_desc = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
+                                      {desc_cache[2].limit[19:16], exec_seg_aval[15:0]}, ss_room_k);
+wire  [16:0] ssr_v_desc = ss_room_thr(ss_room_desc.G, ss_room_desc.limit, ss_room_k);
 wire  [16:0] ssr_rest   = (ssr_exec && ssr_w_sdel) ? ssr_v_sdel
                         : (ssr_exec && ssr_w_desc) ? ssr_v_desc : ss_room_hold;
 // synthesis translate_on
@@ -1264,27 +1307,27 @@ always_comb begin
     case (exec_seg_cmd)
         SEG_CMD_SAR: begin              // G
             ss_room_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
-            ss_room_wr_thr = ss_room_thr(exec_seg_data[7], desc_cache[2].limit);
+            ss_room_wr_thr = ss_room_thr(exec_seg_data[7], desc_cache[2].limit, ss_room_k);
         end
         SEG_CMD_SLIM: begin             // limit
             ss_room_wr = (effective_target(exec_seg_target) == SEG_SS) || (exec_seg_target == SEG_ALL);
-            ss_room_wr_thr = ss_room_thr(desc_cache[2].G, exec_seg_data[19:0]);
+            ss_room_wr_thr = ss_room_thr(desc_cache[2].G, exec_seg_data[19:0], ss_room_k);
         end
         SEG_CMD_SDEH: begin             // G and limit[19:16]
             ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
             ss_room_wr_thr = ss_room_thr(exec_seg_data[23],
-                                         {exec_seg_data[19:16], desc_cache[2].limit[15:0]});
+                                         {exec_seg_data[19:16], desc_cache[2].limit[15:0]}, ss_room_k);
         end
         SEG_CMD_SDEL: begin             // null selector: the null descriptor (G = 0, limit FFFFFh)
             ss_room_wr = (desc_write_seg == SEG_SS);
             ss_room_wr_thr = (slctr[15:2] == 14'b0)
-                           ? ss_room_thr(1'b0, 20'hFFFFF)
+                           ? ss_room_thr(1'b0, 20'hFFFFF, ss_room_k)
                            : ss_room_thr(desc_cache[2].G,
-                                         {desc_cache[2].limit[19:16], exec_seg_data[15:0]});
+                                         {desc_cache[2].limit[19:16], exec_seg_data[15:0]}, ss_room_k);
         end
         SEG_CMD_DESC: begin             // the whole descriptor
             ss_room_wr = (effective_target(exec_seg_target) == SEG_SS);
-            ss_room_wr_thr = ss_room_thr(ss_room_desc.G, ss_room_desc.limit);
+            ss_room_wr_thr = ss_room_thr(ss_room_desc.G, ss_room_desc.limit, ss_room_k);
         end
         default: ;
     endcase
@@ -1297,7 +1340,7 @@ logic [1:0]  p2i_srt_e = 2'd0;                                                  
 longint      p2i_srt_n = 0, p2i_srt_c = 0;
 always_ff @(posedge clk) begin
     if (!reset_n)
-        p2i_srt_r <= ss_room_thr(ss_room_rst.G, ss_room_rst.limit);
+        p2i_srt_r <= ss_room_thr(ss_room_rst.G, ss_room_rst.limit, ss_room_k);
     else
         p2i_srt_r <= ssr_next;
     p2i_srt_e <= !reset_n ? 2'd0 : (p2i_srt_e != 2'd3) ? p2i_srt_e + 2'd1 : p2i_srt_e;
@@ -1504,6 +1547,14 @@ always @(posedge clk) begin
     end
 end
 // synthesis translate_on
+// P2i Lab (xdown): the same for the stack of Windows 95's 32-bit programs (see seg_limit_check): it is no flat one, but a pointer that is far above its limit
+// and far below 4 GB (z486.sv) has as much room. A clock behind the entry's fields, and 0 while a word writes them and in the clock behind.
+logic        ss_xds_r;
+wire         ss_xd_we = ssr_exec && (ssf_w_dv || ssf_w_av || ssf_w_rg);
+always_ff @(posedge clk)
+    ss_xds_r <= reset_n && pe && xdown_on && !ss_xd_we && desc_cache[2].D_B && !desc_cache[2].seg_type[3] && desc_cache[2].seg_type[2] &&
+                (!desc_cache[2].G || (desc_cache[2].limit[19:8] == 12'd0));
+assign       ss_xds = ss_xds_r && !ss_xd_we;
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         ss_flat32 <= flat_ss_f(ss_room_rst.G, ss_room_rst.D_B, ss_room_rst.limit,
@@ -2015,6 +2066,7 @@ address_unit address_unit_inst (
     .d2_ea_raw(au_d2_ea_raw),
     .d2_ea_on(au_d2_ea_on),
     .d2_ea_cx(au_d2_ea_cx),
+    .d2_ea_si(au_d2_ea_si),                                                             // P2i Lab (lods3)
     .d2_ea_kept(au_d2_ea_kept),
     .d2_kept(au_d2_kept),
     .d2_ea3_d1(au_d2_ea3_d1),                  // P2i Lab (easel)

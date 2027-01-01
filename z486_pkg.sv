@@ -108,6 +108,8 @@ typedef struct packed {
     logic        noreg;             // P2i Lab (cmpd): CMP / TEST, flags only (no register write)
     logic        is_x87;            // P2i Lab (dl): an x87 m32 form: its double word goes to the FPU (no register write)
     logic        rev;               //   memory minus the other operand (CMP [m],r / [m],imm)
+    logic        st;                // P2i Lab (rmw1): a read-modify-write: the result goes back to the operand's place in the clock behind the load's end
+    logic        kcf;               //   INC, DEC: CF stays
     logic        use_imm;           //   the other operand is the immediate, carried in esp_restore
     logic        restore_esp;       // a POP: its fault restores ESP from esp_restore
     logic [31:0] esp_restore;
@@ -131,6 +133,8 @@ typedef struct packed {
     logic        noreg;             // P2i Lab (cmpd), as in hardwired_load_token_t
     logic        is_x87;            // P2i Lab (dl), as in hardwired_load_token_t
     logic        rev;
+    logic        st;                // P2i Lab (rmw1), as in hardwired_load_token_t
+    logic        kcf;
     logic        use_imm;
     logic        restore_esp;
     logic [31:0] esp_restore;
@@ -306,6 +310,8 @@ typedef struct packed {
     logic        vipt_rev;             //   memory is the left operand: CMP [m],r / CMP [m],imm
     logic        vipt_imm;             //   the other operand is the immediate (80/81/83 /7, F6/F7 /0)
     logic        vipt_srcreg;          //   the register is src_reg_sel (38/39, 84/85), else dst_reg_sel
+    logic        vipt_st;              // P2i Lab (rmw1): ADD OR AND SUB XOR [m],r / [m],imm, INC DEC [m]: such a load that stores its result (vipt_rev, _imm, _srcreg as above)
+    logic        vipt_kcf;             //   INC, DEC: the operand is 1, CF stays
     // P2i Lab (sh1c, the Fast core only: decoder.sv sets it under P2I_CORE_FAST, 2026-12-05): a
     // register ROL / ROR / SHL / SHR / SAR by imm8 (C0 / C1) or by 1 (D0 / D1) entered at its SHIFT2
     // word (0FA / 106) as a one-uStep recipe, its SHIFT1 state loaded at the issue (shifter.sv).
@@ -313,6 +319,9 @@ typedef struct packed {
     // P2i Lab (loop1, the Fast core only, 2026-12-16): LOOP (E2) or JCXZ / JECXZ (E3) on one word, as a Jcc whose
     // condition is the count register (decoder.sv instr_loop1).
     logic        loop1;
+    // P2i Lab (shl1, the Fast core only, 2026-12-29): SHL r,1 or RCL r,1 (D0 / D1 /4 /2 on a register) as ADD r,r or ADC r,r, on the word
+    // 01D (decoder.sv instr_shl1); its flags are the shift's (data_unit.sv).
+    logic        shl1;
     logic        cmptest_is_cmp;       // CMPTST selects CMP rather than TEST
     logic        port_io;              // IN/OUT/INS/OUTS require VM86 bitmap checks
     logic        ind_is_ea;            // First-cycle IND is an effective address
@@ -406,7 +415,7 @@ typedef enum logic [1:0] {
 // P2i Lab (loop1): LOOP and JCXZ on one word are read as the Jcc 065 whose condition is not a flag but ECX, read in D2
 // as an address's base is (uses_ea) and, by LOOP, written by its ALU word.
 function automatic logic [11:0] sh1c_spec_ep(input dec_entry_t e);
-    sh1c_spec_ep = e.sh1w ? (e.opcode[4] ? 12'h105 : 12'h0F9) : e.loop1 ? 12'h065 : e.entry_point;
+    sh1c_spec_ep = e.sh1w ? (e.opcode[4] ? 12'h105 : 12'h0F9) : e.loop1 ? 12'h065 : (e.entry_point == 12'hD3E) ? 12'h9C9 : e.entry_point;      // (flg1: as NOP)
 endfunction
 function automatic logic [7:0] loop1_spec_mask(input dec_entry_t e);
     loop1_spec_mask = e.loop1 ? 8'h02 : 8'h00;      // the GPR such an instruction reads: ECX
@@ -429,6 +438,14 @@ function automatic recipe_meta_t sh1c_spec_recipe(input dec_entry_t e);
         r.uses_ea = 1'b1;
         r.reads_ecx = 1'b1;
         r.op_byte = 1'b0;
+    end
+    if (e.shl1)                                      // P2i Lab (shl1): the recipe of ADD r,r at 01D; RCL alone reads a flag
+        r.reads_flags = !e.modrm[5];
+    if (e.entry_point == 12'hD3E) begin              // P2i Lab (flg1): CLC, STC, CMC on one word (UADDR_FLG1)
+        r = '0;
+        r.hardwired = 1'b1;
+        r.reads_flags = 1'b1;
+        r.writes_flags = 1'b1;
     end
     sh1c_spec_recipe = r;
 endfunction
@@ -1183,6 +1200,9 @@ localparam BUSOP_SCD_T = 6'h2A;
 localparam BUSOP_RD_FMV = 6'h21;
 localparam BUSOP_WR_FMV = 6'h22;
 localparam BUSOP_IND_FMV = 6'h23;
+// P2i Lab (fst, the Fast core, 2026-12-29): the write word of REP STOS's short loop: OPR_W, a double word, at IND, then IND = IND + alu_src (as WR_PLUS),
+// and the elements of a double word off COUNTR. With the subcode 1 the word also decides whether the loop goes round again.
+localparam BUSOP_WR_FST = 6'h3A;
 
 // Microcode fault entry points
 // Fault entry points - these set SIGMA to vector-9, then at FAULT_ERR_CODE adds 9 to get vector
@@ -1190,7 +1210,7 @@ localparam BUSOP_IND_FMV = 6'h23;
 // Microcode ROM words. The extracted 80386 CROM fills 000-9FF. Words the
 // optimizer adds past 9FF (scripts/ucode_optimize.py) grow the ROM in 512-word
 // steps, two M10Ks each.
-localparam int UCODE_ROM_DEPTH = 3072;   // P2i Lab: A00-BFF added for the x87 m64 store overlay
+localparam int UCODE_ROM_DEPTH = 3584;   // P2i Lab: A00-BFF added for the x87 m64 store overlay, C00-DFF for the Pentium's instructions (p5)
 
 localparam [11:0] UADDR_GENERAL_FAULT1 = 12'h85B;  // #GP(0) - sets SIGMA=4, error code=0
 localparam [11:0] UADDR_STACK_FAULT    = 12'h863;  // #SS(0) - sets SIGMA=3, error code=0
@@ -1214,6 +1234,14 @@ localparam [11:0] UADDR_XADD_M         = 12'h9DC;  // Optimizer-owned 486 XADD m
 localparam [11:0] UADDR_CMPXCHG_R      = 12'h9E2;  // Optimizer-owned 486 CMPXCHG r,r
 localparam [11:0] UADDR_CMPXCHG_M      = 12'h9E9;  // Optimizer-owned 486 CMPXCHG m,r
 localparam [11:0] UADDR_INVD           = 12'h9F3;  // Optimizer-owned 486 INVD/WBINVD
+// P2i Lab (p5, the Fast core): the Pentium's instructions. 0F 20, 22, 30, 31, 32 enter at C00 + 40h x bit 4 + 10h x bits 1:0 of the opcode.
+localparam [11:0] UADDR_P5_RCR4        = 12'hC00;  // MOV r32, CR4
+localparam [11:0] UADDR_P5_WCR4        = 12'hC20;  // MOV CR4, r32
+localparam [11:0] UADDR_P5_WRMSR       = 12'hC40;
+localparam [11:0] UADDR_P5_RDTSC       = 12'hC50;
+localparam [11:0] UADDR_P5_RDMSR       = 12'hC60;
+localparam [11:0] UADDR_P5_CPUID       = 12'hC70;
+localparam [11:0] UADDR_P5_CX8         = 12'hC80;  // CMPXCHG8B m64
 localparam [11:0] UADDR_PUSHA486       = 12'hA50;  // P2i Lab: PUSHA/PUSHAD, one store per word
 localparam [11:0] UADDR_POPA486        = 12'hA60;  // P2i Lab: POPA/POPAD, one load per word
 localparam [11:0] UADDR_POPSR_RM       = 12'hA80;  // P2i Lab: POP ES / POP DS in real mode
@@ -1223,11 +1251,11 @@ localparam [11:0] UADDR_LES_RM         = 12'hB08;  // P2i Lab: LES m in real and
 // P2i Lab (fmul, the Fast core, 2026-12-05): the fast IMUL / MUL routines (decoder.sv instr_fmul,
 // scripts/ucode_optimize.py FMUL_ROUTINES).
 localparam [11:0] UADDR_FMUL_RR        = 12'hB10;  // IMUL r,r (0F AF): 3 words
-localparam [11:0] UADDR_FMUL_RM        = 12'hB13;  // IMUL r,m (0F AF): 5 words
+localparam [11:0] UADDR_FMUL_RM        = 12'hB14;  // IMUL r,m (0F AF): 5 words from B13; entered behind its RD, with the early read (rdf)
 localparam [11:0] UADDR_FMUL_IMM_R     = 12'hB18;  // IMUL r,r,imm (69 / 6B): 3 words
-localparam [11:0] UADDR_FMUL_IMM_M     = 12'hB1B;  // IMUL r,m,imm (69 / 6B): 5 words
+localparam [11:0] UADDR_FMUL_IMM_M     = 12'hB1C;  // IMUL r,m,imm (69 / 6B): 5 words
 localparam [11:0] UADDR_FMUL_MD_R      = 12'hB20;  // MUL / IMUL r (F6 / F7 /4 /5): 4 words
-localparam [11:0] UADDR_FMUL_MD_M      = 12'hB24;  // MUL / IMUL m (F6 / F7 /4 /5): 6 words
+localparam [11:0] UADDR_FMUL_MD_M      = 12'hB25;  // MUL / IMUL m (F6 / F7 /4 /5): 6 words
 localparam [11:0] UADDR_X87_RF1        = 12'hB30;  // P2i Lab (x87rf1, the Fast core): x87 register form, one word
 localparam [11:0] UADDR_X87_M64X       = 12'hB38;  // P2i Lab (m64x, the Fast core): x87 m64 load, both dwords at once
 localparam [11:0] UADDR_X87_ST4        = 12'hB34;  // P2i Lab (st4, the Fast core): x87 m32 store, its check in the first word
@@ -1240,12 +1268,20 @@ localparam [11:0] UADDR_SCD_LOOP       = 12'hB59;  // P2i Lab (scd): its loop
 localparam [11:0] UADDR_SCD_END        = 12'h23D;  // P2i Lab (scd): where it goes back into the routine
 localparam [11:0] UADDR_LOOP1          = 12'hB5B;  // P2i Lab (loop1, the Fast core): LOOP, one word
 localparam [11:0] UADDR_JCXZ1          = 12'hB5D;  // P2i Lab (loop1, the Fast core): JCXZ / JECXZ, one word
+localparam [11:0] UADDR_FLG1           = 12'hD3E;  // P2i Lab (flg1, the Fast core): CLC, STC, CMC, one word
 localparam [11:0] UADDR_FMV_LOOP       = 12'hB4B;  // P2i Lab (fmv): its loop
 localparam [11:0] UADDR_REP_MOVS_LOOP  = 12'h201;  // P2i Lab (fmv): REP MOVS's own loop
 localparam [11:0] UADDR_REP_MOVS_END   = 12'h205;  // P2i Lab (fmv): and what follows it
+localparam [11:0] UADDR_FST            = 12'hB53;  // P2i Lab (fst, the Fast core): REP STOS, a double word a clock
+localparam [11:0] UADDR_FST_LOOP       = 12'hB54;  // P2i Lab (fst): its loop
+localparam [11:0] UADDR_REP_STOS_END   = 12'h265;  // P2i Lab (fst): where it goes back into the routine
 localparam [11:0] UADDR_X87_ST8        = 12'hB40;  // P2i Lab (st8, the Fast core): x87 m64 store, one check for its eight bytes
 localparam [11:0] UADDR_X87_ST8_SPLIT  = 12'hA03;  // P2i Lab (st8): its continuation when they are in two pages or near a limit
 localparam [11:0] UADDR_X87_M64_SPLIT  = 12'h9F8;  // P2i Lab (m64x): its continuation when only the low dword came
+localparam [11:0] UADDR_X87_LD10       = 12'hD38;  // P2i Lab (x80, the Fast core): x87 m80 load, its first two dwords at once
+localparam [11:0] UADDR_X87_LD10_SPLIT = 12'hD4C;  // P2i Lab (x80): its continuation when only the low dword came
+localparam [11:0] UADDR_X87_ST10       = 12'hD40;  // P2i Lab (x80, the Fast core): x87 m80 store, one check for its ten bytes
+localparam [11:0] UADDR_X87_ST10_SPLIT = 12'hD48;  // P2i Lab (x80): its continuation when they are in two pages or near a limit
 localparam [11:0] UADDR_CALL_GATE_386  = 12'h5BE;  // 386 call-gate handler
 localparam [11:0] UADDR_MORE_PRIVILEGE = 12'h5FB;  // Cross-privilege call path
 
@@ -1544,6 +1580,9 @@ function automatic logic check_lock_invalid(
     // 8. CMPXCHG (0F B0/B1), XADD (0F C0/C1)
     lock_valid_0f_cmpxchg = has_0f &&
                             (opcode[7:1] == 7'b1011000 ||  // B0/B1 CMPXCHG
+`ifdef P2I_CORE_FAST
+                             (opcode == 8'hC7 && modrm_reg == 3'b001) ||  // P2i Lab (p5): C7 /1 CMPXCHG8B
+`endif
                              opcode[7:1] == 7'b1100000) && // C0/C1 XADD
                             has_mem_operand;
 
@@ -1773,6 +1812,8 @@ typedef struct packed {
     logic       slot_wr;               //   a flag writer that reads none
     logic       early_load;            // its first word reads memory
     logic       x87m;                  // P2i Lab (dl, the Fast core): an x87 form with an m32 operand
+    logic       st;                    // P2i Lab (rmw1, the Fast core): a read-modify-write that goes as a direct load
+    logic       st_ok;                 //   what may stand beside its end or its store: works in registers alone
     logic [7:0] ea_rd;                 // the registers that the issue's address needs
 } iss_class_t;
 // P2i Lab (aluslot2): a register or immediate ALU flag writer that does not read flags
@@ -1801,21 +1842,31 @@ function automatic logic slot2_writer(input dec_entry_t e);
     end
 endfunction
 function automatic iss_class_t issue_class(input dec_entry_t e);
-    logic norep, memf, pop, ret;
+    logic norep, memf, pop, ret, lods;
     iss_class_t c;
     norep = (e.rep_lock == PREFIX_NOREPLOCK);
     memf = e.has_modrm && (e.modrm[7:6] != 2'b11) && !e.has_moffs && !e.stack_op;
     pop = !e.has_0f && (e.opcode[7:3] == 5'b01011) && (e.opcode[2:0] != 3'd4) && e.stack_op;
     ret = !e.has_0f && (e.opcode[7:1] == 7'b1100001) && e.stack_op;
+    lods = !e.has_0f && (e.opcode[7:1] == 7'b1010110);                                                            // P2i Lab (lods3)
     c.x0_mem = norep && memf &&
                ((!e.has_0f && (e.opcode[7:1] == 7'b1000101)) ||
+`ifdef P2I_CORE_FAST
+                (e.has_0f && (e.data32 || !e.opcode[0]) && (e.opcode[7:4] == 4'hB) && (e.opcode[2:1] == 2'b11)) || e.vipt_alu);       // (mzx16)
+`else
                 (e.has_0f && e.data32 && (e.opcode[7:4] == 4'hB) && (e.opcode[2:1] == 2'b11)) || e.vipt_alu);
+`endif
+`ifdef P2I_CORE_FAST
+    c.x0_moffs = norep && !e.has_0f && e.has_moffs && (e.opcode[7:1] == 7'b1010000);                             // P2i Lab (mofx, data_access.sv): any segment
+`else
     c.x0_moffs = norep && !e.has_0f && e.has_moffs && (e.opcode[7:1] == 7'b1010000) && (e.mem_seg == SEG_DS);
+`endif
     c.x0_stk32 = norep && (pop || (ret && e.data32));
     c.y0_stk = norep && (pop || ret);
-    c.rmw = norep && memf && (e.ucode_action == RECIPE_ACTION_RMW_FAST) &&
-            ((e.opcode[7:1] == 7'b1111011) ? (e.modrm[5:4] == 2'b01) :
-             (e.opcode[7:1] == 7'b1111111) ? (e.modrm[5:4] == 2'b00) : 1'b1);
+    c.rmw = norep && (memf || lods) && (e.ucode_action == RECIPE_ACTION_RMW_FAST);
+    c.st = c.rmw && e.vipt_st;                                                                                   // P2i Lab (rmw1)
+    c.st_ok = e.recipe.hardwired && !e.stack_op && !e.recipe.jcc && !e.recipe.br_rel && (e.rel_branch_kind == REL_BRANCH_NONE) &&
+              ((e.recipe_early == RECIPE_EARLY_NONE) || (e.recipe_early == RECIPE_EARLY_EA));
     c.slot_none = e.recipe.hardwired && !e.recipe.reads_flags && !e.recipe.writes_flags;
     c.slot_sbbs = e.recipe.hardwired && !e.recipe.multi_ustep && !e.has_0f && (e.opcode[7:2] == 6'b000110) &&
                   (e.modrm[7:6] == 2'b11) && (e.modrm[5:3] == e.modrm[2:0]);
@@ -1940,7 +1991,7 @@ function automatic [31:0] ivs_predecode(input [36:0] w);
         pa = (w[5:0] == BUSOP_IND_PLUS_ALU);
         al = (w[5:0] == BUSOP_IND_ALU2);
         sr = (w[5:0] == BUSOP_IND_SRC) || (w[5:0] == BUSOP_RD_FMV) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_IND_FMV);
-        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS);
+        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS) || (w[5:0] == BUSOP_WR_FST);
         dl = (w[5:0] == BUSOP_IN_PLUS_D) || (w[5:0] == BUSOP_WR_STEP) || (w[5:0] == BUSOP_RD_STEP);
         jn = pa && (w[17:11] == ALUJMP_JNcond);
         bl = (pa && !jn) || pl || al;
@@ -1999,7 +2050,7 @@ function automatic logic ivs_known(input [36:0] w);
         pa = (w[5:0] == BUSOP_IND_PLUS_ALU);
         al = (w[5:0] == BUSOP_IND_ALU2);
         sr = (w[5:0] == BUSOP_IND_SRC) || (w[5:0] == BUSOP_RD_FMV) || (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_IND_FMV);
-        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS);
+        pl = (w[5:0] == BUSOP_IND_PLUS) || (w[5:0] == BUSOP_CW_PLUS) || (w[5:0] == BUSOP_RD_SCD) || (w[5:0] == BUSOP_WR_PLUS) || (w[5:0] == BUSOP_WR_FST);
         k  = ivs_predecode(w);
         sk = (src_tn_predecode(w[23:18]) == 28'd0) || (k[11:0] != 12'd0);               // a source beside the tree (a register, OPR_R, 0), or one of the picks
         ak = (w[36:34] == 3'd0) || (w[36:31] == ALUSRC_DSTREG) || (w[36:31] == ALUSRC_SRCREG) || (w[36:31] == ALUSRC_OPR_R) ||

@@ -99,6 +99,8 @@ module event_control
     input  logic x87_pereq,
     input  logic x87_busy_n,
     input  logic x87_error_n,
+    input  logic p5_in,                     // P2i Lab (p5): a word of the Pentium's routines (C00-CFF) stands here:
+    input  logic p5_cond,                   //   JBUSY asks this instead of the x87's error
     input  logic x87_ne,             // CR0.NE: an x87 error raises #MF (vector 16)
     input  logic x87_ignne,          // IGNNE#: with NE=0, proceed past a pending error
 
@@ -386,7 +388,7 @@ always_comb begin
     // IGNNE# (the IRQ13 handler's write to port F0h) lets it proceed.
     // P2i Lab (mfx): with NE=1 the waiting ESC forms also wait while ERROR# is active (x87_mf_hold)
     seq_conditions.x87_not_busy = x87_on ? x87_busy_n && !x87_frozen && !x87_mf_hold : 1'b1;
-    seq_conditions.x87_error = x87_on && !x87_error_n && x87_ne;
+    seq_conditions.x87_error = p5_in ? p5_cond : (x87_on && !x87_error_n && x87_ne);
     seq_conditions.task_16bit = !desc_cache[6].seg_type[3];
     seq_conditions.desc_accessed = desc_raw_hi[8];
     seq_conditions.segs_ok = segs_ok;                                                                                       // (far2)
@@ -859,9 +861,14 @@ always_ff @(posedge clk) begin
 end
 
 // synthesis translate_off
-always @(posedge clk)
-    if (reset_n && throttle_parked_r && !d2_resident)
+logic p2i_pk_r = 1'b0;                                                    // P2i Lab (thr1): the front end's restart may take the successor away; the parked state falls a clock later
+always @(posedge clk) begin
+    p2i_pk_r <= reset_n && throttle_parked_r && !d2_resident;
+    if (reset_n && throttle_parked_r && !d2_resident && p2i_pk_r)
         $fatal(1, "throttle parked without a resident D2 successor");
+    if (reset_n && uc_exec && (throttle_parked_r || p2i_pk_r))
+        $fatal(1, "P2I THR1 MISMATCH: a word runs while the next instruction is parked or was taken away");
+end
 
 // RPTI marks its restarted instruction by writing EIP before presenting an
 // interrupt boundary. That ownership must not leak into interrupt delivery,

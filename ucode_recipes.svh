@@ -69,6 +69,38 @@ function automatic logic [11:0] recipe_effective_entry(
             if (modrm[7:6] != 2'b11)
                 recipe_effective_entry = 12'h9CB;
         end
+        12'h039: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hA7C;
+        end
+        12'h11E: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hAD8;
+        end
+        12'h12A: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hADC;
+        end
+        12'h12D: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hAF9;
+        end
+        12'h081: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'h082;
+        end
+        12'h07C: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hA75;
+        end
+        12'h06F: begin
+            if (modrm[7:6] != 2'b11)
+                recipe_effective_entry = 12'hAFD;
+        end
+        12'h25A: begin
+            if (1'b1)
+                recipe_effective_entry = 12'hAE0;
+        end
         12'h04E: begin
             if ((modrm[7:6] != 2'b11) && ((((opcode == 8'hF6) || (opcode == 8'hF7)) && ((modrm[5:3] == 3'd2) || (modrm[5:3] == 3'd3))) || (((opcode == 8'hFE) || (opcode == 8'hFF)) && ((modrm[5:3] == 3'd0) || (modrm[5:3] == 3'd1)))))
                 recipe_effective_entry = 12'h9CE;
@@ -95,6 +127,14 @@ function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
         12'hA20: recipe_fallback_entry = 12'h4DF;
         12'hB50: recipe_fallback_entry = 12'h4E0;
         12'h9CB: recipe_fallback_entry = 12'h04A;
+        12'hA7C: recipe_fallback_entry = 12'h039;
+        12'hAD8: recipe_fallback_entry = 12'h11E;
+        12'hADC: recipe_fallback_entry = 12'h12A;
+        12'hAF9: recipe_fallback_entry = 12'h12D;
+        12'h082: recipe_fallback_entry = 12'hB56;
+        12'hA75: recipe_fallback_entry = 12'h1D6;
+        12'hAFD: recipe_fallback_entry = 12'h06F;
+        12'hAE0: recipe_fallback_entry = 12'h25A;
         12'h9CE: recipe_fallback_entry = 12'h04E;
 `ifdef P2I_CORE_FAST
         12'hB30: recipe_fallback_entry = 12'h4C1;
@@ -110,6 +150,21 @@ function automatic logic [11:0] recipe_fallback_entry(input logic [11:0] entry);
 `endif
 `ifdef P2I_CORE_FAST
         12'hB40: recipe_fallback_entry = 12'hB44;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hD38: recipe_fallback_entry = 12'hD50;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hD40: recipe_fallback_entry = 12'hD45;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB14: recipe_fallback_entry = 12'hB13;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB1C: recipe_fallback_entry = 12'hB1B;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB25: recipe_fallback_entry = 12'hB24;
 `endif
         default: recipe_fallback_entry = entry;
     endcase
@@ -129,6 +184,14 @@ function automatic logic [1:0] recipe_action(input logic [11:0] entry);
         12'hA20: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'hB50: recipe_action = RECIPE_ACTION_X87_OVERLAY;
         12'h9CB: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hA7C: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hAD8: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hADC: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hAF9: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'h082: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hA75: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hAFD: recipe_action = RECIPE_ACTION_RMW_FAST;
+        12'hAE0: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9CE: recipe_action = RECIPE_ACTION_RMW_FAST;
         12'h9C7: recipe_action = RECIPE_ACTION_INVLPG;
 `ifdef P2I_CORE_FAST
@@ -146,6 +209,21 @@ function automatic logic [1:0] recipe_action(input logic [11:0] entry);
 `ifdef P2I_CORE_FAST
         12'hB40: recipe_action = RECIPE_ACTION_X87_OVERLAY;
 `endif
+`ifdef P2I_CORE_FAST
+        12'hD38: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hD40: recipe_action = RECIPE_ACTION_X87_OVERLAY;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB14: recipe_action = RECIPE_ACTION_RMW_FAST;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB1C: recipe_action = RECIPE_ACTION_RMW_FAST;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB25: recipe_action = RECIPE_ACTION_RMW_FAST;
+`endif
         default: recipe_action = RECIPE_ACTION_NONE;
     endcase
 endfunction
@@ -156,7 +234,7 @@ function automatic logic [2:0] recipe_early_kind(input logic [11:0] entry);
         12'h0B9: recipe_early_kind = RECIPE_EARLY_EA;
         12'h019, 12'h027, 12'h02C, 12'h031, 12'h035, 12'h1EB, 12'h1F3, 12'h9C5, 12'h9F6, 12'hA48: recipe_early_kind = RECIPE_EARLY_LOAD;
         12'h013, 12'h015: recipe_early_kind = RECIPE_EARLY_STORE;
-        12'h039, 12'h04A, 12'h9CB, 12'h9CE: recipe_early_kind = RECIPE_EARLY_RMW;
+        12'h039, 12'h04A, 12'h082, 12'h9CB, 12'h9CE, 12'hA75, 12'hA7C, 12'hAD8, 12'hADC, 12'hAE0, 12'hAF9, 12'hAFD: recipe_early_kind = RECIPE_EARLY_RMW;
         12'h065, 12'h06A: recipe_early_kind = RECIPE_EARLY_BRANCH;
         12'h072, 12'h075, 12'h086, 12'h09B, 12'h09D, 12'h09F: recipe_early_kind = RECIPE_EARLY_STACK;
 `ifdef P2I_CORE_FAST
@@ -173,6 +251,21 @@ function automatic logic [2:0] recipe_early_kind(input logic [11:0] entry);
 `endif
 `ifdef P2I_CORE_FAST
         12'hB40: recipe_early_kind = RECIPE_EARLY_SEQ;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hD38: recipe_early_kind = RECIPE_EARLY_LOAD;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hD40: recipe_early_kind = RECIPE_EARLY_SEQ;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB14: recipe_early_kind = RECIPE_EARLY_RMW;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB1C: recipe_early_kind = RECIPE_EARLY_RMW;
+`endif
+`ifdef P2I_CORE_FAST
+        12'hB25: recipe_early_kind = RECIPE_EARLY_RMW;
 `endif
         default: recipe_early_kind = RECIPE_EARLY_SEQ;
     endcase
@@ -481,6 +574,38 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
                 // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
                 r.uses_ea = 1'b1;
             end
+            12'hA7C: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hAD8: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hADC: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hAF9: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'h082: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hA75: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hAFD: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
+            12'hAE0: begin
+                // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
+                r.uses_ea = 1'b1;
+            end
             12'h9CE: begin
                 // Sequenced BRAM overlay; RD_FAST/WR_FAST own memory only.
                 r.uses_ea = 1'b1;
@@ -513,6 +638,36 @@ function automatic recipe_meta_t recipe_metadata(input dec_entry_t e);
             12'hB40: begin
                 // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
                 r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hD38: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hD40: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hB14: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hB1C: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.uses_ea = 1'b1;
+            end
+`endif
+`ifdef P2I_CORE_FAST
+            12'hB25: begin
+                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.
+                r.uses_ea = 1'b1;
             end
 `endif
             default: ;

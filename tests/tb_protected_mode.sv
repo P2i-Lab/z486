@@ -51,7 +51,18 @@ module tb_protected_mode #(
     reg         a20_gate = 1'b1;
     int         a20_lead = 2, a20_wait = 5, a20_cnt = 0;
     wire        a20_sel  = a20_port && valid && io && write && !inta && (addr[31:2] == 30'h24) && be[2];
-    wire        ready    = ready_r && !(a20_sel && (a20_cnt < a20_wait + a20_lead));
+    // P2i Lab (vpost): +mem_vga_post=N: the board's answers to posted video writes, beside whatever the memory does (MiSTer's main_memory.sv): 1, post_ready in the clock in which
+    // the write is seen; 2, at random post_ready alone, ready alone, both, or neither (the write waits); 3, the same, seldom. Without it a posted write is an ordinary one
+    wire        cpu_posted;
+    int         mem_vga_post = 0;
+    initial if (!$value$plusargs("mem_vga_post=%d", mem_vga_post)) mem_vga_post = 0;
+    reg  [15:0] vp_l = 16'hACE1;
+    always @(posedge clk) vp_l <= {vp_l[14:0], vp_l[15] ^ vp_l[13] ^ vp_l[12] ^ vp_l[10]};
+    wire        vp_mine = (mem_vga_post != 0) && cpu_posted;
+    wire        vp_go   = (mem_vga_post != 3) || (vp_l[6:4] == 3'd0);
+    wire        vp_post_ready = vp_mine && ((mem_vga_post == 1) || (vp_go && vp_l[0]));
+    wire        vp_ready      = vp_mine && (mem_vga_post != 1) && vp_go && vp_l[1];
+    wire        ready    = vp_mine ? vp_ready : (ready_r && !(a20_sel && (a20_cnt < a20_wait + a20_lead)));
     longint     a20_n [0:9] = '{default: 0};
     initial begin
         a20_port = $test$plusargs("a20_port");
@@ -163,7 +174,8 @@ module tb_protected_mode #(
         .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
         .DCACHE_SET_BITS(DCACHE_SET_BITS),
         .DCACHE_LINE_WRAP(DCACHE_LINE_WRAP),
-        .DIN_MEM(1)
+        .DIN_MEM(1),
+        .POST_BUS(1)                                 // P2i Lab (vpost)
     ) dut (
         .clk(clk),
         .reset_n(reset_n),
@@ -182,6 +194,8 @@ module tb_protected_mode #(
         .ready(ready),
         .resp_valid(resp_valid),
         .line_resp_valid(1'b0),
+        .posted(cpu_posted),                         // P2i Lab (vpost)
+        .post_ready(vp_post_ready),
         .intr(intr_pin),
         .nmi(nmi),
         .inta(inta),
@@ -837,7 +851,7 @@ module tb_protected_mode #(
                    (wr_wait_count != 0);
     always @(posedge clk) begin
         if (wr_wait_count != 0) wr_wait_count <= wr_wait_count - 1;
-        if (valid && ready && !rd_busy && write && !io) begin
+        if (valid && ready && !rd_busy && write && !io && !vp_mine) begin
             wr_count <= wr_count + 1;
             wr_wait_count <= mem_wr_latency - 1;
         end
@@ -857,7 +871,16 @@ module tb_protected_mode #(
                    {addr, 2'b00}, write);
 
         ready_r <= !rd_busy || (vga_beside && !ready);                 // (vwpass)
-        if (vga_beside && ready && rd_busy) begin
+        if (vp_mine && (vp_ready || vp_post_ready)) begin                  // (vpost)
+            reg [31:0] vp_addr;
+            vp_addr = {addr, 2'b00};
+            if (!valid || !write || io || (addr[31:17] != 15'h5))
+                $fatal(1, "[TB] a posted write that is none: valid %b write %b io %b at %08x", valid, write, io, vp_addr);
+            if (mem_wrap_writes && (vp_addr >= mem_lim)) vp_addr = vp_addr & (mem_lim - 1);
+            for (int b = 0; b < 4; b++) if (be[b] && (vp_addr < mem_lim)) mem[vp_addr + b] <= dout[8*b +: 8];
+            if ($test$plusargs("trace_mem")) $display("MEM WR @%08x be=%b data=%08x posted", {addr, 2'b00}, be, dout);
+        end
+        if (vga_beside && ready && rd_busy && !vp_mine) begin
             reg [31:0] vb_addr;
             vb_addr = {addr, 2'b00};
             if (mem_wrap_writes && (vb_addr >= mem_lim)) vb_addr = vb_addr & (mem_lim - 1);
@@ -911,7 +934,7 @@ module tb_protected_mode #(
             rd_remaining <= rd_remaining - 8'd1;
         end
 
-        if (valid && ready && !rd_busy) begin
+        if (valid && ready && !rd_busy && !vp_mine) begin
             // Coprocessor cycles use reserved 32-bit I/O addresses. The normal
             // I/O trace intentionally truncates to programmed 16-bit ports,
             // which would alias these transactions with test-control ports.

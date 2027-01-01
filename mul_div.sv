@@ -10,6 +10,10 @@ module mul_div
     input  logic        exec,               // Execute current mul/div micro-op
     input  logic        instr_start,        // Clear per-instruction DSP completion
     input  logic        repeat_active,      // Sequencer is repeating multiply step
+`ifdef P2I_CORE_FAST
+    input  logic [4:0]  cnt,              // P2i Lab (div2): COUNTR
+    output logic        div_dbl,          // P2i Lab (div2): this clock's step makes two bits
+`endif
     input  logic [6:0]  aluop,
     input  logic [6:0]  dest,
     input  logic [1:0]  op_size,
@@ -60,6 +64,8 @@ logic        div_divisor_neg;
 logic [31:0] prediv_q_in;
 logic [31:0] prediv_r_in;
 
+logic        d2_sel, d2_nn;                          // P2i Lab (div2): this clock's step makes two bits; the remainder's sign behind it
+logic [31:0] d2_q, d2_r;                             // the quotient and the remainder behind it
 wire [63:0] mul_product;
 wire [31:0] mul_upper = op_size == 2'd0 ? {24'h0, mul_product[39:32]} :
                         op_size == 2'd1 ? {16'h0, mul_product[47:32]} :
@@ -164,8 +170,8 @@ always_ff @(posedge clk) begin
 
             case (aluop)
                 ALUJMP_DIV7: begin
-                    divtmp           <= div_iter_q_next;
-                    div_r_nonneg      <= div_iter_r_nonneg_next;
+                    divtmp           <= d2_sel ? d2_q : div_iter_q_next;         // (div2)
+                    div_r_nonneg      <= d2_sel ? d2_nn : div_iter_r_nonneg_next;
                     div_first_cycle  <= 1'b0;
                     div_flags_r      <= div_iter_flags_next;
                 end
@@ -186,7 +192,7 @@ always_ff @(posedge clk) begin
                             op_size == 2'd1 ? {16'h0, mul_product[31:16]} :
                                                     mul_product[31:0];
             else if (aluop == ALUJMP_DIV7 || aluop == ALUJMP_PREDIV)
-                result_r <= div_iter_q_next;
+                result_r <= d2_sel ? d2_q : div_iter_q_next;                     // (div2)
             else if (dest == DEST_MDTMP4)
                 result_r <= dest_value;
         end
@@ -364,6 +370,74 @@ final $display("[mul_div] divadd coverage: signed divisions %0d, of them with a 
                p2i_dva_n[0], p2i_dva_n[1], p2i_dva_n[2], p2i_dva_n[3]);
 // synthesis translate_on
 
+// P2i Lab (div2, the Fast core, 2026-12-30): TWO QUOTIENT BITS A CLOCK. The division makes a bit a clock: 32 clocks for a double word, 2 to 3 % of the clocks of DOOM and
+// of 3DBench. The remainder r is that of a division without restoring (-D <= r < D, its sign in div_r_nonneg): the next bit's is 2r + q -/+ D, and the one behind it
+// 4r + qq -/+ 2D -/+ D, where only the second sign waits for the first step's result. So both of its values are made at once, with 3D and with D, and the first step's own
+// sum only chooses. The three sums begin at registers and stand beside each other; everything is told modulo two times the operand's range, where the sign of r falls out.
+// 3D is ready behind the first step (dv3_ok_r), and the last step is always a single one: its flags are DIV's (div_flags). COUNTR counts the bits: a double step
+// goes when it is even and not 0, so a double word takes 17 clocks, a word 9, a byte 5. Check "P2I DIV2" (simulation): each double step against two of the former ones, and
+// the number of bits of each division. +p2i_div2_off: as before. +p2i_div2_break=1 (the other sum), 2 (COUNTR counts one bit).
+`ifdef P2I_CORE_FAST
+logic        div2_off_sim = 1'b0;
+logic [1:0]  div2_break_sim = 2'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_div2_off")) div2_off_sim = 1'b1;
+    if ($value$plusargs("p2i_div2_break=%d", div2_break_sim)) $display("[mul_div] div2 broken on purpose: %0d", div2_break_sim);
+end
+// synthesis translate_on
+logic [32:0] dv3_r;                                 // 3D
+logic        dv3_ok_r = 1'b0;                       // the word that ran last is a step of this division: 3D stands
+wire  [32:0] d2_d  = {1'b0, div_divisor_masked};
+wire  [1:0]  d2_qb = (op_size == 2'd0) ? divtmp[7:6] : (op_size == 2'd1) ? divtmp[15:14] : divtmp[31:30];
+wire  [33:0] d2_sa = {sigma, d2_qb[1], 1'b1}    + {d2_d  ^ {33{div_r_nonneg}}, div_r_nonneg};
+wire  [33:0] d2_sx = {sigma[30:0], d2_qb, 1'b1} + {dv3_r ^ {33{div_r_nonneg}}, div_r_nonneg};
+wire  [33:0] d2_sy = {sigma[30:0], d2_qb, 1'b1} + {d2_d  ^ {33{div_r_nonneg}}, div_r_nonneg};
+wire         d2_n1 = !((op_size == 2'd0) ? d2_sa[9] : (op_size == 2'd1) ? d2_sa[17] : d2_sa[33]);
+wire         d2_far = (d2_n1 == div_r_nonneg) ^ (div2_break_sim == 2'd1);                       // the second step goes the same way as the first: 3D
+wire  [32:0] d2_v  = d2_far ? d2_sx[33:1] : d2_sy[33:1];
+assign       d2_nn = !((op_size == 2'd0) ? d2_v[8] : (op_size == 2'd1) ? d2_v[16] : d2_v[32]);
+assign       d2_r  = d2_v[31:0] & dov_in;
+assign       d2_q  = {divtmp[29:0], d2_n1, d2_nn} & dov_in;
+assign       d2_sel = dv3_ok_r && !cnt[0] && (cnt[4:1] != 4'd0) && !div2_off_sim;
+assign       div_dbl = d2_sel && (div2_break_sim != 2'd2);
+always_ff @(posedge clk) begin
+    dv3_r <= d2_d + {d2_d[31:0], 1'b0};
+    if (!reset_n)  dv3_ok_r <= 1'b0;
+    else if (exec) dv3_ok_r <= (aluop == ALUJMP_DIV7);
+end
+// synthesis translate_off
+logic [31:0] p2i_d2_q1, p2i_d2_r1, p2i_d2_q2, p2i_d2_r2;
+logic        p2i_d2_n1, p2i_d2_n2;
+logic [5:0]  p2i_d2_f1, p2i_d2_f2;
+int          p2i_d2_bits = 0;
+longint      p2i_d2_n[4];
+initial for (int k = 0; k < 4; k++) p2i_d2_n[k] = 0;
+always_comb begin
+    div7_ref(divtmp, sigma, div_op_by_size(DIV_OP_MASK, tmpb, op_size), div_r_nonneg, op_size, p2i_d2_q1, p2i_d2_r1, p2i_d2_n1, p2i_d2_f1);
+    div7_ref(p2i_d2_q1, p2i_d2_r1, div_op_by_size(DIV_OP_MASK, tmpb, op_size), p2i_d2_n1, op_size, p2i_d2_q2, p2i_d2_r2, p2i_d2_n2, p2i_d2_f2);
+end
+always @(posedge clk) if (reset_n && exec) begin
+    if ((aluop == ALUJMP_DIV7) && d2_sel && ({d2_q, d2_r, d2_nn} !== {p2i_d2_q2, p2i_d2_r2, p2i_d2_n2}))
+        $fatal(1, "P2I DIV2 MISMATCH: two bits give %08x:%08x sign %b, two single steps %08x:%08x %b (size %0d, %08x:%08x by %08x, sign %b)", d2_r, d2_q, d2_nn,
+               p2i_d2_r2, p2i_d2_q2, p2i_d2_n2, op_size, sigma, divtmp, tmpb, div_r_nonneg);
+    if (dest == DEST_MDTMP4)          p2i_d2_bits <= 0;
+    else if (dov_pre)                 p2i_d2_bits <= p2i_d2_bits + 1;
+    else if (aluop == ALUJMP_DIV7)    p2i_d2_bits <= p2i_d2_bits + (d2_sel ? 2 : 1);
+    if ((aluop == ALUJMP_DIV5) && (p2i_d2_bits != ((op_size == 2'd0) ? 8 : (op_size == 2'd1) ? 16 : 32)))
+        $fatal(1, "P2I DIV2 MISMATCH: a division of size %0d has made %0d bits", op_size, p2i_d2_bits);
+    if ((aluop == ALUJMP_DIV7) && d2_sel) p2i_d2_n[op_size] <= p2i_d2_n[op_size] + 1;
+    if ((aluop == ALUJMP_DIV7) && !d2_sel) p2i_d2_n[3] <= p2i_d2_n[3] + 1;
+end
+final $display("[mul_div] div2 coverage: steps of two bits %0d in bytes, %0d in words, %0d in double words, single ones %0d", p2i_d2_n[0], p2i_d2_n[1], p2i_d2_n[2], p2i_d2_n[3]);
+// synthesis translate_on
+`else
+assign       d2_sel = 1'b0;
+assign       d2_nn  = 1'b1;
+assign       d2_q   = 32'd0;
+assign       d2_r   = 32'd0;
+`endif
+
 // P2i Lab (divov, timing only, 2026-12-17): the overflow of a division: the dividend's high part is not below the divisor. For a signed
 // one both were negated first, then compared: two or three additions one behind the other in front of the microcode's next
 // address. One addition does it: high + not(divisor) + 1 carries when high >= divisor; a negative divisor is its own negation's
@@ -434,8 +508,8 @@ always_comb begin
             sigma_value = div_op_by_size(
                 DIV_OP_MASK, sigma + div_divisor_masked, op_size);
         end
-        ALUJMP_PREDIV,
-        ALUJMP_DIV7: sigma_value = div_iter_r_next;
+        ALUJMP_PREDIV: sigma_value = div_iter_r_next;
+        ALUJMP_DIV7: sigma_value = d2_sel ? d2_r : div_iter_r_next;              // (div2)
         ALUJMP_IDIV1: begin
             sigma_write = idiv_dividend_neg;
             sigma_value = dva_u;                                                 // P2i Lab (divadd)

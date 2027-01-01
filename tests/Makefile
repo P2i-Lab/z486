@@ -35,8 +35,9 @@ X87_RTL := $(X87_DIR)/x87_pkg.sv \
 			$(X87_DIR)/x87_unit.sv
 
 # P2i Lab: X87_IMPL=fpu64 builds the x87 with fpu_core (x87/fpu64: 64-bit significand)
-# behind the interface of x87_control; the default is z486's own x87.
-X87_IMPL ?= z486
+# behind the interface of x87_control. It is the default, for the z586 has it;
+# z486's own x87 (X87_IMPL=z486) does not work with the z586's faster memory reads.
+X87_IMPL ?= fpu64
 X87_IMPL_FLAGS :=
 ifeq ($(X87_IMPL),fpu64)
 X87_RTL := $(X87_DIR)/x87_pkg.sv \
@@ -50,9 +51,9 @@ X87_RTL := $(X87_DIR)/x87_pkg.sv \
 X87_IMPL_FLAGS := -I$(X87_DIR)/fpu64 +define+X87_FPU64
 endif
 
-# P2i Lab: ALU_IMPL=alt builds the benches with alu_alt.sv, the arithmetic unit of the Cyclone V build, in
-# place of alu.sv (test-alu-alt compares the two).
-ALU_IMPL ?= sim
+# P2i Lab: ALU_IMPL=alt (the default) builds the benches with alu_alt.sv, the arithmetic unit of the Cyclone V
+# build; ALU_IMPL=sim takes alu.sv (test-alu-alt compares the two).
+ALU_IMPL ?= alt
 ALU_SRC := $(Z486_DIR)/alu.sv
 ALU_FLAGS :=
 ifeq ($(ALU_IMPL),alt)
@@ -91,6 +92,9 @@ VFLAGS_BASE += -I$(X87_DIR)
 VFLAGS_BASE += -I$(X87_REF_DIR)
 VFLAGS_BASE += -CFLAGS "-std=c++14 -O3"
 VFLAGS_BASE += $(X87_IMPL_FLAGS) $(ALU_FLAGS)
+# P2i Lab: these sources are the z586's. Those of the 486DX2 are at the tag z486dx2-20270101, with their own tests:
+# the changes of the z586 are not kept working for it.
+VFLAGS_BASE += +define+P2I_CORE_FAST=1
 
 # With VCD trace support (singlestep tests — short runs, need waveforms)
 VFLAGS := $(VFLAGS_BASE) --trace --trace-structs
@@ -385,9 +389,15 @@ test-x87-core: obj_dir_x87_core/Vtb_x87_core
 	@echo "Running x87 core unit test..."
 	./obj_dir_x87_core/Vtb_x87_core
 
+# P2i Lab: x87_trans_poly compares the sines and the like with the polynomials of z486's own x87, bit for bit. fpu64
+# has others, nearer to a real 486's: tests/p2i/trans_486.sh compares those.
+X87_TRANS_POLY := x87_trans_poly
+ifeq ($(X87_IMPL),fpu64)
+X87_TRANS_POLY :=
+endif
 test-x87-integration: obj_dir_x87/Vtb_protected_mode
 	@echo "Running x87-enabled CPU protocol tests..."
-	Z486_ENABLE_X87=1 Z486_TESTBENCH=$(CURDIR)/obj_dir_x87/Vtb_protected_mode ./test_protected_mode.py x87_protocol x87_env32 x87_arithmetic x87_m32_page_fault x87_heap32 x87_qemu_special x87_qemu_exceptions x87_off_sx x87_387_ops x87_trans_poly x87_bcd_alias x87_m80_multiply x87_store_rounding
+	Z486_ENABLE_X87=1 Z486_TESTBENCH=$(CURDIR)/obj_dir_x87/Vtb_protected_mode ./test_protected_mode.py x87_protocol x87_env32 x87_arithmetic x87_m32_page_fault x87_heap32 x87_qemu_special x87_qemu_exceptions x87_off_sx x87_387_ops $(X87_TRANS_POLY) x87_bcd_alias x87_m80_multiply x87_store_rounding
 
 test-x87-integer: obj_dir_x87_int/Vtb_z486
 	@echo "Running integer regressions with x87 enabled..."

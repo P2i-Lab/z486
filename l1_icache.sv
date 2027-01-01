@@ -112,10 +112,14 @@ assign cpu_vid_ref = resp_vref_r;
 `Z486_BLOCK_RAM reg [TAG_RAM_BITS-1:0] tag_way3 [0:NUM_SETS-1];
 reg [2:0] plru_set [0:NUM_SETS-1];
 
-`Z486_BLOCK_RAM reg [127:0] data_way0 [0:NUM_SETS-1];
-`Z486_BLOCK_RAM reg [127:0] data_way1 [0:NUM_SETS-1];
-`Z486_BLOCK_RAM reg [127:0] data_way2 [0:NUM_SETS-1];
-`Z486_BLOCK_RAM reg [127:0] data_way3 [0:NUM_SETS-1];
+// P2i Lab (icst2, 2026-12-31): Quartus 17.0 keeps a memory that is written by bytes in block RAMs only when each byte's write is written out (P2I_ICW_WR below; of a loop over the
+// bytes it made 32,768 registers a way), and without logic beside them only when a read in the clock of a write to the same word may give anything. Such a read happens (a store's
+// second clock can be the clock in which its set is read), but its line is never used: the lookup meets the store (req_snoop_conflict_r) and is read again. In simulation it gives
+// the wrong bytes. Check "P2I ICRW".
+`Z486_BLOCK_RAM_NO_RW_CHECK reg [15:0][7:0] data_way0 [0:NUM_SETS-1]; // (icst) written by bytes
+`Z486_BLOCK_RAM_NO_RW_CHECK reg [15:0][7:0] data_way1 [0:NUM_SETS-1]; // (icst) written by bytes
+`Z486_BLOCK_RAM_NO_RW_CHECK reg [15:0][7:0] data_way2 [0:NUM_SETS-1]; // (icst) written by bytes
+`Z486_BLOCK_RAM_NO_RW_CHECK reg [15:0][7:0] data_way3 [0:NUM_SETS-1]; // (icst) written by bytes
 
 // Register each complete tag word as one RAM read.  Keeping the valid bit in
 // the otherwise unused tag-RAM bit removes four 256-bit register arrays while
@@ -384,6 +388,33 @@ longint p2i_icm_n = 0;
 always @(posedge clk) if (!reset && fill_patch_hit && (state == S_FILL)) p2i_icm_n <= p2i_icm_n + 1;
 final $display("[l1_icache] icmerge coverage: stores to a line being filled %0d", p2i_icm_n);
 // synthesis translate_on
+// P2i Lab (icst, the Fast core, 2026-12-31): A STORE TO A LINE THAT THIS CACHE HOLDS WRITES ITS BYTES INTO THE LINE. It cleared the line's tag, as an external write
+// still does; the next fetch of the line then waited until the store was in memory and read the line again, 9 to 14 clocks: DOOM's drawing loops write their own
+// constants in front of every column and every span. The tags of the store's set are read in the clock that shows it and compared in the next one; for this clock its bytes stand in
+// the fill line (in every double word of it), so it is kept only while the fill line is free (no fill, or its request not yet made and no store in it): else its tag
+// is cleared as before. A line that is looked up in the clocks of a store to it is still read again (lookup_snoop_conflict), but for the prefetch alone: the copy here gets the
+// store. Check "P2I ICST" (simulation). +p2i_icst_off: as before; +p2i_icst_break=N (simulation only, broken versions for the check): 1, the store's byte enables are lost; 2, its
+// double word is; 3, it is kept during a fill too; 4, a line read again for the prefetch is installed a second time; 5, it goes to the fill's set.
+`ifdef P2I_CORE_FAST
+localparam bit ICST = 1'b1;
+`else
+localparam bit ICST = 1'b0;
+`endif
+logic       icst_off_sim = 1'b0;
+logic [2:0] icst_break_sim = 3'd0;
+// synthesis translate_off
+initial begin
+    if ($test$plusargs("p2i_icst_off")) icst_off_sim = 1'b1;
+    if (!$value$plusargs("p2i_icst_break=%d", icst_break_sim)) icst_break_sim = 3'd0;
+end
+// synthesis translate_on
+wire icst_on = ICST && !icst_off_sim;
+reg  icst_own_r;                         // the line being filled holds bytes of a store already (fill_own)
+wire icst_take = icst_on && patch_valid && !invalidate_valid &&
+                 ((state != S_FILL) || (!fill_requested && (fill_count == {WORD_OFFSET_BITS{1'b0}}) && !icst_own_r) || (icst_break_sim == 3'd3));
+reg         icst_we_r;                   // the store's second clock: its bytes stand in fill_line
+reg  [15:0] icst_be_r;
+reg         icst_r;                      // the snoop's registers hold a store that is kept (no clear, not in their later clocks either)
 // P2i Lab (icfl, space only, 2026-12-23): one gate a bit. A byte takes this clock's store; or memory's byte, when its dword is the one that
 // comes next and no store wrote it since the request; or keeps itself. It takes memory's bytes in the clocks before they are valid too:
 // the last clock with its dword's number is the one in which the dword comes, and nobody reads the byte before. So the line needs no enable
@@ -397,13 +428,15 @@ initial if (!$value$plusargs("p2i_icfl_break=%d", icfl_break_sim)) icfl_break_si
 // synthesis translate_on
 `Z486_KEEP_NODE logic [15:0] fl_p;     // the byte takes this clock's store
 `Z486_KEEP_NODE logic [15:0] fl_m;     // ...or memory's byte (mem_line_resp_valid: of a whole line, a native DDR backend)
+`Z486_KEEP_NODE logic [15:0] fl_t;     // (icst) ...the byte takes this clock's store, or one that is written into a line in the next clock
 logic [127:0] fill_line_next;
 always_comb
     for (int b = 0; b < 16; b++) begin
         fl_p[b] = fill_patch_hit && (patch_word == 2'(b / 4)) && (patch_be[b % 4] || (icfl_break_sim == 2'd1)) &&
                   !((icmerge_break_sim == 4'd2) && !mem_resp_valid && !mem_line_resp_valid);
         fl_m[b] = (mem_line_resp_valid || (fill_count == 2'(b / 4))) && (!fill_own[b] || (icmerge_break_sim == 4'd1));
-        fill_line_next[8*b +: 8] = fl_p[b] ? patch_data[8*(b % 4) +: 8] :
+        fl_t[b] = fl_p[b] || icst_take;
+        fill_line_next[8*b +: 8] = fl_t[b] ? patch_data[8*(b % 4) +: 8] :
                                    fl_m[b] ? (mem_line_resp_valid ? mem_line_dout[8*b +: 8] : mem_dout[8*(b % 4) +: 8]) :
                                              fill_line[8*b +: 8];
     end
@@ -550,6 +583,16 @@ wire [SET_BITS-1:0] snoop_capture_set = invalidate_valid ?
 wire [TAG_BITS-1:0] snoop_capture_tag = invalidate_valid ?
                                               invalidate_addr[TAG_MSB:TAG_LSB] :
                                               patch_tag;
+// (icst)
+always_ff @(posedge clk) begin
+    icst_we_r <= icst_take && !reset;
+    if (reset) icst_r <= 1'b0;
+    else if (snoop_capture) icst_r <= icst_take;
+    if (state != S_FILL) icst_own_r <= 1'b0;
+    else if (fill_patch_hit) icst_own_r <= 1'b1;
+    for (int b = 0; b < 16; b++)
+        icst_be_r[b] <= ((patch_word == 2'(b / 4)) || (icst_break_sim == 3'd2)) && (patch_be[b % 4] || (icst_break_sim == 3'd1));
+end
 // P2i Lab (snpar, timing only, 2026-12-20): the snoop's address and the store patch's were chosen first, by the data cache's state (a patch
 // holds a waiting snoop back), then compared with the line being filled, in front of the tag and data RAMs' write enables. Both are
 // compared now, and the choice comes last. The same value: check "P2I SNPAR". +p2i_snpar_break (simulation only, a broken version for
@@ -573,14 +616,18 @@ always @(posedge clk)
 final if (p2i_snpar_n[0] + p2i_snpar_n[1] != 0)
     $display("[z486] snpar coverage: the line being filled hit by a snoop %0d, by a store's patch %0d", p2i_snpar_n[0], p2i_snpar_n[1]);
 // synthesis translate_on
-wire tag_snoop_match0 = snoop_tag_entry0_r[TAG_VALID_BIT] &&
-                        (snoop_tag_entry0_r[TAG_BITS-1:0] == snoop_tag_r);
-wire tag_snoop_match1 = snoop_tag_entry1_r[TAG_VALID_BIT] &&
-                        (snoop_tag_entry1_r[TAG_BITS-1:0] == snoop_tag_r);
-wire tag_snoop_match2 = snoop_tag_entry2_r[TAG_VALID_BIT] &&
-                        (snoop_tag_entry2_r[TAG_BITS-1:0] == snoop_tag_r);
-wire tag_snoop_match3 = snoop_tag_entry3_r[TAG_VALID_BIT] &&
-                        (snoop_tag_entry3_r[TAG_BITS-1:0] == snoop_tag_r);
+wire tag_snoop_hit0 = snoop_tag_entry0_r[TAG_VALID_BIT] &&
+                      (snoop_tag_entry0_r[TAG_BITS-1:0] == snoop_tag_r);
+wire tag_snoop_match0 = tag_snoop_hit0 && !icst_r;                               // (icst) a clear
+wire tag_snoop_hit1 = snoop_tag_entry1_r[TAG_VALID_BIT] &&
+                      (snoop_tag_entry1_r[TAG_BITS-1:0] == snoop_tag_r);
+wire tag_snoop_match1 = tag_snoop_hit1 && !icst_r;                               // (icst) a clear
+wire tag_snoop_hit2 = snoop_tag_entry2_r[TAG_VALID_BIT] &&
+                      (snoop_tag_entry2_r[TAG_BITS-1:0] == snoop_tag_r);
+wire tag_snoop_match2 = tag_snoop_hit2 && !icst_r;                               // (icst) a clear
+wire tag_snoop_hit3 = snoop_tag_entry3_r[TAG_VALID_BIT] &&
+                      (snoop_tag_entry3_r[TAG_BITS-1:0] == snoop_tag_r);
+wire tag_snoop_match3 = tag_snoop_hit3 && !icst_r;                               // (icst) a clear
 // Each way is a separate RAM and can accept its own write.  A snoop matching
 // another way must not suppress the fill tag: doing so while still writing the
 // fill data leaves the victim's old valid tag paired with the new line.  If
@@ -712,6 +759,14 @@ wire [SET_BITS-1:0] tag_wa0 = tag_reset_write ? init_set : tag_put[0] ? fill_set
 wire [SET_BITS-1:0] tag_wa1 = tag_reset_write ? init_set : tag_put[1] ? fill_set : snoop_set_r;
 wire [SET_BITS-1:0] tag_wa2 = tag_reset_write ? init_set : tag_put[2] ? fill_set : snoop_set_r;
 wire [SET_BITS-1:0] tag_wa3 = tag_reset_write ? init_set : tag_put[3] ? fill_set : snoop_set_r;
+// (icst) the data RAMs' write port: the store's second clock is never a fill's last one
+wire [SET_BITS-1:0] dw_wa = (icst_we_r && (icst_break_sim != 3'd5)) ? snoop_set_r : fill_set;
+wire [3:0]  dw_we = tag_put | ({4{icst_we_r}} & {tag_snoop_hit3, tag_snoop_hit2, tag_snoop_hit1, tag_snoop_hit0});
+wire [15:0] dw_be = icst_be_r | {16{!icst_we_r}};
+logic [127:0] fl_w;
+always_comb
+    for (int b = 0; b < 16; b++)
+        fl_w[8*b +: 8] = icst_we_r ? fill_line[8*b +: 8] : fl_c[8*b +: 8];
 // synthesis translate_off
 logic [TAG_RAM_BITS-1:0] p2i_td [0:3][0:NUM_SETS-1];           // the former contents
 logic [TAG_RAM_BITS-1:0] p2i_td_rd [0:3], p2i_td_sn [0:3];
@@ -753,8 +808,71 @@ final if (p2i_ictd_n[0] != 0)
              p2i_ictd_n[1]);
 // synthesis translate_on
 
-always_ff @(posedge clk) begin
+// P2i Lab (icrd, timing only, 2026-12-29): the instruction cache's memories (tags, lines, plru) are read in every S_IDLE clock, not only with an accepted request, as
+// the request's registers beside them are (icap, above): their read enables, pins of some forty RAM blocks, hang on the state alone and no longer on the code fetch's
+// translation (the TLB hit, fast_pf_candidate, accept_cpu: 0.41 ns over in a compile at 110 MHz). The last S_IDLE clock is the accept clock, so S_LOOKUP and S_FILL
+// find what the accepted request read; nothing looks at these registers in S_IDLE. Checks: "P2I ICTD", "P2I ICRQ" (the plru until the end of a fill). +p2i_icrd_break
+// (simulation only, a broken version for them): they are read in every clock.
+logic icrd_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_icrd_break")) icrd_break_sim = 1'b1;
+logic [127:0] p2i_crd_line [0:3];
+logic   [2:0] p2i_crd_plru;
+longint       p2i_crd_n[2];
+initial for (int k = 0; k < 2; k++) p2i_crd_n[k] = 0;
+wire [3:0]    p2i_rwc = dw_we & {4{dw_wa == cpu_set}};         // (icst2) the ways that are written in this clock at the set that is read
+logic [3:0]   p2i_rwc_r = '0;
+longint       p2i_icrw_n[2];
+initial for (int k = 0; k < 2; k++) p2i_icrw_n[k] = 0;
+always @(posedge clk) begin
+    if (accept_cpu) p2i_rwc_r <= p2i_rwc;
+    if (!reset && (state == S_LOOKUP)) begin
+        if (lookup_read_hit_now && p2i_rwc_r[lookup_way])
+            $fatal(1, "P2I ICRW MISMATCH: the line %08x is given from way %0d, which was written in the clock of its read", {req_addr_r[31:4], 4'd0}, lookup_way);
+        if (|p2i_rwc_r) p2i_icrw_n[lookup_hit && p2i_rwc_r[lookup_way]] <= p2i_icrw_n[lookup_hit && p2i_rwc_r[lookup_way]] + 1;
+    end
+end
+final if (p2i_icrw_n[0] + p2i_icrw_n[1] != 0)
+    $display("[l1_icache] icrw coverage: lookups whose set was written in the clock of its read: another line %0d, their own line %0d (read again)", p2i_icrw_n[0], p2i_icrw_n[1]);
+always @(posedge clk) begin
     if (accept_cpu) begin
+        p2i_crd_line[0] <= data_way0[cpu_set] ^ {128{p2i_rwc[0]}};
+        p2i_crd_line[1] <= data_way1[cpu_set] ^ {128{p2i_rwc[1]}};
+        p2i_crd_line[2] <= data_way2[cpu_set] ^ {128{p2i_rwc[2]}};
+        p2i_crd_line[3] <= data_way3[cpu_set] ^ {128{p2i_rwc[3]}};
+        p2i_crd_plru <= plru_set[cpu_set];
+        p2i_crd_n[0] <= p2i_crd_n[0] + 1;
+    end
+    if (can_accept_cpu && !accept_cpu) p2i_crd_n[1] <= p2i_crd_n[1] + 1;
+    if (!reset && (state == S_LOOKUP) &&
+        ({rd_line0_r, rd_line1_r, rd_line2_r, rd_line3_r} !== {p2i_crd_line[0], p2i_crd_line[1], p2i_crd_line[2], p2i_crd_line[3]}))
+        $fatal(1, "P2I ICRD MISMATCH: a lookup's lines are not those of its request (%08x)", req_addr_r);
+    if (!reset && ((state == S_LOOKUP) || (state == S_FILL)) && (rd_plru_r !== p2i_crd_plru))
+        $fatal(1, "P2I ICRD MISMATCH: the plru of a lookup or a fill %b, its request's %b (%08x)", rd_plru_r, p2i_crd_plru, req_addr_r);
+end
+final if (p2i_crd_n[0] != 0) $display("[l1_icache] icrd coverage: requests read %0d, idle clocks read for nothing %0d", p2i_crd_n[0], p2i_crd_n[1]);
+// synthesis translate_on
+`define P2I_ICW_WR(M, W) \
+    if (dw_we[W]) begin \
+        if (dw_be[0]) M[dw_wa][0] <= fl_w[7:0]; \
+        if (dw_be[1]) M[dw_wa][1] <= fl_w[15:8]; \
+        if (dw_be[2]) M[dw_wa][2] <= fl_w[23:16]; \
+        if (dw_be[3]) M[dw_wa][3] <= fl_w[31:24]; \
+        if (dw_be[4]) M[dw_wa][4] <= fl_w[39:32]; \
+        if (dw_be[5]) M[dw_wa][5] <= fl_w[47:40]; \
+        if (dw_be[6]) M[dw_wa][6] <= fl_w[55:48]; \
+        if (dw_be[7]) M[dw_wa][7] <= fl_w[63:56]; \
+        if (dw_be[8]) M[dw_wa][8] <= fl_w[71:64]; \
+        if (dw_be[9]) M[dw_wa][9] <= fl_w[79:72]; \
+        if (dw_be[10]) M[dw_wa][10] <= fl_w[87:80]; \
+        if (dw_be[11]) M[dw_wa][11] <= fl_w[95:88]; \
+        if (dw_be[12]) M[dw_wa][12] <= fl_w[103:96]; \
+        if (dw_be[13]) M[dw_wa][13] <= fl_w[111:104]; \
+        if (dw_be[14]) M[dw_wa][14] <= fl_w[119:112]; \
+        if (dw_be[15]) M[dw_wa][15] <= fl_w[127:120]; \
+    end
+always_ff @(posedge clk) begin
+    if (can_accept_cpu || icrd_break_sim) begin                                                             // P2i Lab (icrd)
         rd_tag_entry0_r <= tag_way0[cpu_set];
         rd_tag_entry1_r <= tag_way1[cpu_set];
         rd_tag_entry2_r <= tag_way2[cpu_set];
@@ -765,18 +883,23 @@ always_ff @(posedge clk) begin
         rd_line3_r <= data_way3[cpu_set];
         rd_plru_r <= plru_set[cpu_set];
     end
+    // synthesis translate_off
+    if (can_accept_cpu || icrd_break_sim) begin                                                             // (icst2)
+        if (p2i_rwc[0]) rd_line0_r <= ~data_way0[cpu_set];
+        if (p2i_rwc[1]) rd_line1_r <= ~data_way1[cpu_set];
+        if (p2i_rwc[2]) rd_line2_r <= ~data_way2[cpu_set];
+        if (p2i_rwc[3]) rd_line3_r <= ~data_way3[cpu_set];
+    end
+    // synthesis translate_on
 
     // Keep each data RAM's synchronous read and write in the same process.
     // Vivado otherwise implements the 4 x 256 x 128-bit instruction cache as
     // flip-flops instead of inferring simple dual-port block RAMs.
-    if (data_fill_write) begin
-        case (fill_way)
-            2'd0: data_way0[fill_set] <= fl_c;                 // (iclast)
-            2'd1: data_way1[fill_set] <= fl_c;                 // (iclast)
-            2'd2: data_way2[fill_set] <= fl_c;                 // (iclast)
-            default: data_way3[fill_set] <= fl_c;                 // (iclast)
-        endcase
-    end
+    // (icst) a filled line (iclast), or the bytes of a store to the way that holds its line
+    `P2I_ICW_WR(data_way0, 0)
+    `P2I_ICW_WR(data_way1, 1)
+    `P2I_ICW_WR(data_way2, 2)
+    `P2I_ICW_WR(data_way3, 3)
 
     // The second synchronous tag read is launched from the live snoop input
     // while its address and payload are registered.  Its result is therefore
@@ -798,6 +921,39 @@ always_ff @(posedge clk) begin
     if (tag_reset_write || tag_put[2] || tag_snoop_match2) tag_way2[tag_wa2] <= tag_wr_entry(tag_put[2], fill_tag);
     if (tag_reset_write || tag_put[3] || tag_snoop_match3) tag_way3[tag_wa3] <= tag_wr_entry(tag_put[3], fill_tag);
 end
+
+// synthesis translate_off
+// "P2I ICST": the lines as memory holds them, beside the RAMs: each line that is installed, then every store to it in the clock that shows it. A line given from this cache is that
+// one; no line stands in two ways; the data RAMs' write port has one user.
+logic [127:0] p2i_icd [0:3][0:NUM_SETS-1];
+logic         p2i_icst_p = 1'b0;                 // the snoop's registers hold a CPU store
+longint       p2i_icst_n[4];
+initial for (int k = 0; k < 4; k++) p2i_icst_n[k] = 0;
+always @(posedge clk) begin
+    if (snoop_capture) p2i_icst_p <= patch_valid && !invalidate_valid;
+    for (int w = 0; w < 4; w++) begin
+        if (patch_valid && p2i_ictag_sh[w][patch_set][TAG_VALID_BIT] && (p2i_ictag_sh[w][patch_set][TAG_BITS-1:0] == patch_tag))
+            for (int k = 0; k < 4; k++)
+                if (patch_be[k]) p2i_icd[w][patch_set][{patch_word, 2'(k), 3'b000} +: 8] <= patch_data[8*k +: 8];
+        if (data_fill_write && (fill_way == 2'(w))) p2i_icd[w][fill_set] <= fl_c;
+    end
+    if (!reset && lookup_read_hit_now) begin
+        if (lw_all !== p2i_icd[lookup_way][req_set_r])
+            $fatal(1, "P2I ICST MISMATCH: the instruction cache gives %h for the line %08x (way %0d), memory holds %h", lw_all, {req_addr_r[31:4], 4'd0}, lookup_way,
+                   p2i_icd[lookup_way][req_set_r]);
+        if ($countones(lookup_hit_vec) != 1) $fatal(1, "P2I ICST MISMATCH: the line %08x stands in the ways %b", {req_addr_r[31:4], 4'd0}, lookup_hit_vec);
+    end
+    if (!reset && icst_we_r && (tag_fill_write || ((state == S_FILL) && (mem_resp_valid || mem_line_resp_valid))))
+        $fatal(1, "P2I ICST MISMATCH: a fill's bytes come in the clock in which a store is written (%08x)", req_addr_r);
+    if (!reset && icst_we_r && (|{tag_snoop_hit3, tag_snoop_hit2, tag_snoop_hit1, tag_snoop_hit0})) p2i_icst_n[0] <= p2i_icst_n[0] + 1;
+    if (!reset && snoop_valid_r && p2i_icst_p && (|tag_snoop_match_vec)) p2i_icst_n[1] <= p2i_icst_n[1] + 1;
+    if (!reset && icst_on && (state == S_LOOKUP) && lookup_hit && lookup_snoop_conflict && !req_uncacheable_r) p2i_icst_n[2] <= p2i_icst_n[2] + 1;
+    if (!reset && icst_we_r && (state == S_FILL)) p2i_icst_n[3] <= p2i_icst_n[3] + 1;
+end
+final if ((p2i_icst_n[0] + p2i_icst_n[1]) != 0)
+    $display("[l1_icache] icst coverage: stores written into a line %0d (beside a fill's first clocks %0d), stores that cleared one %0d, lines read again for the prefetch alone %0d",
+             p2i_icst_n[0], p2i_icst_n[3], p2i_icst_n[1], p2i_icst_n[2]);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2I VIDCODE: no line of the video window is kept, asked for in one request, or read while the prefetch does not say that the program needs it; its four
@@ -906,7 +1062,8 @@ always_ff @(posedge clk) begin
                     // synthesis translate_off
                     if (icearly_go) p2i_ice_n <= p2i_ice_n + 1; else p2i_ice_late <= p2i_ice_late + 1;
                     // synthesis translate_on
-                    fill_uncached_r <= req_uncacheable_r || (req_vid && (vidcode_break_sim != 3'd1));      // (vidcode)
+                    fill_uncached_r <= req_uncacheable_r || (req_vid && (vidcode_break_sim != 3'd1)) ||      // (vidcode)
+                                       (icst_on && lookup_hit && (icst_break_sim != 3'd4));                    // (icst) its copy here is kept
                     fill_vone_r <= req_vid && (vid_go || (vidcode_break_sim == 3'd3));
                     fill_vref_r <= req_vid && !(vid_go || (vidcode_break_sim == 3'd3));
                     state <= S_FILL;

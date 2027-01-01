@@ -293,6 +293,7 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                 (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP) ||
                 (buscode == BUSOP_RD_STEP) || (buscode == BUSOP_CW_PLUS) ||
                 (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV) ||
+                (buscode == BUSOP_WR_FST) ||                                    // P2i Lab (fst)
                 (buscode == BUSOP_RD_SCD);
     // bit37: ALU group op (arithmetic flags path)
     ucode_predecode[0] = (aluop == ALUJMP_ALU) || (aluop == ALUJMP_INCDEC) ||
@@ -308,7 +309,7 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
                          (buscode == BUSOP_WR_OPR_WORD) ||
                          (buscode == BUSOP_WR_WORD) || (buscode == BUSOP_WR_D) ||
                          (buscode == BUSOP_WR_PLUS) || (buscode == BUSOP_WR_STEP) ||
-                         (buscode == BUSOP_WR_FMV);
+                         (buscode == BUSOP_WR_FMV) || (buscode == BUSOP_WR_FST);
     // bit41: check write (CW)
     //        and the one-byte operand probes: check only, no bus cycle
     ucode_predecode[4] = (buscode == BUSOP_CW) || (buscode == BUSOP_CWB) ||
@@ -323,6 +324,7 @@ function automatic [13:0] ucode_predecode(input [36:0] w);
     ucode_predecode[6] = (buscode == BUSOP_RD_D) || (buscode == BUSOP_RD_IND) ||
                          (buscode == BUSOP_WR_D) ||
                          (buscode == BUSOP_RD_FMV) || (buscode == BUSOP_WR_FMV) ||
+                         (buscode == BUSOP_WR_FST) ||
                          (buscode == BUSOP_RD_SCD);
     // bit44: JPEREQ with jump offset (coprocessor jump, always taken)
     ucode_predecode[7] = (aluop == ALUJMP_JPEREQ) && (alusrc != 6'h3F);
@@ -379,6 +381,7 @@ function automatic [8:0] ind_ctrl_predecode(input [36:0] w);
             BUSOP_IND_PLUS,
             BUSOP_CW_PLUS,
             BUSOP_RD_SCD,
+            BUSOP_WR_FST,
             BUSOP_WR_PLUS:      op = 4'd4;
             BUSOP_IN_PLUS_D,
             BUSOP_WR_STEP,
@@ -402,6 +405,8 @@ function automatic [8:0] ind_ctrl_predecode(input [36:0] w);
             dest_class = 3'd5;
         else if (dest == DEST_PDBR)
             dest_class = 3'd6;
+        else if (dest == DEST_IRF)                      // P2i Lab (lbdrs, z486.sv): MOV r32,DRn's readback; the address unit has no class 7: as class 0
+            dest_class = 3'd7;
         else
             dest_class = 3'd0;
         ind_ctrl_predecode = {(w[17:11] == ALUJMP_STSSAF), dest_class,
@@ -670,7 +675,7 @@ endfunction
 // P2i Lab (xwpre, timing only, both cores, 2026-12-24): WHAT A WORD IS TO THE X87 AND TO THE SEGMENT CHECK, decoded with the word. The seven bits of
 // its destination were compared behind the register of the word, whose bits have 110 readers all over the chip: a gate and two long ways in front of the
 // x87's operand request and its store's wait, and with them of the fault (z486.sv, gpflat) and of the stall. In registers of their own:
-//   {it writes or checks the right to, REP MOVS's write, a bus operation that the segment check looks at by itself, the x87's LDCW, STATUS, STORE2, STORE,
+//   {it writes or checks the right to, REP MOVS's write or REP STOS's (fst), a bus operation that the segment check looks at by itself, the x87's LDCW, STATUS, STORE2, STORE,
 //    LOAD3, LOAD2 word}
 // Check "P2I XWPRE" (simulation, below): the decode of the word in execution, in every clock. +p2i_xwpre_break=N (simulation only, broken versions for
 // it): 1, the third word of an m80 load counts as the second too; 2, a write of OPR_R is not checked; 3, REP MOVS's write is none.
@@ -678,7 +683,7 @@ function automatic [8:0] xw_predecode(input [36:0] w);
     logic [8:0] mc;
     begin
         mc = mem_ctrl_predecode(w);
-        xw_predecode = {mc[1] || (mc[2] && !w[2]), w[5:0] == BUSOP_WR_FMV, mc[0] && (w[5:0] != BUSOP_RD_D), w[30:24] == DEST_USTEP_X87_LDCW, w[30:24] == DEST_USTEP_X87_STATUS,
+        xw_predecode = {mc[1] || (mc[2] && !w[2]), (w[5:0] == BUSOP_WR_FMV) || (w[5:0] == BUSOP_WR_FST), mc[0] && (w[5:0] != BUSOP_RD_D), w[30:24] == DEST_USTEP_X87_LDCW, w[30:24] == DEST_USTEP_X87_STATUS,
                         w[30:24] == DEST_USTEP_X87_STORE2, w[30:24] == DEST_USTEP_X87_STORE, w[30:24] == DEST_USTEP_X87_LOAD3, w[30:24] == DEST_USTEP_X87_LOAD2};
     end
 endfunction
@@ -707,6 +712,9 @@ function automatic [14:0] wdst_predecode(input [36:0] w);
         os  = (ds == DEST_DSTREG) || (ds == DEST_SRCREG) || (ds == DEST_eAX_AL) || (ds == DEST_eDX_AH);
         rg  = by || os || (ds == DEST_EAX) || (ds == DEST_EDX) || (ds == DEST_ESP) || (ds == DEST_eSP) || (ds == DEST_EBP) || (ds == DEST_AX) ||
               (ds == DEST_BP) || (ds == DEST_eCX) || (ds == DEST_eSI) || (ds == DEST_eDI) || (ds == DEST_IRF) || (al && (w[17:11] == ALUJMP_PASS));
+`ifdef P2I_CORE_FAST
+        rg  = rg || (ds == DEST_ECX) || (ds == DEST_EBX);                               // P2i Lab (p5)
+`endif
         wdst_predecode = {al, rg, by, os || al,
                           sx || (!nm && (sp[3:0] == SEG_NONE)), sp[6] && !sx, sp[5] && !sx, nm ? 8'h00 : own};
     end

@@ -64,6 +64,13 @@ module tb_memory_order;
         end
         ready = (beats == 0);
     end
+    // P2i Lab (icst): in the z586 (P2I_CORE_FAST), a store to a line that the instruction cache holds writes its
+    // bytes into that line; in the 486 core, the line is dropped and read from memory again.
+`ifdef P2I_CORE_FAST
+    localparam integer STORE_KEEPS = 1;
+`else
+    localparam integer STORE_KEEPS = 0;
+`endif
     task fetch_300(input [127:0] expected, input integer reads);
         @(negedge clk);
         icache_req_phys_addr_raw = 32'h300;
@@ -366,7 +373,7 @@ module tb_memory_order;
             repeat (6) @(negedge clk);
             snoop_valid = 1'b0;
             repeat (20) @(negedge clk);
-            fetch_300(128'h3000_0003_3000_0002_C0DE_C0DE_3000_0000, 2);
+            fetch_300(128'h3000_0003_3000_0002_C0DE_C0DE_3000_0000, 2 - STORE_KEEPS);
 
             repeat (4) @(negedge clk);
             dcache_req_phys_addr_raw = 32'h0000_0728;
@@ -384,7 +391,7 @@ module tb_memory_order;
             @(negedge clk);
             snoop_valid = 1'b0;
             repeat (20) @(negedge clk);
-            fetch_300(128'h3000_0003_D1AD_1AD0_C0DE_C0DE_3000_0000, 3);
+            fetch_300(128'h3000_0003_D1AD_1AD0_C0DE_C0DE_3000_0000, 3 - STORE_KEEPS);
             repeat (4) @(negedge clk);
             serve = 1'b0;
             ready = 1'b0;

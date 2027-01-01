@@ -16,6 +16,7 @@ module address_unit
     input  ea_dec_t     d2_ea_raw,           // P2i Lab (earraw): the same from D1's ModR/M and SIB bytes as they stand,
     input  logic        d2_ea_on,            //   whether there is a ModR/M byte,
     input  logic        d2_ea_cx,            //   whether it is LOOP in one word: the count register
+    input  logic        d2_ea_si,            //   whether it is LODS: (E)SI (P2i Lab, lods3)
     input  ea_dec_t     d2_ea_kept,          // P2i Lab (eaidx): the kept target's, which D2 takes at a flush
     input  logic        d2_kept,             //   (the last signal: a taken branch)
     input  logic        d2_ea3_d1,           // P2i Lab (easel): D1's instruction has a three-term address; the kept target's
@@ -255,11 +256,11 @@ endfunction
 wire [5:0] eas_k = {(easel_break_sim == 3'd4) || (eaterm_break_sim == 4'd1), easel_break_sim == 3'd1, eahit1_sim, eafold_break_sim == 2'd2, eafold_break_sim == 2'd1,
                     eaterm_break_sim == 4'd3};
 `Z486_KEEP_NODE wire [20:0] eas_raw  = ea_sels_of(d2_ea_raw.base_sel, d2_ea_raw.index_sel, d2_ea_raw.scale, d2_ea_raw.s2b, d2_ea3_d1, eas_k);
-wire [20:0] eas_d1 = d2_ea_on ? eas_raw : {2'd0, 1'b1, 8'h00, 2'b00, 6'd0, d2_ea_cx, 1'b0};
+wire [20:0] eas_d1 = d2_ea_on ? eas_raw : {2'd0, !d2_ea_si, 8'h00, 2'b00, 1'b0, d2_ea_si, 4'd0, d2_ea_cx, 1'b0};
 `Z486_KEEP_NODE wire [20:0] eas_kept = ea_sels_of(d2_ea_kept.base_sel, d2_ea_kept.index_sel, d2_ea_kept.scale, d2_ea_kept.s2b, d2_ea3_kept, eas_k) &
                                        {{2{easel_break_sim != 3'd2}}, {19{1'b1}}};
 wire [20:0] eas = d2_kept ? eas_kept : eas_d1;
-wire        eas_16 = (d2_kept ? d2_ea_kept.is16 : (d2_ea_raw.is16 && d2_ea_on)) && (easel_break_sim != 3'd3);
+wire        eas_16 = (d2_kept ? d2_ea_kept.is16 : (d2_ea_raw.is16 && (d2_ea_on || d2_ea_si))) && (easel_break_sim != 3'd3);
 (* preserve, dont_merge *) reg [19:0] ea_sel_b_r;
 (* preserve, dont_merge *) reg [17:0] ea_sel_x_r;
 (* preserve, dont_merge *) reg [1:0]  ea_sc0_r, ea_sc1_r;
@@ -285,6 +286,11 @@ always @(posedge clk) if ((^{reset_n, d2_start}) !== 1'bx) begin
     if (reset_n && d2_start) p2i_ers_n <= p2i_ers_n + 1;
 end
 final $display("[address_unit] easrst coverage: loads of the address's selects %0d", p2i_ers_n);
+// synthesis translate_on
+// synthesis translate_off
+// P2i Lab (lods3): LODS alone is an address with neither an index nor a displacement (D1's bytes behind it are the next instruction's)
+always @(posedge clk) if (reset_n && instr_issue && (ea_sel_x_r[8:0] == 9'd0) && (instr.has_0f || (instr.opcode[7:1] != 7'b1010110)))
+    $fatal(1, "P2I LODS3 MISMATCH: opcode %02x (0F %b) issues without an index and without its displacement", instr.opcode, instr.has_0f);
 // synthesis translate_on
 assign ea_sel_b = ea_sel_b_r;
 assign ea_sel_x = ea_sel_x_r;
@@ -452,7 +458,7 @@ function automatic logic [10:0] ea_regs_of(input ea_dec_t x, input logic no_b2i,
 endfunction
 // (earraw: D1's instruction names them by its ModR/M and SIB bytes; whether it has one joins in the last gate, decoder.sv)
 `Z486_KEEP_NODE wire [10:0] ear_raw = ea_regs_of(d2_ea_raw, eaterm_break_sim == 4'd3, eaidx_break_sim == 2'd1);
-wire [10:0] ear_d1 = (ear_raw & {11{d2_ea_on}}) | {d2_ea_cx, 2'b00, d2_ea_cx, 7'd0};
+wire [10:0] ear_d1 = (ear_raw & {11{d2_ea_on}}) | {d2_ea_cx, 2'b00, d2_ea_cx, 7'd0} | {{3{d2_ea_si}}, 7'd0, d2_ea_si && d2_ea_raw.is16};             // (lods3)
 `Z486_KEEP_NODE wire [10:0] ear_kept = ea_regs_of(d2_ea_kept, eaterm_break_sim == 4'd3, eaidx_break_sim == 2'd1);
 wire [10:0] ear = d2_kept ? {ear_kept[10:3], ear_kept[2:1] & {2{eaidx_break_sim != 2'd2}}, ear_kept[0]} : ear_d1;
 // synthesis translate_off
@@ -645,10 +651,14 @@ assign      iv_m16  = xl_m16;                                                  /
 wire [31:0] xl_a    = {(exlin_break_sim == 2'd2) ? ind_add_a[31:16] : iv_xa, ind_add_a[15:0]};
 wire [31:0] xl_b    = {iv_xb, ind_add_b[15:0]};
 wire [31:0] xl_s3   = xl_a + xl_b + seg_base_pending_exec;
-wire        xl_wrap = (ind_add_sum[16] ^ ind_add_a[16] ^ ind_add_b[16]) && (exlin_break_sim != 2'd1);
-wire        xl_cy   = xl_s3[16] ^ seg_base_pending_exec[16] ^ xl_wrap;          // (with a 16-bit offset)
+// P2i Lab (tim25, timing only, 2026-12-31): the wrap is the carry of the two low halves in an addition of its own; with the sum's bit 16 it enters the register's last gate: two gates less behind the additions.
+// What that gate chooses from comes from registers: the base's upper half and that plus one, in the order that the base's bit 16 asks for. Check "P2I EXLIN MISMATCH", as before.
+wire [16:0] xl_lo   = {1'b0, ind_add_a[15:0]} + {1'b0, ind_add_b[15:0]};
+wire        xl_c1   = xl_lo[16] && (exlin_break_sim != 2'd1);
 wire [15:0] xl_hi1  = seg_base_pending_exec[31:16] + 16'd1;
-wire [31:0] exec_linear_d = {xl_m16 ? (xl_cy ? xl_hi1 : seg_base_pending_exec[31:16]) : xl_s3[31:16], xl_s3[15:0]};
+`Z486_KEEP_NODE wire [15:0] xl_v0 = seg_base_pending_exec[16] ? xl_hi1 : seg_base_pending_exec[31:16];
+`Z486_KEEP_NODE wire [15:0] xl_v1 = seg_base_pending_exec[16] ? seg_base_pending_exec[31:16] : xl_hi1;
+wire [31:0] exec_linear_d = {xl_m16 ? ((xl_s3[16] ^ xl_c1) ? xl_v1 : xl_v0) : xl_s3[31:16], xl_s3[15:0]};
 wire        exec_linear_write = ind_add_sel || (seg_cmd == SEG_CMD_DESCSW) || (ind_stssaf && (seg_sel == SEG_SS));
 // synthesis translate_off
 // P2I IVSRC: the operands as they came before (ivsrc), in every word that adds or that writes the linear address
@@ -729,7 +739,7 @@ always @(posedge clk) if (reset_n && exec) begin
     if (exec_linear_write) begin
         if (!p2i_xl_3) p2i_xl_n[ind_op_alu2 ? 0 : ind_op_src ? 1 : 2] <= p2i_xl_n[ind_op_alu2 ? 0 : ind_op_src ? 1 : 2] + 1;
         else if (!xl_m16) p2i_xl_n[3] <= p2i_xl_n[3] + 1;
-        else if (xl_wrap) p2i_xl_n[4] <= p2i_xl_n[4] + 1;
+        else if (xl_c1) p2i_xl_n[4] <= p2i_xl_n[4] + 1;
         else p2i_xl_n[5] <= p2i_xl_n[5] + 1;
     end
 end
@@ -1121,7 +1131,8 @@ logic [1:0] indown_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_indown_break=%d", indown_break_sim)) indown_break_sim = 2'd0;
 // synthesis translate_on
-wire        own_set = instr_issue && (instr.stack_op || instr.has_moffs || instr.has_modrm);
+wire        lods_i  = !instr.has_0f && (instr.opcode[7:1] == 7'b1010110);                    // P2i Lab (lods3): its address is the adder's, too
+wire        own_set = instr_issue && (instr.stack_op || instr.has_moffs || instr.has_modrm || lods_i);
 wire        own_clr = !instr_issue && exec && ((ind_add_sel && (indown_break_sim != 2'd1)) || (ind_op == INDOP_LAR) || (ind_op == INDOP_LLIM) ||
                       (ind_op == INDOP_LBAS) || ((ind_op == INDOP_LPCR) && (indown_break_sim != 2'd2) &&
                        ((ind_dest_class == INDDEST_PFERRC) || (ind_dest_class == INDDEST_LATTTF) || (ind_dest_class == INDDEST_PDBR))));
@@ -1168,7 +1179,7 @@ always_ff @(posedge clk) begin
             ind_owner_issue_r <= 1'b1;
             issue_linear_r <= il_d;                              // (lindir)
             ind_linear_valid <= 1'b1;
-        end else if (instr.has_modrm) begin
+        end else if (instr.has_modrm || lods_i) begin
             issue_ind_r <= effective_addr;
             ind_owner_issue_r <= 1'b1;
             issue_linear_r <= il_d;                              // (lindir)

@@ -74,6 +74,7 @@ module paging_unit
     input               vipt_preread,
     input        [31:0] vipt_linear_addr,
     input               vipt_fallback,
+    input               vipt_st_miss,          // P2i Lab (tlbst): a store whose page is not in the second page table (data_access.sv)
     output              vipt_tlb_hit,
     output       [31:0] vipt_tlb_phys_addr,
     output       [31:0] vipt_tlb_pfn_addr,     // P2i Lab (tlbsel): the sidecar entry's PFN address, before the match
@@ -276,7 +277,47 @@ wire idle_mem_capture = idle_mem_precheck || idle_inta_req;
 // do not repeat the slow fallback. The refill is speculative metadata, so a
 // one-bit token carries it into the already-registered authoritative lookup
 // cycle rather than extending the live-TLB cone into another M10K input.
-wire vipt_refill_capture = vipt_fallback && idle_mem_precheck && pg_enable &&
+// P2i Lab (tlbst, 2026-12-30, Fast core): a page that a program only writes came back into that table through a load alone. Once another page had taken its place, every
+// store to it went through this unit, one clock more each (DOOM's walls: one screen page of three). A store's miss brings its page back too, but only the third one in a row
+// at the same place of the table, with no look-up in between that found another page there: two pages of the same index that take turns (a copy loop) stay as they were,
+// because a load's miss costs more than a store's. What is written is the main TLB's own entry, as for a load. +p2i_tlbst_off (simulation only): the former clocks.
+wire tls_take;
+`ifdef P2I_CORE_FAST
+logic      tlbst_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_tlbst_off")) tlbst_off_sim = 1'b1;
+// synthesis translate_on
+reg  [7:0] tls_ix_r;                                  // the place of the last store that missed
+reg  [1:0] tls_n_r;                                   // how many in a row, up to two
+reg        tls_lk_r;                                  // the table's output is a look-up's answer
+wire       tls_same = (vipt_tlb_linear_q[19:12] == tls_ix_r);
+wire       tls_miss = vipt_st_miss && idle_mem_precheck;
+always_ff @(posedge clk) begin
+    tls_lk_r <= vipt_preread;
+    if (tls_miss)
+        tls_ix_r <= vipt_tlb_linear_q[19:12];
+    if (!reset_n)
+        tls_n_r <= 2'd0;
+    else if (tls_miss)
+        tls_n_r <= !tls_same ? 2'd1 : {tls_n_r[1] || tls_n_r[0], !tls_n_r[1] && !tls_n_r[0]};       // 0, 1, 2, 2
+    else if (tls_lk_r && vipt_tlb_hit && tls_same)
+        tls_n_r <= 2'd0;
+end
+assign tls_take = tls_miss && tls_same && tls_n_r[1] && !tlbst_off_sim;
+// synthesis translate_off
+longint p2i_tls_n [0:2] = '{default: 0};
+always @(posedge clk) if (reset_n) begin
+    if (tls_miss) p2i_tls_n[0] <= p2i_tls_n[0] + 1;
+    if (tls_take) p2i_tls_n[1] <= p2i_tls_n[1] + 1;
+    if (!tls_miss && tls_lk_r && vipt_tlb_hit && tls_same && (tls_n_r != 2'd0)) p2i_tls_n[2] <= p2i_tls_n[2] + 1;
+end
+final $display("[paging] tlbst coverage: clocks of a store whose page is not in the second table %0d, pages brought back by one %0d, counts ended by another page's look-up %0d", p2i_tls_n[0],
+               p2i_tls_n[1], p2i_tls_n[2]);
+// synthesis translate_on
+`else
+assign tls_take = 1'b0;
+`endif
+wire vipt_refill_capture = (vipt_fallback || tls_take) && idle_mem_precheck && pg_enable &&
                            live_valid;
 reg vipt_refill_pending_r;
 reg fast_path_pending; // A fast-path BIU request is in flight
@@ -1213,10 +1254,8 @@ wire [3:0]  ol_x = ol_v & ~{{2{(pgsp_break_sim == 4'd3) && dcache_rd_x87}}, 2'b0
 `Z486_KEEP_NODE wire [31:0] opr_oth = {{8{ol_x[3]}}, {8{ol_x[2]}}, {8{ol_x[1]}}, {8{ol_x[0]}}} &
                                       ({32{opr_sink}} | (dcache_rd_x87 ? dcache_rdata_x87 :
                                                          (dcache_rd_bus && (oprlate_break_sim != 2'd3)) ? opr_b : 32'd0));
-`Z486_KEEP_NODE wire        opr_go = !fast_opr_commit;
-`Z486_KEEP_NODE wire [3:0]  opr_gd  = {4{fast_opr_commit}} & fast_opr_dg;                                            // (dinopr)
-`Z486_KEEP_NODE wire [31:0] opr_rst = ({32{opr_go}} & opr_oth) | ({32{fast_opr_commit}} & fast_opr_oth) |            // (oprone)
-                                      ({{8{opr_gd[3]}}, {8{opr_gd[2]}}, {8{opr_gd[1]}}, {8{opr_gd[0]}}} & fast_opr_din);
+// P2i Lab (tim25, timing only, 2026-12-31): whether a fast path delivers the word, the last signal here, chooses in this gate itself; it stood behind an inverter and an enable (opr_go, opr_gd): the slowest way of two compiles.
+`Z486_KEEP_NODE wire [31:0] opr_rst = fast_opr_commit ? (fast_opr_oth | ({{8{fast_opr_dg[3]}}, {8{fast_opr_dg[2]}}, {8{fast_opr_dg[1]}}, {8{fast_opr_dg[0]}}} & fast_opr_din)) : opr_oth;   // (oprone, dinopr)
 `Z486_KEEP_NODE wire [3:0]  opr_gl  = {4{fast_opr_commit}} & fast_opr_lg;
 `Z486_KEEP_NODE wire [31:0] opr_lv  = fast_opr_live;
 wire [31:0] opr_d = ({{8{opr_gc[3]}}, {8{opr_gc[2]}}, {8{opr_gc[1]}}, {8{opr_gc[0]}}} & opr_c) | opr_rst |

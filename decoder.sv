@@ -42,6 +42,11 @@ module decoder
     input               k1q_few,        //   0 or 1 (prefetch.sv: from its pointers)
     input        [18:0] k1q_len,        // P2i Lab (len2g): k1q's bits 18:0, from registers of their own
     output       [12:0] k1p_lp,         //   the parts of k1p_pre_ha and k1p_pre_hb, see there
+    input               k1q_pfh,        // P2i Lab (pfxh, prefetch.sv): D1's step takes the next instruction's first byte too: 0F,
+    input               k1q_pfh66,      //   or 66;
+    input               k1q_blk,        //   D1 stands still in this clock (k1q_avail is 0), its window is read again,
+    input               k1q_pfu,        //   because that byte was another one: it is given back
+    output              k1p_pfc8,       //   eight prefix bytes or more: no 0F is taken behind the next one
     output       [3:0]  k1p_pre_hadv,
     output       [2:0]  k1p_pre_ha,     // P2i Lab (advsum): k1p_pre_hadv's two terms: the opcode side's length,
     output       [2:0]  k1p_pre_hb,     //   the ModR/M side's (SIB byte and displacement)
@@ -58,6 +63,7 @@ module decoder
     // Mode signals
     input               D,              // Default operand/address size (CS.D bit)
     input               pe_enable,      // Protected mode enable (CR0.PE)
+    input               bg_off,         // P2i Lab (thr1): no guessed jump (fast_off, or not at full speed)
     input               fast_off,       // P2i Lab: the 386's own PUSHA/POPA routines
 
     // Control signals
@@ -88,18 +94,22 @@ module decoder
     output              d2_push,        // d2_entry is complete this cycle
     output              d1_issue_direct,// handoff has no older D2 skeleton
     output dec_entry_t  d1_issue_entry, // live structural entry for empty-pipe launch
+    output logic [7:0]  d1_modrm_raw,   // P2i Lab (tim23, timing only): the byte behind D1's opcode as its register holds it, a ModR/M byte or not
+    output logic [7:0]  d1_op_raw,      // P2i Lab (tim24, timing only): D1's opcode as its register holds it, 0F for the pair 0F 8x (a near Jcc)
+    output logic        d1_0f_raw,      //   a prefix 0F stands in front of it (0 for that pair)
     output ea_dec_t     d1_ea_raw,      // P2i Lab (earraw): the address registers named by D1's ModR/M and SIB bytes, if they are there
     output              d1_ea_on,       //   the opcode has a ModR/M byte
     output              d1_ea_cx,       //   it is LOOP or JCXZ in one word (loop1): the count register instead
+    output              d1_ea_si,       //   it is LODS (lods3): (E)SI
 `ifdef P2I_CORE_FAST
-    input        [5:0]  bjh_ridx,       // P2i Lab (bjh): the D1 cursor's linear bits 7:2 (prefetch.sv)
+    input        [7:0]  bjh_ridx,       // P2i Lab (bjh): the D1 cursor's linear bits 9:2 (prefetch.sv; bjh2)
     input               bjh_we,         //   a counter write (z486.sv, one clock after a Jcc's uStep)
-    input        [5:0]  bjh_widx,
-    input        [1:0]  bjh_wctr,
-    output       [7:0]  skel_bjh,       //   the D2 Jcc's {index, counter} as read in D1
+    input        [7:0]  bjh_widx,
+    input        [2:0]  bjh_wctr,
+    output       [10:0] skel_bjh,       //   the D2 Jcc's {index, counter} as read in D1
     output              skel_bjh_nt,    //   the D2 instruction is a Jcc predicted not taken
     // P2i Lab (dtc): the instructions kept decoded at branch targets, see "DECODED TARGETS" below
-    input        [7:0]  dtc_ra,         //   a read's address: linear bits 11:4 of the target of the branch in D2
+    input        [8:0]  dtc_ra,         //   a read's address: linear bits 11:3 of the target of the branch in D2 (dtc2: bit 3 too)
     input               dtc_rd,         //   that read (prefetch.sv tl_rd)
     input               dtc_rel,        //   the branch is a relative one, not a RET
     input        [11:0] dtc_t,          //   the target of the last read (a register)
@@ -115,6 +125,11 @@ module decoder
     output              dtx_x,          // P2i Lab (dtx): the entry read is of an instruction that goes on in the next line
     output              dtx_kw,         //   an entry ended in the clock of the read, or this one since
     input               dtx_two,        //   this flush seeds both lines
+    output              d1_bg,               // P2i Lab (brt1): D1 holds a branch that is guessed taken...
+    output       [13:0] d1_bgd,              //   its displacement, the low bits
+    output              d1_bgf,              //   which goes further than a page
+    output       [2:0]  d1_bgl,              //   its length
+    output              d2_bg,               //   D2's instruction was such a branch in D1 (brtw)
     output dec_entry_t  dtc_entry,      //   that instruction
     output              dtc_take,       //   a flush puts it into D2 now
     input        [7:0]  skl_en,         // P2i Lab (skelen): D2's registers load, one line for each group of them (z486.sv);
@@ -162,6 +177,12 @@ typedef struct packed {
 //=============================================================================
 
 // Prefix state is not part of dec_entry_t until a non-prefix opcode is decoded.
+// P2i Lab (pfxh): the prefix state came from the byte taken with the instruction in front; its broken versions: prefetch.sv
+logic        pfh_d0_r, pfh_d6_r;
+logic [2:0]  pfxh_break_sim = 3'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_pfxh_break=%d", pfxh_break_sim)) pfxh_break_sim = 3'd0;
+// synthesis translate_on
 logic        prefix_66;
 logic        prefix_67;
 logic        prefix_0f;
@@ -204,6 +225,9 @@ reg         skel_v;       // D2 holds an instruction
 // skeleton handoff, so during the SIB sub-cycle the sib byte is byte 2.
 wire [7:0] opcode = k1q[7:0];
 wire [7:0] modrm  = k1q[15:8];
+assign d1_modrm_raw = k1q[15:8];                                                         // (tim23)
+assign d1_op_raw = k1q[7:0];                                                             // (tim24)
+assign d1_0f_raw = prefix_0f;
 wire [7:0] sib_b  = k1q[23:16];
 wire       data32 = code32_r ^ prefix_66;
 wire       addr32 = code32_r ^ prefix_67;
@@ -242,8 +266,18 @@ initial if ($test$plusargs("p2i_sh1c_off")) sh1c_off_sim = 1'b1;
 // P2i Lab (loop1, the Fast core): +p2i_loop1_off (simulation) keeps LOOP and JCXZ on the 80386's routines
 // (instr_loop1 below).
 logic       loop1_off_sim = 1'b0;
+logic flg1_off_sim = 1'b0;                 // P2i Lab (flg1): +p2i_flg1_off, CLC, STC and CMC by their routine
+// synthesis translate_off
+initial if ($test$plusargs("p2i_flg1_off")) flg1_off_sim = 1'b1;
+// synthesis translate_on
 // synthesis translate_off
 initial if ($test$plusargs("p2i_loop1_off")) loop1_off_sim = 1'b1;
+// synthesis translate_on
+// P2i Lab (shl1, the Fast core, 2026-12-29): +p2i_shl1_off (simulation) keeps SHL r,1 on its shift word and RCL r,1 on its routine
+// (instr_shl1 below).
+logic       shl1_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_shl1_off")) shl1_off_sim = 1'b1;
 // synthesis translate_on
 // P2i Lab (fmul, the Fast core, 2026-12-05): +p2i_fmul_off (simulation) enters the 386's IMUL /
 // MUL routines (instr_fmul below).
@@ -275,6 +309,11 @@ initial if ($test$plusargs("p2i_st4_off")) st4_off_sim = 1'b1;
 logic      st8_off_sim = 1'b0;
 // synthesis translate_off
 initial if ($test$plusargs("p2i_st8_off")) st8_off_sim = 1'b1;
+// synthesis translate_on
+// P2i Lab (x80, the Fast core): +p2i_x80_off (simulation) keeps FLD m80 and FSTP m80 on their overlays A48 and A30 (als_ld10, als_st10 below).
+logic      x80_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x80_off")) x80_off_sim = 1'b1;
 // synthesis translate_on
 // P2i Lab (sw3, the Fast core): +p2i_sw3_off (simulation) keeps FNSTSW AX on its five-word overlay A10
 // (instr_x87sw3 below).
@@ -370,10 +409,13 @@ wire als_sw3  = als_esc && als_rgf && (opcode[2:0] == 3'd7) && (modrm[5:3] == 3'
 wire als_st8  = als_esc && !als_rgf && (((opcode[2:0] == 3'd5) && (modrm[5:4] == 2'b01)) ||
                                         ((opcode[2:0] == 3'd7) && (modrm[5:3] == 3'd7))) && data32 && !st8_off_sim;
 wire als_w1   = !prefix_0f && (opcode == 8'h9B) && !fast_off && !wait1_off_sim;
-wire als_x87  = als_rf1 || als_m64x || als_st4 || als_sw3 || als_st8 || als_w1;
+wire als_ld10 = als_esc && !als_rgf && (opcode[2:0] == 3'd3) && (modrm[5:3] == 3'd5) && !x80_off_sim;                    // (x80) DB /5, FLD m80
+wire als_st10 = als_esc && !als_rgf && (opcode[2:0] == 3'd3) && (modrm[5:3] == 3'd7) && data32 && !x80_off_sim;          // (x80) DB /7, FSTP m80
+wire als_x87  = als_rf1 || als_m64x || als_st4 || als_sw3 || als_st8 || als_w1 || als_ld10 || als_st10;
 // synthesis translate_off
 wire [11:0] als_x87_ep = ({12{als_rf1}} & UADDR_X87_RF1) | ({12{als_m64x}} & UADDR_X87_M64X) | ({12{als_st4}} & UADDR_X87_ST4) |                // (entflat: for the check)
-                         ({12{als_sw3 && !als_rf1}} & UADDR_X87_SW3) | ({12{als_st8}} & UADDR_X87_ST8) | ({12{als_w1}} & UADDR_WAIT1);
+                         ({12{als_sw3 && !als_rf1}} & UADDR_X87_SW3) | ({12{als_st8}} & UADDR_X87_ST8) | ({12{als_w1}} & UADDR_WAIT1) |
+                         ({12{als_ld10}} & UADDR_X87_LD10) | ({12{als_st10}} & UADDR_X87_ST10);                                       // (x80)
 // synthesis translate_on
 `else
 wire        als_x87 = 1'b0;
@@ -390,10 +432,18 @@ logic [1:0] entflat_break_sim = 2'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_entflat_break=%d", entflat_break_sim)) entflat_break_sim = 2'd0;
 // synthesis translate_on
+// P2i Lab (p5): +p2i_p5_off (simulation only): the Fast core without the Pentium's instructions, as before
+logic p5_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_p5_off")) p5_off_sim = 1'b1;
+// synthesis translate_on
 wire ef_r     = (modrm[7:6] == 2'b11);
 wire ef_nrl   = (prefix_rep_lock == PREFIX_NOREPLOCK);
 wire ef_lk_ok = (!ef_r || (entflat_break_sim == 2'd3)) && (prefix_0f ?
                     ((opcode == 8'hAB) || (opcode == 8'hB3) || (opcode == 8'hBB) || ((opcode == 8'hBA) && modrm[5] && (modrm[4:3] != 2'b00)) ||
+`ifdef P2I_CORE_FAST
+                     ((opcode == 8'hC7) && (modrm[5:3] == 3'd1)) ||                                 // (p5: CMPXCHG8B)
+`endif
                      (opcode[7:1] == 7'b1011000) || (opcode[7:1] == 7'b1100000)) :
                     (((opcode[7:6] == 2'b00) && (opcode[2:1] == 2'b00) && (opcode[5:3] != 3'b111)) ||
                      ((opcode[7:2] == 6'b100000) && (modrm[5:3] != 3'b111)) || ((opcode[7:1] == 7'b1111011) && (modrm[5:4] == 2'b01)) ||
@@ -404,31 +454,51 @@ wire ef_eu    = !prefix_0f && (opcode[7:3] == 5'b11011) && esc_undefined(opcode[
 `ifdef P2I_CORE_FAST
 `Z486_KEEP_NODE wire ef_g0 = prefix_0f && ((opcode[7:3] == 5'b11001) || (opcode[7:1] == 7'b1100000) || (opcode[7:1] == 7'b1011000) ||
                                            (opcode[7:1] == 7'b0000100) || ((opcode == 8'hAF) && !fast_off && !fmul_off_sim));
+// P2i Lab (p5, 2026-12-28): the Pentium's instructions: CPUID, WRMSR, RDTSC, RDMSR, CMPXCHG8B m64, MOV from and to CR4
+`Z486_KEEP_NODE wire ef_g4 = prefix_0f && !p5_off_sim &&
+                             ((opcode == 8'hA2) || (opcode == 8'h30) || (opcode == 8'h31) || (opcode == 8'h32) || ((opcode == 8'hC7) && !ef_r && (modrm[5:3] == 3'd1)) ||
+                              (((opcode == 8'h20) || (opcode == 8'h22)) && (modrm[5:3] == 3'd4)));
 `Z486_KEEP_NODE wire ef_g1 = !prefix_0f && !fast_off &&                                                                  // without a ModR/M byte's help
                              (((opcode[7:1] == 7'b0110000) && !pusha_off_sim) ||
                               (((opcode == 8'h07) || (opcode == 8'h1F) || (opcode == 8'h17)) && !pe_enable && !popsr_off_sim) ||
                               ((opcode[7:1] == 7'b1110001) && (data32 == addr32) && ef_nrl && !prefix_lock && !loop1_off_sim) ||
+                              (((opcode == 8'hF5) || (opcode[7:1] == 7'b1111100)) && ef_nrl && !prefix_lock && !flg1_off_sim) ||          // (flg1)
                               ((opcode == 8'h9B) && !wait1_off_sim) || (((opcode == 8'h69) || (opcode == 8'h6B)) && !fmul_off_sim));
 `Z486_KEEP_NODE wire ef_g2 = !prefix_0f && !fast_off &&
                              (((opcode[7:1] == 7'b1100010) && !ef_r && !pe_enable && !lxs_off_sim) ||
                               ((opcode[7:5] == 3'b110) && (opcode[3:1] == 3'b000) && ef_r && (modrm[4:3] != 2'b10) && (modrm[5:3] != 3'd3) && ef_nrl && !sh1c_off_sim) ||
+                              ((opcode[7:1] == 7'b1101000) && ef_r && ((modrm[5:3] == 3'd4) || (modrm[5:3] == 3'd2)) && ef_nrl && !shl1_off_sim) ||      // (shl1)
                               ((opcode[7:1] == 7'b1111011) && (modrm[5:4] == 2'b10) && !fmul_off_sim));
-`Z486_KEEP_NODE wire ef_g3 = als_rf1 || als_m64x || als_st4 || als_sw3 || als_st8;
+`Z486_KEEP_NODE wire ef_g3 = als_rf1 || als_m64x || als_st4 || als_sw3 || als_st8 || als_ld10 || als_st10;                // (x80)
+wire ef_shl1 = ((modrm[5:3] == 3'd4) || (modrm[5:3] == 3'd2)) && !shl1_off_sim;                                          // (shl1) of D0 D1 with a register
 `else
 wire ef_g0 = prefix_0f && ((opcode[7:3] == 5'b11001) || (opcode[7:1] == 7'b1100000) || (opcode[7:1] == 7'b1011000) || (opcode[7:1] == 7'b0000100));
 wire ef_g1 = !prefix_0f && !fast_off && (((opcode[7:1] == 7'b0110000) && !pusha_off_sim) ||
                                          (((opcode == 8'h07) || (opcode == 8'h1F) || (opcode == 8'h17)) && !pe_enable && !popsr_off_sim));
 wire ef_g2 = !prefix_0f && !fast_off && (opcode[7:1] == 7'b1100010) && !ef_r && !pe_enable && !lxs_off_sim;
+wire ef_g4 = 1'b0;
 wire ef_g3 = 1'b0;
+wire ef_shl1 = 1'b0;
 `endif
 logic [11:0] ef_w;                                                                                // which one, given that it is one
 always_comb begin
     if (prefix_0f)
+`ifdef P2I_CORE_FAST
+        ef_w = !opcode[7]           ? (opcode[5] ? {5'b11000, opcode[4], opcode[1:0], 4'h0}       // 20 22 30 31 32 (p5)
+                                                 : UADDR_INVD) :                                  // 08 09
+               !opcode[6]           ? (opcode[3] ? (ef_r ? UADDR_FMUL_RR : UADDR_FMUL_RM)         // AF
+                                      : opcode[4] ? (ef_r ? UADDR_CMPXCHG_R : UADDR_CMPXCHG_M)    // B0 B1
+                                                 : UADDR_P5_CPUID) :                              // A2 (p5)
+                                      (opcode[3] ? UADDR_BSWAP                                    // C8-CF
+                                      : opcode[2] ? UADDR_P5_CX8                                  // C7 (p5)
+                                                 : (ef_r ? UADDR_XADD_R : UADDR_XADD_M));         // C0 C1
+`else
         ef_w = !opcode[7]           ? UADDR_INVD :                                                // 08 09
                !opcode[6]           ? (opcode[3] ? (ef_r ? UADDR_FMUL_RR : UADDR_FMUL_RM)         // AF
                                                  : (ef_r ? UADDR_CMPXCHG_R : UADDR_CMPXCHG_M)) :  // B0 B1
                                       (opcode[3] ? UADDR_BSWAP                                    // C8-CF
                                                  : (ef_r ? UADDR_XADD_R : UADDR_XADD_M));         // C0 C1
+`endif
     else
         case (opcode[7:6])
             2'b00:   ef_w = (opcode[4:3] == 2'b10) ? UADDR_POPSS_RM : UADDR_POPSR_RM;             // 17; 07 1F
@@ -437,18 +507,20 @@ always_comb begin
             2'b10:   ef_w = UADDR_WAIT1;                                                          // 9B
             default:
                 if (opcode[5])
-                    ef_w = opcode[4] ? (ef_r ? UADDR_FMUL_MD_R : UADDR_FMUL_MD_M)                 // F6 F7
+                    ef_w = opcode[4] ? ((opcode[2:1] != 2'b11) ? UADDR_FLG1 :                      // F5 F8 F9 (flg1)
+                                        ef_r ? UADDR_FMUL_MD_R : UADDR_FMUL_MD_M)                 // F6 F7
                                      : (opcode[0] ? UADDR_JCXZ1 : UADDR_LOOP1);                   // E3 E2
                 else if (opcode[4:3] == 2'b11)                                                    // D8-DF
                     ef_w = ef_r ? (((opcode[2:0] == 3'd7) && modrm[5]) ? UADDR_X87_SW3 : UADDR_X87_RF1) :
-                           !opcode[2] ? UADDR_X87_ST4 : (opcode[0] && modrm[4]) ? UADDR_X87_ST8 : UADDR_X87_M64X;
+                           !opcode[2] ? (!modrm[5] ? UADDR_X87_ST4 : modrm[4] ? UADDR_X87_ST10 : UADDR_X87_LD10) :      // (x80)
+                           (opcode[0] && modrm[4]) ? UADDR_X87_ST8 : UADDR_X87_M64X;
                 else if (opcode[2])                                                               // C5 C4
                     ef_w = (opcode[0] ^ (entflat_break_sim == 2'd2)) ? UADDR_LDS_RM : UADDR_LES_RM;
                 else
-                    ef_w = opcode[4] ? 12'h106 : 12'h0FA;                                         // D0 D1; C0 C1
+                    ef_w = opcode[4] ? (ef_shl1 ? 12'h01D : 12'h106) : 12'h0FA;                   // D0 D1 (shl1: /4 /2); C0 C1
         endcase
 end
-`Z486_KEEP_NODE wire        als_go = als_ud || ef_g0 || ef_g1 || ef_g2 || ef_g3;
+`Z486_KEEP_NODE wire        als_go = als_ud || ef_g0 || ef_g1 || ef_g2 || ef_g3 || ef_g4;
 `Z486_KEEP_NODE wire [11:0] als_ep = als_ud ? (ef_lk ? UADDR_INVALID_LOCK : UADDR_ESC_UD) : ef_w;
 // synthesis translate_off
 wire        p2i_ef_go = als_oth_go || als_x87;
@@ -515,24 +587,26 @@ final $display("[decoder] handlast coverage: hand-overs into an empty D2 %0d, be
 // synthesis translate_off
 `ifdef P2I_CORE_FAST
 wire [11:0] p2i_als_e = struct_work_raw.entry.entry_point;
-wire [5:0]  p2i_als_old = { (p2i_als_e == 12'h9D1) && !fast_off && !x87rf1_off_sim,
+wire [7:0]  p2i_als_old = { (p2i_als_e == 12'hA48) && !fast_off && !x80_off_sim,                    // (x80)
+                            (p2i_als_e == 12'hA30) && data32 && !fast_off && !x80_off_sim,
+                            (p2i_als_e == 12'h9D1) && !fast_off && !x87rf1_off_sim,
                             (p2i_als_e == 12'h9F6) && !fast_off && !m64x_off_sim,
                             (p2i_als_e == 12'h9D3) && data32 && !fast_off && !st4_off_sim,
                             (p2i_als_e == 12'hA10) && !fast_off && !sw3_off_sim,
                             (p2i_als_e == 12'hA00) && data32 && !fast_off && !st8_off_sim,
                             (p2i_als_e == UADDR_WAIT) && !prefix_0f && (opcode == 8'h9B) && !fast_off && !wait1_off_sim };
-longint     p2i_als_n[6];
-initial for (int k = 0; k < 6; k++) p2i_als_n[k] = 0;
+longint     p2i_als_n[8];
+initial for (int k = 0; k < 8; k++) p2i_als_n[k] = 0;
 wire        p2i_als_skip;                    // (len15: p2i_pfx16)
 always @(posedge clk)
     if (reset_n && d1_handoff && !q_flush && !p2i_als_skip && (^p2i_als_e !== 1'bx)) begin
-        if ({als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1} !== p2i_als_old)
+        if ({als_ld10, als_st10, als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1} !== p2i_als_old)
             $fatal(1, "P2I ENTALS MISMATCH: %02x %02x 0f=%b data32=%b, routine %03x of the tables: found %b, before %b", opcode, modrm, prefix_0f,
-                   data32, p2i_als_e, {als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1}, p2i_als_old);
-        for (int k = 0; k < 6; k++) if (p2i_als_old[k]) p2i_als_n[k] = p2i_als_n[k] + 1;
+                   data32, p2i_als_e, {als_ld10, als_st10, als_rf1, als_m64x, als_st4, als_sw3, als_st8, als_w1}, p2i_als_old);
+        for (int k = 0; k < 8; k++) if (p2i_als_old[k]) p2i_als_n[k] = p2i_als_n[k] + 1;
     end
-final $display("[decoder] entals coverage: wait1 %0d st8 %0d sw3 %0d st4 %0d m64x %0d rf1 %0d", p2i_als_n[0], p2i_als_n[1], p2i_als_n[2],
-               p2i_als_n[3], p2i_als_n[4], p2i_als_n[5]);
+final $display("[decoder] entals coverage: wait1 %0d st8 %0d sw3 %0d st4 %0d m64x %0d rf1 %0d st10 %0d ld10 %0d", p2i_als_n[0], p2i_als_n[1], p2i_als_n[2],
+               p2i_als_n[3], p2i_als_n[4], p2i_als_n[5], p2i_als_n[6], p2i_als_n[7]);
 `endif
 // synthesis translate_on
 
@@ -576,6 +650,8 @@ always_comb begin
             prefix_0f_early = 1'b0;
             prefix_rep_early = 1'b0;
         end
+        if ((consume_prefix || d1_preread_handoff) && k1q_pfh && !k1q_pfh66) prefix_0f_early = 1'b1;     // (pfxh)
+        if (k1q_pfu && pfh_d0_r) prefix_0f_early = 1'b0;
     end
 end
 
@@ -600,11 +676,15 @@ wire       ln_pair = (k1q_len[15:12] == 4'h8) && !fast_off && !njcc_off_sim;    
 wire       ln_pair = 1'b0;
 `endif
 wire       one_0f  = !prefix_0f && (ln_op == 8'h0f) && !ln_pair;                          // consume_0f, should the byte be in view
-`Z486_KEEP_NODE wire one_raw = one_0f || (!prefix_0f && is_prefix(ln_op));                // ...or consume_prefix
+`Z486_KEEP_NODE wire one_raw = one_0f || (!prefix_0f && is_prefix(ln_op)) || k1q_blk;                // ...or consume_prefix
+// P2i Lab (pfxh): with a hint the next instruction begins behind its 0F; while D1 stands still the ROMs are read for D1's own place, without an 0F that is given back
+assign k1p_pfc8 = prefix_count[3];
+wire       pfh_0f = k1q_pfh && !k1q_pfh66;
+wire       pfh_own0f = prefix_0f && !(k1q_pfu && pfh_d0_r);
 assign k1p_one_raw = one_raw;
 wire       one_rep = one_raw && (prefix_rep || (ln_op == 8'hf2) || (ln_op == 8'hf3));
-`Z486_KEEP_NODE wire prefix_0f_nf  = k1q_few ? prefix_0f  : one_0f;
-`Z486_KEEP_NODE wire prefix_rep_nf = k1q_few ? prefix_rep : one_rep;
+`Z486_KEEP_NODE wire prefix_0f_nf  = (k1q_few || k1q_blk) ? pfh_own0f  : (one_0f || pfh_0f);
+`Z486_KEEP_NODE wire prefix_rep_nf = (k1q_few || k1q_blk) ? prefix_rep : one_rep;
 // P2i Lab (romln, timing only, 2026-12-23; prefetch.sv): the ROMs' copies read the line that comes, and stand at a branch's target while the line on its way is
 // one's: without D1's prefixes then. The place in the line has the two cases of D1's advance in gates of its own.
 // +p2i_romln_break=4 (simulation only, a broken version for the checks ENTDUP and GRPSRC below): D1's prefixes at a target too.
@@ -613,8 +693,8 @@ logic [2:0] romln_break_sim = 3'd0;
 initial if (!$value$plusargs("p2i_romln_break=%d", romln_break_sim)) romln_break_sim = 3'd0;
 // synthesis translate_on
 wire k1q_pre_tgx = k1q_pre_tgt && (romln_break_sim != 3'd4);
-`Z486_KEEP_NODE wire prefix_0f_ln  = !k1q_pre_tgx && (k1q_none ? prefix_0f && (d1stay_break_sim != 3'd7) : one_0f);         // (d1stay)
-`Z486_KEEP_NODE wire prefix_rep_ln = !k1q_pre_tgx && (k1q_none ? prefix_rep && (d1stay_break_sim != 3'd7) : one_rep);
+`Z486_KEEP_NODE wire prefix_0f_ln  = !k1q_pre_tgx && ((k1q_none || k1q_blk) ? pfh_own0f && (d1stay_break_sim != 3'd7) : one_0f);         // (d1stay; pfxh: D1's own ones while it stands still)
+`Z486_KEEP_NODE wire prefix_rep_ln = !k1q_pre_tgx && ((k1q_none || k1q_blk) ? prefix_rep && (d1stay_break_sim != 3'd7) : one_rep);
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom [0:1023];
 initial $readmemh("pla_entry_rom.hex", entry_rom);
 `Z486_BLOCK_RAM reg [4*ENTRY_SLOT_BITS-1:0] entry_rom2 [0:1023];
@@ -699,7 +779,7 @@ reg [4*ENTRY_SLOT_BITS-1:0] group_rom_hold_r;
 // target's), 2 the flush's, 3 the held ones.
 // P2i Lab (d1stay): D1 goes on: the next instruction's words, the queue's or the line's; it waits for bytes: with none in view the line's, with one the queue's
 // again (the ModR/M byte may come), with two the ones it has.
-`Z486_KEEP_NODE wire [1:0] pick_nf = (k1p_pre_one || k1p_pre_hand) ? {1'b0, k1q_pre_b0_f} :
+`Z486_KEEP_NODE wire [1:0] pick_nf = (k1p_pre_one || k1p_pre_hand || k1q_blk) ? {1'b0, k1q_pre_b0_f} :
                                      k1q_none ? ((d1stay_break_sim == 3'd6) ? 2'd0 : 2'd1) : (k1q_few && (d1stay_break_sim != 3'd5)) ? 2'd0 : 2'd3;
 `Z486_KEEP_NODE wire [1:0] entry_pick_n = {q_flush ? !k1q_pre_fl : (pick_nf[1] || (k1p_hold_req && !i_issue)),
                                            q_flush ? k1q_pre_fl : (pick_nf[0] || (k1p_hold_req && !i_issue))};
@@ -815,8 +895,17 @@ wire           d1_crmov = prefix_0f && (opcode[7:3] == 5'b00100) && !(opcode[2] 
 initial if ($test$plusargs("p2i_eadis_break")) eadis_break_sim = 1'b1;
 // synthesis translate_on
 decoder_work_t handoff_d2;
+// P2i Lab (ppe, timing only, both cores, 2026-12-29): POP r/m with ESP as the base of its address, straight from the window's bytes (8F with a SIB byte whose base is ESP); it
+// came through the instruction's whole structure, into the address unit's selects (-5.17 ns at 110 MHz). Check "P2I PPE" (below). +p2i_ppe_break (simulation only, a broken
+// version for it): the SIB byte's base is not looked at.
+logic ppe_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_ppe_break")) ppe_break_sim = 1'b1;
+// synthesis translate_on
+wire  ppe_w = !prefix_0f && (opcode == 8'h8F) && addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100) && ((sib_b[2:0] == 3'b100) || ppe_break_sim);
 always_comb begin
     handoff_d2 = handoff_work;
+    handoff_d2.entry.ea_uses_post_pop_esp = ppe_w;                                                     // (ppe)
     // Resolve the direct ALU memory-load class in D1. Re-decoding opcode and
     // ModR/M from i_bus put this classification in series with VIPT hit
     // resolution and same-edge chained issue on the microcode-ROM address path.
@@ -837,10 +926,12 @@ always_comb begin
     handoff_d2.entry.vipt_rev = 1'b0;
     handoff_d2.entry.vipt_imm = 1'b0;
     handoff_d2.entry.vipt_srcreg = 1'b0;
+    handoff_d2.entry.vipt_st = 1'b0;                                                                   // P2i Lab (rmw1)
+    handoff_d2.entry.vipt_kcf = 1'b0;
 `ifdef P2I_CORE_FAST
     begin : cmpd_class
         logic [7:0] o;
-        logic       mem, cmp_reg, test_reg, cmp_imm, test_imm, reg_esp;
+        logic       mem, cmp_reg, test_reg, cmp_imm, test_imm, reg_esp, st_reg, st_imm, st_inc;
         o = handoff_work.entry.opcode;
         mem = !handoff_work.entry.has_0f && handoff_work.entry.has_modrm &&
               (handoff_work.entry.modrm[7:6] != 2'b11);
@@ -857,6 +948,19 @@ always_comb begin
         handoff_d2.entry.vipt_srcreg = ((cmp_reg && !o[1]) || test_reg) && !reg_esp;
         if (handoff_d2.entry.vipt_cmpf)
             handoff_d2.entry.vipt_alu = 1'b1;
+        // P2i Lab (rmw1): ADD OR AND SUB XOR [m],r and [m],imm, INC and DEC [m] in the same way: memory first, and their result goes back. Not vipt_alu: that they go so
+        // is decided in D2 (data_access.sv, d2_cand_st: a segment that may be written); else they stay what they were (RECIPE_ACTION_RMW_FAST). ADC, SBB, NOT, NEG: always.
+        st_reg = mem && (o[7:6] == 2'b00) && (o[2:1] == 2'b00) && (o[5:3] != 3'b111) && (o[5:4] != 2'b01) && !reg_esp;             // 00 01 08 09 20 21 28 29 30 31
+        st_imm = mem && ((o == 8'h80) || (o == 8'h81) || (o == 8'h83)) &&
+                 (handoff_work.entry.modrm[5:3] != 3'b111) && (handoff_work.entry.modrm[5:4] != 2'b01);
+        st_inc = mem && (o[7:1] == 7'b1111111) && (handoff_work.entry.modrm[5:4] == 2'b00);
+        handoff_d2.entry.vipt_st = st_reg || st_imm || st_inc;
+        handoff_d2.entry.vipt_kcf = st_inc;
+        if (st_reg || st_imm || st_inc) begin
+            handoff_d2.entry.vipt_rev = 1'b1;
+            handoff_d2.entry.vipt_imm = st_imm || st_inc;
+            handoff_d2.entry.vipt_srcreg = st_reg;
+        end
     end
 `endif
     // The recipe hazard mask is derived from this registered structural entry
@@ -870,6 +974,11 @@ always_comb begin
     if (handoff_work.entry.loop1)
         handoff_d2.entry.ea_base_onehot = 8'h02;
 `endif
+    // P2i Lab (lods3): LODS reads [(E)SI] at the issue
+    if (!handoff_work.entry.has_0f && (handoff_work.entry.opcode[7:1] == 7'b1010110)) begin
+        handoff_d2.entry.ea_base_onehot = 8'h40;
+        handoff_d2.entry.ind_is_ea = 1'b1;                                     // (the first level page table is asked for this address)
+    end
     // Match the i486 complex-EA rule: a displacement on an address that also
     // reads base and index requires a second D2 addition cycle. POP r/m may
     // add a synthetic post-pop ESP displacement even when none was encoded.
@@ -880,8 +989,7 @@ always_comb begin
     handoff_d2.entry.ea_complex =
         (|handoff_d2.entry.ea_base_onehot) &&
         (|handoff_d2.entry.ea_index_onehot) &&
-        (((modrm[7] ? (!modrm[6] && !eadis_break_sim) : modrm[6]) && !d1_crmov) ||
-         handoff_work.entry.ea_uses_post_pop_esp);
+        (((modrm[7] ? (!modrm[6] && !eadis_break_sim) : modrm[6]) && !d1_crmov) || ppe_w);             // (ppe)
     handoff_d2.entry.mem_seg = handoff_work.entry.stack_op ? SEG_SS :
         apply_seg_override_type(
             calc_default_seg_type(handoff_work.entry.modrm,
@@ -892,6 +1000,15 @@ always_comb begin
     handoff_d2.fields_fit = (handoff_work.lit2_kind == LIT_NONE) ||
         ({1'b0, handoff_work.lit1_size} + {1'b0, handoff_work.lit2_size} <= 4'd4);
 end
+// synthesis translate_off
+int p2i_ppe_n = 0;
+always @(posedge clk) if (reset_n && (d1_handoff || d1_preread_handoff) && (^{handoff_work.entry.ea_uses_post_pop_esp, ppe_w} !== 1'bx)) begin
+    if (ppe_w !== handoff_work.entry.ea_uses_post_pop_esp)
+        $fatal(1, "P2I PPE MISMATCH: %02x %02x %02x is a POP on ESP %b, before %b", opcode, modrm, sib_b, ppe_w, handoff_work.entry.ea_uses_post_pop_esp);
+    if (ppe_w) p2i_ppe_n <= p2i_ppe_n + 1;
+end
+final $display("[decoder] ppe coverage: POPs on ESP %0d", p2i_ppe_n);
+// synthesis translate_on
 // synthesis translate_off
 // P2I EADIS
 wire p2i_eadis_ref = (|handoff_d2.entry.ea_base_onehot) && (|handoff_d2.entry.ea_index_onehot) &&
@@ -938,16 +1055,17 @@ wire    p2i_pfx16 = (p2i_len_n >= 15) && !len15_off_sim && (len15_break_sim != 2
 assign  p2i_als_skip = p2i_pfx16;
 `endif
 always @(posedge clk) begin
-    if (reset_n && !q_flush && !len15_off_sim && (len15_break_sim == 2'd0) && (p2i_len_n >= 15) && (consume_prefix || consume_0f || struct_work.need_sib))
+    if (reset_n && !q_flush && !len15_off_sim && (len15_break_sim == 2'd0) && (p2i_len_n >= 15) && !k1q_blk && (consume_prefix || consume_0f || struct_work.need_sib))      // (pfxh: a byte to give back is still counted)
         $fatal(1, "P2I LEN15 MISMATCH: %0d bytes taken, then a prefix byte %b, 0F %b, a SIB byte %b", p2i_len_n, consume_prefix, consume_0f, struct_work.need_sib);
     if (!reset_n || q_flush) p2i_len_n <= 0;
     else if (d1_handoff) begin
-        p2i_len_n <= 0;
+        p2i_len_n <= k1q_pfh ? 1 : 0;                     // (pfxh)
         if (!len15_off_sim && (len15_break_sim == 2'd0) &&
             (((p2i_len_n + int'(struct_work.adv_len)) > 15) !== handoff_work.entry.length[4]))
             $fatal(1, "P2I LEN15 MISMATCH: %0d bytes and %0d, length %0d", p2i_len_n, struct_work.adv_len, handoff_work.entry.length);
         if (handoff_work.entry.length[4]) p2i_len15_n <= p2i_len15_n + 1;
-    end else if (consume_prefix || consume_0f) p2i_len_n <= p2i_len_n + 1;
+    end else if (consume_prefix || consume_0f) p2i_len_n <= p2i_len_n + (k1q_pfh ? 2 : 1);
+    else if (k1q_pfu) p2i_len_n <= p2i_len_n - 1;
 end
 final if (p2i_len15_n != 0) $display("[decoder] len15 coverage: %0d instructions of more than 15 bytes handed off", p2i_len15_n);
 // synthesis translate_on
@@ -1057,6 +1175,11 @@ logic [5:0] len2g_break_sim = 6'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_len2g_break=%d", len2g_break_sim)) len2g_break_sim = 6'd0;
 // synthesis translate_on
+`ifdef P2I_CORE_FAST
+localparam logic P5_C7 = 1'b1;                                                      // P2i Lab (p5): 0F C7 has a ModR/M byte (the same inputs in both gates)
+`else
+localparam logic P5_C7 = 1'b0;
+`endif
 function automatic logic [35:0] len2g_n(input logic of, input logic [3:0] hi, input logic [3:0] lo, input logic [1:0] m54);     // the opcode, bits 5:4 of ModR/M
     logic       a, e8;
     logic [1:0] u;
@@ -1071,7 +1194,7 @@ function automatic logic [35:0] len2g_n(input logic of, input logic [3:0] hi, in
         len2g_n[3]  = of ? (hi[3] ? (lo[2] || (lo[1:0] == 2'b11)) && (lo != 4'hE) : (lo[3:2] == 2'b00))
                          : (hi[3] ? !e8 && (lo[2] || !lo[1]) : !lo[2] && (e8 ? lo[0] : lo[1]));
         len2g_n[4]  = of ? (hi == 4'hB) || (hi == 4'hC) : (hi == 4'hF);
-        len2g_n[5]  = of ? (hi[2] ? (lo[3:1] == 3'b000) : (lo[3:1] == 3'b101)) : (lo[2:1] == 2'b11);
+        len2g_n[5]  = of ? (hi[2] ? (lo[3:1] == 3'b000) || (P5_C7 && (lo == 4'h7)) : (lo[3:1] == 3'b101)) : (lo[2:1] == 2'b11);
         // bit 0 of the opcode's length is 0
         len2g_n[6]  = of ? (hi == 4'h9) || ((hi == 4'hB) && !e8)
                          : (hi == 4'h7) || (((hi == 4'hB) || (hi == 4'hE)) && !e8) || (((hi == 4'hD) || (hi == 4'h8)) && e8);
@@ -1083,7 +1206,7 @@ function automatic logic [35:0] len2g_n(input logic of, input logic [3:0] hi, in
         len2g_n[11] = (hi[1:0] == 2'b00) ? (lo == 4'h1) : (hi[1:0] == 2'b01) ? (lo[3:1] == 3'b010) :
                       (hi[1:0] == 2'b10) ? (lo == 4'hB) : (lo == 4'h7) || (lo == 4'hE) || (lo == 4'hF);
         len2g_n[12] = of && ((hi == 4'h0) || (hi == 4'h1) || (hi == 4'h2) || (hi == 4'hA) || (hi == 4'hC));
-        len2g_n[13] = hi[3] ? (hi[1] ? (lo == 4'h3) || (lo == 4'h5) || (lo == 4'h6) || (lo == 4'h7) || (lo == 4'hB) || (lo == 4'hD) || (lo == 4'hF) : (lo[3:1] == 3'b000))
+        len2g_n[13] = hi[3] ? (hi[1] ? (lo == 4'h3) || (lo == 4'h5) || (lo == 4'h6) || (lo == 4'h7) || (lo == 4'hB) || (lo == 4'hD) || (lo == 4'hF) : (lo[3:1] == 3'b000) || (P5_C7 && (lo == 4'h7)))
                             : (hi[1] ? (lo <= 4'h4) || (lo == 4'h6) : (lo[3:2] == 2'b00));
         len2g_n[14] = of ? (hi == 4'hB) : (hi == 4'h0);
         len2g_n[15] = of ? (lo == 4'hB) : (lo == 4'hF);
@@ -1143,7 +1266,7 @@ bit [511:0] p2i_lg_seen = '0;
 always @(posedge clk) if (reset_n) begin
     if (k1q_len !== k1q[18:0])
         $fatal(1, "P2I LEN2G MISMATCH: the length's bytes %05x, the window's %05x", k1q_len, k1q[18:0]);
-    if ((prefix_0f || !is_prefix(opcode)) && ({p2i_lg_ha, p2i_lg_hb, advsum_opc[3]} !== {k1p_pre_ha, k1p_pre_hb, k1p_lp[0] || k1p_lp[12]}))
+    if ((prefix_0f || !is_prefix(opcode)) && (P5_C7 || !prefix_0f || (opcode != 8'hC7)) && ({p2i_lg_ha, p2i_lg_hb, advsum_opc[3]} !== {k1p_pre_ha, k1p_pre_hb, k1p_lp[0] || k1p_lp[12]}))
         $fatal(1, "P2I LEN2G MISMATCH: %02x %02x %02x (0F %b, 32 bits %b %b) is %0d and %0d bytes long, by the table %0d and %0d", opcode, modrm, sib_b, prefix_0f, data32, addr32,
                k1p_pre_ha, k1p_pre_hb, p2i_lg_ha, p2i_lg_hb);
     if (d1_handoff && !q_flush) begin
@@ -1207,8 +1330,10 @@ wire incoming_capture = d1_handoff;
 // puts the instruction into D2, with its first microcode word (ROM port B), its address registers and its
 // literals, and D1 behind it. It issues in the next clock: a taken branch costs two.
 //
-// - One entry for each target line (256, linear bits 11:4): the place in the line (bits 3:0), CS.D and
-//   pe_enable as the instruction was decoded, where it ends, its decoded fields, its first literal window.
+// - One entry for each half of a target line (dtc2, 2026-12-29; one for each line before: 512, linear bits 11:3): the place in the half (bits
+//   2:0), CS.D and pe_enable as the instruction was decoded, where it ends, its decoded fields, its first literal window. Two targets in
+//   one line threw each other out at every turn of a loop. Whether an entry counts stands in two small RAMs of a bit for each line, one for
+//   the lower halves and one for the upper ones, so that a line that comes in ends both of its entries at once.
 // - Kept: the first instruction after a flush that took its line from the target lines, when it lies whole in
 //   that line, or in it and the next one of the same page, when the flush took both (dtx, 2026-12-20: 16 % of the targets in
 //   Quake; a clock each). Not a relative branch (D2 would need its target line a clock before it can ask for it), nor a
@@ -1229,9 +1354,8 @@ wire incoming_capture = d1_handoff;
 // CS.D is not compared; 4, D1 goes on at the target, not behind its first instruction; 5, a line that was ended
 // counts as kept when it comes in again.
 typedef struct packed {
-    logic        v;                     // valid
     logic        x;                     // P2i Lab (dtx): the instruction goes on in the next line
-    logic [3:0]  t;                     // linear bits 3:0 of the target
+    logic [2:0]  t;                     // linear bits 2:0 of the target (dtc2: bit 3 is in the entry's address; whether it counts, beside)
     logic        d;                     // decoded with CS.D set
     logic        pe;                    //   and with pe_enable
     logic [4:0]  e;                     // t + the length
@@ -1267,7 +1391,10 @@ typedef struct packed {
     logic        vipt_rev;
     logic        vipt_imm;
     logic        vipt_srcreg;
+    logic        vipt_st;
+    logic        vipt_kcf;
     logic        sh1w;
+    logic        shl1;
     logic        cmptest_is_cmp;
     logic        port_io;
     logic        ind_is_ea;
@@ -1295,7 +1422,7 @@ typedef struct packed {
     recipe_meta_t recipe;
     logic [2:0]  recipe_early;
 } dtc_ent_t;
-localparam integer DTC_W = 212;         // its bits
+localparam integer DTC_W = 213;         // its bits
 // synthesis translate_off
 initial if ($bits(dtc_ent_t) != DTC_W) $fatal(1, "P2I DTC: an entry has %0d bits", $bits(dtc_ent_t));
 // synthesis translate_on
@@ -1311,7 +1438,16 @@ reg  [DTC_W-1:0] dtc_q;                 // the answer of the last read (the RAM'
 dtc_ent_t        dtc_e;
 assign dtc_e = dtc_q;
 reg              dtc_rd_r;              // ...for a relative branch
-assign dtc_sel  = dtc_e.v && ((dtc_e.t == dtc_t[3:0]) || (dtc_break_sim == 4'd2)) &&
+// P2i Lab (dtc2): +p2i_dtc2_off (simulation): an entry that is written ends the one of the line's other half, one for each line as before;
+// +p2i_dtc2_break (simulation only, a broken version for the checks): a line that comes in ends the lower half's entry alone.
+logic            dtc2_off_sim = 1'b0, dtc2_break_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_dtc2_off")) dtc2_off_sim = 1'b1;
+initial if ($test$plusargs("p2i_dtc2_break")) dtc2_break_sim = 1'b1;
+// synthesis translate_on
+reg              dtc_v0_q, dtc_v1_q;    // the entries of the two halves of the line read count
+wire             dtc_v = dtc_t[3] ? dtc_v1_q : dtc_v0_q;
+assign dtc_sel  = dtc_v && ((dtc_e.t == dtc_t[2:0]) || (dtc_break_sim == 4'd2)) &&
                   ((dtc_e.d == D) || (dtc_break_sim == 4'd3)) && (dtc_e.pe == pe_next) &&
                   dtc_rd_r && dtc_ok && !dtc_off_sim;
 // P2i Lab (dtcmode, timing only, 2026-12-23): the fetch unit's own copy (dtc_sel_f), with the mode from two registers: code32_r of this unit, two clocks behind
@@ -1327,7 +1463,7 @@ logic [2:0] p2i_dtm_b = 3'd0;
 initial if (!$value$plusargs("p2i_dtcmode_break=%d", p2i_dtm_b)) p2i_dtm_b = 3'd0;
 always @* dtcmode_break_sim = (p2i_dtm_b == 3'd1) || ((p2i_dtm_b == 3'd3) && (dtc_e.pe == pe_enable)) || ((p2i_dtm_b == 3'd4) && (dtc_e.d == code32_r));
 // synthesis translate_on
-assign dtc_sel_f = dtc_e.v && ((dtc_e.t == dtc_t[3:0]) || (dtc_break_sim == 4'd2)) &&
+assign dtc_sel_f = dtc_v && ((dtc_e.t == dtc_t[2:0]) || (dtc_break_sim == 4'd2)) &&
                    ((((dtc_e.d == code32_r) || (dtc_break_sim == 4'd3)) && (dtc_e.pe == pe_enable)) || dtcmode_break_sim) &&
                    dtc_rd_r && dtc_ok && !dtc_off_sim;
 // P2i Lab (dtpar, timing only, 2026-12-24): dtc_sel_f stood two gates behind the RAM that keeps the instructions, and chose the place of the flush's
@@ -1339,15 +1475,15 @@ logic [1:0] dtpar_break_sim = 2'd0;
 initial if (!$value$plusargs("p2i_dtpar_break=%d", dtpar_break_sim)) dtpar_break_sim = 2'd0;
 // synthesis translate_on
 `Z486_KEEP_NODE wire [2:0] dtc_par;
-assign dtc_par[0] = dtc_e.v && dtc_rd_r && dtc_ok && !dtc_off_sim && ((dtc_e.t[0] == dtc_t[0]) || (dtc_break_sim == 4'd2) || (dtpar_break_sim == 2'd1));
-assign dtc_par[1] = (dtc_e.t[3:1] == dtc_t[3:1]) || (dtc_break_sim == 4'd2);
+assign dtc_par[0] = dtc_v && dtc_rd_r && dtc_ok && !dtc_off_sim;                                   // (dtc2: five inputs; the place, six)
+assign dtc_par[1] = ((dtc_e.t[2:1] == dtc_t[2:1]) && ((dtc_e.t[0] == dtc_t[0]) || (dtpar_break_sim == 2'd1))) || (dtc_break_sim == 4'd2);
 assign dtc_par[2] = (((dtc_e.d == code32_r) || (dtc_break_sim == 4'd3)) && (dtc_e.pe == pe_enable)) || dtcmode_break_sim || (dtpar_break_sim == 2'd2);
 assign dtc_sel_p  = dtc_par;
 // synthesis translate_off
 longint p2i_dtp_n [0:1] = '{default: 0};
 always @(posedge clk) if (reset_n) begin
     if ((&dtc_par) !== dtc_sel_f)
-        $fatal(1, "P2I DTPAR MISMATCH: the target's instruction is kept: parts %b, whole %b (its place %h, target %h)", dtc_par, dtc_sel_f, dtc_e.t, dtc_t[3:0]);
+        $fatal(1, "P2I DTPAR MISMATCH: the target's instruction is kept: parts %b, whole %b (its place %h, target %h)", dtc_par, dtc_sel_f, dtc_e.t, dtc_t[2:0]);
     if (q_flush && dtc_hit && (&dtc_par)) p2i_dtp_n[0] <= p2i_dtp_n[0] + 1;
     if (q_flush && dtc_hit && !(&dtc_par) && ((dtc_par[0] + dtc_par[1] + dtc_par[2]) == 2'd2)) p2i_dtp_n[1] <= p2i_dtp_n[1] + 1;
 end
@@ -1355,7 +1491,7 @@ final $display("[decoder] dtpar coverage: flushes into a kept instruction %0d, i
 longint p2i_dtm_n [0:2] = '{default: 0};
 wire    p2i_dtm_f = q_flush && dtc_hit;                                         // a flush that reads the select
 wire    p2i_dtm_s = {code32_r, pe_enable} === {D, pe_next};                     // the two registers are up to date
-wire    p2i_dtm_o = dtc_e.v && (dtc_e.t == dtc_t[3:0]) && dtc_rd_r && dtc_ok && !dtc_off_sim &&
+wire    p2i_dtm_o = dtc_v && (dtc_e.t == dtc_t[2:0]) && dtc_rd_r && dtc_ok && !dtc_off_sim &&
                     ((dtc_e.d != D) || (dtc_e.pe != pe_next));                  // the answer is one kept in another mode: only the mode says no
 always @(posedge clk) if (reset_n) begin
     if ((p2i_dtm_f || p2i_dtm_s) && (dtc_sel_f !== dtc_sel))
@@ -1407,7 +1543,10 @@ function automatic decoder_work_t dtc_unpack(input dtc_ent_t x);
         w.entry.vipt_rev = x.vipt_rev;
         w.entry.vipt_imm = x.vipt_imm;
         w.entry.vipt_srcreg = x.vipt_srcreg;
+        w.entry.vipt_st = x.vipt_st;
+        w.entry.vipt_kcf = x.vipt_kcf;
         w.entry.sh1w = x.sh1w;
+        w.entry.shl1 = x.shl1;
         w.entry.cmptest_is_cmp = x.cmptest_is_cmp;
         w.entry.port_io = x.port_io;
         w.entry.ind_is_ea = x.ind_is_ea;
@@ -1478,6 +1617,7 @@ end
 final $display("[decoder] hasmod coverage: opcodes without a ModR/M byte %0d, with one %0d, MOV CRn, DRn, TRn %0d", p2i_hm_n[0], p2i_hm_n[1], p2i_hm_n[2]);
 // synthesis translate_on
 assign d1_ea_on = ear_on;
+assign d1_ea_si = !prefix_0f && (opcode[7:1] == 7'b1010110);                                                     // P2i Lab (lods3)
 `ifdef P2I_CORE_FAST
 assign d1_ea_cx = !prefix_0f && (opcode[7:1] == 7'b1110001) && (data32 == addr32) &&                      // (instr_loop1)
                   (prefix_rep_lock == PREFIX_NOREPLOCK) && !prefix_lock && !fast_off && !loop1_off_sim && (earraw_break_sim != 2'd2);
@@ -1497,6 +1637,8 @@ always_ff @(posedge clk or negedge reset_n) begin
         prefix_rep_lock <= PREFIX_NOREPLOCK;
         prefix_lock <= 1'b0;
         prefix_seg <= PREFIX_NOSEG;
+        pfh_d0_r <= 1'b0;
+        pfh_d6_r <= 1'b0;
     end else if (q_flush) begin
         code32_r <= D;
 `ifdef P2I_CORE_FAST
@@ -1554,6 +1696,23 @@ always_ff @(posedge clk or negedge reset_n) begin
             prefix_lock <= 1'b0;
             prefix_seg <= PREFIX_NOSEG;
         end
+        // P2i Lab (pfxh): what the byte taken too makes of it; and given back, when it was another one (D1 stands still then)
+        pfh_d0_r <= k1q_pfh && !k1q_pfh66 && (d1_handoff || (consume_prefix && !prefix_count[3]));
+        pfh_d6_r <= k1q_pfh && k1q_pfh66 && d1_handoff;
+        if (k1q_pfh && !k1q_pfh66 && (d1_handoff || (consume_prefix && !prefix_count[3])))
+            prefix_0f <= 1'b1;
+        if (k1q_pfh && k1q_pfh66 && d1_handoff) begin
+            prefix_66 <= 1'b1;
+            if (pfxh_break_sim != 3'd4) prefix_count <= 4'd1;
+        end
+        if (k1q_pfu && (pfxh_break_sim != 3'd3)) begin
+            if (pfh_d0_r)
+                prefix_0f <= 1'b0;
+            if (pfh_d6_r) begin
+                prefix_66 <= 1'b0;
+                prefix_count <= 4'd0;
+            end
+        end
 
         // D2 takes D1's instruction when it is empty or its instruction issues.
         if (d1_handoff) begin
@@ -1603,7 +1762,10 @@ always_ff @(posedge clk) begin
         skel.entry.vipt_rev <= skl_q[1] ? dtc_work.entry.vipt_rev : handoff_d2.entry.vipt_rev;
         skel.entry.vipt_imm <= skl_q[1] ? dtc_work.entry.vipt_imm : handoff_d2.entry.vipt_imm;
         skel.entry.vipt_srcreg <= skl_q[1] ? dtc_work.entry.vipt_srcreg : handoff_d2.entry.vipt_srcreg;
+        skel.entry.vipt_st <= skl_q[1] ? dtc_work.entry.vipt_st : handoff_d2.entry.vipt_st;
+        skel.entry.vipt_kcf <= skl_q[1] ? dtc_work.entry.vipt_kcf : handoff_d2.entry.vipt_kcf;
         skel.entry.sh1w <= skl_q[1] ? dtc_work.entry.sh1w : handoff_d2.entry.sh1w;
+        skel.entry.shl1 <= skl_q[1] ? dtc_work.entry.shl1 : handoff_d2.entry.shl1;
         skel.entry.cmptest_is_cmp <= skl_q[1] ? dtc_work.entry.cmptest_is_cmp : handoff_d2.entry.cmptest_is_cmp;
         skel.entry.branch_condition <= skl_q[1] ? dtc_work.entry.branch_condition : handoff_d2.entry.branch_condition;
         skel.entry.decoded_alu_op <= skl_q[1] ? dtc_work.entry.decoded_alu_op : handoff_d2.entry.decoded_alu_op;
@@ -1688,6 +1850,8 @@ always_ff @(posedge clk) begin
         skel_cls.slot_wr <= skl_q[2] ? skl_ck.slot_wr : skl_ch.slot_wr;
         skel_cls.early_load <= skl_q[2] ? skl_ck.early_load : skl_ch.early_load;
         skel_cls.x87m <= skl_q[2] ? skl_ck.x87m : skl_ch.x87m;
+        skel_cls.st <= skl_q[2] ? skl_ck.st : skl_ch.st;                                          // P2i Lab (rmw1)
+        skel_cls.st_ok <= skl_q[2] ? skl_ck.st_ok : skl_ch.st_ok;
         skel_cls.ea_rd <= skl_q[2] ? skl_ck.ea_rd : skl_ch.ea_rd;
     end
 end
@@ -1801,7 +1965,7 @@ wire       d2_late_capture = skel_v && !d2_window_valid && bytes_ok;
 // A retained prefetch fault becomes architectural only when one of the decode
 // stages is genuinely blocked on bytes, not while D1 is merely waiting for
 // D2 to take its instruction.
-wire d1_bytes_blocked = !skel_v && !consume_prefix && !consume_0f &&
+wire d1_bytes_blocked = !skel_v && !consume_prefix && !consume_0f && !k1q_blk &&
                         !d1_struct_ready;
 wire d2_bytes_blocked = skel_v && !d2_window_valid && !bytes_ok;
 assign fetch_blocked = d1_bytes_blocked || d2_bytes_blocked;
@@ -2084,13 +2248,12 @@ wire             dtc_try = dtc_pend_r && skel_v && skel_window_valid_r && skel_w
                            !(skel.entry.length[4] && !len15_off_sim) &&                                   // (len15: not one that faults)
                            (!dtx_cross || (dtx_two_r && !dtx_off_d_sim));
 wire             dtc_end_now = dtc_clr && (dtc_break_sim != 4'd1);
-wire             dtc_we  = dtc_end_now || dtc_try;
-wire [7:0]       dtc_wa  = dtc_end_now ? dtc_clr_i : dtc_wt_r[11:4];
+wire             dtc_we  = dtc_try && !dtc_end_now;                         // (dtc2: an entry; its end is a write beside it)
+wire [7:0]       dtc_wa  = dtc_end_now ? dtc_clr_i : dtc_wt_r[11:4];        // the line of either
 dtc_ent_t        dtc_wd;
 always_comb begin
-    dtc_wd.v = !dtc_end_now;
-    dtc_wd.x = !dtc_end_now && dtx_cross;
-    dtc_wd.t = dtc_wt_r[3:0];
+    dtc_wd.x = dtx_cross;
+    dtc_wd.t = dtc_wt_r[2:0];
     dtc_wd.d = skel_d_r;
     dtc_wd.pe = skel_pe_r;
     dtc_wd.e = dtc_we_end;
@@ -2126,7 +2289,10 @@ always_comb begin
     dtc_wd.vipt_rev = skel.entry.vipt_rev;
     dtc_wd.vipt_imm = skel.entry.vipt_imm;
     dtc_wd.vipt_srcreg = skel.entry.vipt_srcreg;
+    dtc_wd.vipt_st = skel.entry.vipt_st;
+    dtc_wd.vipt_kcf = skel.entry.vipt_kcf;
     dtc_wd.sh1w = skel.entry.sh1w;
+    dtc_wd.shl1 = skel.entry.shl1;
     dtc_wd.cmptest_is_cmp = skel.entry.cmptest_is_cmp;
     dtc_wd.port_io = skel.entry.port_io;
     dtc_wd.ind_is_ea = skel.entry.ind_is_ea;
@@ -2155,12 +2321,29 @@ always_comb begin
     dtc_wd.recipe_early = skel.entry.recipe_early;
 end
 wire [DTC_W-1:0] dtc_wq = dtc_wd;
-`Z486_BLOCK_RAM reg [DTC_W-1:0] dtc_ram [0:255];
+`Z486_BLOCK_RAM reg [DTC_W-1:0] dtc_ram [0:511];
 always_ff @(posedge clk) begin
     if (dtc_we)
-        dtc_ram[dtc_wa] <= dtc_wq;
+        dtc_ram[dtc_wt_r[11:3]] <= dtc_wq;
     if (dtc_rd)
         dtc_q <= dtc_ram[dtc_ra];
+end
+// P2i Lab (dtc2): which entries count, a bit for each line and half
+`Z486_BLOCK_RAM reg dtc_v0_ram [0:255];
+`Z486_BLOCK_RAM reg dtc_v1_ram [0:255];
+wire dtc_v0_we = dtc_end_now || (dtc_try && (!dtc_wt_r[3] || dtc2_off_sim));
+wire dtc_v1_we = (dtc_end_now && !dtc2_break_sim) || (dtc_try && !dtc_end_now && (dtc_wt_r[3] || dtc2_off_sim));
+always_ff @(posedge clk) begin
+    if (dtc_v0_we)
+        dtc_v0_ram[dtc_wa] <= !dtc_end_now && !dtc_wt_r[3];
+    if (dtc_rd)
+        dtc_v0_q <= dtc_v0_ram[dtc_ra[8:1]];
+end
+always_ff @(posedge clk) begin
+    if (dtc_v1_we)
+        dtc_v1_ram[dtc_wa] <= !dtc_end_now && dtc_wt_r[3];
+    if (dtc_rd)
+        dtc_v1_q <= dtc_v1_ram[dtc_ra[8:1]];
 end
 wire dtc_clr_t = dtc_end_now && (dtc_clr_i == dtc_t[11:4]);
 always_ff @(posedge clk or negedge reset_n) begin
@@ -2242,24 +2425,28 @@ always_comb begin
     p2i_dtc_ref.entry.branch_rel8 = 1'b0;
 end
 reg            p2i_dtc_wr_r = 1'b0;             // one clock behind a write: read back as a use would
-reg  [7:0]     p2i_dtc_wa_r;
+reg  [8:0]     p2i_dtc_wa_r;
+longint        p2i_dtc2_n = 0;                    // (dtc2) decoded targets taken while the line's other half has one too
 decoder_work_t p2i_dtc_ref_r;
 decoder_work_t p2i_dtc_bk;
 longint p2i_dtc_nw = 0, p2i_dtc_nu = 0, p2i_dtc_nc = 0, p2i_dtc_nt = 0, p2i_dtc_nl = 0;
 longint p2i_dtx_nw = 0, p2i_dtx_nu = 0, p2i_dtx_ne = 0, p2i_dtx_np = 0;
-dtc_ent_t p2i_dtx_old;
-assign  p2i_dtx_old = dtc_ram[dtc_clr_i];
+dtc_ent_t p2i_dtx_old0, p2i_dtx_old1;                                              // (dtc2) the entries that a line ends
+assign  p2i_dtx_old0 = dtc_ram[{dtc_clr_i, 1'b0}];
+assign  p2i_dtx_old1 = dtc_ram[{dtc_clr_i, 1'b1}];
+wire [1:0] p2i_dtx_ov = {dtc_v1_ram[dtc_clr_i], dtc_v0_ram[dtc_clr_i]}, p2i_dtx_ox = {p2i_dtx_old1.x, p2i_dtx_old0.x};
 always @(posedge clk) begin
     p2i_dtc_wr_r <= reset_n && dtc_try && !dtc_end_now;
-    p2i_dtc_wa_r <= dtc_wa;
+    p2i_dtc_wa_r <= dtc_wt_r[11:3];
     p2i_dtc_ref_r <= p2i_dtc_ref;
     if (reset_n) begin
         if (dtc_try && !dtc_end_now) p2i_dtc_nw <= p2i_dtc_nw + 1;
         if (dtc_try && dtc_end_now && i_issue) p2i_dtc_nl <= p2i_dtc_nl + 1;
         if (dtc_try && !dtc_end_now && dtx_cross) p2i_dtx_nw <= p2i_dtx_nw + 1;
         if (dtc_take && dtx_x) p2i_dtx_nu <= p2i_dtx_nu + 1;
-        if (dtc_end_now && p2i_dtx_old.v && p2i_dtx_old.x) p2i_dtx_ne <= p2i_dtx_ne + 1;
-        if (dtc_end_now && p2i_dtx_old.v && !p2i_dtx_old.x) p2i_dtx_np <= p2i_dtx_np + 1;
+        if (dtc_end_now) p2i_dtx_ne <= p2i_dtx_ne + $countones(p2i_dtx_ov & p2i_dtx_ox);
+        if (dtc_end_now) p2i_dtx_np <= p2i_dtx_np + $countones(p2i_dtx_ov & ~p2i_dtx_ox);
+        if (dtc_take && dtc_v0_q && dtc_v1_q) p2i_dtc2_n <= p2i_dtc2_n + 1;
         if (dtc_take) p2i_dtc_nu <= p2i_dtc_nu + 1;
         if (dtc_end_now) p2i_dtc_nc <= p2i_dtc_nc + 1;
         if (q_flush && dtc_hit && dtc_rd_r) p2i_dtc_nt <= p2i_dtc_nt + 1;
@@ -2277,6 +2464,7 @@ always @(posedge clk)
                p2i_dtc_ref_r.entry.modrm, p2i_dtc_ref_r.entry.has_0f);
 final $display("[z486] dtc coverage: taken relative branches to a kept line %0d, with their target's instruction decoded %0d; entries written %0d (lost %0d), ended %0d (%0d bits each)",
                p2i_dtc_nt, p2i_dtc_nu, p2i_dtc_nw, p2i_dtc_nl, p2i_dtc_nc, DTC_W);
+final $display("[z486] dtc2 coverage: decoded targets taken in a line whose other half has one too %0d", p2i_dtc2_n);
 final $display("[z486] dtx coverage: instructions across two lines kept decoded %0d, taken %0d; valid entries ended: across two lines %0d, others %0d",
                p2i_dtx_nw, p2i_dtx_nu, p2i_dtx_ne, p2i_dtx_np);
 // synthesis translate_on
@@ -2398,8 +2586,8 @@ logic bjcc_break_sim = 1'b0;
 initial if ($test$plusargs("p2i_bjcc_off")) bjcc_off_sim = 1'b1;
 initial if ($test$plusargs("p2i_bjcc_break")) bjcc_break_sim = 1'b1;   // broken on purpose: rel8 bit 14
 // synthesis translate_on
-// P2i Lab (bjh), Fast core only, 2026-12-09: a direction hint for Jccs. 64 2-bit saturating counters
-// indexed by the Jcc opcode's linear bits 7:2 (bjh_ridx from prefetch.sv: registers), read in D1 and
+// P2i Lab (bjh), Fast core only, 2026-12-09: a direction hint for Jccs. 256 3-bit counters (bjh2,
+// below) indexed by the Jcc opcode's linear bits 9:2 (bjh_ridx from prefetch.sv: registers), read in D1 and
 // written by z486.sv one clock after the Jcc's branch uStep (the outcome branch_redirect). A Jcc whose
 // counter is below 2 (predicted not taken) does not halt the sequential prefetch (bjcc) and asks for
 // no target line (z486.sv pf_spec_req, through skel_bjh_nt); taken after all, its flush fetches the
@@ -2421,11 +2609,20 @@ wire d1_jcc_sign = prefix_0f ? (data32 ? k1q[39] : k1q[23]) :
 // P2i Lab (bjhram, space only, 2026-12-23): the counters stand in a memory block of the device (MLAB, read without a clock, as the TLB's
 // copies in paging_tlb.sv) instead of 128 registers with their 64:1 selects. Bit 1 is kept inverted: the block starts at zero, which is
 // then "weakly taken", as before. In the clock behind a counter's write its read is not timed against that write (no_rw_check): bjhrw, below.
-`Z486_DISTRIBUTED_RAM logic [1:0] bjh_ctr [0:63];
+// P2i Lab (bjh2, 2026-12-30): the counters are 256 (linear bits 9:2; there were 64), and each has six states (bjh3; z486.sv, bjh_step): a taken jump
+// goes one up to 5, one that is not taken goes one down to 0. 4 and 5 say "taken": the hint and the strong guess of brt1, which turns the front end before the jump
+// is decided, are the same bit. (Measured clock by clock in Quake, DOOM, 3DBench and Windows 95: a strong guess that comes true saves 0.6 to 1 clock, a wrong one
+// costs 1.0 to 1.4, so it pays from 60 % taken on; bjh2, one day older, asked for four in a row.) +p2i_bjh2_off (simulation only): the former 64 counters of two
+// bits, the former cycles exactly.
+`Z486_DISTRIBUTED_RAM logic [2:0] bjh_ctr [0:255];
+logic bjh2_off_sim = 1'b0;
 // synthesis translate_off
-initial for (int k = 0; k < 64; k++) bjh_ctr[k] = 2'd0;      // weakly taken at power-up
+initial if ($test$plusargs("p2i_bjh2_off")) bjh2_off_sim = 1'b1;
 // synthesis translate_on
-always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= {!bjh_wctr[1], bjh_wctr[0]};
+// synthesis translate_off
+initial for (int k = 0; k < 256; k++) bjh_ctr[k] = 3'd0;     // weakly taken at power-up
+// synthesis translate_on
+always_ff @(posedge clk) if (bjh_we) bjh_ctr[bjh_widx] <= {bjh_wctr[2], !bjh_wctr[1], bjh_wctr[0]};
 // P2i Lab (bjhrw, a correction, 2026-12-28): not in the clock behind its write. "Either value" was not the whole truth: the hint goes into six registers at the
 // same clock edge (the fetch that leaves, the D2 instruction's marks ..), and a value that comes late may reach some of them only. The counter written at the last
 // clock edge comes from its copy in registers. The simulation's cycles are the same (it gave the new value at once). Check "P2I BJHRW": the hint against a plain
@@ -2438,27 +2635,27 @@ initial if ($test$plusargs("p2i_bjhrw_off")) bjhrw_off_sim = 1'b1;
 initial if (!$value$plusargs("p2i_bjhrw_break=%d", bjhrw_break_sim)) bjhrw_break_sim = 2'd0;
 // synthesis translate_on
 reg         bjh_new_r;
-reg   [5:0] bjh_nidx_r;
-reg   [1:0] bjh_nval_r;
+reg   [7:0] bjh_nidx_r;
+reg   [2:0] bjh_nval_r;
 always_ff @(posedge clk) begin
     bjh_new_r  <= bjh_we;
     bjh_nidx_r <= bjh_widx;
-    bjh_nval_r <= {!bjh_wctr[1], bjh_wctr[0]};
+    bjh_nval_r <= {bjh_wctr[2], !bjh_wctr[1], bjh_wctr[0]};
 end
 wire        bjh_fresh = bjh_new_r && ((bjh_nidx_r == bjh_ridx) || (bjhrw_break_sim == 2'd2)) && !bjhrw_off_sim && (bjhrw_break_sim != 2'd1);
-wire  [1:0] d1_bjh_raw = bjh_fresh ? bjh_nval_r : (bjh_ctr[bjh_ridx] ^ {2{bjh_soon_sim}});
+wire  [2:0] d1_bjh_raw = bjh_fresh ? bjh_nval_r : (bjh_ctr[bjh_ridx] ^ {3{bjh_soon_sim}});
 // synthesis translate_off
 logic       p2i_bw_we_r = 1'b0;
-logic [5:0] p2i_bw_ix_r = 6'd0;
-logic [1:0] p2i_bw_t [0:63];
-logic [1:0] p2i_bw_o_r = 2'd0;                        // what stood there before the write
+logic [7:0] p2i_bw_ix_r = 8'd0;
+logic [2:0] p2i_bw_t [0:255];
+logic [2:0] p2i_bw_o_r = 3'd0;                        // what stood there before the write
 longint     p2i_bw_n [0:2] = '{default: 0};
-initial for (int k = 0; k < 64; k++) p2i_bw_t[k] = 2'd0;
+initial for (int k = 0; k < 256; k++) p2i_bw_t[k] = 3'd0;
 always_ff @(posedge clk) begin
     p2i_bw_we_r <= bjh_we;
     p2i_bw_ix_r <= bjh_widx;
     if (bjh_we) begin
-        p2i_bw_t[bjh_widx] <= {!bjh_wctr[1], bjh_wctr[0]};
+        p2i_bw_t[bjh_widx] <= {bjh_wctr[2], !bjh_wctr[1], bjh_wctr[0]};
         p2i_bw_o_r <= p2i_bw_t[bjh_widx];
     end
 end
@@ -2475,9 +2672,10 @@ end
 final $display("[decoder] bjhrw coverage: conditional jumps leaving D1 %0d, in the clock behind their counter's write %0d, with another direction than before it %0d", p2i_bw_n[0], p2i_bw_n[1],
                p2i_bw_n[2]);
 // synthesis translate_on
-wire [1:0] d1_bjh_ctr = {!d1_bjh_raw[1], d1_bjh_raw[0]};
+wire [2:0] d1_bjh_ctr = {d1_bjh_raw[2], !d1_bjh_raw[1], d1_bjh_raw[0]};
+wire       d1_bjh_str = bjh2_off_sim ? (d1_bjh_ctr == 3'd3) : d1_bjh_ctr[2];           // (bjh3: the strong guess)
 wire d1_is_jcc = (d1_issue_entry.rel_branch_kind == REL_BRANCH_JCC);
-wire d1_bjh_nt = !bjh_off_sim && (d1_bjh_ctr[1] == bjh_flip_sim);
+wire d1_bjh_nt = !bjh_off_sim && ((bjh2_off_sim ? d1_bjh_ctr[1] : d1_bjh_ctr[2]) == bjh_flip_sim);
 wire d1_jcc_back = !bjcc_off_sim && d1_is_jcc && d1_jcc_sign && !d1_bjh_nt;
 logic skel_jcc_back_r;   // the D2 instruction is a backward Jcc (loaded with skel)
 always_ff @(posedge clk or negedge reset_n) begin
@@ -2488,11 +2686,11 @@ always_ff @(posedge clk or negedge reset_n) begin
     else if (d1_handoff)
         skel_jcc_back_r <= d1_jcc_back && (k1q_avail >= {1'b0, handoff_adv});
 end
-logic [7:0] skel_bjh_r;     // P2i Lab (bjh): the D2 instruction's {index, counter} as read in D1
+logic [10:0] skel_bjh_r;    // P2i Lab (bjh): the D2 instruction's {index, counter} as read in D1
 logic       skel_bjh_nt_r;  //   the D2 instruction is a Jcc predicted not taken
 always_ff @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
-        skel_bjh_r <= 8'd0;
+        skel_bjh_r <= 11'd0;
         skel_bjh_nt_r <= 1'b0;
     end else if (q_flush)
         skel_bjh_nt_r <= 1'b0;
@@ -2501,11 +2699,34 @@ always_ff @(posedge clk or negedge reset_n) begin
         skel_bjh_nt_r <= d1_is_jcc && d1_bjh_nt;
     end
 end
+// P2i Lab (brt1; z486.sv): JMP rel, or a Jcc with a strong guess (bjh2), without a prefix, all its bytes in the window.
+function automatic logic bg_far(input logic [19:0] x);
+    bg_far = !((&x) || !(|x));
+endfunction
+wire bg_jcc = (opcode[7:4] == 4'h7) || (njcc_row && njcc_pair);
+wire bg_jmp = (opcode == 8'hEB) || (opcode == 8'hE9);
+// P2i Lab (loop2, the Fast core, 2026-12-30): LOOP too (loop1: it is a relative branch whose condition is its count register, and its counter learns as a Jcc's does). Guessed, it issues with the
+// register's answer turned round: its own step jumps, to the address behind it, when the loop ENDS (hardwired_control.sv branch_ustep_go_r). 3DBench's loops: a clock less each time round.
+// +p2i_loop2_off (simulation): never guessed, two clocks; +p2i_loop2_break (simulation only, a broken version for it): the answer is not turned round.
+logic loop2_off_sim = 1'b0;
+// synthesis translate_off
+initial if ($test$plusargs("p2i_loop2_off")) loop2_off_sim = 1'b1;
+// synthesis translate_on
+wire bg_lop = (opcode == 8'hE2) && !fast_off && !loop1_off_sim && !loop2_off_sim;
+assign d1_bg  = (bg_jmp || ((bg_jcc || bg_lop) && d1_bjh_str && !bjh_off_sim)) && !prefix_0f && (prefix_count == 4'd0) && !bg_off && handoff_raw_valid;
+assign d1_bgd = brd_one ? {{6{k1q[15]}}, k1q[15:8]} : brd_two ? k1q[29:16] : k1q[21:8];
+assign d1_bgf = !brd_one && (brd_two ? bg_far(data32 ? k1q[47:28] : {{16{k1q[31]}}, k1q[31:28]})
+                                     : bg_far(data32 ? k1q[39:20] : {{16{k1q[23]}}, k1q[23:20]}));
+assign d1_bgl = brd_one ? 3'd2 : (brd_two ? 3'd4 : 3'd3) + {1'b0, data32, 1'b0};
+reg    skel_bg_r;
+always_ff @(posedge clk) skel_bg_r <= reset_n && !q_flush && (d1_handoff ? d1_bg : skel_bg_r);
+assign d2_bg  = skel_bg_r;
 assign skel_bjh = skel_bjh_r;
 assign skel_bjh_nt = skel_bjh_nt_r;
 `else
 wire d1_jcc_back = 1'b0;
 wire skel_jcc_back_r = 1'b0;
+assign d1_bg = 1'b0, d1_bgd = 14'd0, d1_bgf = 1'b0, d1_bgl = 3'd0, d2_bg = 1'b0;
 `endif
 
 // P2i Lab: no literal-fit test (lit2_kind == LIT_NONE || lit1_size + lit2_size <= 4) in the
@@ -2597,14 +2818,18 @@ task automatic build_struct_work(
     logic        instr_popsr_rm;             // P2i Lab: POP ES / POP DS in real mode, no mode jump
     logic        instr_lxs_rm;               // P2i Lab: LDS / LES m in real / V86 mode, no mode jump
     logic        instr_sh1w;                 // P2i Lab (sh1c): a register shift by imm8 / 1 on one word
+    logic        instr_shl1;                 // P2i Lab (shl1): SHL / RCL of a register by 1 as ADD / ADC r,r
     logic [11:0] entry_rm;                   // P2i Lab: the entry of any of them, from the opcode bits
     logic        instr_xadd;
     logic        instr_cmpxchg;
     logic        instr_invd;
+    logic        instr_p5;                   // P2i Lab (p5): one of the Pentium's instructions, and its entry
+    logic [11:0] entry_p5;
     logic [11:0] entry_486;
     logic        instr_fmul;                 // P2i Lab (fmul): IMUL / MUL at the fast routines
     logic [11:0] entry_fmul;                 // P2i Lab (fmul): their entry, from opcode and mod
     logic        instr_loop1;                // P2i Lab (loop1): LOOP at B5B, JCXZ at B5D
+    logic        instr_flg1;                  // P2i Lab (flg1)
     logic        instr_escud;                // P2i Lab (escud): an ESC opcode that is no instruction
     logic        is_setcc;
     logic        is_movzx_movsx;
@@ -2656,6 +2881,24 @@ task automatic build_struct_work(
         instr_xadd = prefix_0f && (opcode[7:1] == 7'b1100000);
         instr_cmpxchg = prefix_0f && (opcode[7:1] == 7'b1011000);
         instr_invd = prefix_0f && (opcode[7:1] == 7'b0000100);
+`ifdef P2I_CORE_FAST
+        instr_p5 = 1'b1;
+        entry_p5 = UADDR_P5_CPUID;
+        case ({prefix_0f, opcode})
+            9'h1A2: ;
+            9'h130: entry_p5 = UADDR_P5_WRMSR;
+            9'h131: entry_p5 = UADDR_P5_RDTSC;
+            9'h132: entry_p5 = UADDR_P5_RDMSR;
+            9'h1C7: begin entry_p5 = UADDR_P5_CX8;  instr_p5 = (modrm[7:6] != 2'b11) && (modrm[5:3] == 3'd1); end
+            9'h120: begin entry_p5 = UADDR_P5_RCR4; instr_p5 = (modrm[5:3] == 3'd4); end
+            9'h122: begin entry_p5 = UADDR_P5_WCR4; instr_p5 = (modrm[5:3] == 3'd4); end
+            default: instr_p5 = 1'b0;
+        endcase
+        if (p5_off_sim) instr_p5 = 1'b0;
+`else
+        instr_p5 = 1'b0;
+        entry_p5 = 12'd0;
+`endif
         instr_pusha = !prefix_0f && (opcode == 8'h60) && !fast_off && !pusha_off_sim;
         instr_popa = !prefix_0f && (opcode == 8'h61) && !fast_off && !pusha_off_sim;
         instr_popsr_rm = !prefix_0f && ((opcode == 8'h07) || (opcode == 8'h1F) ||
@@ -2668,6 +2911,16 @@ task automatic build_struct_work(
         instr_lxs_rm = !prefix_0f && ((opcode == 8'hC4) || (opcode == 8'hC5)) &&
                        (modrm[7:6] != 2'b11) && !pe_enable && !fast_off && !lxs_off_sim;
 `ifdef P2I_CORE_FAST
+        // P2i Lab (shl1, the Fast core, 2026-12-29): SHL r,1 IS ADD r,r, RCL r,1 IS ADC r,r. As shifts they made their result a clock
+        // later than an addition does (SHL: the next instruction that reads it lost a clock) or in two words (RCL, which no recipe
+        // had: three clocks). They enter at the register ALU's word 01D with the register as both operands and the recipe of ADD or ADC:
+        // a clock each, the result there for the next instruction, RCL's carry from the forwarded flags. An addition of a register to
+        // itself has the carry and the overflow of a shift by one bit; the rest is set right in data_unit.sv (AF stays, RCL leaves
+        // SF, ZF and PF alone). D0 / D1 /4 and /2 with a register, no REP or LOCK; /6 (SAL's double), RCR, the memory forms, the
+        // other cores, the fast-off switch and +p2i_shl1_off keep their words. Checks "P2I SHL1" (z486.sv, data_unit.sv).
+        instr_shl1 = !prefix_0f && (opcode[7:1] == 7'b1101000) && (modrm[7:6] == 2'b11) &&
+                     ((modrm[5:3] == 3'd4) || (modrm[5:3] == 3'd2)) && (prefix_rep_lock == PREFIX_NOREPLOCK) &&
+                     !fast_off && !shl1_off_sim;
         // P2i Lab (sh1c, the Fast core, 2026-12-05): ROL / ROR / SHL / SHR / SAR of a register by
         // an immediate (C0 / C1) or by 1 (D0 / D1) enter at their SHIFT2 word (0FA / 106) as a
         // one-uStep recipe, their SHIFT1 state loaded at the issue (shifter.sv sh1c_load): one
@@ -2677,8 +2930,9 @@ task automatic build_struct_work(
         instr_sh1w = !prefix_0f && (opcode[7:5] == 3'b110) && (opcode[3:1] == 3'b000) &&
                      (modrm[7:6] == 2'b11) && (modrm[5:3] != 3'd2) && (modrm[5:3] != 3'd3) &&
                      (modrm[5:3] != 3'd6) && (prefix_rep_lock == PREFIX_NOREPLOCK) &&
-                     !fast_off && !sh1c_off_sim;
+                     !fast_off && !sh1c_off_sim && !instr_shl1;
 `else
+        instr_shl1 = 1'b0;
         instr_sh1w = 1'b0;
 `endif
         // The real-mode overrides and the one-word shifts as one select beside entry_final (one
@@ -2728,8 +2982,14 @@ task automatic build_struct_work(
         // the fast-off switch and +p2i_loop1_off keep the routines.
         instr_loop1 = !prefix_0f && (opcode[7:1] == 7'b1110001) && (data32 == addr32) &&
                       (prefix_rep_lock == PREFIX_NOREPLOCK) && !prefix_lock && !fast_off && !loop1_off_sim;
+        // P2i Lab (flg1, the Fast core, 2026-12-30): CLC, STC and CMC (F8, F9, F5; the routine 7EF, three clocks) as a hardwired recipe of one word, as NOP is: FLGOPS writes the carry at the
+        // end of its clock, behind the flags of the instruction before it that reach EFLAGS at the same edge. For the interlocks it reads the flags as an ADC does (it follows an ALU
+        // instruction or a shift at once, CMC takes the forwarded carry; behind an ALU instruction with a memory operand it waits for the load's flags) and writes them.
+        instr_flg1 = !prefix_0f && ((opcode == 8'hF5) || (opcode[7:1] == 7'b1111100)) &&
+                     (prefix_rep_lock == PREFIX_NOREPLOCK) && !prefix_lock && !fast_off && !flg1_off_sim;
 `else
         instr_loop1 = 1'b0;
+        instr_flg1 = 1'b0;
 `endif
         w.entry.boundary_action = invalid_lock ? BOUNDARY_ACTION_NONE :
             decode_boundary_action(prefix_0f, opcode, has_modrm, modrm);
@@ -2737,7 +2997,7 @@ task automatic build_struct_work(
                                                        has_modrm, modrm);
         w.entry.cmptest_is_cmp = (opcode[7:2] == 6'b100000) ||
                                  (opcode[7:3] == 5'b00111) || instr_cmpxchg;
-        w.entry.decoded_alu_op = instr_xadd ? ALU_ADD :
+        w.entry.decoded_alu_op = (instr_xadd || (instr_shl1 && modrm[5])) ? ALU_ADD :      // (shl1: RCL's /2 is ADC's number already)
                                  decode_instruction_alu_op(prefix_0f, opcode,
                                                            has_modrm, modrm);
         w.entry.mul_signed = (!prefix_0f &&
@@ -2799,21 +3059,24 @@ task automatic build_struct_work(
         // P2i Lab (escud): an undefined ESC opcode makes the x87's #NM test, then raises #UD. No recipe, no overlay: no command goes to
         // the FPU, whose pointers and pending error stay as they are (a pending error does not come first).
         instr_escud = !prefix_0f && (opcode[7:3] == 5'b11011) && esc_undefined(opcode[2:0], modrm) && !escud_off_sim;
-        oth_go = invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg || instr_invd ||
-                 instr_pusha || instr_popa || instr_popsr_rm || instr_lxs_rm || instr_sh1w || instr_fmul || instr_loop1 || instr_escud;
+        oth_go = invalid_lock || instr_p5 || instr_bswap || instr_xadd || instr_cmpxchg || instr_invd ||
+                 instr_pusha || instr_popa || instr_popsr_rm || instr_lxs_rm || instr_sh1w || instr_shl1 || instr_fmul || instr_loop1 || instr_flg1 || instr_escud;
         oth_ep = invalid_lock ? UADDR_INVALID_LOCK :
                  instr_escud ? UADDR_ESC_UD :
+                 instr_p5 ? entry_p5 :              // P2i Lab (p5): Fast core only
                  (instr_bswap || instr_xadd || instr_cmpxchg || instr_invd)
                      ? entry_486 :
                  instr_pusha ? UADDR_PUSHA486 :
                  instr_popa ? UADDR_POPA486 :
+                 instr_shl1 ? 12'h01D :             // P2i Lab (shl1): Fast core only
                  (instr_popsr_rm || instr_lxs_rm || instr_sh1w) ? entry_rm :
                  instr_fmul ? entry_fmul :          // P2i Lab (fmul): Fast core only
+                 instr_flg1 ? UADDR_FLG1 :          // P2i Lab (flg1): Fast core only
                  (opcode[0] ? UADDR_JCXZ1 : UADDR_LOOP1);   // P2i Lab (loop1): Fast core only
         w.entry.stack_op = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
-                            instr_invd) ? 1'b0 : entry_final[13];
+                            instr_invd || instr_p5) ? 1'b0 : entry_final[13];
         w.entry.stack_dir = (invalid_lock || instr_bswap || instr_xadd || instr_cmpxchg ||
-                             instr_invd) ? 1'b0 : entry_final[12];
+                             instr_invd || instr_p5) ? 1'b0 : entry_final[12];
         // The decode ROMs hold the effective (overlay-resolved) entry and its
         // recipe ID. A REP or LOCK prefix leaves no hardwired recipe; an
         // invalid LOCK's #UD entry has no early kind or entry action. ADC/SBB
@@ -2833,6 +3096,25 @@ task automatic build_struct_work(
         if (instr_sh1w)
             w.entry.recipe.multi_ustep = 1'b0;
         w.entry.sh1w = instr_sh1w;
+        // P2i Lab (shl1): the recipe of ADD r,r (the group ROM's slot names the shift's, or none for RCL)
+        if (instr_shl1) begin
+            w.entry.recipe = '0;
+            w.entry.recipe.hardwired = 1'b1;
+            w.entry.recipe.commit_sel = RECIPE_COMMIT_ALU;
+            w.entry.recipe.reads_dst = 1'b1;
+            w.entry.recipe.reads_src = 1'b1;
+            w.entry.recipe.writes_flags = 1'b1;
+            w.entry.recipe.reads_flags = !modrm[5];
+            w.entry.recipe.op_byte = !opcode[0];
+        end
+        w.entry.shl1 = instr_shl1;
+        // P2i Lab (flg1): no register, the flags
+        if (instr_flg1) begin
+            w.entry.recipe = '0;
+            w.entry.recipe.hardwired = 1'b1;
+            w.entry.recipe.reads_flags = 1'b1;
+            w.entry.recipe.writes_flags = 1'b1;
+        end
         // P2i Lab (loop1): the decoder describes these two itself (the Jcc's recipe, sh1c_spec_recipe)
         if (instr_loop1) begin
             w.entry.recipe = '0;
@@ -2844,10 +3126,17 @@ task automatic build_struct_work(
             w.entry.recipe.br_rel = 1'b1;
         end
         w.entry.loop1 = instr_loop1;
+        // P2i Lab (rdf): a multiplication by memory: its operand is read at the issue
+        if (instr_fmul && (modrm[7:6] != 2'b11))
+            w.entry.recipe.uses_ea = (prefix_rep_lock == PREFIX_NOREPLOCK);
 `endif
         w.entry.recipe_early = (invalid_lock || instr_escud) ? RECIPE_EARLY_SEQ :
-                               instr_loop1 ? RECIPE_EARLY_BRANCH : rom_recipe.early;       // (P2i Lab, loop1)
-        w.entry.ucode_action = (invalid_lock || instr_escud) ? RECIPE_ACTION_NONE : rom_recipe.action;
+                               instr_loop1 ? RECIPE_EARLY_BRANCH :                         // (P2i Lab, loop1)
+                               (instr_shl1 || instr_flg1) ? RECIPE_EARLY_NONE :                       // (flg1)
+                               (instr_fmul && (modrm[7:6] != 2'b11)) ? RECIPE_EARLY_RMW : rom_recipe.early;               // (rdf)
+                                                                                  // (P2i Lab, shl1)
+        w.entry.ucode_action = (invalid_lock || instr_escud || instr_shl1 || instr_flg1) ? RECIPE_ACTION_NONE :
+                               (instr_fmul && (modrm[7:6] != 2'b11)) ? RECIPE_ACTION_RMW_FAST : rom_recipe.action;         // (rdf)
         // BSWAP has a fixed r32 operand even in a 16-bit code segment.
         if (instr_bswap)
             w.entry.data32 = 1'b1;
@@ -3091,7 +3380,7 @@ function automatic logic [7:0] cmpd_read_mask(input dec_entry_t e);
     begin
         r = e.vipt_srcreg ? e.src_reg_sel : e.dst_reg_sel;
         cmpd_read_mask = 8'h00;
-        if (e.vipt_cmpf && !e.vipt_imm)
+        if ((e.vipt_cmpf || e.vipt_st) && !e.vipt_imm)                    // (rmw1)
             cmpd_read_mask[e.recipe.op_byte ? {1'b0, r[1:0]} : r] = 1'b1;
     end
 endfunction
@@ -3444,8 +3733,15 @@ task automatic select_register_fields(
                     dst_reg_sel_out = modrm_in[2:0];
                 end
                 8'b100000??: dst_reg_sel_out = modrm_in[2:0];
-                8'hc0, 8'hc1, 8'hd0, 8'hd1,
+                8'hc0, 8'hc1,
                 8'hd2, 8'hd3: dst_reg_sel_out = modrm_in[2:0];
+                8'hd0, 8'hd1: begin
+                    dst_reg_sel_out = modrm_in[2:0];
+`ifdef P2I_CORE_FAST
+                    if (modrm_in[7:6] == 2'b11)                  // P2i Lab (shl1): both operands are the register (the other shifts read no source)
+                        src_reg_sel_out = modrm_in[2:0];
+`endif
+                end
                 8'h86, 8'h87: begin
                     src_reg_sel_out = modrm_in[5:3];
                     dst_reg_sel_out = (modrm_in[7:6] == 2'b11) ? modrm_in[2:0] :

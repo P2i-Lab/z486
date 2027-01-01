@@ -50,6 +50,7 @@ module shifter
     input  logic        shift_right,
     input  logic [2:0]  shift_operation,
     input  logic [1:0]  op_size,
+    input  logic [1:0]  op_size_c,          // P2i Lab (shpre, timing only): the same, a second register (z486.sv), for the packing's second selects (shi_c)
 
     input  logic [31:0] alu_dst,
     input  logic [31:0] alu_src,
@@ -66,6 +67,7 @@ module shifter
     input  logic        shpk_r2d,
     input  logic [31:0] immediate,
     input  logic [31:0] sigma,
+    input  logic [31:0] sigma_lo,           // P2i Lab (shpre): the same, a second register (data_unit.sv), for the packing's low word: no gate shared with the high one
     input  logic [31:0] tmpb,
     input  logic [31:0] tmpc,
     input  logic [31:0] tmpd,
@@ -337,7 +339,7 @@ wire pre_np = shp_np;                                           // (shfold: noth
 wire pre_np = 1'b0;
 `endif
 `Z486_KEEP_NODE wire [31:0] pre_hi = {32{!pre_np}} & (swap ? shift_alu_r : (shift2_operand_r | ({32{shift_sig_r}} & sigma)));                // (shcap)
-`Z486_KEEP_NODE wire [31:0] pre_lo = {32{!pre_np}} & (swap ? (shift2_operand_r | ({32{shift_sig_r}} & sigma)) : shift_alu_r);
+`Z486_KEEP_NODE wire [31:0] pre_lo = {32{!pre_np}} & (swap ? (shift2_operand_r | ({32{shift_sig_r}} & sigma_lo)) : shift_alu_r);          // (shpre)
 // The ALU operand as such, for the bit test's carry. (regop, data_unit.sv: a register too stands in shift_alu_r when the word comes)
 assign alu_value = shift_alu_r;
 // synthesis translate_off
@@ -505,7 +507,7 @@ initial if (!$value$plusargs("p2i_shfold_break=%d", shfold_break_sim)) shfold_br
 // synthesis translate_on
 wire shi_cap = captured && !shpkb_brk_sim;
 `Z486_KEEP_NODE wire [1:0]  shi_s  = shi_cap ? shift1_size : op_size;                                       // the size: b 0, w 1, d 2
-`Z486_KEEP_NODE wire [1:0]  shi_c  = {((shi_cap ? shift1_size : op_size) == 2'd1) && !sx_wd_r, ((shi_cap ? shift1_size : op_size) == 2'd0) || sx_ws_r};
+`Z486_KEEP_NODE wire [1:0]  shi_c  = {((shi_cap ? shift1_size : op_size_c) == 2'd1) && !sx_wd_r, ((shi_cap ? shift1_size : op_size_c) == 2'd0) || sx_ws_r};   // (shpre)
 `Z486_KEEP_NODE wire [15:0] shi_0  = {(shi_s == 2'd0) ? pre_hi[7:0] : pre_lo[15:8], pre_lo[7:0]};           // bits 15-0 of the former input
 `Z486_KEEP_NODE wire [15:0] shi_1  = (shi_s == 2'd0) ? pre_hi[23:8] : (shi_s == 2'd1) ? pre_hi[15:0] : (pre_lo[31:16] & {16{shpk2_break_sim != 2'd1}});
 `Z486_KEEP_NODE wire [15:0] shi_2  = {(shi_c == 2'd0) ? pre_hi[15:8] : (shi_c == 2'd1) ? 8'd0          : (shi_c == 2'd2) ? pre_hi[31:24] : pre_lo[15:8],
@@ -721,32 +723,126 @@ wire st_we = sh1c_load || (st_op && exec);
 wire st_w  = 1'b1;
 wire st_we = st_op && exec;
 `endif
-always_ff @(posedge clk) if (st_we) begin
+// P2i Lab (tim25, timing only, 2026-12-31): THE COUNT IN THREE GATES BEHIND THE WORD'S SOURCE. The register CL or the immediate, late as the ALU's source is, went through the reduction, a compare with the width, a
+// subtraction and the choice among the kinds: seven gates, the slowest way of two compiles in nine. Every bit of width - count, of its reduced form and of what a count beyond the width gives is a function of a few
+// late bits: bits 4 and 3 and whether one of the bits 2-0 is set (cn_z). Which function it is, the kind of shift and the size tell, from registers (cn_3, cn_4, cn_5, cn_8, cn_16, cn_l).
+// Check "P2I CNTSEL" (simulation): the former expressions. +p2i_tim25_break=8 (simulation only, a broken version for it): a 16-bit RCL's bit 4 as a SHLD's.
+logic [3:0] tim25_brk_sim = 4'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_tim25_break=%d", tim25_brk_sim)) tim25_brk_sim = 4'd0;
+// synthesis translate_on
+wire [4:0] cn_r  = alu_src[4:0];
+wire       cn_s1 = (shift_aluop == ALUJMP_SHIFT1);
+wire       cn_dl = cn_s1 && instr_is_shxd && !shift_right;                                 // SHLD
+wire       cn_n  = cn_s1 && !instr_is_shxd;
+wire       cn_sh = cn_n && ((shift_operation == SHL) || (shift_operation == SAL));
+wire       cn_lu = (shift_aluop == ALUJMP_LDBSLU) || cn_dl || cn_sh || (cn_n && (shift_operation == RCL));                          // width - count
+wire       cn_lm = (shift_aluop == ALUJMP_LDBSLM) || (cn_n && (shift_operation == ROL));                                          // width - reduced count
+wire       cn_rm = (shift_aluop == ALUJMP_LDBSRM) || (cn_n && (shift_operation == ROR));                                          // reduced count; else the count itself
+wire       cn_b  = (op_size == 2'd0);
+wire       cn_w  = (op_size == 2'd1);
+wire       cn_d  = op_size[1];
+`Z486_KEEP_NODE wire       cn_l  = cn_lu || cn_lm;
+`Z486_KEEP_NODE wire       cn_8  = cn_sh && cn_b;                                    // a SHL of a byte, of a word: 63 beyond the width
+`Z486_KEEP_NODE wire       cn_16 = cn_sh && cn_w;
+`Z486_KEEP_NODE wire [2:0] cn_3  = cn_8 ? 3'd5 : cn_16 ? 3'd6 : cn_l ? (!cn_b ? 3'd2 : cn_lm ? 3'd4 : 3'd3) : (cn_rm && cn_b) ? 3'd1 : 3'd0;
+`Z486_KEEP_NODE wire [2:0] cn_4  = cn_8 ? 3'd6 : (cn_l && cn_d) ? 3'd2 : (cn_lm && cn_w) ? 3'd4 : cn_lm ? 3'd1 : ((cn_dl || (tim25_brk_sim == 4'd8)) && cn_l) ? 3'd7 : cn_l ? (cn_w ? 3'd3 : 3'd5) :
+                             ((cn_rm && !cn_d) || ((shplain_break_sim == 3'd2) && cn_n && cn_b && shift_operation[2] && shift_operation[0])) ? 3'd1 : 3'd0;
+`Z486_KEEP_NODE wire [1:0] cn_5  = (cn_l && cn_d) ? 2'd1 : (cn_lu && !((shplain_break_sim == 3'd1) && cn_sh)) ? (cn_w ? 2'd2 : 2'd3) : 2'd0;
+`Z486_KEEP_NODE wire       cn_z  = |cn_r[2:0];
+`Z486_KEEP_NODE wire       cn_a1 = cn_r[1] ^ (cn_l && cn_r[0]);
+`Z486_KEEP_NODE wire       cn_a2 = cn_r[2] ^ (cn_l && (cn_r[1] || cn_r[0]));
+wire       cn_ge = (cn_8 && (cn_r[4] || (cn_r[3] && cn_z))) || (cn_16 && cn_r[4] && (cn_r[3] || cn_z));                            // (a part of each of the next three gates)
+`Z486_KEEP_NODE wire       cn_q0 = cn_r[0] || cn_ge;
+`Z486_KEEP_NODE wire       cn_q1 = cn_a1 || cn_ge;
+`Z486_KEEP_NODE wire       cn_q2 = cn_a2 || cn_ge;
+logic      cn_c3, cn_c4, cn_c5;
+always_comb begin
+    case (cn_3)
+        3'd0:    cn_c3 = cn_r[3];
+        3'd2:    cn_c3 = cn_r[3] ^ cn_z;
+        3'd3:    cn_c3 = !(cn_r[3] ^ cn_z);
+        3'd4:    cn_c3 = !cn_z;
+        3'd5:    cn_c3 = cn_r[4] || !(cn_r[3] ^ cn_z);
+        3'd6:    cn_c3 = (cn_r[3] ^ cn_z) || (cn_r[4] && (cn_r[3] || cn_z));
+        default: cn_c3 = 1'b0;
+    endcase
+    case (cn_4)
+        3'd0:    cn_c4 = cn_r[4];
+        3'd1:    cn_c4 = 1'b0;
+        3'd2:    cn_c4 = cn_r[4] ^ (cn_r[3] || cn_z);
+        3'd3:    cn_c4 = !(cn_r[4] ^ (cn_r[3] || cn_z));
+        3'd4:    cn_c4 = !(cn_r[3] || cn_z);
+        3'd5:    cn_c4 = cn_r[4] ^ (cn_r[3] || cn_z) ^ (cn_r[3] ^ cn_z);
+        3'd6:    cn_c4 = cn_r[4] || (cn_r[3] && cn_z);
+        default: cn_c4 = !(cn_r[4] || cn_r[3] || cn_z);
+    endcase
+    case (cn_5)
+        2'd0:    cn_c5 = 1'b0;
+        2'd1:    cn_c5 = !(cn_r[4] || cn_r[3] || cn_z);
+        2'd2:    cn_c5 = cn_r[4] && (cn_r[3] || cn_z);
+        default: cn_c5 = cn_r[4] || (cn_r[3] && cn_z);
+    endcase
+end
+`Z486_KEEP_NODE wire [2:0] cn_qh = {cn_c5, cn_c4, cn_c3};
+wire [5:0] cn_q  = {cn_qh, cn_q2, cn_q1, cn_q0};
+`ifdef P2I_CORE_FAST
+// a one-word shift's, at its issue: from D2's registers
+wire [5:0] cs_w   = (sh1c_size_next == 2'd0) ? 6'd8 : (sh1c_size_next == 2'd1) ? 6'd16 : 6'd32;
+wire [5:0] cs_raw = {1'b0, sh1c_raw_next};
+wire [5:0] cs_red = (sh1c_size_next == 2'd0) ? {3'd0, sh1c_raw_next[2:0]} : (sh1c_size_next == 2'd1) ? {2'd0, sh1c_raw_next[3:0]} : cs_raw;
+`Z486_KEEP_NODE wire [5:0] cs_q = (sh1c_op_next == ROL) ? cs_w - cs_red : (sh1c_op_next == ROR) ? cs_red :
+                  ((sh1c_op_next == SHL) || (sh1c_op_next == SAL)) ? ((cs_raw > cs_w) ? ((shplain_break_sim == 3'd1) ? 6'd31 : 6'd63) : cs_w - cs_raw) :     // (shplain)
+                  cs_raw & ~{1'b0, (shplain_break_sim == 3'd2) && (sh1c_size_next == 2'd0), 4'd0};
+always_ff @(posedge clk) if (st_we) count <= st_w ? cn_q : cs_q;
+`else
+always_ff @(posedge clk) if (st_we) count <= cn_q;
+`endif
+// synthesis translate_off
+logic [5:0] p2i_cn_ref;                                                          // the former expressions
+wire  [5:0] p2i_cn_raw = {1'b0, alu_src[4:0]};
+wire  [5:0] p2i_cn_red = (op_size == 2'd0) ? {3'd0, alu_src[2:0]} : (op_size == 2'd1) ? {2'd0, alu_src[3:0]} : {1'b0, alu_src[4:0]};
+longint     p2i_cn_n [0:2] = '{default: 0};
+always_comb begin
+    p2i_cn_ref = count;
+    case (shift_aluop)
+        ALUJMP_SHIFT1:
+            if (instr_is_shxd) p2i_cn_ref = shift_right ? p2i_cn_raw : p2i_cn_raw > width ? 6'd0 - p2i_cn_raw : width - p2i_cn_raw;
+            else
+                case (shift_operation)
+                    ROL:     p2i_cn_ref = width - p2i_cn_red;
+                    ROR:     p2i_cn_ref = p2i_cn_red;
+                    RCL:     p2i_cn_ref = width - p2i_cn_raw;
+                    RCR:     p2i_cn_ref = p2i_cn_raw;
+                    SHL,
+                    SAL:     p2i_cn_ref = p2i_cn_raw > width ? ((shplain_break_sim == 3'd1) ? 6'd31 : 6'd63) : width - p2i_cn_raw;
+                    default: p2i_cn_ref = p2i_cn_raw & ~{1'b0, (shplain_break_sim == 3'd2) && (op_size == 2'd0), 4'd0};
+                endcase
+        ALUJMP_LDBSRM: p2i_cn_ref = {1'b0, alu_src[4:0]} & (width - 1'b1);
+        ALUJMP_LDBSRU: p2i_cn_ref = {1'b0, alu_src[4:0]};
+        ALUJMP_LDBSLM: p2i_cn_ref = width - ({1'b0, alu_src[4:0]} & (width - 1'b1));
+        ALUJMP_LDBSLU: p2i_cn_ref = width - {1'b0, alu_src[4:0]};
+        default: ;
+    endcase
+end
+always @(posedge clk) if (reset_n && st_we && st_w) begin
+    if (cn_q !== p2i_cn_ref)
+        $fatal(1, "P2I CNTSEL MISMATCH: a shift's count %0d, before %0d (word's operation %02x, double %b right %b, kind %0d size %0d, count %0d)", cn_q, p2i_cn_ref, shift_aluop, instr_is_shxd, shift_right,
+               shift_operation, op_size, alu_src[4:0]);
+    p2i_cn_n[cn_l ? 1 : 0] <= p2i_cn_n[cn_l ? 1 : 0] + 1;
+    if (cn_ge) p2i_cn_n[2] <= p2i_cn_n[2] + 1;
+end
+final $display("[shifter] cntsel coverage: counts to the right %0d, to the left %0d, beyond the width %0d", p2i_cn_n[0], p2i_cn_n[1], p2i_cn_n[2]);
+// synthesis translate_on
+always_ff @(posedge clk) if (st_we) begin                                        // (count: tim25, above)
 `ifdef P2I_CORE_FAST
     // P2i Lab (sh1c, the Fast core, 2026-12-05): a one-word shift's SHIFT1 state, loaded on its
     // issue edge (sh1c_load) from the D2 instruction as the SHIFT1 case below loads it from its
     // word: the count from imm8 or 1, the size and the operation.
     if (!st_w) begin
-        automatic logic [5:0] sh1c_w;
-        automatic logic [5:0] sh1c_raw;
-        automatic logic [5:0] sh1c_red;
-        sh1c_w = (sh1c_size_next == 2'd0) ? 6'd8 : (sh1c_size_next == 2'd1) ? 6'd16 : 6'd32;
-        sh1c_raw = {1'b0, sh1c_raw_next};
-        case (sh1c_size_next)
-            2'd0:    sh1c_red = {3'd0, sh1c_raw[2:0]};
-            2'd1:    sh1c_red = {2'd0, sh1c_raw[3:0]};
-            default: sh1c_red = sh1c_raw;
-        endcase
         count_raw_r <= sh1c_raw_next;
         shift1_size <= sh1c_size_next;
         swap <= !sh1c_op_next[0];
-        case (sh1c_op_next)
-            ROL:     count <= sh1c_w - sh1c_red;
-            ROR:     count <= sh1c_red;
-            SHL,
-            SAL:     count <= (sh1c_raw > sh1c_w) ? ((shplain_break_sim == 3'd1) ? 6'd31 : 6'd63) : sh1c_w - sh1c_raw;     // (shplain)
-            default: count <= sh1c_raw & ~{1'b0, (shplain_break_sim == 3'd2) && (sh1c_size_next == 2'd0), 4'd0};
-        endcase
         operation <= sh1c_op_next;
         set_zsp <= (sh1c_op_next == SHL) || (sh1c_op_next == SAL) || (sh1c_op_next == SHR) || (sh1c_op_next == SAR);
         sx_ws_r <= 1'b0;
@@ -760,24 +856,13 @@ always_ff @(posedge clk) if (st_we) begin
         sx_n_r  <= 1'b1;
         case (shift_aluop)
             ALUJMP_SHIFT1: begin
-                automatic logic [5:0] reduced_count;
-                automatic logic [5:0] raw_count;
-                raw_count = {1'b0, alu_src[4:0]};
-                case (op_size)
-                    2'd0:    reduced_count = {3'd0, raw_count[2:0]};
-                    2'd1:    reduced_count = {2'd0, raw_count[3:0]};
-                    default: reduced_count = raw_count;
-                endcase
-                count_raw_r <= raw_count[4:0];
+                count_raw_r <= alu_src[4:0];
                 shift1_size <= op_size;
 
                 if (instr_is_shxd) begin
                     swap <= !shift_right;
-                    // A left count past a 16-bit width selects src:src in
-                    // the upper half of shift_input: 64-c.
-                    count <= shift_right ? raw_count :
-                             raw_count > width ? 6'd0 - raw_count :
-                                                 width - raw_count;
+                    // (A left count past a 16-bit width selects src:src in
+                    // the upper half of shift_input: 64-c.)
                     operation <= shift_right ? ROR : ROL;
                     set_zsp <= 1'b1;
                     sx_ws_r <= !shift_right && (op_size == 2'd1);
@@ -785,15 +870,6 @@ always_ff @(posedge clk) if (st_we) begin
                     sx_n_r  <= 1'b0;
                 end else begin
                     swap <= !shift_operation[0];
-                    case (shift_operation)
-                        ROL:     count <= width - reduced_count;
-                        ROR:     count <= reduced_count;
-                        RCL:     count <= width - raw_count;
-                        RCR:     count <= raw_count;
-                        SHL,
-                        SAL:     count <= raw_count > width ? ((shplain_break_sim == 3'd1) ? 6'd31 : 6'd63) : width - raw_count;      // (shplain)
-                        default: count <= raw_count & ~{1'b0, (shplain_break_sim == 3'd2) && (op_size == 2'd0), 4'd0};                // SHR, SAR
-                    endcase
                     operation <= shift_operation;
                     set_zsp <= shift_operation == SHL || shift_operation == SHR ||
                                shift_operation == SAR || shift_operation == SAL;
@@ -802,20 +878,16 @@ always_ff @(posedge clk) if (st_we) begin
 
             ALUJMP_LDBSRM: begin
                 swap <= 1'b0;
-                count <= {1'b0, alu_src[4:0]} & (width - 1'b1);
             end
             ALUJMP_LDBSRU: begin
                 swap <= 1'b0;
-                count <= {1'b0, alu_src[4:0]};
                 shift1_size <= op_size;
             end
             ALUJMP_LDBSLM: begin
                 swap <= 1'b1;
-                count <= width - ({1'b0, alu_src[4:0]} & (width - 1'b1));
             end
             ALUJMP_LDBSLU: begin
                 swap <= 1'b1;
-                count <= width - {1'b0, alu_src[4:0]};
                 shift1_size <= op_size;
                 count_raw_r <= alu_src[4:0];
                 set_zsp <= 1'b0;

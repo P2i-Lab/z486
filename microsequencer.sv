@@ -79,6 +79,9 @@ module microsequencer
     input  logic        scd_enter,            // P2i Lab (scd): 23E's jump goes to REP SCAS's short loop
     input  logic        scd_word,             // P2i Lab (scd): that loop's deciding word (B59) is in EX
     input  logic        scd_go,               // P2i Lab (scd): ...and goes round again
+    input  logic        fst_enter,            // P2i Lab (fst): 268's jump goes to REP STOS's short loop
+    input  logic        fst_word,             // P2i Lab (fst): that loop's deciding word (B54) is in EX
+    input  logic        fst_go,               // P2i Lab (fst): ...and it goes round again
     input  seq_redirect_t fault_redirect,     // highest-priority fault target
     input  seq_redirect_t boundary_redirect,  // interrupt/reset boundary target
     input  seq_redirect_t boundary_nost,      // P2i Lab (bndlast): the same as if nothing stalled
@@ -220,6 +223,7 @@ always_comb begin
             exec_redirect.valid = 1'b1;
             exec_redirect.target = fmv_enter ? UADDR_FMV :      // P2i Lab (fmv)
                                    scd_enter ? UADDR_SCD :      // P2i Lab (scd)
+                                   fst_enter ? UADDR_FST :      // P2i Lab (fst)
                                    uc_addr + 12'd1 +
                                    {{6{uc_alu_src[5]}}, uc_alu_src};
         end
@@ -232,6 +236,11 @@ always_comb begin
         if (scd_word) begin
             exec_redirect.valid = 1'b1;
             exec_redirect.target = scd_go ? UADDR_SCD_LOOP : UADDR_SCD_END;
+        end
+        // P2i Lab (fst): REP STOS's short loop does the same
+        if (fst_word) begin
+            exec_redirect.valid = 1'b1;
+            exec_redirect.target = fst_go ? UADDR_FST_LOOP : UADDR_REP_STOS_END;
         end
         if (fmv_exit) begin
             exec_redirect.valid = 1'b1;
@@ -350,8 +359,9 @@ wire rt_prot = rr_prot && (seqtgt_break_sim != 2'd1);
                                      rt_lj    ? uc_ljump_target :
                                      fmv_exit ? ((conditions.count_nonzero && conditions.no_int_ndb) ? UADDR_REP_MOVS_LOOP : UADDR_REP_MOVS_END) :   // (dbglast)
                                      scd_word ? (scd_go ? UADDR_SCD_LOOP : UADDR_SCD_END) :
+                                     fst_word ? (fst_go ? UADDR_FST_LOOP : UADDR_REP_STOS_END) :                          // (fst)
                                      fmv_loop ? UADDR_FMV_LOOP :
-                                     fmv_enter ? UADDR_FMV : scd_enter ? UADDR_SCD :
+                                     fmv_enter ? UADDR_FMV : scd_enter ? UADDR_SCD : fst_enter ? UADDR_FST :
                                      uc_addr + 12'd1 + {{6{uc_alu_src[5]}}, uc_alu_src} + {11'd0, seqtgt_break_sim == 2'd3};
 // P2i Lab (divlast, timing only, 2026-12-23): A DIVIDE'S OVERFLOW LAST. It is a compare of 32 bits, and went on through five gates to the ROM's address
 // as one of the word's redirects: the slowest path of a compile. It now joins in the last gate (dv_sel): everything that goes before it (a double
@@ -372,7 +382,7 @@ wire                        dv_sel = dv_k && !rom_stall;                        
 `Z486_KEEP_NODE wire [11:0] rt_hit = rr_dbl ? UADDR_DOUBLE_FAULT : rr_gate ? UADDR_CALL_GATE_386 : UADDR_MORE_PRIVILEGE;
 `Z486_KEEP_NODE wire [11:0] rt_tgt = rr_fallback ? recipe_redirect_target : rt_hi ? rt_hit : rr_recipe ? recipe_redirect_target :
                                      rt_prot ? (ldf_ret ? return_target : prot_redirect_target) : rt_own;
-`Z486_KEEP_NODE wire        rt_oth = rt_lj || rt_ret || ldf_w_ret || fmv_exit || scd_word || fmv_loop || rt_hi || rr_recipe || rt_prot;           // (dbglast)
+`Z486_KEEP_NODE wire        rt_oth = rt_lj || rt_ret || ldf_w_ret || fmv_exit || scd_word || fst_word || fmv_loop || rt_hi || rr_recipe || rt_prot;           // (dbglast)
 wire                        rt_any = rt_rel || rt_oth;
 wire        rt_step = !halted && !repeat_active;
 wire [11:0] rt_inc  = uaddr + 12'd1;
@@ -441,6 +451,10 @@ final $display("[microsequencer] pblast coverage: a boundary beside port B's wor
                p2i_pbl_n[0], p2i_pbl_n[1], p2i_pbl_n[2], p2i_pbl_n[3], p2i_pbl_n[4], p2i_pbl_n[5]);
 // synthesis translate_on
 // the sequencer's register: if the word runs (or a fault's slot is stepped over), and if it waits
+// synthesis translate_off
+always @(posedge clk) if (reset_n && uc_exec && fst_enter && rt_rel && (uc_addr != 12'h268))                     // P2i Lab (fst)
+    $fatal(1, "P2I FST MISMATCH: the jump of word %03x taken for REP STOS's", uc_addr);
+// synthesis translate_on
 `Z486_KEEP_NODE wire        rt_uj  = (uc_exec_ns && (rt_oth || (rj_a && !rj_stop))) || rr_fallback;
 `Z486_KEEP_NODE wire [11:0] rt_us  = rt_step ? rt_inc : uaddr;
 `Z486_KEEP_NODE wire [11:0] rt_ux  = dv_ux ? div_redirect_target : rt_uj ? rt_tgt : rt_us;                       // (divlast)
@@ -652,6 +666,17 @@ logic selw_off_sim = 1'b0;             // P2i Lab (selw, z486.sv)
 initial if ($test$plusargs("p2i_selw_off")) selw_off_sim = 1'b1;
 // synthesis translate_on
 
+// P2i Lab (x80, z486.sv): so does the last word of the short m80 store (D43), behind two double words
+logic x80w_break_sim = 1'b0;           // +p2i_x80w_break (simulation only, a broken version): it is written as a double word
+// synthesis translate_off
+initial if ($test$plusargs("p2i_x80w_break")) x80w_break_sim = 1'b1;
+// synthesis translate_on
+`ifdef P2I_CORE_FAST
+wire  ucfw_st10 = (uc_addr_mem == UADDR_X87_ST10 + 12'd3) && !x80w_break_sim;
+`else
+wire  ucfw_st10 = 1'b0;
+`endif
+
 // Sequencer state updates retain the original in-block priority. RNI delay
 // cancellation is last so a page fault cannot expose a stale delay slot.
 always_ff @(posedge clk) begin
@@ -677,7 +702,7 @@ always_ff @(posedge clk) begin
             // The m80 store tail executes after a dword-stride loop, but its
             // immutable `wr W` word writes only the final two bytes.
             // P2i Lab (selw, z486.sv): so does PUSH of a segment register, whose only word is its first one (09B).
-            uc_force_word <= (uc_addr_mem == UADDR_FPU_STORE_TAIL) || (pb_slot && (pb_entry_r == 12'h09B) && !selw_off_sim);
+            uc_force_word <= (uc_addr_mem == UADDR_FPU_STORE_TAIL) || (pb_slot && (pb_entry_r == 12'h09B) && !selw_off_sim) || ucfw_st10;
             // P2i Lab: PREF_OPR (CALL / JMP r/m) flushes as PREF does; its own bit selects
             // the restart address CS:OPR_R (z486.sv pf_other_addr).
             uc_ctl_pref <= (rom_q_early[5:0] == BUSOP_PREF) ||

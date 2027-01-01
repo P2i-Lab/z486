@@ -109,6 +109,7 @@ module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0, parameter LINE_WRAP = 
         .vipt_resolve_data(vipt_resolve_data),
         .vipt_resolve_hit(vipt_resolve_hit),
         .vipt_resolve_fill(vipt_resolve_fill),
+        .nl_on(1'b0),                               // P2i Lab (nlm)
         .vipt_fill_start(vipt_fill_start),
 
         .mem_addr(mem_addr),

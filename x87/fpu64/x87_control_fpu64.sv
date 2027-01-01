@@ -56,6 +56,10 @@ module x87_control (
                                                 // (fault or interrupt taken).
     input  logic        cmd_drop,               // ...and its command still posted in the bridge is
                                                 // dropped there: not taken in this cycle.
+    input  logic        abort_nl,               // P2i Lab (poplim): cpu_abort without the segment's limit check,
+    input  logic        abort_lim,              //   that check alone (both together are cpu_abort),
+    input  logic        drop_nl,                //   cmd_drop without it,
+    input  logic        spec_drop_nl,           //   and spec_drop.
     input  logic        cpu_ne,                 // P2i Lab (mfx): CR0.NE (an x87 error raises #MF).
 
     input  logic [16:0] t_rate,                 // 486 durations: half 486 clocks per cycle x 65536
@@ -105,6 +109,7 @@ module x87_control (
     input  logic [31:0] direct_mid,
     input  logic        direct_word,
     input  logic [15:0] direct_w16,
+    input  logic        direct_x3,              // P2i Lab (x80): an m80's last word is direct_w16 too, not the high half of direct_m32_data
     input  logic        direct_spec,            // P2i Lab: the direct command is a memory store
                                                 //   started ahead of its destination check;
     input  logic        spec_go,                //   the destination is checked (held);
@@ -241,7 +246,7 @@ fpu_core core (
     .clk(clk), .rst_n(!reset),
     // double-word units and the 32-bit protected-mode image, whatever the CPU's operand size:
     // this module converts; the instruction and operand pointers live in the 80386
-    .cmd_valid(f_cmd_valid), .cmd_ready(f_cmd_ready), .cmd_idle(f_cmd_idle), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
+    .cmd_valid(f_cmd_valid), .cmd_may(f_cmd_may), .cmd_ready(f_cmd_ready), .cmd_idle(f_cmd_idle), .cmd_fop(f_cmd_fop), .cmd_o32(1'b1),
     .cmd_pm(1'b1), .cmd_cs(16'd0), .cmd_ip(32'd0), .cmd_ds(16'd0), .cmd_dp(32'd0),
     .cmd_extra(t_extra),
     .cmd_spec(core_cmd_direct && direct_spec_r), .spec_go(spec_go && !rx_cancelling),
@@ -251,7 +256,7 @@ fpu_core core (
     .sw(f_sw), .cw_out(f_cw), .cw_msk(f_cwm), .es(f_es), .es_h(f_es_h), .busy(f_busy),          // P2i Lab (esreg: cw_msk)
     .t_rate(t_rate), .t_credit(t_credit), .t_take(t_take), .t_take_v(t_take_v),
     .t_over(t_over), .t_over_v(t_over_v), .t_lim(t_lim), .t_lim_grow(t_lim_grow), .t_ecross(t_ecross),
-    .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .abort_req(1'b0), .aborted(),
+    .hold(f_hold), .late(f_late), .xfer_cancel(f_ld_cancel), .xfer_cancel_st(f_st_cancel), .abort_req(1'b0), .aborted(),
     .st_pre(f_st_pre),
     .spec_res(f_spec_res), .spec_stop(f_spec_stop), .spec_sx(st_sx), .spec_sa(f_spec_sa), .p3_safe(f_p3_safe), .p3_res0(f_p3_res0),
     .p3_push_ok(f_p3_push_ok), .cmd_u6(f_cmd_u6), .cmd_u10(f_cmd_u10), .cmd_k(f_cmd_k),
@@ -304,7 +309,7 @@ logic  [3:0] ct_brk = 4'd0;
 // synthesis translate_off
 initial if (!$value$plusargs("p2i_x87ct_break=%d", ct_brk)) ct_brk = 4'd0;
 // synthesis translate_on
-wire         dq_w16 = direct_word && !((ct_brk == 4'd2) && !direct_cw_form);
+wire         dq_w16 = (direct_word && !((ct_brk == 4'd2) && !direct_cw_form)) || direct_x3;       // (x80)
 wire  [31:0] dq_mid = (ct_brk == 4'd1) ? direct_lo : direct_mid;
 wire  [31:0] dq_top = { dq_w16 ? direct_w16 : direct_m32_data[31:16], direct_m32_data[15:0] };       // (all but an m80's)
 wire  [79:0] direct_opnd = {
@@ -317,7 +322,7 @@ wire  [79:0] direct_opnd = {
 wire  [31:0] p2i_do_lo = direct_word ? (direct_cw_form ? {16'h0, direct_w16} : {direct_w16, 16'h0}) : direct_m64 ? direct_lo : direct_m32_data;
 wire  [31:0] p2i_do_hi = direct_m80 ? direct_mid : direct_m32_data;
 wire  [79:0] p2i_do = {
-    direct_cw_form ? p2i_do_lo[15:0] : direct_m80 ? direct_m32_data[31:16] : direct_m64 ? p2i_do_hi[31:16] : p2i_do_lo[31:16],
+    direct_cw_form ? p2i_do_lo[15:0] : direct_m80 ? (direct_x3 ? direct_w16 : direct_m32_data[31:16]) : direct_m64 ? p2i_do_hi[31:16] : p2i_do_lo[31:16],
     direct_m80 ? p2i_do_hi[31:16] : direct_m64 ? p2i_do_hi[15:0] : p2i_do_lo[15:0],
     direct_m80 ? p2i_do_hi[15:0] : p2i_do_lo[31:16],
     direct_m80 ? p2i_do_lo[31:16] : p2i_do_lo[15:0],
@@ -453,6 +458,7 @@ logic        rx_half_v;                 // The low word of a double-word unit is
 logic [15:0] rx_half;
 
 logic        tx_active;                 // Result entries go to the CPU.
+logic        tx_ref;                    // P2i Lab (poplim): the former statements of tx_active (simulation: nothing else reads it)
 logic        tx_img;                    // ...as the entries of an image.
 logic        drain;                     // Drop the word of FNSTCW / FNSTSW m16.
 
@@ -537,8 +543,24 @@ wire rx_cancel = (cmd_valid || core_cmd_direct || cpu_abort || mf_cancel_r) && r
 // The same for a store started ahead of its check, when x87_unit drops it.
 wire tx_cancel = (cpu_abort || (spec_drop && core_spec_r)) && tx_active && !tx_img;
 assign f_ld_cancel = rx_cancel || tx_cancel || rx_cancelling;
+// P2i Lab (poplim, timing only, both cores, 2026-12-29): A STORE WHOSE UNITS LEAVE DOES NOT WAIT FOR THE LIMIT CHECK. A fault ends the store in progress, and the segment's limit
+// check, the latest of the faults, went through the CPU's fault signal, the store's drop and this cancel into the pop of the register stack (-5.44 ns at 110 MHz). But a store's units
+// leave only once its whole destination was checked (a short store's first word, the 80386's probe in front of the command): that check cannot refuse it any more. What
+// can still end it is an interrupt, or a fault that does not come from there. Check "P2I POPLIM" (fpu_core.v, x87_unit.sv). +p2i_poplim_break=N (simulation only, broken versions for
+// the checks): 1, nothing ends a store whose units leave; 2, tx_active (below) does not see the limit check; 3, p3q_r (p3drop) not the drop.
+logic [1:0] poplim_break_sim = 2'd0;
+// synthesis translate_off
+initial if (!$value$plusargs("p2i_poplim_break=%d", poplim_break_sim)) poplim_break_sim = 2'd0;
+// synthesis translate_on
+wire tx_cancel_nl  = (abort_nl || (spec_drop_nl && core_spec_r)) && tx_active && !tx_img;
+wire f_st_cancel   = (tx_cancel_nl || rx_cancelling) && (poplim_break_sim != 2'd1);
 
 assign f_cmd_valid = (core_cmd_direct || (cmd_valid && !cmd_drop)) && protocol_idle && !rg_drop;                    // (rgiss)
+// P2i Lab (p3drop, timing only, both cores, 2026-12-29): that the command which the FPU takes now is a safe one (p3s_take) is asked by a waiting instruction (x87_unit: umx_go)
+// and by p3q_r. A command of the bridge may be dropped in that very clock, by a fault, in the end by the segment's limit check: that stood in front of the question, and
+// behind it seven registers of x87_unit. But x87_unit does not go on while the bridge holds a command (posted_pending), dropped or not: it asks without the drop now;
+// p3q_r takes the drop into its own gate. Check "P2I P3DROP".
+wire   f_cmd_may   = (core_cmd_direct || cmd_valid) && protocol_idle && !rg_drop;
 wire   core_take   = f_cmd_valid && f_cmd_ready;
 // P2i Lab (mfx): see mf_cancel_r
 wire   mf_waits    = !d_nowait && !(mfx_break2_sim && (d_ld_cw || d_ld_img));
@@ -789,7 +811,20 @@ wire  p3s_tk   = f_p3s_take && (!core_cmd_direct || !cmd_valid);
 assign p3_quiet = ((f_p3_safe && !cmd_valid && (!direct_m32_pending || u6_ok)) || p3s_tk) && !q1_v &&     // (xq2: q1_v)
                   error_n && !cw_busy && protocol_idle && !status_read_pending;
 always_ff @(posedge clk)
-    p3q_r <= !reset && p3_quiet;
+    p3q_r <= !reset && p3_quiet && (!cmd_drop || (poplim_break_sim == 2'd3));                             // (p3drop)
+// synthesis translate_off
+longint p2i_p3d_n = 0, p2i_p3d_d = 0;
+logic   p2i_p3q = 1'b0, p2i_p3v = 1'b0;
+wire    p2i_p3o = ((f_p3_safe && !cmd_valid && (!direct_m32_pending || u6_ok)) || (p3s_tk && f_cmd_valid)) && !q1_v && error_n && !cw_busy && protocol_idle && !status_read_pending;
+always @(posedge clk) begin
+    p2i_p3v <= !reset; p2i_p3q <= !reset && p2i_p3o;
+    if (!reset && p2i_p3v && (p3q_r !== p2i_p3q)) $fatal(1, "P2I P3DROP MISMATCH: a safe instruction runs %b, before %b", p3q_r, p2i_p3q);
+    if (!reset && ((p3_quiet !== p2i_p3o) && !cmd_valid)) $fatal(1, "P2I P3DROP MISMATCH: safe %b, before %b, with no command in the bridge", p3_quiet, p2i_p3o);
+    if (!reset && cmd_valid && p3s_tk) p2i_p3d_n <= p2i_p3d_n + 1;
+    if (!reset && cmd_drop && p3s_tk) p2i_p3d_d <= p2i_p3d_d + 1;
+end
+final if (p2i_p3d_n != 0) $display("[x87_control] p3drop coverage: safe commands of the bridge %0d, dropped in the clock in which the FPU could take them %0d", p2i_p3d_n, p2i_p3d_d);
+// synthesis translate_on
 // (for UMX6-CHECK: the queued FLD was found safe in a cycle since it was queued; Quartus drops it, as
 // fpu_core reads cmd_u6 only in simulation)
 logic u6_seen_r;
@@ -918,7 +953,7 @@ always_ff @(posedge clk) begin
         rx_half <= 16'h0;
         rx_cancelling <= 1'b0;
         rx_left_alone <= 1'b0;
-        tx_active <= 1'b0;
+        tx_ref <= 1'b0;
         tx_img <= 1'b0;
         tx_half <= 1'b0;
         drain <= 1'b0;
@@ -953,7 +988,7 @@ always_ff @(posedge clk) begin
                 skip_pulse <= 2'b11;
             end
             if (tx_last)
-                tx_active <= 1'b0;
+                tx_ref <= 1'b0;
         end
 
 `ifdef P2I_CORE_FAST
@@ -1044,7 +1079,7 @@ always_ff @(posedge clk) begin
                 direct_m32_pending <= 1'b0;                  // (the Fast core: above, xq2)
 `endif
                 if (d_st_data) begin
-                    tx_active <= 1'b1;
+                    tx_ref <= 1'b1;
                     tx_img <= 1'b0;
                 end
             end else begin
@@ -1056,10 +1091,10 @@ always_ff @(posedge clk) begin
                     rx_img <= 1'b1;
                 end
                 if (d_st_data) begin
-                    tx_active <= 1'b1;
+                    tx_ref <= 1'b1;
                     tx_img <= 1'b0;
                 end else if (d_st_img) begin
-                    tx_active <= 1'b1;
+                    tx_ref <= 1'b1;
                     tx_img <= 1'b1;
                 end
             end
@@ -1076,7 +1111,7 @@ always_ff @(posedge clk) begin
             rx_active <= 1'b0;
             rx_started <= 1'b0;
             rx_half_v <= 1'b0;
-            tx_active <= 1'b0;
+            tx_ref <= 1'b0;
             tx_half <= 1'b0;
             rx_cancelling <= 1'b1;
         end else if (f_cmd_idle)
@@ -1101,7 +1136,7 @@ always_ff @(posedge clk) begin
             direct_m32_pending <= 1'b0;
 `endif
             if (core_take) begin
-                tx_active <= 1'b0;
+                tx_ref <= 1'b0;
                 rx_cancelling <= 1'b1;
             end
         end
@@ -1115,7 +1150,7 @@ always_ff @(posedge clk) begin
         if (st_fire) begin
             pereq_release_hold <= 2'b11;
             if (tx_last)
-                tx_active <= 1'b0;
+                tx_ref <= 1'b0;
         end
 
         // An operand word from the CPU.
@@ -1147,11 +1182,34 @@ always_ff @(posedge clk) begin
             else begin
                 tx_half <= !tx_whole;
                 if (tx_whole && tx_last)
-                    tx_active <= 1'b0;
+                    tx_ref <= 1'b0;
             end
         end
     end
 end
+
+// P2i Lab (poplim): tx_active's own statement, in the order of the block above, with the faults but the limit check; that check joins in the last gate: it ends every store
+// (its command waits, is taken now or runs), but not an image on its way (FNSAVE, FNSTENV). tx_ref, above: the former statements, for the check "P2I POPLIM".
+wire  tx_take_nl = (core_cmd_direct || (cmd_valid && !drop_nl)) && protocol_idle && !rg_drop && f_cmd_ready;
+wire  rx_can_nl  = (cmd_valid || core_cmd_direct || abort_nl || mf_cancel_r) && rx_active && !rx_img;
+`Z486_KEEP_NODE wire tx_n;
+assign tx_n = !(rx_can_nl || tx_cancel_nl) && !(spec_drop_nl && direct_m32_pending && direct_spec_r && tx_take_nl) &&
+              !(st_fire && tx_last) && !(read_fire && read_req_data_port && tx_whole && tx_last) &&
+              ((tx_take_nl && (d_st_data || (d_st_img && !core_cmd_direct))) || (tx_active && !(tx_skip && tx_last)));
+`Z486_KEEP_NODE wire tx_keep = tx_active && tx_img;
+always_ff @(posedge clk)
+    tx_active <= !reset && tx_n && !(abort_lim && !tx_keep && (poplim_break_sim != 2'd2));
+// synthesis translate_off
+longint p2i_txl_n = 0, p2i_txl_t = 0;
+always @(posedge clk) begin
+    if (!reset && (tx_active !== tx_ref))
+        $fatal(1, "P2I POPLIM MISMATCH: a store on its way %b, before %b (limit check %b, others %b)", tx_active, tx_ref, abort_lim, abort_nl);
+    if (!reset && (cpu_abort !== (abort_nl || abort_lim))) $fatal(1, "P2I POPLIM MISMATCH: a fault or an interrupt %b, in its parts %b %b", cpu_abort, abort_nl, abort_lim);
+    if (!reset && abort_lim && tx_active) p2i_txl_n <= p2i_txl_n + 1;
+    if (!reset && abort_lim && !tx_active && direct_m32_pending && direct_spec_r) p2i_txl_t <= p2i_txl_t + 1;
+end
+final if ((p2i_txl_n + p2i_txl_t) != 0) $display("[x87_control] poplim coverage: stores ended by the limit check at work %0d, waiting for the FPU %0d", p2i_txl_n, p2i_txl_t);
+// synthesis translate_on
 
 // synthesis translate_off
 // P2I XCNT, P2I RDPORT: the former counters, moved as they were, against the new one: what is read of them, in every clock of a transfer;

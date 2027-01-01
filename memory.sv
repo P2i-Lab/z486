@@ -88,6 +88,8 @@ module memory #(
     input              fmv_vid_wr,           // P2i Lab (fmvid, bus_unit.sv): REP MOVSD's short loop writes to the video memory
     input              fmv_vid_push,
     input      [31:2]  fmv_vid_addr,
+    input              st_vid_push,          // P2i Lab (vst): the direct port's store goes to the video memory's queue
+    input              st_vid_own,           //   the paging unit is idle
     output             vwq_full,
     output             dcache_wr_ready,      // the L1 takes a direct store this cycle (registered)
 
@@ -119,6 +121,7 @@ module memory #(
     output     [16:0]  dcache_vipt_res_ba,
     output     [16:0]  dcache_vipt_res_bb,
     input              dcache_vipt_resolve_fill,
+    input              dcache_nl_on,               // P2i Lab (nlm): a copy to the video memory: the source's next line is asked for ahead
     output             dcache_vipt_fill_start,
     output             dcache_vipt_miss_retry,     // P2i Lab (fillrp): the miss may be tried again
     output             dcache_fill_wr_open,        // P2i Lab (sthold): a store that comes now is held behind a fill
@@ -170,6 +173,8 @@ module memory #(
     output             io,
     input              resp_valid,           // External read beat returned
     input              line_resp_valid,      // Complete aligned line returned
+    output             posted,               // P2i Lab (vpost): the request is a posted write to the video memory
+    input              post_ready,           //   the system has taken it in this clock
     output             inta,
 
     // P2i Lab: the accesses, for the 486 board model (bus486), registered
@@ -278,6 +283,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .dcache_vipt_res_ba(dcache_vipt_res_ba),
     .dcache_vipt_res_bb(dcache_vipt_res_bb),
     .dcache_vipt_resolve_fill(dcache_vipt_resolve_fill),
+    .dcache_nl_on(dcache_nl_on),
     .dcache_vipt_fill_start(dcache_vipt_fill_start),
     .dcache_vipt_miss_retry(dcache_vipt_miss_retry),
     .dcache_fill_wr_open(dcache_fill_wr_open),
@@ -385,6 +391,8 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     // Execution core: WR_FAST store in flight
     .fast_store_valid(fast_store_valid),
     .fmv_vid_wr(fmv_vid_wr), .fmv_vid_push(fmv_vid_push), .fmv_vid_addr(fmv_vid_addr), .vwq_full(vwq_full),       // P2i Lab (fmvid)
+    .st_vid_push(st_vid_push), .st_vid_own(st_vid_own), .st_vid_be(fast_store_be),                                     // P2i Lab (vst)
+    .st_vid_addr({fast_store_phys_addr_raw[31:21], fast_store_phys_addr_raw[20] && a20_enable, fast_store_phys_addr_raw[19:2]}),
     // FPU: coprocessor data-port cycles
     .x87_req_selected(x87_req_selected),
     .x87_req_accepted(x87_req_accepted),
@@ -442,6 +450,8 @@ bus_unit #(.ENABLE_X87(ENABLE_X87)) bus_unit_inst (
     .din(din),
     .resp_valid(resp_valid),
     .line_resp_valid(line_resp_valid),
+    .posted(posted),                           // P2i Lab (vpost)
+    .post_ready(post_ready),
     // P2i Lab: an access around the L1 taken by the bus, for bus486
     .bm_unc_v(bm_unc_v),
     .bm_unc_wr(bm_unc_wr),

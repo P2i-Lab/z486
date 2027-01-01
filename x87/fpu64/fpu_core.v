@@ -154,6 +154,7 @@ module fpu_core (
 
     // instruction
     input             cmd_valid,      // one cycle, when cmd_ready
+    input             cmd_may,        // P2i Lab (p3drop): the same without the CPU's late "it is dropped" (p3s_take alone reads it)
     output            cmd_ready,      // idle (R19: or in a last state that takes the next command)
     output            cmd_idle,       // z486 (R19): idle
     input      [10:0] cmd_fop,        // { ESC opcode bits 2:0, ModR/M }
@@ -233,6 +234,7 @@ module fpu_core (
     input             xfer_cancel,    // abandon the memory operand in transfer (the CPU took a fault
                                       // or an interrupt): a load whose units are expected, or a store
                                       // whose units are not all taken, ends with no result and no pop
+    input             xfer_cancel_st, // P2i Lab (poplim): the same for a store whose units leave (S_STOUT), without the segment's limit check
     input             abort_req,      // abandon a transcendental instruction (interrupt)
     output            aborted,        // the last instruction was abandoned (until the next command)
     // P2i Lab (mcnt; xcnt in x87_control, which had its own of each): the command taken last and its transfer
@@ -2391,7 +2393,7 @@ end
 // synthesis translate_on
 // (xabs: an FXCH done beside an arithmetic instruction found safe, which goes on: p3_safe_a holds from the next cycle)
 // (umxtwo: for a clock with fpu_arith's done and for one without; at the done no FXCH goes beside an arithmetic instruction)
-wire   p3t_on  = !umx11_off_sim && !umx3_off_sim && (t_rate == 17'd0) && cmd_valid;
+wire   p3t_on  = !umx11_off_sim && !umx3_off_sim && (t_rate == 17'd0) && cmd_may;       // (p3drop: x87_control takes the drop into account)
 wire   p3t_abs = xabs_st && xabs_xr;
 (* keep *) wire p3t_dn = p3t_on && ((state == S_IDLE) || acc_dn) && (p3s_dn || umx11_break_sim);
 (* keep *) wire p3t_nd = p3t_on && ((state == S_IDLE) || acc_nd || p3t_abs) && (p3s_nd || umx11_break_sim) && (!p3t_abs || p3_safe_a);
@@ -2565,7 +2567,7 @@ wire    p3e_now = 1'b0;
 wire    p3e_new = 1'b0;
 `endif
 always @(posedge clk) begin
-    p3s_take_d <= rst_n && p3s_take;
+    p3s_take_d <= rst_n && p3s_take && cmd_valid;
     p3e_d      <= rst_n && p3e_now;
     if (rst_n && p3s_take_d && !(p3s_r || (xabs_r && p3_safe))) begin
         umx11_bad = umx11_bad + 1;
@@ -2579,7 +2581,7 @@ always @(posedge clk) begin
     end
     if (rst_n && cmd_valid && cmd_ready && p3s_u9) umx9_cov = umx9_cov + 1;
     if (rst_n && cmd_valid && cmd_ready && p3s_u10) umx10_cov = umx10_cov + 1;
-    if (rst_n && p3s_take) umx11_cov = umx11_cov + 1;
+    if (rst_n && p3s_take && cmd_valid) umx11_cov = umx11_cov + 1;
     if (rst_n && p3e_new) umx12_cov = umx12_cov + 1;
     if (rst_n && spec_res && (state == S_OPW)) umx13_cov = umx13_cov + 1;
     if (rst_n && cmd_valid && cmd_ready && p3_res0_i && (c_cls == CLS_STORE)) umx14_cov = umx14_cov + 1;
@@ -3293,7 +3295,7 @@ always @(*)
 integer em_k;
 // a store's pop, in the clock in which its last unit leaves (S_STOUT: nothing is left, or the CPU takes the last one; not at a cancel)
 wire       pop_c = (state == S_STOUT) && !abort && (d_cls == CLS_STORE) && (d_pops != 2'd0) && (sp_brk != 6'd30);
-(* keep *) wire pop_s = pop_c && (!x_more || (x_last && st_ack && !xfer_cancel));
+(* keep *) wire pop_s = pop_c && (!x_more || (x_last && st_ack && !xfer_cancel_st));                            // (poplim)
 // synthesis translate_off
 reg  [2:0] p2i_tp;
 reg  [7:0] p2i_em, p2i_wa;
@@ -3326,6 +3328,8 @@ always @(posedge clk) begin
         p2i_sx_n <= p2i_sx_n + 1;
         if (state !== p2i_sx_r) $fatal(1, "P2I STHOLD MISMATCH: from state %0d to %0d, before to %0d", p2i_sx_s, state, p2i_sx_r);
     end
+    if (rst_n && (state == S_STOUT) && x_more && (xfer_cancel !== xfer_cancel_st))
+        $fatal(1, "P2I POPLIM MISMATCH: a store whose units leave is cancelled %b, without the segment's limit check %b", xfer_cancel, xfer_cancel_st);
     if (rst_n && xfer_cancel) begin
         if (state == S_LDIN)             p2i_sx_l <= p2i_sx_l + 1;
         if ((state == S_WB) && (d_cls == CLS_STORE) && i_mem && i_spec && !spec_go) p2i_sx_w <= p2i_sx_w + 1;
@@ -4456,7 +4460,7 @@ always @(posedge clk) begin : fsm_main
             // send obuf in units (shifted above); then pop (FSTP, FISTP, FBSTP) unless the
             // store stopped, in the cycle the last unit is taken (a cancel first)
             state <= S_STOUT;                                       // (sthold)
-            if (xfer_cancel && x_more && (sthold_break_sim != 2'd3)) begin
+            if (xfer_cancel_st && x_more && (sthold_break_sim != 2'd3)) begin          // (poplim)
                 st_skip_r <= 1'b0;
                 state <= S_IDLE;
             end else if (!x_more || (st_ack && x_last)) begin

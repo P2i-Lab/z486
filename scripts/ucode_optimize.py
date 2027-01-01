@@ -21,7 +21,7 @@ from enum import IntEnum
 from pathlib import Path
 
 BASE_DEPTH = 2560          # Extracted 80386 CROM words (000-9FF).
-ROM_DEPTH = 3072          # ROM words; grow in 512-word steps (UCODE_ROM_DEPTH too)
+ROM_DEPTH = 3584          # ROM words; grow in 512-word steps (UCODE_ROM_DEPTH too)
                           # when optimizer-owned words go past 9FF.
 UCODE_BITS = 37
 ROM_BITS = 40
@@ -130,6 +130,7 @@ class OverlayQualifier(IntEnum):
     X87_ST_M80 = 11
     X87_M80_LOAD = 12
     X87_M16_INT = 13
+    ALWAYS = 14                                 # P2i Lab (lods3): the entry belongs to one instruction only
 
 
 class RecipeAction(IntEnum):
@@ -300,6 +301,95 @@ PATCHES = [
           copy_from=0x030, fields=dict(op=0)),
     Patch(0x9F5, "INVD/WBINVD: blank RNI delay slot",
           copy_from=0x030),
+    # P2i Lab (p5, the Fast core, 2026-12-28): THE PENTIUM'S INSTRUCTIONS (the 486 core's decoder never comes here). A word that reads CR2 between C00 and CFF takes
+    # the value that z486.sv prepared from the address, and JBUSY its condition; such a word stands at an odd address, a neutral one in front of it.
+    # CMPXCHG8B asks for both halves' right to be written first: a fault leaves memory and registers as they were.
+    Patch(0xC00, "p5: MOV r32,CR4: #GP(0) unless CPL 0", copy_from=0x0DC, fresh=True),
+    Patch(0xC01, "p5: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC02, "p5: CR4 is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC03, "p5: CR4 into SIGMA, RNI", copy_from=0x030, fields=dict(src=0x2B, aluop=0x14, op=0x00), fresh=True),
+    Patch(0xC04, "p5: DSTREG <- SIGMA", copy_from=0x030, fields=dict(src=0x1E, dst=0x3D), fresh=True),
+    Patch(0xC20, "p5: MOV CR4,r32: #GP(0) unless CPL 0", copy_from=0x0DC, fresh=True),
+    Patch(0xC21, "p5: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC22, "p5: the new value into SIGMA", copy_from=0x030, fields=dict(src=0x3E, aluop=0x14), fresh=True),
+    Patch(0xC23, "p5: its reserved bits are looked at", copy_from=0x030, fresh=True),
+    Patch(0xC24, "p5: a reserved bit is 1: -> C28", copy_from=0x030, fields=dict(aluop=0x4F, alusrc=0x03), fresh=True),
+    Patch(0xC25, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC26, "p5: CR4 <- SIGMA (z486.sv), RNI", copy_from=0x030, fields=dict(op=0x00), fresh=True),
+    Patch(0xC27, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC28, "p5: LJUMP 85D: #GP(0)", copy_from=0x366, fresh=True),
+    Patch(0xC29, "p5: its slot: TMP_TR <- 0, PTGEN", copy_from=0x367, fresh=True),
+    Patch(0xC40, "p5: WRMSR: #GP(0) unless CPL 0", copy_from=0x0DC, fresh=True),
+    Patch(0xC41, "p5: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC42, "p5: the condition is worked out", copy_from=0x030, fresh=True),
+    Patch(0xC43, "p5: WRMSR refused: -> +A", copy_from=0x030, fields=dict(aluop=0x4F, alusrc=0x06), fresh=True),
+    Patch(0xC44, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC45, "p5: WRMSR: the unit takes EDX:EAX", copy_from=0x030, fresh=True),
+    Patch(0xC46, "p5: RNI", copy_from=0x030, fields=dict(op=0x00), fresh=True),
+    Patch(0xC47, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC4A, "p5: LJUMP 85D: #GP(0)", copy_from=0x366, fresh=True),
+    Patch(0xC4B, "p5: its slot: TMP_TR <- 0, PTGEN", copy_from=0x367, fresh=True),
+    Patch(0xC50, "p5: RDTSC: nothing", copy_from=0x030, fresh=True),
+    Patch(0xC51, "p5: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC52, "p5: the condition is worked out", copy_from=0x030, fresh=True),
+    Patch(0xC53, "p5: RDTSC refused: -> +A", copy_from=0x030, fields=dict(aluop=0x4F, alusrc=0x06), fresh=True),
+    Patch(0xC54, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC55, "p5: EAX <- low half", copy_from=0x030, fields=dict(src=0x2B, dst=0x00), fresh=True),
+    Patch(0xC56, "p5: the high half is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC57, "p5: the high half into SIGMA, RNI", copy_from=0x030, fields=dict(src=0x2B, aluop=0x14, op=0x00), fresh=True),
+    Patch(0xC58, "p5: EDX <- SIGMA", copy_from=0x030, fields=dict(src=0x1E, dst=0x02), fresh=True),
+    Patch(0xC5A, "p5: LJUMP 85D: #GP(0)", copy_from=0x366, fresh=True),
+    Patch(0xC5B, "p5: its slot: TMP_TR <- 0, PTGEN", copy_from=0x367, fresh=True),
+    Patch(0xC60, "p5: RDMSR: #GP(0) unless CPL 0", copy_from=0x0DC, fresh=True),
+    Patch(0xC61, "p5: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC62, "p5: the condition is worked out", copy_from=0x030, fresh=True),
+    Patch(0xC63, "p5: RDMSR refused: -> +A", copy_from=0x030, fields=dict(aluop=0x4F, alusrc=0x06), fresh=True),
+    Patch(0xC64, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC65, "p5: EAX <- low half", copy_from=0x030, fields=dict(src=0x2B, dst=0x00), fresh=True),
+    Patch(0xC66, "p5: the high half is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC67, "p5: the high half into SIGMA, RNI", copy_from=0x030, fields=dict(src=0x2B, aluop=0x14, op=0x00), fresh=True),
+    Patch(0xC68, "p5: EDX <- SIGMA", copy_from=0x030, fields=dict(src=0x1E, dst=0x02), fresh=True),
+    Patch(0xC6A, "p5: LJUMP 85D: #GP(0)", copy_from=0x366, fresh=True),
+    Patch(0xC6B, "p5: its slot: TMP_TR <- 0, PTGEN", copy_from=0x367, fresh=True),
+    Patch(0xC70, "p5: CPUID: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC71, "p5: EAX is looked at", copy_from=0x030, fresh=True),
+    Patch(0xC72, "p5: EAX is looked at", copy_from=0x030, fresh=True),
+    Patch(0xC73, "p5: EAX is looked at", copy_from=0x030, fresh=True),
+    Patch(0xC74, "p5: EAX is looked at", copy_from=0x030, fresh=True),
+    Patch(0xC76, "p5: the next value is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC78, "p5: the next value is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC7A, "p5: the next value is made ready", copy_from=0x030, fresh=True),
+    Patch(0xC75, "p5: EAX", copy_from=0x030, fields=dict(src=0x2B, dst=0x00), fresh=True),
+    Patch(0xC77, "p5: EBX", copy_from=0x030, fields=dict(src=0x2B, dst=0x03), fresh=True),
+    Patch(0xC79, "p5: ECX", copy_from=0x030, fields=dict(src=0x2B, dst=0x01), fresh=True),
+    Patch(0xC7B, "p5: the last value into SIGMA, RNI", copy_from=0x030, fields=dict(src=0x2B, aluop=0x14, op=0x00), fresh=True),
+    Patch(0xC7C, "p5: EDX <- SIGMA", copy_from=0x030, fields=dict(src=0x1E, dst=0x02), fresh=True),
+    Patch(0xC80, "p5: CMPXCHG8B: BITS32", copy_from=0x030, fields=dict(aluop=0x27), fresh=True),
+    Patch(0xC81, "p5: the low half may be written? IND += 4", copy_from=0x030, fields=dict(bus=0x0B, alusrc=0x33), fresh=True),
+    Patch(0xC82, "p5: the high half? IND -= 4", copy_from=0x030, fields=dict(bus=0x0B, alusrc=0x37), fresh=True),
+    Patch(0xC83, "p5: read the low half", copy_from=0x030, fields=dict(bus=0x16), fresh=True),
+    Patch(0xC84, "p5: DLY, IND += 4", copy_from=0x030, fields=dict(bus=0x1F, sub=0x00, alusrc=0x33), fresh=True),
+    Patch(0xC85, "p5: TMPB <- low, read the high half", copy_from=0x030, fields=dict(src=0x2D, dst=0x0B, bus=0x16, sub=0x01), fresh=True),
+    Patch(0xC86, "p5: EAX ^ low, DLY", copy_from=0x030, fields=dict(src=0x00, aluop=0x0A, alusrc=0x0B, sub=0x00), fresh=True),
+    Patch(0xC87, "p5: TMPC <- high", copy_from=0x030, fields=dict(src=0x2D, dst=0x0C, sub=0x01), fresh=True),
+    Patch(0xC88, "p5: TMPD <- SIGMA, IND -= 4", copy_from=0x030, fields=dict(src=0x1E, dst=0x0D, bus=0x1F, sub=0x00, alusrc=0x37), fresh=True),
+    Patch(0xC89, "p5: EDX ^ high", copy_from=0x030, fields=dict(src=0x02, aluop=0x0A, alusrc=0x0C), fresh=True),
+    Patch(0xC8A, "p5: any difference", copy_from=0x030, fields=dict(src=0x1E, aluop=0x09, alusrc=0x0D), fresh=True),
+    Patch(0xC8B, "p5: it is looked at", copy_from=0x030, fresh=True),
+    Patch(0xC8C, "p5: not the same: -> C94", copy_from=0x030, fields=dict(aluop=0x4F, alusrc=0x07), fresh=True),
+    Patch(0xC8D, "p5: slot", copy_from=0x030, fresh=True),
+    Patch(0xC8E, "p5: the same: OPR_W <- EBX", copy_from=0x030, fields=dict(src=0x03, dst=0x2D), fresh=True),
+    Patch(0xC8F, "p5: write the low half", copy_from=0x030, fields=dict(bus=0x12), fresh=True),
+    Patch(0xC90, "p5: DLY, IND += 4, OPR_W <- ECX", copy_from=0x030, fields=dict(src=0x01, dst=0x2D, bus=0x1F, sub=0x00, alusrc=0x33), fresh=True),
+    Patch(0xC91, "p5: write the high half, ZF <- 1, RNI", copy_from=0x030, fields=dict(bus=0x12, aluop=0x29, op=0x00), fresh=True),
+    Patch(0xC92, "p5: slot: DLY", copy_from=0x030, fields=dict(sub=0x00), fresh=True),
+    Patch(0xC94, "p5: not the same: OPR_W <- the low half read", copy_from=0x030, fields=dict(src=0x0B, dst=0x2D), fresh=True),
+    Patch(0xC95, "p5: write it back", copy_from=0x030, fields=dict(bus=0x12), fresh=True),
+    Patch(0xC96, "p5: DLY, IND += 4, OPR_W <- the high half read", copy_from=0x030, fields=dict(src=0x0C, dst=0x2D, bus=0x1F, sub=0x00, alusrc=0x33), fresh=True),
+    Patch(0xC97, "p5: write it back", copy_from=0x030, fields=dict(bus=0x12), fresh=True),
+    Patch(0xC98, "p5: EAX <- low half, ZF <- 0", copy_from=0x030, fields=dict(src=0x0B, dst=0x00, aluop=0x28), fresh=True),
+    Patch(0xC99, "p5: EDX <- high half, RNI", copy_from=0x030, fields=dict(src=0x0C, dst=0x02, op=0x00), fresh=True),
+    Patch(0xC9A, "p5: slot: DLY", copy_from=0x030, fields=dict(sub=0x00), fresh=True),
 
     # 0F 01 /7 uses an address operand but performs no data transfer. The CPU
     # sidecar serializes this RNI word with the paging unit and invalidates the
@@ -318,6 +408,23 @@ PATCHES = [
     Patch(0x9CA, "NOP extension: blank RNI delay slot",
           copy_from=0x030),
 
+    # P2i Lab (lods1, 2026-12-29): the single string instructions without their idle words. The 386 waits for the read or for the store in a
+    # word of its own (DLY) and moves the index register in the next one. That word can do both: it runs once the access has been accepted,
+    # and an access that is refused (page, limit) suppresses it, so the index keeps its value, as POP and PUSH m do it (0A0, 084).
+    # LODS 5 words -> 4 (a 486: 5 clocks, a Pentium 2), STOS 4 -> 3 (5; 3), MOVS 7 -> 6 (7; 4), SCAS 7 -> 5 (6; 4), CMPS 9 -> 8 (8; 5).
+    Patch(0x25C, "LODS: after the read, eSI <- SIGMA, RNI", copy_from=0x25D, fields=dict(sub=0)),
+    Patch(0x25D, "LODS: the accumulator in the delay slot", copy_from=0x25E),
+    Patch(0x26F, "STOS: the store, RNI", fields=dict(op=0)),
+    Patch(0x270, "STOS: eDI <- SIGMA in the delay slot, after the store", copy_from=0x271, fields=dict(sub=0)),
+    Patch(0x215, "MOVS: after the store, eSI <- TMPB, RNI", copy_from=0x216, fields=dict(sub=0)),
+    Patch(0x216, "MOVS: eDI <- SIGMA in the delay slot", copy_from=0x217),
+    Patch(0x249, "SCAS: after the read, eDI <- SIGMA", copy_from=0x24A, fields=dict(sub=0)),
+    Patch(0x24A, "SCAS: the compare with OPR_R, RNI", copy_from=0x24C, fields=dict(alusrc=ALUSRC_OPR_R)),
+    Patch(0x24B, "SCAS: the delay slot", copy_from=0x24D),
+    Patch(0x230, "CMPS: after the second read, eDI <- TMPB", copy_from=0x231, fields=dict(sub=0)),
+    Patch(0x231, "CMPS: eSI <- SIGMA", copy_from=0x232),
+    Patch(0x232, "CMPS: the compare, RNI", copy_from=0x233),
+    Patch(0x233, "CMPS: the delay slot", copy_from=0x234),
     # P2i Lab (pushm, 2026-12-23): PUSH m without the word between the store and the end of the instruction, 5 clocks -> 4 (a 486: 4).
     # The 386 writes ESP with the store (083) and waits for the store's end in a word of its own (084 DLY, RNI). Here the store ends the
     # instruction and ESP is written in the delay slot, as PUSH r does it (086, 087): that slot runs when the store has been accepted, and a
@@ -1106,6 +1213,36 @@ PATCHES = [
     Patch(0xB46, "x87 m64 store overlay, four words (Fast), fallback: delay slot",
           copy_from=0x20E, fresh=True),
 
+    # P2i Lab (x80, the Fast core, 2026-12-29): FSTP m80 in five words, for the 32-bit operand size, entered by decoder.sv (als_st10) in the Fast core
+    # only (OVERLAY_ALIASES: D40 is A30 for the recipe functions): B40's words with a third unit. D40's check stands for the ten bytes when they are in one
+    # page and inside the segment's limit (z486.sv st10_fit); else D41 writes nothing and redirects to D48 (D42 being its delay slot, void too; both move
+    # IND), which goes to A32, the three checks of the overlay A30. A fallback redirects from D40 to D45, D41 being its delay slot.
+    Patch(0xD40, "x87 m80 store overlay, five words (Fast): fallback point, check the destination for writing",
+          copy_from=0x030, fields=dict(bus=0x0A), fresh=True),
+    Patch(0xD41, "x87 m80 store overlay, five words (Fast): command and low double word, write it, IND += 4",
+          copy_from=0x0AE, fields=dict(bus=0x1B, alusrc=0x33, dst=DEST_USTEP_X87_STORE), fresh=True),
+    Patch(0xD42, "x87 m80 store overlay, five words (Fast): write the high double word, IND += 4",
+          copy_from=0x0AE, fields=dict(bus=0x1B, alusrc=0x33, dst=DEST_USTEP_X87_STORE2), fresh=True),
+    # (the last stride of IND is 4: microsequencer.sv makes this `wr W` a word, as the routine's own 57B)
+    Patch(0xD43, "x87 m80 store overlay, five words (Fast): write the last word and retire",
+          copy_from=0x57B, fields=dict(dst=DEST_USTEP_X87_STORE2), fresh=True),
+    Patch(0xD44, "x87 m80 store overlay, five words (Fast): RNI delay slot waits for the write",
+          copy_from=0x047, fresh=True),
+    Patch(0xD45, "x87 m80 store overlay, five words (Fast), fallback: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD46, "x87 m80 store overlay, five words (Fast), fallback: LJUMP 538",
+          copy_from=0x808, fields=dict(src=0x14, alusrc=0x38), fresh=True),
+    Patch(0xD47, "x87 m80 store overlay, five words (Fast), fallback: delay slot",
+          copy_from=0x20E, fresh=True),
+    Patch(0xD48, "x87 m80 store overlay, five words (Fast), not in one page or near the limit: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD49, "x87 m80 store overlay, five words (Fast), the same: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD4A, "x87 m80 store overlay, five words (Fast), the same: LJUMP A32",
+          copy_from=0x808, fields=dict(src=0x28, alusrc=0x32), fresh=True),
+    Patch(0xD4B, "x87 m80 store overlay, five words (Fast), the same: delay slot",
+          copy_from=0x20E, fresh=True),
+
     # P2i Lab (scd, the Fast core, 2026-12-16): REP SCAS's short loop, two clocks a double word of elements. The routine's
     # own loop (23A-23F, above) compares one element in six words. Its jump (23E) goes to B58 instead of 23A when
     # z486.sv finds that the next elements begin a double word, with room in their page and segment (scd_enter). B58 and
@@ -1128,6 +1265,9 @@ PATCHES = [
           copy_from=0x021, fields=dict(aluop=0x0C, alusrc=0x34, dst=DEST_USTEP_ALU, bus=0x3F, sub=3, op=0), fresh=True),
     Patch(0xB5D, "JCXZ / JECXZ on one word (Fast): RNI", copy_from=0x021,
           fields=dict(aluop=0x7F, alusrc=0x3F, dst=0x7F, bus=0x3F, sub=3, op=0), fresh=True),
+    # P2i Lab (flg1, the Fast core, 2026-12-30): CLC, STC and CMC in one word (decoder.sv instr_flg1); D3F, blank, is the RNI delay slot
+    Patch(0xD3E, "CLC, STC, CMC on one word (Fast): the flag operation, RNI", copy_from=0x7EF,
+          fields=dict(aluop=0x13, src=0x3F, dst=0x7F, alusrc=0x3F, bus=0x3F, sub=3, op=0), fresh=True),
 
     # P2i Lab (fmv, the Fast core, 2026-12-16): REP MOVS's short loop, two clocks a double word. The routine's own loop
     # (201-204) moves one element in four words. Its write (203) goes on at B48 instead of 201 when z486.sv finds that the
@@ -1154,6 +1294,17 @@ PATCHES = [
           copy_from=0x204, fields=dict(bus=0x22, sub=1, alusrc=0x33), fresh=True),
     Patch(0xB4F, "REP MOVS short loop (Fast), end: delay slot, IND <- the source, SIGMA = TMPB + INCREM (as 204)",
           copy_from=0x204, fresh=True),
+    # P2i Lab (fst, the Fast core, 2026-12-29): REP STOS, a double word a clock (z486.sv, "REP STOS, a double word a clock").
+    # 268's jump goes to B53 instead of 266 when the next elements begin a double word in the page of the last write (fst_enter).
+    # B54 and B55 write a double word each; B54 decides whether they come again behind B55, its slot, or whether the routine
+    # goes on at 265, with EDI and COUNTR as its own loop leaves them. The bus code 3A does what the words' fields have no room
+    # for: the write of OPR_W, a double word whatever the operand's size, IND += 4, COUNTR less the elements of a double word.
+    Patch(0xB53, "REP STOS short loop (Fast): IND <- EDI, SIGMA = EDI + 4",
+          copy_from=0x266, fields=dict(alusrc=0x33, op=7), fresh=True),
+    Patch(0xB54, "REP STOS short loop (Fast), loop: write a double word, IND += 4, EDI <- SIGMA, SIGMA += 4, again or -> 265",
+          copy_from=0x269, fields=dict(aluop=0x0C, alusrc=0x33, bus=0x3A, sub=1), fresh=True),
+    Patch(0xB55, "REP STOS short loop (Fast), loop: the same, B54's slot",
+          copy_from=0x269, fields=dict(aluop=0x0C, alusrc=0x33, bus=0x3A), fresh=True),
 
     # P2i Lab: FNSTSW AX (3DA). Hardware waits for the x87 to be idle and puts its status
     # word into OPR_R; the routine's own last words (3E6, 3E7) retire and move it to AX.
@@ -1324,6 +1475,37 @@ PATCHES = [
     Patch(0xB3A, "x87 m64 direct-load overlay, three words (Fast): RNI delay slot",
           copy_from=0x20E, fresh=True),
 
+    # P2i Lab (x80, the Fast core, 2026-12-29): FLD m80 in five words, entered by decoder.sv (als_ld10) in the Fast core only (OVERLAY_ALIASES: D38 is
+    # A48 for the recipe functions). Its first read takes the double words at +0 and +4 at once, at the issue when it can (as B38's); then the word at
+    # +8 is read as FLDCW's operand is, into OPR_R, and goes to the x87 with the other two. D38 and D39 run as B38 and B39 do (z486.sv, m64x): D39 twice, or
+    # D38 when it was held and then D39: each moves IND by 4, so it stands at +8 in both cases. The first of them that executes redirects when only the low
+    # double word came (to D4C: IND back to +4, then A4B, the second read of the overlay A48) or when the instruction falls back (to D50: IND back to the
+    # operand, then the routine 4D3); D39 is the delay slot of that jump, D3A never is.
+    Patch(0xD38, "x87 m80 load overlay, five words (Fast): the double words at +0 and +4 are taken; IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD39, "x87 m80 load overlay, five words (Fast): the same, the second time: IND += 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x33, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD3A, "x87 m80 load overlay, five words (Fast): read the word at +8",
+          copy_from=0x517, fresh=True),
+    Patch(0xD3B, "x87 m80 load overlay, five words (Fast): after the read (DLY), the command with the ten bytes, retire",
+          copy_from=0x030, fields=dict(dst=DEST_USTEP_X87_LOAD3, sub=0, op=0), fresh=True),
+    Patch(0xD3C, "x87 m80 load overlay, five words (Fast): RNI delay slot",
+          copy_from=0x20E, fresh=True),
+    Patch(0xD4C, "x87 m80 load overlay, five words (Fast), the low double word alone: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD4D, "x87 m80 load overlay, five words (Fast), the low double word alone: LJUMP A4B",
+          copy_from=0x808, fields=dict(src=0x29, alusrc=0x0B), fresh=True),
+    Patch(0xD4E, "x87 m80 load overlay, five words (Fast), the low double word alone: delay slot",
+          copy_from=0x20E, fresh=True),
+    Patch(0xD50, "x87 m80 load overlay, five words (Fast), fallback: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD51, "x87 m80 load overlay, five words (Fast), fallback: IND -= 4",
+          copy_from=0x4D9, fields=dict(alusrc=0x37, src=0x3F, dst=0x7F, aluop=0x7F), fresh=True),
+    Patch(0xD52, "x87 m80 load overlay, five words (Fast), fallback: LJUMP 4D3",
+          copy_from=0x808, fields=dict(src=0x13, alusrc=0x13), fresh=True),
+    Patch(0xD53, "x87 m80 load overlay, five words (Fast), fallback: delay slot",
+          copy_from=0x20E, fresh=True),
+
     # P2i Lab (st4, the Fast core, 2026-12-16): the m32 store overlay 9D3 below in three words, for the 32-bit operand size,
     # entered by decoder.sv instr_x87st4 in the Fast core only (OVERLAY_ALIASES: B34 is 9D3 for the recipe functions, under
     # P2I_CORE_FAST). B34 checks the destination for writing and is the fallback point; B35 is the store word (9D6: the
@@ -1374,6 +1556,50 @@ PATCHES = [
           copy_from=0x050, fields=dict(op=0)),
     Patch(0x9D0, "unary memory WR_FAST in RNI delay slot",
           copy_from=0x046, fields=dict(bus=0x3F, op=7)),
+
+    # P2i Lab (rmwi, 2026-12-30): op [m],imm in the same way (039, its fallback). It took the slow routine: 5 clocks where op [m],r takes 3; a 486 takes 3 for both.
+    Patch(0xA7C, "ALU m,imm RD_FAST read_write entry", copy_from=0x039, fields=dict(bus=0x3F), fresh=True),
+    Patch(0xA7D, "ALU m,imm fast ALU from OPR_R plus RNI", copy_from=0x03C, fields=dict(src=0x2D, op=0), fresh=True),
+    Patch(0xA7E, "ALU m,imm WR_FAST in RNI delay slot", copy_from=0x046, fields=dict(bus=0x3F, op=7), fresh=True),
+
+    # P2i Lab (idivs, 2026-12-30): IDIV begins as DIV does (data_unit.sv: PREDIV counts its own bit).
+    Patch(0x1D3, "IDIV r: MDTMP4 <- the dividend's low half, COUNTR <- bits - 1", copy_from=0x1C7),
+    Patch(0x1D4, "IDIV r: TMPB <- the divisor, -> 1D8 behind 1D5 (SIGMA <- the high half)", copy_from=0x1E4, fields=dict(src=0x3D, dst=0x0B, alusrc=0x03, sub=3)),
+    Patch(0x1E1, "IDIV m: MDTMP4 <- the dividend's low half, COUNTR <- bits - 1, the read", copy_from=0x1CF),
+    Patch(0x1E2, "IDIV m: SIGMA <- the high half", copy_from=0x1D0),
+    Patch(0x1E3, "IDIV m: -> 1D8, the read's end", copy_from=0x1E4, fields=dict(src=0x3F, dst=0x7F, alusrc=0x34)),
+    Patch(0x1E4, "IDIV m: TMPB <- the divisor, in the jump's slot", copy_from=0x1E5),
+
+    # P2i Lab (shm, 2026-12-30): shifts and rotations of an operand in memory as op [m],imm (rmwi); 11E, 12A and 12D are their way back.
+    Patch(0xAD8, "shift m,imm RD_FAST read_write entry", copy_from=0x039, fields=dict(bus=0x3F), fresh=True),
+    Patch(0xAD9, "shift m,imm: TMPB <- OPR_R, the shift is set up", copy_from=0x120, fields=dict(alusrc=0x09), fresh=True),
+    Patch(0xADA, "shift m,imm: the shift plus RNI", copy_from=0x121, fields=dict(op=0), fresh=True),
+    Patch(0xADB, "shift m,imm WR_FAST in RNI delay slot", copy_from=0x046, fields=dict(bus=0x3F, op=7), fresh=True),
+    Patch(0xADC, "shift m,1 RD_FAST read_write entry", copy_from=0x039, fields=dict(bus=0x3F), fresh=True),
+    Patch(0xADD, "shift m,1: TMPB <- OPR_R, the shift is set up", copy_from=0x120, fields=dict(alusrc=0x30), fresh=True),
+    Patch(0xADE, "shift m,1: the shift plus RNI", copy_from=0x121, fields=dict(op=0), fresh=True),
+    Patch(0xADF, "shift m,1 WR_FAST in RNI delay slot", copy_from=0x046, fields=dict(bus=0x3F, op=7), fresh=True),
+    Patch(0xAF9, "shift m,CL RD_FAST read_write entry", copy_from=0x039, fields=dict(bus=0x3F), fresh=True),
+    Patch(0xAFA, "shift m,CL: TMPB <- OPR_R, the shift is set up", copy_from=0x120, fields=dict(alusrc=0x01), fresh=True),
+    Patch(0xAFB, "shift m,CL: the shift plus RNI", copy_from=0x121, fields=dict(op=0), fresh=True),
+    Patch(0xAFC, "shift m,CL WR_FAST in RNI delay slot", copy_from=0x046, fields=dict(bus=0x3F, op=7), fresh=True),
+
+    # P2i Lab (lods3, 2026-12-30): LODS with its operand read at the issue; 25A is the way back.
+    Patch(0xAE0, "LODS RD_FAST read entry: SIGMA = (E)SI +/- size", copy_from=0x25A, fields=dict(bus=0x3F, sub=3), fresh=True),
+    Patch(0xAE1, "LODS: (E)SI <- SIGMA, RNI", fields=dict(bus=0x3F, sub=3, op=0, aluop=0x7F, src=0x1E, dst=0x36, alusrc=0x3F), fresh=True),
+    Patch(0xAE2, "LODS: the operand to AL, AX, EAX in the slot", fields=dict(bus=0x3F, sub=1, op=7, aluop=0x7F, src=0x2D, dst=0x28, alusrc=0x3F), fresh=True),
+
+    # P2i Lab (rdf, 2026-12-30): PUSH, CALL and JMP with their operand read at the issue; 081, 07C, 06F are the ways back.
+    # PUSH enters at its second word, 082, CALL at A75: both put the stack's address into IND beside the operand's early read. So their ways back start with the operand's address again (EA).
+    Patch(0xB56, "PUSH [m] early read, the way back: jump to 081", fields=dict(bus=0x3F, sub=3, op=7, aluop=0x71, src=0x02, dst=0x7F, alusrc=0x01), fresh=True),
+    Patch(0xB57, "PUSH [m]: the operand's address and segment again, in the delay slot", fields=dict(bus=0x25, sub=3, op=7, aluop=0x7F, src=0x36, dst=0x5D, alusrc=0x3F), fresh=True),
+    Patch(0xAFD, "JMP [m] early read: jump to A79", fields=dict(bus=0x3F, sub=3, op=7, aluop=0x71, src=0x29, dst=0x7F, alusrc=0x39), fresh=True),
+    Patch(0xAFE, "JMP [m]: PREF_OPR (restart at CS:target) in the delay slot", copy_from=0x7ED, fields=dict(bus=0x3B), fresh=True),
+    Patch(0xA75, "CALL [m] early read: IND = ESP - size (07D without its wait)", copy_from=0x07D, fields=dict(sub=3), fresh=True),
+    Patch(0xA76, "CALL [m]: OPR_W <- EIP, PREF_OPR (restart at CS:target), jump to A72", copy_from=0x07E, fields=dict(bus=0x3B, aluop=0x5A, alusrc=0x3B), fresh=True),
+    Patch(0xA77, "CALL [m]: WR in the delay slot (A71)", fields=dict(bus=0x12, sub=3, op=7, aluop=0x7F, src=0x3F, dst=0x7F, alusrc=0x3F), fresh=True),
+    Patch(0x1D6, "CALL [m] early read, the way back: jump to 07C (IDIV leaves this word out since idivs)", fields=dict(bus=0x3F, sub=3, op=7, aluop=0x71, src=0x01, dst=0x7F, alusrc=0x3C)),
+    Patch(0x1D7, "CALL [m]: the operand's address and segment again, in the delay slot", fields=dict(bus=0x25, sub=3, op=7, aluop=0x7F, src=0x36, dst=0x5D, alusrc=0x3F)),
 
     # ---- Original 386 microcode repairs ---------------------------------
     # BSR's loop leaves the final bit index in TMPC. The extracted routine's
@@ -1702,10 +1928,10 @@ PATCHES = [
     Patch(0xB1A, "FMUL 69/6B r,r: [slot] SRCREG <- SIGMA, CF/OF from the product",
           copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_SRCREG,
                                        aluop=ALUJMP_USTEP_IMUL_FLAGS), fresh=True),
-    Patch(0xB1B, "FMUL 69/6B r,m: MDTMP <- IMM, RD the operand (1C1 without LDCNTR)",
-          copy_from=0x1C1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
-    Patch(0xB1C, "FMUL 69/6B r,m: DLY (1C2 without JMP)",
-          copy_from=0x1C2, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
+    Patch(0xB1B, "FMUL 69/6B r,m: RD the operand (1C1 without LDCNTR and MDTMP <- IMM)",                         # (rdf)
+          copy_from=0x1C1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE, src=0x3F, dst=0x7F), fresh=True),
+    Patch(0xB1C, "FMUL 69/6B r,m: MDTMP <- IMM, DLY (1C1's move); the entry with the early read",                # (rdf)
+          copy_from=0x1C1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE, bus=0x3F, sub=0), fresh=True),
     Patch(0xB1D, "FMUL 69/6B r,m: TMPB <- OPR_R (1C3 without PASS2)",
           copy_from=0x1C3, fields=dict(aluop=ALUJMP_NOPMOVE), fresh=True),
     Patch(0xB1E, "FMUL 69/6B r,m: FMUL_GO, RNI",
@@ -1722,10 +1948,10 @@ PATCHES = [
                                        aluop=ALUJMP_USTEP_IMUL_FLAGS, op=0), fresh=True),
     Patch(0xB23, "FMUL F6/F7 r: [slot] eDX_AH <- SIGMA (the high product)",
           copy_from=0x030, fields=dict(src=SRC_SIGMA, dst=DEST_eDX_AH), fresh=True),
-    Patch(0xB24, "FMUL F6/F7 m: TMPB <- eAX_AL, RD the operand (1AF without LDCNTR)",
-          copy_from=0x1AF, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
-    Patch(0xB25, "FMUL F6/F7 m: DLY (1B0)",
-          copy_from=0x1B0, fresh=True),
+    Patch(0xB24, "FMUL F6/F7 m: RD the operand (1AF without LDCNTR and TMPB <- eAX_AL)",                         # (rdf)
+          copy_from=0x1AF, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE, src=0x3F, dst=0x7F), fresh=True),
+    Patch(0xB25, "FMUL F6/F7 m: TMPB <- eAX_AL, DLY (1AF's move); the entry with the early read",                # (rdf)
+          copy_from=0x1AF, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE, bus=0x3F, sub=0), fresh=True),
     Patch(0xB26, "FMUL F6/F7 m: MDTMP <- OPR_R (1B1 without JMP)",
           copy_from=0x1B1, fields=dict(aluop=ALUJMP_NOPMOVE, alusrc=ALUSRC_NONE), fresh=True),
     Patch(0xB27, "FMUL F6/F7 m: FMUL_GO",
@@ -2016,6 +2242,38 @@ OVERLAY_RECIPES = [
                   (0x9CB, 0x9CC, 0x9CD), OverlayQualifier.RMW_MEMORY,
                   RecipeAction.RMW_FAST, "store/flags",
                   ("ea", "paging", "store-order"), True),
+    OverlayRecipe("rmw-m-imm-fast", 0x039, 0xA7C, EarlyKind.RMW,                               # P2i Lab (rmwi)
+                  (0xA7C, 0xA7D, 0xA7E), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "store/flags",
+                  ("ea", "paging", "store-order"), True),
+    OverlayRecipe("shift-m-imm-fast", 0x11E, 0xAD8, EarlyKind.RMW,                             # P2i Lab (shm)
+                  (0xAD8, 0xAD9, 0xADA, 0xADB), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "store/flags",
+                  ("ea", "paging", "store-order"), True),
+    OverlayRecipe("shift-m-one-fast", 0x12A, 0xADC, EarlyKind.RMW,                             # P2i Lab (shm)
+                  (0xADC, 0xADD, 0xADE, 0xADF), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "store/flags",
+                  ("ea", "paging", "store-order"), True),
+    OverlayRecipe("shift-m-cl-fast", 0x12D, 0xAF9, EarlyKind.RMW,                             # P2i Lab (shm)
+                  (0xAF9, 0xAFA, 0xAFB, 0xAFC), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "store/flags",
+                  ("ea", "paging", "store-order"), True),
+    OverlayRecipe("push-m-fast", 0x081, 0x082, EarlyKind.RMW,                                  # P2i Lab (rdf)
+                  (0x082, 0x083), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "esp/store",
+                  ("ea", "paging")),
+    OverlayRecipe("call-m-fast", 0x07C, 0xA75, EarlyKind.RMW,                                  # P2i Lab (rdf)
+                  (0xA75, 0xA76, 0xA77, 0xA72, 0xA73), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "eip/esp/store",
+                  ("ea", "paging")),
+    OverlayRecipe("jmp-m-fast", 0x06F, 0xAFD, EarlyKind.RMW,                                   # P2i Lab (rdf)
+                  (0xAFD, 0xAFE, 0xA79), OverlayQualifier.RMW_MEMORY,
+                  RecipeAction.RMW_FAST, "eip",
+                  ("ea", "paging")),
+    OverlayRecipe("lods-fast", 0x25A, 0xAE0, EarlyKind.RMW,                                    # P2i Lab (lods3)
+                  (0xAE0, 0xAE1), OverlayQualifier.ALWAYS,
+                  RecipeAction.RMW_FAST, "eax/esi",
+                  ("ea", "paging")),
     OverlayRecipe("rmw-unary-fast", 0x04E, 0x9CE, EarlyKind.RMW,
                   (0x9CE, 0x9CF, 0x9D0), OverlayQualifier.RMW_UNARY,
                   RecipeAction.RMW_FAST, "store/flags",
@@ -2031,10 +2289,17 @@ OVERLAY_RECIPES = [
 # (annotate_recipes), is an RNI word (a one-word overlay) and the next word is not.
 # P2i Lab (m64x, st4): or the first of three words (B38, B34, B3C): not RNI, RNI, not RNI.
 # (st8: or the first of four words, B40.) A fallback goes to the overlay's own routine, or to the words of OVERLAY_ALIAS_FALLBACK.
-OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10, 0xB40: 0xA00}      # (B34: st4, B3C: sw3, B40: st8)
-OVERLAY_ALIAS_FALLBACK = {0xB40: 0xB44}
+# (x80: D38, FLD m80, and D40, FSTP m80: five words, the fourth one RNI.)
+OVERLAY_ALIASES = {0xB30: 0x9D1, 0xB34: 0x9D3, 0xB38: 0x9F6, 0xB3C: 0xA10, 0xB40: 0xA00,      # (B34: st4, B3C: sw3, B40: st8)
+                   0xD38: 0xA48, 0xD40: 0xA30,
+                   0xB14: 0x9CB, 0xB1C: 0x9CB, 0xB25: 0x9CB}                                                # (x80)
+OVERLAY_ALIAS_FALLBACK = {0xB40: 0xB44, 0xD38: 0xD50, 0xD40: 0xD45, 0xB14: 0xB13, 0xB1C: 0xB1B, 0xB25: 0xB24}      # (rdf: B14, B1C, B25)
 # P2i Lab (loop1): one-word entries that the decoder describes itself (no recipe here): the early kind of their word.
-DECODER_ENTRIES = {0xB5B: EarlyKind.BRANCH, 0xB5D: EarlyKind.BRANCH}
+DECODER_ENTRIES = {0xB5B: EarlyKind.BRANCH, 0xB5D: EarlyKind.BRANCH, 0xD3E: EarlyKind.NONE}
+
+
+# P2i Lab (rdf): overlays whose first word changes IND: their ways back
+OVERLAY_FALLBACK = {0x082: 0xB56, 0xA75: 0x1D6}
 
 
 def overlay_alias_base(alias: int) -> "OverlayRecipe":
@@ -2407,7 +2672,9 @@ def validate_recipes(words: list[int]) -> None:
                        get_field(words[alias + 2], "op") != 0)     # P2i Lab (m64x)
         four_words = (get_field(words[alias], "op") != 0 and get_field(words[alias + 1], "op") != 0 and
                       get_field(words[alias + 2], "op") == 0 and get_field(words[alias + 3], "op") != 0)     # P2i Lab (st8)
-        if not (one_word or three_words or four_words):
+        more_words = (alias in (0xD38, 0xD40, 0xB25) and                                           # P2i Lab (x80): five words
+                      [get_field(words[alias + k], "op") == 0 for k in range(5)] == [False, False, False, True, False])
+        if not (one_word or three_words or four_words or more_words):
             raise ValueError(f"overlay alias 0x{alias:03X}: neither an RNI word followed by a non-RNI word"
                              f" nor a non-RNI, RNI, non-RNI triple")
 
@@ -2515,6 +2782,8 @@ def render_recipe_svh(words: list[int]) -> str:
                    "((modrm[5:3] == 3'd0) || (modrm[5:3] == 3'd1))))"
         if recipe.qualifier == OverlayQualifier.RMW_MEMORY:
             return "modrm[7:6] != 2'b11"
+        if recipe.qualifier == OverlayQualifier.ALWAYS:
+            return "1'b1"
         raise ValueError(f"overlay {recipe.name}: unhandled qualifier {recipe.qualifier}")
 
     lines = [
@@ -2569,7 +2838,7 @@ def render_recipe_svh(words: list[int]) -> str:
     ]
     for recipe in OVERLAY_RECIPES:
         lines.append(
-            f"        12'h{recipe.entry:03X}: recipe_fallback_entry = 12'h{recipe.source_entry:03X};"
+            f"        12'h{recipe.entry:03X}: recipe_fallback_entry = 12'h{OVERLAY_FALLBACK.get(recipe.entry, recipe.source_entry):03X};"
         )
     for alias in OVERLAY_ALIASES:      # P2i Lab (x87rf1)
         lines += ["`ifdef P2I_CORE_FAST",
@@ -2633,7 +2902,7 @@ def render_recipe_svh(words: list[int]) -> str:
         "    logic op_byte;",
         "    logic [2:0] dst_idx, src_idx;",
         "    mask = e.stack_op ? 8'h10 : 8'h00;",
-        "    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5)",
+        "    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5 || (e.has_0f && (e.opcode[7:4] == 4'hA)))      // P2i Lab (shxr): SHLD, SHRD by an immediate too",
         "        op_byte = 1'b0;",
         "    else if (e.opcode[7:4] == 4'hB && !e.has_0f)",
         "        op_byte = !e.opcode[3];",
@@ -2663,7 +2932,7 @@ def render_recipe_svh(words: list[int]) -> str:
         "    recipe_meta_t r;",
         "    logic [2:0] grp;",
         "    r = '0;",
-        "    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5)",
+        "    if (e.opcode[7:4] == 4'h4 || e.opcode[7:4] == 4'h5 || (e.has_0f && (e.opcode[7:4] == 4'hA)))      // P2i Lab (shxr): SHLD, SHRD by an immediate too",
         "        r.op_byte = 1'b0;",
         "    else if (e.opcode[7:4] == 4'hB && !e.has_0f)",
         "        r.op_byte = !e.opcode[3];",
@@ -2909,7 +3178,8 @@ def render_recipe_svh(words: list[int]) -> str:
         lines += ["`ifdef P2I_CORE_FAST",
                   f"            12'h{alias:03X}: begin",
                   "                // P2i Lab (x87rf1, m64x): the Fast core's own entry of this overlay.",
-                  f"                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = {uses_ea};",
+                  ("                r.uses_ea = 1'b1;" if base.action == RecipeAction.RMW_FAST else          # (rdf)
+                   f"                r.commit_sel = RECIPE_ACTION_X87_DIRECT; r.uses_ea = {uses_ea};"),
                   "            end",
                   "`endif"]
     lines += [
